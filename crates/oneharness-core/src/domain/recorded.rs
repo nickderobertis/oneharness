@@ -10,9 +10,9 @@
 //! lines, and turn end writes its closing `run` line. What marks it as
 //! recorded rides inside those lines:
 //!
-//! - every `run-started` line carries a [`RECORDED_FIELD`] object, holding the
-//!   turn's [`UserTurnSource`] and, for an answer turn, the question tool's
-//!   call id;
+//! - every `run-started` line carries a [`RECORDED_FIELD`] object, the
+//!   [`RecordedTurn`]: the turn's source and, for an answer turn, the question
+//!   tool's call id;
 //! - every closing `run` line, and every index entry, carries the reserved
 //!   label [`RECORDED_LABEL`].
 //!
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::domain::events::ActionEvent;
+use crate::domain::history::HistoryPathComponent;
 
 /// The extra key a recorded turn's `run-started` line carries. Its value is a
 /// [`RecordedTurn`].
@@ -68,14 +69,19 @@ pub enum UserTurnSource {
     Recorded,
 }
 
-/// The [`RECORDED_FIELD`] object of a recorded turn's `run-started` line.
+/// The [`RECORDED_FIELD`] object of a recorded turn's `run-started` line:
+/// `{"source": "prompt"}`, `{"source": "answer", "answer_of": <call id>}` or
+/// `{"source": "recorded"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecordedTurn {
-    pub source: UserTurnSource,
-    /// For an answer turn, the question tool's call id: how a second delivery
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum RecordedTurn {
+    Prompt,
+    /// An answer to the question-tool call `answer_of`: how a second delivery
     /// of the same completion is recognized when no turn held its tool events.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answer_of: Option<String>,
+    Answer {
+        answer_of: String,
+    },
+    Recorded,
 }
 
 impl RecordedTurn {
@@ -84,25 +90,51 @@ impl RecordedTurn {
     pub fn of_line(line: &Value) -> Option<Self> {
         serde_json::from_value(line.get(RECORDED_FIELD)?.clone()).ok()
     }
+
+    /// Where the turn's words came from.
+    #[must_use]
+    pub fn source(&self) -> UserTurnSource {
+        match self {
+            RecordedTurn::Prompt => UserTurnSource::Prompt,
+            RecordedTurn::Answer { .. } => UserTurnSource::Answer,
+            RecordedTurn::Recorded => UserTurnSource::Recorded,
+        }
+    }
+
+    /// The question-tool call an answer turn answers.
+    #[must_use]
+    pub fn answer_of(&self) -> Option<&str> {
+        match self {
+            RecordedTurn::Answer { answer_of } => Some(answer_of),
+            RecordedTurn::Prompt | RecordedTurn::Recorded => None,
+        }
+    }
 }
 
-/// Which side of a tool call a tool payload reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolPhase {
+/// Which side of a tool call a tool payload reports, with what only that side
+/// carries.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolSide {
     /// `PreToolUse`: the call, before it runs.
     Pre,
-    /// `PostToolUse`: the call and its result, after it ran.
-    Post,
+    /// `PostToolUse`: the call after it ran.
+    Post {
+        /// The result text, when the payload carries a response.
+        output: Option<String>,
+        /// For a completion of the harness's question tool, each answer in
+        /// question order: the turns it begins. Empty for any other tool.
+        answers: Vec<String>,
+    },
 }
 
-impl ToolPhase {
+impl ToolSide {
     /// The kind of the event line whose `tool_call_id` identifies a payload of
-    /// this phase as already recorded.
+    /// this side as already recorded.
     #[must_use]
-    pub fn identity_kind(self) -> &'static str {
+    pub fn identity_kind(&self) -> &'static str {
         match self {
-            ToolPhase::Pre => "tool_call",
-            ToolPhase::Post => "tool_result",
+            ToolSide::Pre => "tool_call",
+            ToolSide::Post { .. } => "tool_result",
         }
     }
 }
@@ -110,17 +142,23 @@ impl ToolPhase {
 /// One tool payload, normalized as a run's tool events are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolPayload {
-    pub phase: ToolPhase,
     /// The harness's tool call id (`tool_use_id`): with the session and the
-    /// phase, the payload's identity.
+    /// side, the payload's identity.
     pub call_id: String,
     pub name: String,
     pub input: Value,
-    /// The result text, for a post-tool payload.
-    pub output: Option<String>,
-    /// For a completion of the harness's question tool, each answer in
-    /// question order: the turns it begins. Empty for any other tool.
-    pub answers: Vec<String>,
+    pub side: ToolSide,
+}
+
+impl ToolPayload {
+    /// The answers a question-tool completion carries; empty otherwise.
+    #[must_use]
+    pub fn answers(&self) -> &[String] {
+        match &self.side {
+            ToolSide::Post { answers, .. } => answers,
+            ToolSide::Pre => &[],
+        }
+    }
 }
 
 /// What one hook payload records.
@@ -140,8 +178,9 @@ pub enum PayloadAction {
 /// One hook payload, read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HookPayload {
-    /// The harness's own session id: the recorded session's id.
-    pub session_id: String,
+    /// The harness's own session id: the recorded session's id, and so its
+    /// file's name.
+    pub session_id: HistoryPathComponent,
     /// The directory the harness session runs in, when the payload names it.
     pub cwd: Option<String>,
     pub action: PayloadAction,
@@ -173,17 +212,21 @@ pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String>
         .as_object()
         .ok_or_else(|| not_payload("not a JSON object"))?;
     let text = |key: &str| object.get(key).and_then(Value::as_str);
-    let session_id = text("session_id")
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| not_payload("no `session_id`"))?;
+    let session_id = text("session_id").ok_or_else(|| not_payload("no `session_id`"))?;
+    let session_id = HistoryPathComponent::try_from(session_id.to_string()).map_err(|_| {
+        not_payload(&format!(
+            "session id `{session_id}` cannot name a session file (letters, digits, `.`, `_` and `-` only)"
+        ))
+    })?;
     let event = text("hook_event_name").ok_or_else(|| not_payload("no `hook_event_name`"))?;
-    match (harness, object.contains_key("turn_id")) {
-        ("codex", false) => {
+    match (harness, object.get("turn_id")) {
+        ("codex", Some(Value::String(turn))) if !turn.is_empty() => {}
+        ("codex", _) => {
             return Err(not_payload(
-                "no `turn_id`, which every Codex payload carries",
+                "no `turn_id` string, which every Codex payload carries",
             ))
         }
-        ("claude-code", true) => {
+        ("claude-code", Some(_)) => {
             return Err(not_payload(
                 "a `turn_id`, which only a Codex payload carries",
             ))
@@ -196,22 +239,23 @@ pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String>
                 .ok_or_else(|| not_payload("a `UserPromptSubmit` with no `prompt`"))?
                 .to_string(),
         ),
-        "PreToolUse" => PayloadAction::Tool(tool_payload(harness, object, ToolPhase::Pre)?),
-        "PostToolUse" => PayloadAction::Tool(tool_payload(harness, object, ToolPhase::Post)?),
+        "PreToolUse" => PayloadAction::Tool(tool_payload(harness, object, false)?),
+        "PostToolUse" => PayloadAction::Tool(tool_payload(harness, object, true)?),
         "Stop" => PayloadAction::TurnEnd,
         _ => PayloadAction::Nothing,
     };
     Ok(HookPayload {
-        session_id: session_id.to_string(),
+        session_id,
         cwd: text("cwd").map(str::to_string),
         action,
     })
 }
 
+/// A `PreToolUse` (`post` false) or `PostToolUse` payload's tool call.
 fn tool_payload(
     harness: &str,
     object: &Map<String, Value>,
-    phase: ToolPhase,
+    post: bool,
 ) -> Result<ToolPayload, String> {
     let missing =
         |key: &str| format!("not a `{harness}` hook payload: a tool event with no `{key}`");
@@ -226,21 +270,23 @@ fn tool_payload(
         .ok_or_else(|| missing("tool_use_id"))?;
     let input = object.get("tool_input").cloned().unwrap_or(Value::Null);
     let response = object.get("tool_response");
-    let answers = match (phase, harness, name) {
-        (ToolPhase::Post, "claude-code", "AskUserQuestion") => claude_answers(&input, response),
-        (ToolPhase::Post, "codex", "request_user_input") => codex_answers(&input, response),
-        _ => Vec::new(),
+    let side = if post {
+        ToolSide::Post {
+            output: response.map(response_text),
+            answers: match (harness, name) {
+                ("claude-code", "AskUserQuestion") => claude_answers(&input, response),
+                ("codex", "request_user_input") => codex_answers(&input, response),
+                _ => Vec::new(),
+            },
+        }
+    } else {
+        ToolSide::Pre
     };
     Ok(ToolPayload {
-        phase,
         call_id: call_id.to_string(),
         name: name.to_string(),
         input,
-        output: match phase {
-            ToolPhase::Pre => None,
-            ToolPhase::Post => response.map(response_text),
-        },
-        answers,
+        side,
     })
 }
 
@@ -385,24 +431,17 @@ pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -
         status: None,
         timing_source: None,
     };
-    let mut events = Vec::new();
-    if tool.phase == ToolPhase::Pre || !call_recorded {
-        events.push(event(
-            "tool_call",
-            next_index,
-            Some(tool.input.clone()),
-            None,
-        ));
+    let call = || event("tool_call", next_index, Some(tool.input.clone()), None);
+    match &tool.side {
+        ToolSide::Pre => vec![call()],
+        ToolSide::Post { output, .. } if call_recorded => {
+            vec![event("tool_result", next_index, None, output.clone())]
+        }
+        ToolSide::Post { output, .. } => vec![
+            call(),
+            event("tool_result", next_index + 1, None, output.clone()),
+        ],
     }
-    if tool.phase == ToolPhase::Post {
-        events.push(event(
-            "tool_result",
-            next_index + events.len(),
-            None,
-            tool.output.clone(),
-        ));
-    }
-    events
 }
 
 /// A turn's labels without the reserved [`RECORDED_LABEL`]: what the caller
@@ -442,7 +481,10 @@ mod tests {
             &fixture("claude-code-user-prompt-submit.json"),
         )
         .unwrap();
-        assert_eq!(payload.session_id, "52beb43b-5782-4a2d-a40b-92439b068006");
+        assert_eq!(
+            payload.session_id.as_str(),
+            "52beb43b-5782-4a2d-a40b-92439b068006"
+        );
         let PayloadAction::Prompt(text) = payload.action else {
             panic!("{:?}", payload.action);
         };
@@ -456,17 +498,17 @@ mod tests {
             "claude-code",
             "claude-code-post-tool-use-ask-user-question.json",
         );
-        assert_eq!(ask.answers, ["Large", "Roughly oval, with one flat edge"]);
+        assert_eq!(ask.answers(), ["Large", "Roughly oval, with one flat edge"]);
         assert_eq!(ask.call_id, "toolu_01Rxkj7t2HEwjQpCp2t8hAHm");
         assert!(tool("claude-code", "claude-code-post-tool-use-bash.json")
-            .answers
+            .answers()
             .is_empty());
     }
 
     #[test]
     fn codex_answers_take_the_note_in_place_of_none_of_the_above() {
         let ask = tool("codex", "codex-post-tool-use-request-user-input.json");
-        assert_eq!(ask.answers, ["Red (Recommended)", "A ripe mango, please"]);
+        assert_eq!(ask.answers(), ["Red (Recommended)", "A ripe mango, please"]);
     }
 
     #[test]
@@ -487,7 +529,11 @@ mod tests {
     #[test]
     fn a_tool_result_is_its_shell_output_and_post_tool_records_the_call_it_lacks() {
         let bash = tool("claude-code", "claude-code-post-tool-use-bash.json");
-        assert_eq!(bash.output.as_deref(), Some("before-question"));
+        let output = |tool: &ToolPayload| match &tool.side {
+            ToolSide::Post { output, .. } => output.clone(),
+            ToolSide::Pre => None,
+        };
+        assert_eq!(output(&bash).as_deref(), Some("before-question"));
         let kinds = |events: Vec<ActionEvent>| {
             events
                 .into_iter()
@@ -503,7 +549,7 @@ mod tests {
             [("tool_result".to_string(), 3)]
         );
         let codex = tool("codex", "codex-post-tool-use-bash.json");
-        assert_eq!(codex.output.as_deref(), Some("codex-capture-ok\n"));
+        assert_eq!(output(&codex).as_deref(), Some("codex-capture-ok\n"));
     }
 
     #[test]

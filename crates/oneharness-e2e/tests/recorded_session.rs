@@ -286,8 +286,6 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-// ---------------------------------------------------------------- sync -----
-
 const RECORD_ENTRIES: &str = r#"
 [[sync.hooks]]
 command = "oneharness history record {harness}"
@@ -504,8 +502,6 @@ fn a_matcher_beside_an_event_oneharness_matches_is_a_usage_error() {
         );
     }
 }
-
-// ------------------------------------------------------- history record ----
 
 /// The Claude Code payloads, in the order a session fired them: a multi-line
 /// prompt, a Bash call, the question tool's completion (one picked option, one
@@ -880,8 +876,6 @@ fn concurrent_recorders_of_one_store_never_lose_or_join_a_line() {
         .all(|session| session["labels"]["oneharness.recorded"] == "hooks"));
 }
 
-// ------------------------------------------------- inside oneharness run ----
-
 #[test]
 fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
     let world = World::new("launched");
@@ -991,8 +985,6 @@ fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
     assert_eq!(world.turns(CLAUDE_SESSION).len(), 1);
 }
 
-// ------------------------------------------------- resolve_history_dir ----
-
 /// The separate process of [`resolve_history_dir_finds_what_history_record_wrote`]:
 /// under the parent's environment, it prints `read_user_turns(resolve_history_dir(), ..)`.
 #[test]
@@ -1074,8 +1066,6 @@ fn resolve_history_dir_finds_what_history_record_wrote() {
         assert_eq!(read["texts"], json!([prompt]), "{case}");
     }
 }
-
-// ------------------------------------------- launched runs stay as before ----
 
 #[test]
 fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_session() {
@@ -1189,8 +1179,6 @@ fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_sess
         );
     }
 }
-
-// ------------------------------------------- hooks run as harnesses run them ----
 
 /// The hook commands a written file holds on one native event, each beside
 /// its matcher.
@@ -1462,6 +1450,261 @@ fn a_payload_delivered_twice_records_once_and_both_sides_of_a_call_record() {
             call("tool_result", "Bash", bash),
             call("tool_call", "AskUserQuestion", ask),
             call("tool_result", "AskUserQuestion", ask),
+        ]
+    );
+}
+
+/// A captured payload with `edit` applied: each case below changes only the
+/// field it is about, so the rest stays exactly what the harness sent.
+fn edited(name: &str, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+    let mut payload: Value = serde_json::from_slice(&fixture(name)).unwrap();
+    edit(&mut payload);
+    serde_json::to_vec(&payload).unwrap()
+}
+
+#[test]
+fn an_event_nothing_records_and_a_payload_missing_what_its_event_needs_leave_the_store_alone() {
+    let world = World::new("edges-refused");
+    let notification = edited("claude-code-stop.json", |payload| {
+        payload["hook_event_name"] = json!("Notification");
+    });
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &notification),
+        "an unrecorded event",
+    );
+    assert!(tree(&world.store()).is_empty(), "nothing was written");
+
+    let without = |name: &str, key: &str| {
+        edited(name, |payload| {
+            payload.as_object_mut().unwrap().remove(key);
+        })
+    };
+    for (harness, payload, why) in [
+        (
+            "claude-code",
+            without("claude-code-user-prompt-submit.json", "prompt"),
+            "no `prompt`",
+        ),
+        (
+            "claude-code",
+            without("claude-code-post-tool-use-bash.json", "tool_use_id"),
+            "no `tool_use_id`",
+        ),
+        (
+            "claude-code",
+            without("claude-code-post-tool-use-bash.json", "tool_name"),
+            "no `tool_name`",
+        ),
+        (
+            "claude-code",
+            without("claude-code-stop.json", "session_id"),
+            "no `session_id`",
+        ),
+        (
+            "claude-code",
+            without("claude-code-stop.json", "hook_event_name"),
+            "no `hook_event_name`",
+        ),
+        (
+            "codex",
+            edited("codex-stop.json", |payload| {
+                payload["turn_id"] = Value::Null
+            }),
+            "no `turn_id` string",
+        ),
+    ] {
+        let output = world.oh(&["history", "record", harness], &payload);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{why}: {}",
+            describe(&output)
+        );
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(why),
+            "{why}: {}",
+            describe(&output)
+        );
+    }
+    assert!(
+        tree(&world.store()).is_empty(),
+        "a refused payload writes nothing"
+    );
+}
+
+#[test]
+fn edge_payloads_record_what_they_carry() {
+    let world = World::new("edges");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+
+    // A shell result with stderr carries both streams, as a run's result does.
+    let noisy = edited("claude-code-post-tool-use-bash.json", |payload| {
+        payload["tool_response"]["stderr"] = json!("warning: from stderr");
+    });
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &noisy),
+        "stderr",
+    );
+
+    // A turn end, then the question-tool completion twice: with no open turn to
+    // hold its tool events, the answers alone say it was recorded.
+    world.record("claude-code", "claude-code-stop.json");
+    let multi = edited(
+        "claude-code-post-tool-use-ask-user-question.json",
+        |payload| {
+            for question in payload["tool_input"]["questions"].as_array_mut().unwrap() {
+                question["multiSelect"] = json!(true);
+            }
+            let answers = json!({
+                "Which size?": "Small, Large",
+                "Which shape?": "Roughly oval, with one flat edge",
+            });
+            payload["tool_input"]["answers"] = answers.clone();
+            payload["tool_response"]["answers"] = answers;
+        },
+    );
+    for delivery in ["first", "second"] {
+        assert_hook_ok(
+            &world.oh(&["history", "record", "claude-code"], &multi),
+            delivery,
+        );
+    }
+
+    // A line an interrupted writer left unterminated, then a payload naming
+    // another working directory: the session stays one file, its tail closed off.
+    let path = history_io::find_session_path(&world.store(), None, CLAUDE_SESSION)
+        .unwrap()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(br#"{"type":"event","schema_versi"#).unwrap();
+    }
+    let elsewhere = world.scratch.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let moved = edited(
+        "claude-code-post-tool-use-bash-after-answer.json",
+        |payload| {
+            payload["cwd"] = json!(elsewhere.display().to_string());
+        },
+    );
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &moved),
+        "moved",
+    );
+
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [
+            (
+                prompt_of("claude-code-user-prompt-submit.json"),
+                UserTurnSource::Prompt
+            ),
+            // A multi-select answer is one turn per picked label, and free text
+            // that merely holds a comma stays whole.
+            ("Small".to_string(), UserTurnSource::Answer),
+            ("Large".to_string(), UserTurnSource::Answer),
+            (
+                "Roughly oval, with one flat edge".to_string(),
+                UserTurnSource::Answer
+            ),
+        ]
+    );
+    assert_eq!(
+        history_io::find_session_path(&world.store(), None, CLAUDE_SESSION).unwrap(),
+        Some(path),
+        "one file, wherever the harness moved"
+    );
+    assert_eq!(world.list().len(), 1);
+    let entries = world.show(CLAUDE_SESSION);
+    let outputs: Vec<&str> = entries
+        .iter()
+        .flat_map(|entry| entry["events"].as_array().into_iter().flatten())
+        .filter(|event| event["kind"] == "tool_result")
+        .filter_map(|event| event["output"].as_str())
+        .collect();
+    assert_eq!(
+        outputs,
+        ["before-question\nwarning: from stderr", "after-answer"],
+        "{entries:#?}"
+    );
+}
+
+/// The store's writes can fail after the lock is taken: a registry that cannot
+/// be written leaves no session behind, and an index entry that cannot be
+/// written fails the hook (exit 1) with its line already in the session file,
+/// which `history reindex` then indexes.
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_exits_1_and_reindex_indexes_what_landed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid reads the calling process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not bind root");
+        return;
+    }
+    let world = World::new("write-failures");
+    let index = world.store().join(".index.d");
+    std::fs::create_dir_all(&index).unwrap();
+    std::fs::write(index.join("recorded.lock"), b"").unwrap();
+    let mode = |path: &Path, bits: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+
+    mode(&index, 0o555);
+    let refused = world.oh(
+        &["history", "record", "claude-code"],
+        &fixture("claude-code-user-prompt-submit.json"),
+    );
+    mode(&index, 0o755);
+    assert_eq!(refused.status.code(), Some(1), "{}", describe(&refused));
+    assert!(refused.stdout.is_empty());
+    assert!(
+        world.turns(CLAUDE_SESSION).is_empty(),
+        "no session behind it"
+    );
+
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    world.record("claude-code", "claude-code-pre-tool-use-bash.json");
+    let segments: Vec<PathBuf> = std::fs::read_dir(&index)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("events-")
+        })
+        .collect();
+    assert_eq!(segments.len(), 1, "{segments:?}");
+    mode(&segments[0], 0o444);
+    let unindexed = world.oh(
+        &["history", "record", "claude-code"],
+        &fixture("claude-code-post-tool-use-bash.json"),
+    );
+    mode(&segments[0], 0o644);
+    assert_eq!(unindexed.status.code(), Some(1), "{}", describe(&unindexed));
+    assert!(
+        String::from_utf8_lossy(&unindexed.stderr).contains("could not access history"),
+        "{}",
+        describe(&unindexed)
+    );
+
+    let reindexed = world.oh(&["history", "reindex", "--format", "json"], b"");
+    assert!(reindexed.status.success(), "{}", describe(&reindexed));
+    let report: Value = serde_json::from_slice(&reindexed.stdout).unwrap();
+    assert!(report["entries_added"].as_u64().unwrap() >= 1, "{report}");
+    let bash = "toolu_01K7mFeTKf4WSZAeLWga7LsQ";
+    assert_eq!(
+        shown(&world.show(CLAUDE_SESSION))[0].1,
+        [
+            call("tool_call", "Bash", bash),
+            call("tool_result", "Bash", bash)
         ]
     );
 }

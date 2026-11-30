@@ -136,9 +136,9 @@ pub fn record_payload(dir: &Path, harness: &str, payload: &[u8]) -> Result<(), O
     if action == PayloadAction::Nothing {
         return Ok(());
     }
-    let mut store = RecordedSession::open(dir, harness, &session_id, cwd.as_deref())?;
+    let mut store = RecordedSession::open(dir, harness, session_id.as_str(), cwd.as_deref())?;
     match action {
-        PayloadAction::Prompt(text) => store.begin(&text, UserTurnSource::Prompt, None),
+        PayloadAction::Prompt(text) => store.begin(&text, RecordedTurn::Prompt),
         PayloadAction::Tool(tool) => store.tool(&tool),
         PayloadAction::TurnEnd => store.close_open(),
         PayloadAction::Nothing => Ok(()),
@@ -189,7 +189,7 @@ pub fn record_user_turn(
     labels: HistoryLabels,
 ) -> Result<(), OneharnessError> {
     let mut store = RecordedSession::open(dir, harness, session_id, None)?;
-    let turn = store.append_started(text, UserTurnSource::Recorded, None)?;
+    let turn = store.append_started(text, RecordedTurn::Recorded)?;
     store.close(turn, &labels)
 }
 
@@ -214,7 +214,7 @@ pub fn read_user_turns(dir: &Path, session_id: &str) -> Result<Vec<UserTurn>, On
         .into_iter()
         .filter_map(|turn| {
             Some(UserTurn {
-                source: turn.recorded?.source,
+                source: turn.recorded?.source(),
                 text: turn.started.prompt,
                 at: turn.started.started,
                 labels: turn.labels,
@@ -369,8 +369,8 @@ impl SessionState {
             let recorded = RecordedTurn::of_line(&value);
             match serde_json::from_value::<HistoryLine>(value) {
                 Ok(HistoryLine::RunStarted(started)) => {
-                    if let Some(answer_of) = recorded.as_ref().and_then(|r| r.answer_of.clone()) {
-                        state.answered.insert(answer_of);
+                    if let Some(answer_of) = recorded.as_ref().and_then(RecordedTurn::answer_of) {
+                        state.answered.insert(answer_of.to_string());
                     }
                     state.by_id.insert(started.history_id, state.turns.len());
                     state.turns.push(Turn {
@@ -507,14 +507,9 @@ impl RecordedSession {
     }
 
     /// Begin a turn whose prompt is `text`, closing the one still open first.
-    fn begin(
-        &mut self,
-        text: &str,
-        source: UserTurnSource,
-        answer_of: Option<&str>,
-    ) -> Result<(), OneharnessError> {
+    fn begin(&mut self, text: &str, turn: RecordedTurn) -> Result<(), OneharnessError> {
         self.close_open()?;
-        self.append_started(text, source, answer_of).map(|_| ())
+        self.append_started(text, turn).map(|_| ())
     }
 
     /// Close the open turn, if there is one.
@@ -531,8 +526,8 @@ impl RecordedSession {
         let held = self
             .state
             .tool_ids
-            .contains(&(tool.phase.identity_kind().to_string(), tool.call_id.clone()))
-            || (!tool.answers.is_empty() && self.state.answered.contains(&tool.call_id));
+            .contains(&(tool.side.identity_kind().to_string(), tool.call_id.clone()))
+            || (!tool.answers().is_empty() && self.state.answered.contains(&tool.call_id));
         if held {
             return Ok(());
         }
@@ -547,8 +542,11 @@ impl RecordedSession {
                 self.append_event(turn, event)?;
             }
         }
-        for answer in &tool.answers {
-            self.begin(answer, UserTurnSource::Answer, Some(&tool.call_id))?;
+        for answer in tool.answers() {
+            let turn = RecordedTurn::Answer {
+                answer_of: tool.call_id.clone(),
+            };
+            self.begin(answer, turn)?;
         }
         Ok(())
     }
@@ -557,8 +555,7 @@ impl RecordedSession {
     fn append_started(
         &mut self,
         text: &str,
-        source: UserTurnSource,
-        answer_of: Option<&str>,
+        recorded: RecordedTurn,
     ) -> Result<usize, OneharnessError> {
         let started = HistoryRunStarted {
             schema_version: RunStartedSchemaVersion,
@@ -567,16 +564,12 @@ impl RecordedSession {
             prompt: text.to_string(),
             started: UtcInstant::from_epoch(now_epoch_secs()),
         };
-        let recorded = RecordedTurn {
-            source,
-            answer_of: answer_of.map(str::to_string),
-        };
         let mut line = serde_json::to_value(HistoryLine::RunStarted(started.clone()))
             .map_err(OneharnessError::from)?;
         line[RECORDED_FIELD] = serde_json::to_value(&recorded).map_err(OneharnessError::from)?;
         self.append_line(&line)?;
-        if let Some(answer_of) = &recorded.answer_of {
-            self.state.answered.insert(answer_of.clone());
+        if let Some(answer_of) = recorded.answer_of() {
+            self.state.answered.insert(answer_of.to_string());
         }
         let turn = self.state.turns.len();
         self.state.by_id.insert(started.history_id, turn);
@@ -683,10 +676,15 @@ impl RecordedSession {
         }))
     }
 
-    /// Append one line to the session file, creating it (and its registry
-    /// entry) on the session's first line.
+    /// Append one line to the session file, creating it on the session's
+    /// first line. That first line's registry entry goes out before it: a
+    /// registry that cannot be written leaves no session behind, and an entry
+    /// whose line then fails names a file that is not there, which a listing
+    /// skips (a retry's second entry for the session is one a listing folds
+    /// into the first).
     fn append_line<T: Serialize>(&mut self, line: &T) -> Result<index::LineSpan, OneharnessError> {
         if !self.exists {
+            self.register()?;
             if let Some(parent) = self.path.parent() {
                 fs::create_dir_all(parent).map_err(|source| self.io_error(source))?;
             }
@@ -694,10 +692,7 @@ impl RecordedSession {
         let span = SessionFile::open(&self.path)
             .and_then(|mut file| file.append_json(line))
             .map_err(|source| self.io_error(source))?;
-        if !self.exists {
-            self.exists = true;
-            self.register()?;
-        }
+        self.exists = true;
         Ok(span)
     }
 

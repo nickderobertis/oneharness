@@ -712,6 +712,13 @@ fn session_context_reads_a_claude_transcript_as_claude_code_writes_it() {
     let answer = read_with(&with_usage(serde_json::json!({"input_tokens": 7})));
     assert_eq!(answer["context_tokens"], 7, "{answer}");
     assert!(answer["reason"].is_null(), "{answer}");
+    // ...and so do those it carries as `null`.
+    let answer = read_with(&with_usage(serde_json::json!({
+        "input_tokens": 4,
+        "cache_read_input_tokens": null,
+        "cache_creation_input_tokens": 6,
+    })));
+    assert_eq!(answer["context_tokens"], 4 + 6, "{answer}");
     // A cache figure that is there but is no count, and figures whose sum
     // overflows, leave the size unread rather than guessed.
     unknown_size(

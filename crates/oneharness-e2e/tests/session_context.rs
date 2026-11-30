@@ -103,8 +103,11 @@ fn json(output: &Output) -> Value {
     })
 }
 
-/// Every file under `roots`, with its bytes.
-fn files(roots: &[PathBuf]) -> Vec<(PathBuf, Vec<u8>)> {
+/// Every file under `roots`, with its bytes — or, for one a test made
+/// unreadable on purpose, the error reading it gave.
+type Snapshot = Vec<(PathBuf, Result<Vec<u8>, std::io::ErrorKind>)>;
+
+fn files(roots: &[PathBuf]) -> Snapshot {
     let mut out = Vec::new();
     let mut stack = roots.to_vec();
     while let Some(dir) = stack.pop() {
@@ -113,7 +116,8 @@ fn files(roots: &[PathBuf]) -> Vec<(PathBuf, Vec<u8>)> {
             if path.is_dir() {
                 stack.push(path);
             } else {
-                out.push((path.clone(), std::fs::read(path).unwrap()));
+                let bytes = std::fs::read(&path).map_err(|err| err.kind());
+                out.push((path, bytes));
             }
         }
     }
@@ -183,7 +187,34 @@ impl World {
         self.path(sub).display().to_string()
     }
 
-    /// `session context --session watch` asked about project `project`.
+    /// Runs `call` — a `session context` invocation — and holds it to writing
+    /// nothing: every file of the session store and of the harness home (the
+    /// mock's conversation files, a codex thread's rollout) is byte-for-byte
+    /// what it was before.
+    fn unchanged<T>(&self, call: impl FnOnce() -> T) -> T {
+        let roots = [self.path("store"), self.path("home")];
+        let before = files(&roots);
+        let out = call();
+        let after = files(&roots);
+        let changed: Vec<&PathBuf> = before
+            .iter()
+            .chain(&after)
+            .map(|(path, _)| path)
+            .filter(|path| {
+                let bytes =
+                    |set: &Snapshot| set.iter().find(|(p, _)| p == *path).map(|(_, b)| b.clone());
+                bytes(&before) != bytes(&after)
+            })
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "`session context` must change neither the store nor the conversation; it changed {changed:?}"
+        );
+        out
+    }
+
+    /// `session context --session watch` asked about project `project`, held
+    /// to writing nothing.
     fn context(&self, project: &str, extra: &[&str], envs: &[(&str, &str)]) -> Value {
         let (cwd, store) = (self.s(project), self.s("store"));
         let mut args = vec![
@@ -197,7 +228,7 @@ impl World {
             &store,
         ];
         args.extend_from_slice(extra);
-        let out = oh(&args, envs);
+        let out = self.unchanged(|| oh(&args, envs));
         assert_eq!(out.status.code(), Some(0), "both statuses exit 0: {out:?}");
         json(&out)
     }
@@ -408,21 +439,23 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
     assert_eq!(answer["context_tokens"], 13_180, "{answer}");
     assert!(answer["reason"].is_null(), "{answer}");
     let text = |session: &str| {
-        let out = oh(
-            &[
-                "session",
-                "context",
-                "--session",
-                session,
-                "--cwd",
-                &a,
-                "--session-dir",
-                &store,
-                "--format",
-                "text",
-            ],
-            &env,
-        );
+        let out = w.unchanged(|| {
+            oh(
+                &[
+                    "session",
+                    "context",
+                    "--session",
+                    session,
+                    "--cwd",
+                    &a,
+                    "--session-dir",
+                    &store,
+                    "--format",
+                    "text",
+                ],
+                &env,
+            )
+        });
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
@@ -573,19 +606,21 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
         .as_str()
         .unwrap_or_else(|| panic!("opencode records its session: {out:?}"))
         .to_string();
-    let out = oh(
-        &[
-            "session",
-            "context",
-            "--session",
-            "elsewhere",
-            "--cwd",
-            &a,
-            "--session-dir",
-            &store,
-        ],
-        &env,
-    );
+    let out = w.unchanged(|| {
+        oh(
+            &[
+                "session",
+                "context",
+                "--session",
+                "elsewhere",
+                "--cwd",
+                &a,
+                "--session-dir",
+                &store,
+            ],
+            &env,
+        )
+    });
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let answer = json(&out);
     assert_eq!(answer["status"], "not-resumable", "{answer}");
@@ -597,20 +632,22 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
     // With neither `CODEX_HOME` nor a home directory there is no rollout to
     // look for, and the answer says so.
     let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let out = oh_unset(
-        &[
-            "session",
-            "context",
-            "--session",
-            "watch",
-            "--cwd",
-            &a,
-            "--session-dir",
-            &store,
-        ],
-        &[],
-        &[home_var],
-    );
+    let out = w.unchanged(|| {
+        oh_unset(
+            &[
+                "session",
+                "context",
+                "--session",
+                "watch",
+                "--cwd",
+                &a,
+                "--session-dir",
+                &store,
+            ],
+            &[],
+            &[home_var],
+        )
+    });
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let answer = json(&out);
     assert_eq!(answer["status"], "not-resumable", "{answer}");
@@ -618,17 +655,19 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
     assert!(reason.contains("no codex home"), "{reason}");
 
     // A refused invocation is not an answer.
-    let out = oh(
-        &[
-            "session",
-            "context",
-            "--session",
-            "",
-            "--session-dir",
-            &store,
-        ],
-        &env,
-    );
+    let out = w.unchanged(|| {
+        oh(
+            &[
+                "session",
+                "context",
+                "--session",
+                "",
+                "--session-dir",
+                &store,
+            ],
+            &env,
+        )
+    });
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert!(

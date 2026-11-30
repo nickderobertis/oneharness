@@ -59,7 +59,8 @@ const LOCK_FILE: &str = "recorded.lock";
 /// The prefix and extension of a recorded-session registry file in `.index.d/`.
 const REGISTRY_PREFIX: &str = "recorded-";
 const REGISTRY_EXT: &str = "ndjson";
-/// The version of a registry entry.
+/// A registry entry's version: a reader keeps any entry that parses, so it
+/// moves only when an existing field changes meaning.
 const REGISTRY_SCHEMA_VERSION: &str = "1.0";
 
 /// One turn of a recorded session, as [`read_user_turns`] returns it.
@@ -523,11 +524,11 @@ impl RecordedSession {
     /// Record a tool payload: its events in the open turn, then the turns its
     /// answers begin. A payload the session already holds records nothing.
     fn tool(&mut self, tool: &ToolPayload) -> Result<(), OneharnessError> {
-        let held = self
-            .state
-            .tool_ids
-            .contains(&(tool.side.identity_kind().to_string(), tool.call_id.clone()))
-            || (!tool.answers().is_empty() && self.state.answered.contains(&tool.call_id));
+        let held = self.state.tool_ids.contains(&(
+            tool.side.identity_kind().to_string(),
+            tool.call_id.as_str().to_string(),
+        )) || (!tool.answers().is_empty()
+            && self.state.answered.contains(tool.call_id.as_str()));
         if held {
             return Ok(());
         }
@@ -535,7 +536,7 @@ impl RecordedSession {
             let call_recorded = self
                 .state
                 .tool_ids
-                .contains(&("tool_call".to_string(), tool.call_id.clone()));
+                .contains(&("tool_call".to_string(), tool.call_id.as_str().to_string()));
             let events =
                 recorded::tool_events(tool, call_recorded, self.state.turns[turn].next_event);
             for event in events {

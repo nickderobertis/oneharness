@@ -563,6 +563,7 @@ pub struct HookEntry {
     /// native hook for the event installs nothing for the entry and `sync`
     /// reports it under `unsupported_hooks`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] HookEntry is the deny-unknown-fields TOML boundary DTO, `#[non_exhaustive]` so no other crate can build one: `validate_sync` refuses a `matcher` beside an event whose matcher oneharness chooses before any entry is exposed, which is what the TOML shape `[[sync.hooks]]` (two independent keys) requires.
     pub event: Option<HookEvent>,
     /// Tool-name matcher in the harness's dialect (most read it as a regex);
     /// applied to every targeted harness as written. Absent means match-all.

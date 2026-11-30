@@ -72,10 +72,26 @@ impl HookEvent {
 /// the native event name, and the matcher oneharness supplies (`None` keeps
 /// the entry's own, which for an event that [owns its
 /// matcher](HookEvent::owns_matcher) is always absent).
+///
+/// Only [`native_hook`] makes one, so its event is always one a harness fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeHook {
-    pub event: &'static str,
-    pub matcher: Option<&'static str>,
+    event: &'static str,
+    matcher: Option<&'static str>,
+}
+
+impl NativeHook {
+    /// The harness's own event name (`PostToolUse`, `Stop`, …).
+    #[must_use]
+    pub fn event(self) -> &'static str {
+        self.event
+    }
+
+    /// The matcher oneharness supplies, if any.
+    #[must_use]
+    pub fn matcher(self) -> Option<&'static str> {
+        self.matcher
+    }
 }
 
 /// The harnesses that install the events beyond `pre-tool`: the two whose

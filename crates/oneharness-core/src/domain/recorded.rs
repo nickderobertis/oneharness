@@ -69,6 +69,37 @@ pub enum UserTurnSource {
     Recorded,
 }
 
+/// A harness's own tool call id (`tool_use_id`): never empty, so it can
+/// identify the call a payload reports.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ToolCallId(String);
+
+impl TryFrom<String> for ToolCallId {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty() {
+            Err("an empty tool call id".to_string())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+
+impl From<ToolCallId> for String {
+    fn from(id: ToolCallId) -> Self {
+        id.0
+    }
+}
+
+impl ToolCallId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The [`RECORDED_FIELD`] object of a recorded turn's `run-started` line:
 /// `{"source": "prompt"}`, `{"source": "answer", "answer_of": <call id>}` or
 /// `{"source": "recorded"}`.
@@ -79,7 +110,7 @@ pub enum RecordedTurn {
     /// An answer to the question-tool call `answer_of`: how a second delivery
     /// of the same completion is recognized when no turn held its tool events.
     Answer {
-        answer_of: String,
+        answer_of: ToolCallId,
     },
     Recorded,
 }
@@ -105,7 +136,7 @@ impl RecordedTurn {
     #[must_use]
     pub fn answer_of(&self) -> Option<&str> {
         match self {
-            RecordedTurn::Answer { answer_of } => Some(answer_of),
+            RecordedTurn::Answer { answer_of } => Some(answer_of.as_str()),
             RecordedTurn::Prompt | RecordedTurn::Recorded => None,
         }
     }
@@ -144,7 +175,7 @@ impl ToolSide {
 pub struct ToolPayload {
     /// The harness's tool call id (`tool_use_id`): with the session and the
     /// side, the payload's identity.
-    pub call_id: String,
+    pub call_id: ToolCallId,
     pub name: String,
     pub input: Value,
     pub side: ToolSide,
@@ -283,7 +314,7 @@ fn tool_payload(
         ToolSide::Pre
     };
     Ok(ToolPayload {
-        call_id: call_id.to_string(),
+        call_id: ToolCallId::try_from(call_id.to_string())?,
         name: name.to_string(),
         input,
         side,
@@ -307,7 +338,6 @@ fn response_text(response: &Value) -> String {
     }
 }
 
-/// The questions a question tool asked, in order.
 fn questions(input: &Value) -> &[Value] {
     input
         .get("questions")
@@ -315,7 +345,6 @@ fn questions(input: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// The option labels one question offered.
 fn option_labels(question: &Value) -> Vec<&str> {
     question
         .get("options")
@@ -424,7 +453,7 @@ pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -
         input,
         output,
         index,
-        tool_call_id: Some(tool.call_id.clone()),
+        tool_call_id: Some(tool.call_id.as_str().to_string()),
         started_at: None,
         finished_at: None,
         duration_ms: None,
@@ -499,7 +528,7 @@ mod tests {
             "claude-code-post-tool-use-ask-user-question.json",
         );
         assert_eq!(ask.answers(), ["Large", "Roughly oval, with one flat edge"]);
-        assert_eq!(ask.call_id, "toolu_01Rxkj7t2HEwjQpCp2t8hAHm");
+        assert_eq!(ask.call_id.as_str(), "toolu_01Rxkj7t2HEwjQpCp2t8hAHm");
         assert!(tool("claude-code", "claude-code-post-tool-use-bash.json")
             .answers()
             .is_empty());

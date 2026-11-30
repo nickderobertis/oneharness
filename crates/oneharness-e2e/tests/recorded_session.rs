@@ -876,6 +876,7 @@ fn concurrent_recorders_of_one_store_never_lose_or_join_a_line() {
         .all(|session| session["labels"]["oneharness.recorded"] == "hooks"));
 }
 
+// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs. The directly started live Claude Code and Codex sessions in this change's report hold the same recording path to the real harnesses.
 #[test]
 fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
     let world = World::new("launched");
@@ -984,6 +985,7 @@ fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
     world.record("claude-code", "claude-code-user-prompt-submit.json");
     assert_eq!(world.turns(CLAUDE_SESSION).len(), 1);
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// The separate process of [`resolve_history_dir_finds_what_history_record_wrote`]:
 /// under the parent's environment, it prints `read_user_turns(resolve_history_dir(), ..)`.
@@ -1067,6 +1069,7 @@ fn resolve_history_dir_finds_what_history_record_wrote() {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs. The directly started live Claude Code and Codex sessions in this change's report hold the same recording path to the real harnesses.
 #[test]
 fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_session() {
     let plain = World::new("compat-plain");
@@ -1179,6 +1182,7 @@ fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_sess
         );
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// The hook commands a written file holds on one native event, each beside
 /// its matcher.
@@ -1546,6 +1550,17 @@ fn edge_payloads_record_what_they_carry() {
         &world.oh(&["history", "record", "claude-code"], &noisy),
         "stderr",
     );
+    // A response that is neither text nor a shell result (an MCP tool's content
+    // blocks) is kept as its JSON.
+    let blocks = edited("claude-code-pre-tool-use-bash.json", |payload| {
+        payload["hook_event_name"] = json!("PostToolUse");
+        payload["tool_use_id"] = json!("toolu_blocks");
+        payload["tool_response"] = json!([{ "type": "text", "text": "a block" }]);
+    });
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &blocks),
+        "blocks",
+    );
 
     // A turn end, then the question-tool completion twice: with no open turn to
     // hold its tool events, the answers alone say it was recorded.
@@ -1576,6 +1591,7 @@ fn edge_payloads_record_what_they_carry() {
     let path = history_io::find_session_path(&world.store(), None, CLAUDE_SESSION)
         .unwrap()
         .unwrap();
+    // llmlint: ignore-block[tests_mirror_real_usage] A writer killed mid-line is the one state no interface produces on demand; the session file is the store's documented on-disk contract (`docs/history-index.md`), and these bytes are exactly what such a writer leaves at its end.
     {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new()
@@ -1584,6 +1600,7 @@ fn edge_payloads_record_what_they_carry() {
             .unwrap();
         file.write_all(br#"{"type":"event","schema_versi"#).unwrap();
     }
+    // llmlint: ignore-end[tests_mirror_real_usage]
     let elsewhere = world.scratch.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     let moved = edited(
@@ -1629,8 +1646,81 @@ fn edge_payloads_record_what_they_carry() {
         .collect();
     assert_eq!(
         outputs,
-        ["before-question\nwarning: from stderr", "after-answer"],
+        [
+            "before-question\nwarning: from stderr",
+            r#"[{"text":"a block","type":"text"}]"#,
+            "after-answer",
+        ],
         "{entries:#?}"
+    );
+
+    // Codex's question tool answering with an object rather than its usual
+    // JSON string reads the same answers.
+    world.record("codex", "codex-user-prompt-submit.json");
+    let object = edited("codex-post-tool-use-request-user-input.json", |payload| {
+        let text = payload["tool_response"].as_str().unwrap().to_string();
+        payload["tool_response"] = serde_json::from_str(&text).unwrap();
+    });
+    assert_hook_ok(
+        &world.oh(&["history", "record", "codex"], &object),
+        "object",
+    );
+    assert_eq!(
+        texts(&world.turns(CODEX_SESSION))[1..],
+        [
+            ("Red (Recommended)".to_string(), UserTurnSource::Answer),
+            ("A ripe mango, please".to_string(), UserTurnSource::Answer),
+        ]
+    );
+}
+
+#[test]
+fn a_session_whose_only_turn_is_open_lists_inside_its_window_past_a_torn_registry_line() {
+    let world = World::new("registry");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let registry: Vec<PathBuf> = std::fs::read_dir(world.store().join(".index.d"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("recorded-")
+        })
+        .collect();
+    assert_eq!(registry.len(), 1, "{registry:?}");
+    // Garbage, then a line no writer finished: both skipped, the entry kept.
+    // llmlint: ignore-block[tests_mirror_real_usage] A foreign or half-written registry line is a state no interface produces on demand; the registry file is the store's documented on-disk contract (`docs/history-index.md`).
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&registry[0])
+            .unwrap();
+        file.write_all(b"not an entry\n{\"schema_version\":")
+            .unwrap();
+    }
+    // llmlint: ignore-end[tests_mirror_real_usage]
+    let listed = |window: &[&str]| -> Vec<Value> {
+        let mut args = vec!["history", "list", "--all-projects", "--format", "json"];
+        args.extend_from_slice(window);
+        let output = world.oh(&args, b"");
+        assert!(output.status.success(), "{}", describe(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let all = listed(&[]);
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert_eq!(all[0]["id"], CLAUDE_SESSION);
+    assert_eq!(all[0]["record_count"], 0, "its one turn is still open");
+    let day = all[0]["started"].as_str().unwrap()[..10].to_string();
+    assert_eq!(
+        listed(&["--since", &day]).len(),
+        1,
+        "its own day is in the window"
+    );
+    assert!(
+        listed(&["--since", "9999-12-31"]).is_empty(),
+        "a later window omits it"
     );
 }
 

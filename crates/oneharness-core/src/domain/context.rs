@@ -152,18 +152,21 @@ pub fn claude_context_tokens(transcript: &str) -> Result<u64, String> {
 
 /// The context size a codex rollout's conversation had at its last model
 /// call: `info.last_token_usage.input_tokens` of its last `event_msg`
-/// `token_count` event that carries one. That figure already counts its
-/// `cached_input_tokens`, so they are not added again. A `token_count` with no
-/// `info` (codex sends rate-limit updates that way) reports no call and is
-/// passed over.
+/// `token_count` event that reports a call. That figure already counts its
+/// `cached_input_tokens`, so they are not added again. A `token_count` whose
+/// `info` is absent or `null` (codex sends rate-limit updates that way)
+/// reports no call and is passed over; one whose `info` is present reports a
+/// call, so if its figure cannot be read the earlier calls' sizes no longer
+/// describe the context and none is returned.
 ///
 /// # Errors
 ///
-/// Why the size cannot be read: no `token_count` carries a readable
-/// `last_token_usage`, or a compaction (`compacted`) is recorded after the
-/// last one.
+/// Why the size cannot be read: no `token_count` reports a call, the last one
+/// that does carries no readable `last_token_usage.input_tokens`, or a
+/// compaction (`compacted`) is recorded after it.
 pub fn codex_context_tokens(rollout: &str) -> Result<u64, String> {
-    let mut last: Option<u64> = None;
+    // The last call's figure: `Some(None)` when that call's is unreadable.
+    let mut last: Option<Option<u64>> = None;
     let mut compacted = false;
     for value in rollout
         .lines()
@@ -174,13 +177,14 @@ pub fn codex_context_tokens(rollout: &str) -> Result<u64, String> {
                 if value.pointer("/payload/type").and_then(Value::as_str)
                     == Some("token_count") =>
             {
-                if let Some(input) = value
-                    .pointer("/payload/info/last_token_usage/input_tokens")
-                    .and_then(Value::as_u64)
-                {
-                    last = Some(input);
-                    compacted = false;
-                }
+                let Some(info) = value.pointer("/payload/info").filter(|i| !i.is_null()) else {
+                    continue;
+                };
+                last = Some(
+                    info.pointer("/last_token_usage/input_tokens")
+                        .and_then(Value::as_u64),
+                );
+                compacted = false;
             }
             Some("compacted") => compacted = true,
             _ => {}
@@ -188,14 +192,20 @@ pub fn codex_context_tokens(rollout: &str) -> Result<u64, String> {
     }
     match last {
         None => Err(
-            "the rollout holds no `event_msg` `token_count` event with a readable \
-                     `info.last_token_usage.input_tokens`, so its context size could not be read"
+            "the rollout holds no `event_msg` `token_count` event reporting a model \
+                     call, so its context size could not be read"
                 .to_string(),
         ),
         Some(_) if compacted => Err("the conversation was compacted after its last model \
                                      call, so no recorded usage describes its context yet"
             .to_string()),
-        Some(size) => Ok(size),
+        Some(None) => Err(
+            "the last `token_count` event reporting a model call carries no \
+                           readable `info.last_token_usage.input_tokens`, so its context size \
+                           could not be read"
+                .to_string(),
+        ),
+        Some(Some(size)) => Ok(size),
     }
 }
 
@@ -288,6 +298,20 @@ mod tests {
         )
         .unwrap_err();
         assert!(empty.contains("last_token_usage"), "{empty}");
+        // An unreadable last call invalidates an earlier readable one; a
+        // rate-limit-only update after it changes nothing.
+        let stale = format!(
+            "{ROLLOUT}\n{}\n{}",
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":"9"}}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#
+        );
+        let unreadable = codex_context_tokens(&stale).unwrap_err();
+        assert!(unreadable.contains("last `token_count`"), "{unreadable}");
+        let none = codex_context_tokens(
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#,
+        )
+        .unwrap_err();
+        assert!(none.contains("no `event_msg` `token_count`"), "{none}");
         let compacted = format!("{ROLLOUT}\n{}", r#"{"type":"compacted","payload":{}}"#);
         let after = codex_context_tokens(&compacted).unwrap_err();
         assert!(

@@ -404,6 +404,67 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
         text("never-run")
     );
 
+    // An earlier call's usage is readable, the last call's is not (its
+    // `input_tokens` is not a number), and a rate-limit-only update with
+    // `info: null` follows: the earlier size describes no current context,
+    // so the size is unknown rather than stale.
+    let mut lines: Vec<Value> = ROLLOUT
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let last = lines.last_mut().unwrap();
+    last["payload"]["info"]["last_token_usage"]["input_tokens"] = Value::from("13180");
+    lines.push(serde_json::json!({
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": null, "rate_limits": {}},
+    }));
+    let edited: Vec<String> = lines.iter().map(Value::to_string).collect();
+    std::fs::write(&rollout, edited.join("\n") + "\n").unwrap();
+    let answer = w.context("a", &[], &env);
+    assert_eq!(answer["status"], "resumable", "{answer}");
+    assert!(
+        answer["context_tokens"].is_null(),
+        "an unreadable last call leaves no size, not the earlier one: {answer}"
+    );
+    let reason = answer["reason"].as_str().unwrap();
+    assert!(reason.contains("last `token_count`"), "{reason}");
+
+    // Rollouts whose last word on the size is something else: each answer
+    // stays `resumable` with no size, and says which.
+    let rate_only = serde_json::json!({
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": null, "rate_limits": {}},
+    });
+    let compacted = serde_json::json!({"type": "compacted", "payload": {"message": "summary"}});
+    let unreadable_call = serde_json::json!({
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": {"last_token_usage": {"output_tokens": 5}}},
+    });
+    let unknown_size = |extra: &[&Value], with_fixture: bool, says: &str| {
+        let mut lines: Vec<String> = if with_fixture {
+            ROLLOUT.lines().map(str::to_string).collect()
+        } else {
+            Vec::new()
+        };
+        lines.extend(extra.iter().map(|v| v.to_string()));
+        std::fs::write(&rollout, lines.join("\n") + "\n").unwrap();
+        let answer = w.context("a", &[], &env);
+        assert_eq!(answer["status"], "resumable", "{answer}");
+        assert!(answer["context_tokens"].is_null(), "{answer}");
+        let reason = answer["reason"].as_str().unwrap();
+        assert!(reason.contains(says), "expected `{says}`: {reason}");
+    };
+    // Only rate-limit updates: no call reported at all.
+    unknown_size(&[&rate_only, &rate_only], false, "reporting a model call");
+    // Compacted after the last call: that call's size is the old context's.
+    unknown_size(
+        &[&compacted, &rate_only],
+        true,
+        "compacted after its last model call",
+    );
+    // A call after the compaction whose figure is unreadable: its own reason.
+    unknown_size(&[&compacted, &unreadable_call], true, "carries no readable");
+
     // A rollout with no readable `last_token_usage`.
     let stripped: Vec<String> = ROLLOUT
         .lines()

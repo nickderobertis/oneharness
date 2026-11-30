@@ -49,6 +49,13 @@ use crate::domain::sdk::{LiteralFalse, LiteralTrue};
 use crate::domain::usage::UtcInstant;
 use crate::errors::OneharnessError;
 
+mod recorded;
+pub use crate::domain::recorded::UserTurnSource;
+pub use recorded::{
+    read_user_turns, record_payload, record_user_turn, resolve_history_dir,
+    resolve_history_dir_from, UserTurn,
+};
+
 /// The file extension for every session log (line-delimited JSON) — the one
 /// the pointer line's `history_file` is checked against.
 const SESSION_EXT: &str = history::SESSION_FILE_EXT;
@@ -469,6 +476,12 @@ impl SessionFile {
     /// before trusting it, so a position the platform reports differently
     /// costs a reread rather than a wrong answer.
     fn append(&mut self, line: &HistoryLine) -> std::io::Result<LineSpan> {
+        self.append_json(line)
+    }
+
+    /// [`append`](Self::append) for any serializable line: a recorded turn's
+    /// opening line is a `run-started` line with one more key.
+    fn append_json<T: Serialize>(&mut self, line: &T) -> std::io::Result<LineSpan> {
         let mut bytes = serde_json::to_vec(line)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         bytes.push(b'\n');
@@ -2096,6 +2109,9 @@ struct SessionAccumulator {
     event_runs: HashSet<HistoryId>,
     harnesses: Vec<String>,
     event_labels: Option<HistoryLabels>,
+    /// A recorded session's registry entry: what lists it while its only turn
+    /// is open, before any closing line or event names it.
+    recorded: Option<recorded::RecordedSessionEntry>,
 }
 
 impl SessionAccumulator {
@@ -2163,6 +2179,14 @@ fn collect_sessions(
             ControlFlow::Continue(())
         })?;
     }
+    for entry in recorded::registry_entries(dir, earliest)? {
+        let session_path = LegacySessionPath::from(&entry.session_path);
+        if in_scope(&session_path) {
+            let session = sessions.entry(session_path).or_default();
+            session.touch(&entry.harness_id);
+            session.recorded.get_or_insert(entry);
+        }
+    }
     if window.reads_legacy() {
         let mut refused = None;
         stream_lines(&dir.join(LEGACY_INDEX_FILE), 0, |line| {
@@ -2222,7 +2246,7 @@ fn collect_sessions(
             .event_runs
             .iter()
             .any(|run| !found.closed.contains(run));
-        if found.closed.is_empty() && !running {
+        if found.closed.is_empty() && !running && found.recorded.is_none() {
             continue;
         }
         let (slug, stem) = session_path.parts();
@@ -2248,14 +2272,22 @@ fn collect_sessions(
                     entry.recorded_at.as_str().to_string(),
                 )
             }
-            None => (
-                index::session_name_from_id(stem)
-                    .unwrap_or(stem)
-                    .to_string(),
-                HistoryLabels::default(),
-                slug.to_string(),
-                history::session_started_from_id(stem).unwrap_or_default(),
-            ),
+            None => match &found.recorded {
+                Some(entry) => (
+                    entry.name.clone(),
+                    recorded::RecordedSessionEntry::labels(),
+                    entry.project.clone(),
+                    entry.created_at.as_str().to_string(),
+                ),
+                None => (
+                    index::session_name_from_id(stem)
+                        .unwrap_or(stem)
+                        .to_string(),
+                    HistoryLabels::default(),
+                    slug.to_string(),
+                    history::session_started_from_id(stem).unwrap_or_default(),
+                ),
+            },
         };
         collected.push(CollectedSession {
             summary: SessionSummary {
@@ -2369,7 +2401,9 @@ fn plain_file_component(text: &str) -> bool {
 /// surface: outside the listing's window, never indexed, or a file whose every
 /// line was unreadable. With a project slug it opens `<dir>/<slug>/<id>.jsonl`
 /// by name, needing no index; without one it reads the segments for the date
-/// the session id embeds.
+/// the session id embeds. An id that embeds no date — a recorded session's,
+/// which is the harness's own session id — is looked for by name in each
+/// project directory instead.
 pub fn find_session_path(
     dir: &Path,
     project_slug: Option<&str>,
@@ -2386,7 +2420,7 @@ pub fn find_session_path(
         return Ok(path.is_file().then_some(path));
     }
     let Some(date) = index::session_date_from_id(id) else {
-        return Ok(None);
+        return recorded::recorded_session_path(dir, id);
     };
     let mut found = None;
     for kind in [SegmentKind::Runs, SegmentKind::Events] {

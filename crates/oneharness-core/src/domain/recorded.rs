@@ -1,0 +1,536 @@
+//! Recorded sessions: a harness session oneharness did not launch, recorded
+//! into the history store through its synced hooks (`oneharness history
+//! record`). This module is pure. It reads one native hook payload into what
+//! it records, and names the parts of a recorded session's lines that no
+//! launched session writes. The store I/O (the lock, the session file, the
+//! index) lives in `io::history`.
+//!
+//! A recorded session is a regular history session: each turn is the
+//! `run-started` line a launched run opens with, its tool calls are `event`
+//! lines, and turn end writes its closing `run` line. What marks it as
+//! recorded rides inside those lines:
+//!
+//! - every `run-started` line carries a [`RECORDED_FIELD`] object, holding the
+//!   turn's [`UserTurnSource`] and, for an answer turn, the question tool's
+//!   call id;
+//! - every closing `run` line, and every index entry, carries the reserved
+//!   label [`RECORDED_LABEL`].
+//!
+//! Readers that predate this ignore both.
+//!
+//! The payloads are Claude Code's and Codex's hook JSON, captured whole from
+//! real sessions in `tests/fixtures/hook-payloads/`: both name the harness's
+//! own `session_id` and `hook_event_name`. Codex also always sends the
+//! `turn_id` that Claude Code never does, which is how a payload is told to be
+//! the named harness's.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::domain::events::ActionEvent;
+
+/// The extra key a recorded turn's `run-started` line carries. Its value is a
+/// [`RecordedTurn`].
+pub const RECORDED_FIELD: &str = "recorded";
+
+/// The reserved label every recorded session's lines carry, so `history list`
+/// marks the session as recorded (and `--label oneharness.recorded=hooks`
+/// filters for them). [`crate::io::history::read_user_turns`] does not return
+/// it among a turn's labels.
+pub const RECORDED_LABEL: (&str, &str) = ("oneharness.recorded", "hooks");
+
+/// Where a recorded turn's words came from.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum UserTurnSource {
+    /// A prompt the user typed and submitted.
+    Prompt,
+    /// An answer the user gave to the harness's own question tool: an option's
+    /// label, or the free text typed in its place.
+    Answer,
+    /// Words a program other than the harness recorded for the session
+    /// (`record_user_turn`), such as an answer given elsewhere.
+    Recorded,
+}
+
+/// The [`RECORDED_FIELD`] object of a recorded turn's `run-started` line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedTurn {
+    pub source: UserTurnSource,
+    /// For an answer turn, the question tool's call id: how a second delivery
+    /// of the same completion is recognized when no turn held its tool events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_of: Option<String>,
+}
+
+impl RecordedTurn {
+    /// Read the [`RECORDED_FIELD`] of one raw session line, if it has one.
+    #[must_use]
+    pub fn of_line(line: &Value) -> Option<Self> {
+        serde_json::from_value(line.get(RECORDED_FIELD)?.clone()).ok()
+    }
+}
+
+/// Which side of a tool call a tool payload reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolPhase {
+    /// `PreToolUse`: the call, before it runs.
+    Pre,
+    /// `PostToolUse`: the call and its result, after it ran.
+    Post,
+}
+
+impl ToolPhase {
+    /// The kind of the event line whose `tool_call_id` identifies a payload of
+    /// this phase as already recorded.
+    #[must_use]
+    pub fn identity_kind(self) -> &'static str {
+        match self {
+            ToolPhase::Pre => "tool_call",
+            ToolPhase::Post => "tool_result",
+        }
+    }
+}
+
+/// One tool payload, normalized as a run's tool events are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolPayload {
+    pub phase: ToolPhase,
+    /// The harness's tool call id (`tool_use_id`): with the session and the
+    /// phase, the payload's identity.
+    pub call_id: String,
+    pub name: String,
+    pub input: Value,
+    /// The result text, for a post-tool payload.
+    pub output: Option<String>,
+    /// For a completion of the harness's question tool, each answer in
+    /// question order: the turns it begins. Empty for any other tool.
+    pub answers: Vec<String>,
+}
+
+/// What one hook payload records.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PayloadAction {
+    /// Begin a turn whose prompt is this text, byte for byte.
+    Prompt(String),
+    /// Record tool events in the current turn (and, for a question-tool
+    /// completion, begin its answer turns).
+    Tool(ToolPayload),
+    /// Close the current turn.
+    TurnEnd,
+    /// A payload of an event nothing is recorded for.
+    Nothing,
+}
+
+/// One hook payload, read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookPayload {
+    /// The harness's own session id: the recorded session's id.
+    pub session_id: String,
+    /// The directory the harness session runs in, when the payload names it.
+    pub cwd: Option<String>,
+    pub action: PayloadAction,
+}
+
+/// The variable `oneharness` sets on every harness process it spawns, which
+/// that harness's hooks inherit: `oneharness history record` run under it
+/// records nothing, since the run already keeps its own history and a prompt
+/// oneharness delivered is not a person's input.
+pub const LAUNCHED_ENV: &str = "ONEHARNESS_LAUNCHED_RUN";
+
+/// The harnesses whose payloads [`parse_payload`] reads.
+pub const RECORDING_HARNESSES: [&str; 2] = ["claude-code", "codex"];
+
+/// Read one native hook payload of `harness`. `Err` says why the bytes are not
+/// one: not JSON, not an object, missing the fields every payload of that
+/// harness carries, or a harness whose payloads oneharness does not read.
+pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String> {
+    if !RECORDING_HARNESSES.contains(&harness) {
+        return Err(format!(
+            "oneharness records hook payloads of {} only, not `{harness}`",
+            RECORDING_HARNESSES.join(" and ")
+        ));
+    }
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("not a `{harness}` hook payload: not JSON ({error})"))?;
+    let not_payload = |why: &str| format!("not a `{harness}` hook payload: {why}");
+    let object = value
+        .as_object()
+        .ok_or_else(|| not_payload("not a JSON object"))?;
+    let text = |key: &str| object.get(key).and_then(Value::as_str);
+    let session_id = text("session_id")
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| not_payload("no `session_id`"))?;
+    let event = text("hook_event_name").ok_or_else(|| not_payload("no `hook_event_name`"))?;
+    match (harness, object.contains_key("turn_id")) {
+        ("codex", false) => {
+            return Err(not_payload(
+                "no `turn_id`, which every Codex payload carries",
+            ))
+        }
+        ("claude-code", true) => {
+            return Err(not_payload(
+                "a `turn_id`, which only a Codex payload carries",
+            ))
+        }
+        _ => {}
+    }
+    let action = match event {
+        "UserPromptSubmit" => PayloadAction::Prompt(
+            text("prompt")
+                .ok_or_else(|| not_payload("a `UserPromptSubmit` with no `prompt`"))?
+                .to_string(),
+        ),
+        "PreToolUse" => PayloadAction::Tool(tool_payload(harness, object, ToolPhase::Pre)?),
+        "PostToolUse" => PayloadAction::Tool(tool_payload(harness, object, ToolPhase::Post)?),
+        "Stop" => PayloadAction::TurnEnd,
+        _ => PayloadAction::Nothing,
+    };
+    Ok(HookPayload {
+        session_id: session_id.to_string(),
+        cwd: text("cwd").map(str::to_string),
+        action,
+    })
+}
+
+fn tool_payload(
+    harness: &str,
+    object: &Map<String, Value>,
+    phase: ToolPhase,
+) -> Result<ToolPayload, String> {
+    let missing =
+        |key: &str| format!("not a `{harness}` hook payload: a tool event with no `{key}`");
+    let name = object
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| missing("tool_name"))?;
+    let call_id = object
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| missing("tool_use_id"))?;
+    let input = object.get("tool_input").cloned().unwrap_or(Value::Null);
+    let response = object.get("tool_response");
+    let answers = match (phase, harness, name) {
+        (ToolPhase::Post, "claude-code", "AskUserQuestion") => claude_answers(&input, response),
+        (ToolPhase::Post, "codex", "request_user_input") => codex_answers(&input, response),
+        _ => Vec::new(),
+    };
+    Ok(ToolPayload {
+        phase,
+        call_id: call_id.to_string(),
+        name: name.to_string(),
+        input,
+        output: match phase {
+            ToolPhase::Pre => None,
+            ToolPhase::Post => response.map(response_text),
+        },
+        answers,
+    })
+}
+
+/// A tool response as the text a run's `tool_result` carries: a string as it
+/// is, a shell result's `stdout` (and `stderr`, when there is any), and any
+/// other value as its JSON.
+fn response_text(response: &Value) -> String {
+    match response {
+        Value::String(text) => text.clone(),
+        Value::Object(object) => match object.get("stdout").and_then(Value::as_str) {
+            Some(stdout) => match object.get("stderr").and_then(Value::as_str) {
+                Some(stderr) if !stderr.is_empty() => format!("{stdout}\n{stderr}"),
+                _ => stdout.to_string(),
+            },
+            None => response.to_string(),
+        },
+        other => other.to_string(),
+    }
+}
+
+/// The questions a question tool asked, in order.
+fn questions(input: &Value) -> &[Value] {
+    input
+        .get("questions")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The option labels one question offered.
+fn option_labels(question: &Value) -> Vec<&str> {
+    question
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|option| option.get("label").and_then(Value::as_str))
+        .collect()
+}
+
+/// Claude Code's `AskUserQuestion` completion: `answers` maps each question's
+/// text to the picked option's label, or to the text typed in its place. A
+/// multi-select answer joins its labels with `, `; it is split back into one
+/// answer per label only when every part is one of the question's labels, so
+/// free text that happens to hold a comma stays whole.
+fn claude_answers(input: &Value, response: Option<&Value>) -> Vec<String> {
+    let answers = response
+        .and_then(|response| response.get("answers"))
+        .or_else(|| input.get("answers"))
+        .and_then(Value::as_object);
+    let Some(answers) = answers else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for question in questions(input) {
+        let Some(answer) = question
+            .get("question")
+            .and_then(Value::as_str)
+            .and_then(|text| answers.get(text))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let labels = option_labels(question);
+        let parts: Vec<&str> = answer.split(", ").collect();
+        let multi = question.get("multiSelect").and_then(Value::as_bool) == Some(true);
+        if multi && parts.len() > 1 && parts.iter().all(|part| labels.contains(part)) {
+            out.extend(parts.into_iter().map(str::to_string));
+        } else {
+            out.push(answer.to_string());
+        }
+    }
+    out
+}
+
+/// The prefix Codex gives the free text typed beside (or in place of) an
+/// option.
+const CODEX_NOTE_PREFIX: &str = "user_note: ";
+/// The option Codex adds to every question for an answer none of the offered
+/// options gives.
+const CODEX_NONE_OF_THE_ABOVE: &str = "None of the above";
+
+/// Codex's `request_user_input` completion: `tool_response` is a JSON string
+/// whose `answers` maps each question's `id` to `{answers: [...]}`, the
+/// picked labels and any `user_note: <text>` typed beside them. The note's
+/// text is the answer; Codex's own `None of the above` is dropped when a note
+/// stands in its place.
+fn codex_answers(input: &Value, response: Option<&Value>) -> Vec<String> {
+    let parsed = match response {
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text).ok(),
+        Some(other) => Some(other.clone()),
+        None => None,
+    };
+    let Some(answers) = parsed
+        .as_ref()
+        .and_then(|value| value.get("answers"))
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for question in questions(input) {
+        let Some(picked) = question
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| answers.get(id))
+            .and_then(|answer| answer.get("answers"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let picked: Vec<&str> = picked.iter().filter_map(Value::as_str).collect();
+        let noted = picked
+            .iter()
+            .any(|answer| answer.starts_with(CODEX_NOTE_PREFIX));
+        for answer in picked {
+            match answer.strip_prefix(CODEX_NOTE_PREFIX) {
+                Some(note) => out.push(note.to_string()),
+                None if noted && answer == CODEX_NONE_OF_THE_ABOVE => {}
+                None => out.push(answer.to_string()),
+            }
+        }
+    }
+    out
+}
+
+/// The tool events one tool payload records, numbered from `next_index`. A
+/// pre-tool payload is the call. A post-tool payload is the result, preceded
+/// by the call when the session holds none for it (no pre-tool entry
+/// recorded it), so a viewer that draws calls draws this one.
+#[must_use]
+pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -> Vec<ActionEvent> {
+    let event = |kind: &str, index, input: Option<Value>, output: Option<String>| ActionEvent {
+        kind: kind.to_string(),
+        name: Some(tool.name.clone()),
+        input,
+        output,
+        index,
+        tool_call_id: Some(tool.call_id.clone()),
+        started_at: None,
+        finished_at: None,
+        duration_ms: None,
+        status: None,
+        timing_source: None,
+    };
+    let mut events = Vec::new();
+    if tool.phase == ToolPhase::Pre || !call_recorded {
+        events.push(event(
+            "tool_call",
+            next_index,
+            Some(tool.input.clone()),
+            None,
+        ));
+    }
+    if tool.phase == ToolPhase::Post {
+        events.push(event(
+            "tool_result",
+            next_index + events.len(),
+            None,
+            tool.output.clone(),
+        ));
+    }
+    events
+}
+
+/// A turn's labels without the reserved [`RECORDED_LABEL`]: what the caller
+/// gave it.
+#[must_use]
+pub fn caller_labels(labels: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    labels
+        .iter()
+        .filter(|(key, _)| key.as_str() != RECORDED_LABEL.0)
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        let path = format!(
+            "{}/../../tests/fixtures/hook-payloads/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    fn tool(harness: &str, name: &str) -> ToolPayload {
+        match parse_payload(harness, &fixture(name)).unwrap().action {
+            PayloadAction::Tool(tool) => tool,
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_prompt_payload_keeps_its_text_byte_for_byte() {
+        let payload = parse_payload(
+            "claude-code",
+            &fixture("claude-code-user-prompt-submit.json"),
+        )
+        .unwrap();
+        assert_eq!(payload.session_id, "52beb43b-5782-4a2d-a40b-92439b068006");
+        let PayloadAction::Prompt(text) = payload.action else {
+            panic!("{:?}", payload.action);
+        };
+        assert!(text.starts_with("Second capture, first line: run `echo before-question`"));
+        assert!(text.contains(".\nSecond line: "), "{text:?}");
+    }
+
+    #[test]
+    fn claude_code_answers_are_the_picked_label_and_the_typed_text_in_question_order() {
+        let ask = tool(
+            "claude-code",
+            "claude-code-post-tool-use-ask-user-question.json",
+        );
+        assert_eq!(ask.answers, ["Large", "Roughly oval, with one flat edge"]);
+        assert_eq!(ask.call_id, "toolu_01Rxkj7t2HEwjQpCp2t8hAHm");
+        assert!(tool("claude-code", "claude-code-post-tool-use-bash.json")
+            .answers
+            .is_empty());
+    }
+
+    #[test]
+    fn codex_answers_take_the_note_in_place_of_none_of_the_above() {
+        let ask = tool("codex", "codex-post-tool-use-request-user-input.json");
+        assert_eq!(ask.answers, ["Red (Recommended)", "A ripe mango, please"]);
+    }
+
+    #[test]
+    fn a_multi_select_answer_splits_only_into_offered_labels() {
+        let input = serde_json::json!({"questions": [
+            {"question": "Which?", "multiSelect": true,
+             "options": [{"label": "A"}, {"label": "B"}]},
+            {"question": "Why?", "multiSelect": true,
+             "options": [{"label": "A"}]},
+        ]});
+        let response = serde_json::json!({"answers": {"Which?": "A, B", "Why?": "A, or so"}});
+        assert_eq!(
+            claude_answers(&input, Some(&response)),
+            ["A", "B", "A, or so"]
+        );
+    }
+
+    #[test]
+    fn a_tool_result_is_its_shell_output_and_post_tool_records_the_call_it_lacks() {
+        let bash = tool("claude-code", "claude-code-post-tool-use-bash.json");
+        assert_eq!(bash.output.as_deref(), Some("before-question"));
+        let kinds = |events: Vec<ActionEvent>| {
+            events
+                .into_iter()
+                .map(|event| (event.kind, event.index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(tool_events(&bash, false, 3)),
+            [("tool_call".to_string(), 3), ("tool_result".to_string(), 4)]
+        );
+        assert_eq!(
+            kinds(tool_events(&bash, true, 3)),
+            [("tool_result".to_string(), 3)]
+        );
+        let codex = tool("codex", "codex-post-tool-use-bash.json");
+        assert_eq!(codex.output.as_deref(), Some("codex-capture-ok\n"));
+    }
+
+    #[test]
+    fn a_payload_of_the_other_harness_or_no_payload_at_all_is_refused() {
+        let codex = fixture("codex-user-prompt-submit.json");
+        let claude = fixture("claude-code-user-prompt-submit.json");
+        assert!(parse_payload("claude-code", &codex)
+            .unwrap_err()
+            .contains("turn_id"));
+        assert!(parse_payload("codex", &claude)
+            .unwrap_err()
+            .contains("turn_id"));
+        assert!(parse_payload("codex", b"not json")
+            .unwrap_err()
+            .contains("not JSON"));
+        assert!(parse_payload("codex", b"[]")
+            .unwrap_err()
+            .contains("object"));
+        assert!(parse_payload("goose", &claude)
+            .unwrap_err()
+            .contains("`goose`"));
+        let stop = parse_payload("codex", &fixture("codex-stop.json")).unwrap();
+        assert_eq!(stop.action, PayloadAction::TurnEnd);
+        let other = br#"{"session_id":"s","hook_event_name":"SessionStart"}"#;
+        assert_eq!(
+            parse_payload("claude-code", other).unwrap().action,
+            PayloadAction::Nothing
+        );
+    }
+}

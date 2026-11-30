@@ -26,10 +26,16 @@ use oneharness_core::domain::capability::{
 ///
 /// A verb reaches this list only when driving it through an SDK is meaningless,
 /// not when nobody has got to it yet.
-const NOT_A_CAPABILITY: &[(&str, &str)] = &[(
-    "mock-harness",
-    "the deterministic fake provider process oneharness spawns as a harness; it is selected through `run --mock-harness`, which the run capability binds, and has no caller of its own",
-)];
+const NOT_A_CAPABILITY: &[(&str, &str)] = &[
+    (
+        "mock-harness",
+        "the deterministic fake provider process oneharness spawns as a harness; it is selected through `run --mock-harness`, which the run capability binds, and has no caller of its own",
+    ),
+    (
+        "history record",
+        "the hook command a harness runs with its own native payload on stdin; a program has no such payload to forward, and records through `oneharness_core::io::history::record_payload` or `record_user_turn` instead",
+    ),
+];
 
 /// Flags clap generates rather than the CLI declaring them.
 const CLAP_BUILTINS: &[&str] = &["help", "version"];

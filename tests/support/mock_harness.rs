@@ -22,6 +22,11 @@
 //!   MOCK_INPUT_FILE if set, `{"argv":[…],"stdin":"…"}` is written here: the
 //!                   received argv and ALL of stdin, byte-exact (an argument
 //!                   holding a newline stays one element), before answering
+//!   MOCK_HOOK_COMMAND  if set, fire a hook as a harness does before it answers:
+//!                   run this command through the platform shell (`sh -c`,
+//!                   `cmd /C` on Windows) in the inherited environment, with the
+//!                   file MOCK_HOOK_PAYLOAD names on its stdin, and write
+//!                   `{"exit":N,"stdout":"…"}` to MOCK_HOOK_RESULT once it exits
 //!   MOCK_ECHO_PWD   if set, write `PWD=<the inherited $PWD>` to stdout and exit
 //!                   (used to assert that --cwd keeps $PWD consistent)
 //!   MOCK_CODEX_HELPER_REPLY `error`, `no-result` or `silent`: how the stdio
@@ -3110,6 +3115,47 @@ fn wait_until_released(path: &str) {
     }
 }
 
+/// Run `command` as a harness runs a command hook: through the platform shell,
+/// the payload on stdin, and its exit code and stdout recorded for the test.
+fn fire_hook(command: &str) {
+    use std::process::{Command, Stdio};
+
+    let payload = std::env::var("MOCK_HOOK_PAYLOAD")
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .unwrap_or_default();
+    let mut shell = if cfg!(windows) {
+        let mut shell = Command::new("cmd");
+        shell.args(["/C", command]);
+        shell
+    } else {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", command]);
+        shell
+    };
+    let child = shell
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn();
+    let output = child.and_then(|mut child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(&payload);
+        }
+        child.wait_with_output()
+    });
+    if let Ok(path) = std::env::var("MOCK_HOOK_RESULT") {
+        let result = match output {
+            Ok(output) => serde_json::json!({
+                "exit": output.status.code(),
+                "stdout": String::from_utf8_lossy(&output.stdout),
+            }),
+            Err(error) => serde_json::json!({ "error": error.to_string() }),
+        };
+        let _ = std::fs::write(path, result.to_string());
+    }
+}
+
 pub fn run() -> ! {
     #[cfg(windows)]
     if std::env::var_os("ONEHARNESS_MOCK_NATIVE_DESCENDANT").is_some() {
@@ -3135,6 +3181,10 @@ pub fn run() -> ! {
 
     if let Ok(path) = std::env::var("MOCK_ARGV_FILE") {
         let _ = std::fs::write(path, argv.join("\n"));
+    }
+
+    if let Ok(command) = std::env::var("MOCK_HOOK_COMMAND") {
+        fire_hook(&command);
     }
 
     if let Ok(record) = std::env::var("MOCK_SYSTEM_FILE_RECORD") {

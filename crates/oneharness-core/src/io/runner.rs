@@ -482,6 +482,9 @@ fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
         };
         command.env("PWD", pwd);
     }
+    // Every harness this spawns is one oneharness launched: its prompt hooks
+    // must not record it as a person's own session (`history record`).
+    command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     // Explicit --env entries win over the derived PWD above.
     for (key, value) in &job.env {
         command.env(key, value);
@@ -736,6 +739,7 @@ where
         };
         command.env("PWD", pwd);
     }
+    command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     for (key, value) in &job.env {
         command.env(key, value);
     }

@@ -464,6 +464,12 @@ pub enum OneharnessError {
     #[error("invalid history label: {0}")]
     HistoryLabelInvalid(String),
 
+    /// `history record` (or [`crate::io::history::record_payload`]) was handed
+    /// bytes that are not a hook payload of the named harness, or a session id
+    /// that cannot name a session file. Nothing was recorded.
+    #[error("cannot record this hook payload: {reason}")]
+    HistoryPayloadInvalid { reason: String },
+
     #[error("invalid history cursor `{value}`: expected a UUID")]
     HistoryCursorInvalid { value: String },
 

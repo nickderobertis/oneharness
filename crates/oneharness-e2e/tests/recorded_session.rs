@@ -1,0 +1,1440 @@
+//! A session oneharness did not launch records itself into the history store
+//! through synced hooks, as a regular history session.
+//!
+//! Each journey drives the real built `oneharness`: `sync` installing the
+//! `post-tool`, `user-prompt`, `user-answer` and `turn-end` events, and `history
+//! record` fed the whole Claude Code and Codex hook payloads captured from real
+//! interactive sessions (`tests/fixtures/hook-payloads/`). A journey reads the
+//! store back the way a consumer does: through `oneharness-core`
+//! (`read_user_turns`, `find_session_path`), and through `history list` and
+//! `history show`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use oneharness_core::domain::history::HistoryLabels;
+use oneharness_core::io::history::{self as history_io, UserTurn, UserTurnSource};
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::{json, Value};
+
+#[path = "../../../tests/profile-scratch/profile_scratch.rs"]
+mod profile_scratch;
+use profile_scratch::profile_redirect;
+
+const CLAUDE_SESSION: &str = "52beb43b-5782-4a2d-a40b-92439b068006";
+const CODEX_SESSION: &str = "01a22a48-d31d-7362-aaa0-f61580f7679e";
+/// The four events this change adds, in the order the configs below list them.
+const NEW_EVENTS: [&str; 4] = ["user-prompt", "user-answer", "post-tool", "turn-end"];
+
+fn workspace_bin(name: &str) -> PathBuf {
+    let test_exe = std::env::current_exe().expect("test executable path");
+    let profile_dir = test_exe
+        .parent()
+        .and_then(Path::parent)
+        .expect("test executable under <target>/<profile>/deps");
+    let path = profile_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        path.is_file(),
+        "{} is not built; run this suite through its Nx target (`just e2e`)",
+        path.display()
+    );
+    path
+}
+
+fn oneharness_bin() -> PathBuf {
+    workspace_bin("oneharness")
+}
+
+/// A whole captured payload, byte for byte.
+fn fixture(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/hook-payloads")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn prompt_of(name: &str) -> String {
+    let payload: Value = serde_json::from_slice(&fixture(name)).unwrap();
+    payload["prompt"].as_str().unwrap().to_string()
+}
+
+/// One journey's hermetic world: its own store, user config, home and working
+/// directory, all in scratch it owns, and no ambient `ONEHARNESS_*` variable
+/// (a suite run under `oneharness run` would otherwise carry the launched-run
+/// marker into every child).
+struct World {
+    scratch: ScratchDir,
+}
+
+impl World {
+    fn new(tag: &str) -> World {
+        let scratch = ScratchDir::new(&format!("recorded-{tag}")).unwrap();
+        for dir in ["work", "home", "store"] {
+            std::fs::create_dir_all(scratch.join(dir)).unwrap();
+        }
+        std::fs::write(scratch.join("user.toml"), "").unwrap();
+        World { scratch }
+    }
+
+    fn store(&self) -> PathBuf {
+        self.scratch.join("store")
+    }
+
+    fn work(&self) -> PathBuf {
+        self.scratch.join("work")
+    }
+
+    fn home(&self) -> PathBuf {
+        self.scratch.join("home")
+    }
+
+    /// `program` in this world's environment, with the store named by
+    /// `ONEHARNESS_HISTORY_DIR` and the directory holding the binary under
+    /// test first on `PATH`, so a hook's `oneharness` is this build.
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = Command::new(program);
+        for (var, _) in std::env::vars_os() {
+            if var.to_string_lossy().starts_with("ONEHARNESS_") {
+                command.env_remove(var);
+            }
+        }
+        let bin_dir = oneharness_bin().parent().unwrap().to_path_buf();
+        let path = std::env::join_paths(std::iter::once(bin_dir).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        command
+            .current_dir(self.work())
+            .env("PATH", path)
+            .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
+            .env("XDG_CONFIG_HOME", self.home().join(".config"))
+            .env("XDG_STATE_HOME", self.home().join("state"))
+            .env("ONEHARNESS_CONFIG", self.scratch.join("user.toml"))
+            .env("ONEHARNESS_HISTORY_DIR", self.store());
+        command
+    }
+
+    /// The binary under test with `args`, `stdin` piped in.
+    fn oh(&self, args: &[&str], stdin: &[u8]) -> Output {
+        self.oh_with(self.command(oneharness_bin()), args, stdin)
+    }
+
+    fn oh_with(&self, mut command: Command, args: &[&str], stdin: &[u8]) -> Output {
+        command.args(args);
+        run_with_stdin(command, stdin)
+    }
+
+    /// `history record <harness>` on a fixture, held to the hook contract: it
+    /// recorded (exit 0) and wrote nothing to stdout.
+    fn record(&self, harness: &str, name: &str) {
+        let output = self.oh(&["history", "record", harness], &fixture(name));
+        assert_hook_ok(&output, name);
+    }
+
+    /// `history show <session>` as JSON entries.
+    fn show(&self, session: &str) -> Vec<Value> {
+        let output = self.oh(
+            &[
+                "history",
+                "show",
+                session,
+                "--all-projects",
+                "--format",
+                "json",
+            ],
+            b"",
+        );
+        assert!(output.status.success(), "{}", describe(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn list(&self) -> Vec<Value> {
+        let output = self.oh(
+            &["history", "list", "--all-projects", "--format", "json"],
+            b"",
+        );
+        assert!(output.status.success(), "{}", describe(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn turns(&self, session: &str) -> Vec<UserTurn> {
+        history_io::read_user_turns(&self.store(), session).unwrap()
+    }
+}
+
+fn run_with_stdin(mut command: Command, stdin: &[u8]) -> Output {
+    use std::io::Write;
+
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn describe(output: &Output) -> String {
+    format!(
+        "exit {:?}\nstdout: {}\nstderr: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn assert_hook_ok(output: &Output, what: &str) {
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{what}: {}",
+        describe(output)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "{what}: stdout must stay empty: {}",
+        describe(output)
+    );
+}
+
+/// Each turn as `(text, source)`.
+fn texts(turns: &[UserTurn]) -> Vec<(String, UserTurnSource)> {
+    turns
+        .iter()
+        .map(|turn| (turn.text.clone(), turn.source))
+        .collect()
+}
+
+/// One event as `(kind, tool name, tool call id)`.
+type Call = (String, String, String);
+
+/// Each shown entry as `(prompt, its events)`.
+fn shown(entries: &[Value]) -> Vec<(String, Vec<Call>)> {
+    entries
+        .iter()
+        .map(|entry| {
+            let events = entry["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|event| {
+                    (
+                        event["kind"].as_str().unwrap_or_default().to_string(),
+                        event["name"].as_str().unwrap_or_default().to_string(),
+                        event["tool_call_id"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                    )
+                })
+                .collect();
+            (
+                entry["prompt"].as_str().unwrap_or_default().to_string(),
+                events,
+            )
+        })
+        .collect()
+}
+
+fn call(kind: &str, name: &str, id: &str) -> Call {
+    (kind.to_string(), name.to_string(), id.to_string())
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap())
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// Every file under `dir`, relative, with its bytes.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+// ---------------------------------------------------------------- sync -----
+
+const RECORD_ENTRIES: &str = r#"
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "user-prompt"
+
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "user-answer"
+
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "post-tool"
+
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "turn-end"
+"#;
+
+const GATE_ENTRY: &str = r#"
+[[sync.hooks]]
+command = "gate {harness}"
+matcher = "Bash"
+"#;
+
+/// The project's own `Stop` hook, declared before any sync: a command that
+/// exists, so a journey that fires every `Stop` hook runs it too.
+fn project_stop() -> Value {
+    json!({ "hooks": [ { "type": "command", "command": "true" } ] })
+}
+
+/// A project directory holding `config` and a Claude Code settings file whose
+/// own `Stop` hook predates the sync.
+fn project(world: &World, name: &str, config: &str) -> PathBuf {
+    let dir = world.scratch.join(name);
+    std::fs::create_dir_all(dir.join(".claude")).unwrap();
+    std::fs::write(dir.join("oneharness.toml"), config).unwrap();
+    std::fs::write(
+        dir.join(".claude/settings.json"),
+        serde_json::to_string_pretty(&json!({ "hooks": { "Stop": [project_stop()] } })).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+fn sync(world: &World, dir: &Path, extra: &[&str]) -> Output {
+    let mut command = world.command(oneharness_bin());
+    command.current_dir(dir);
+    let mut args = vec!["sync", "--format", "json"];
+    args.extend_from_slice(extra);
+    world.oh_with(command, &args, b"")
+}
+
+/// The hook groups a written file holds on one native event.
+fn groups<'a>(file: &'a Value, event: &str) -> &'a [Value] {
+    file["hooks"][event].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The record command's group on one event, with its matcher.
+fn record_group<'a>(
+    file: &'a Value,
+    event: &str,
+    harness: &str,
+    matcher: Option<&str>,
+) -> &'a Value {
+    let command = format!("oneharness history record {harness}");
+    groups(file, event)
+        .iter()
+        .find(|group| {
+            group["hooks"][0]["command"] == command.as_str()
+                && group.get("matcher").and_then(Value::as_str) == matcher
+        })
+        .unwrap_or_else(|| panic!("no `{command}` group on {event} matching {matcher:?}: {file:#}"))
+}
+
+/// What a sync of the five entries installs, held to the contract at either
+/// scope: every new event on its native event in Claude Code's and Codex's
+/// files, the project's own `Stop` hook untouched beside it, the pre-tool entry
+/// exactly as before, and every other harness naming each new event under
+/// `unsupported_hooks` with a stderr warning — while `--check` passes.
+fn assert_installed(report: &Output, claude: &Value, codex: &Value) {
+    assert_eq!(report.status.code(), Some(0), "{}", describe(report));
+    let json: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&report.stderr);
+    for (file, harness, question) in [
+        (claude, "claude-code", "AskUserQuestion"),
+        (codex, "codex", "request_user_input"),
+    ] {
+        record_group(file, "UserPromptSubmit", harness, None);
+        record_group(file, "PostToolUse", harness, Some(question));
+        record_group(file, "PostToolUse", harness, None);
+        record_group(file, "Stop", harness, None);
+        assert_eq!(
+            groups(file, "PreToolUse"),
+            [
+                json!({ "matcher": "Bash", "hooks": [ { "type": "command", "command": format!("gate {harness}") } ] })
+            ],
+            "the pre-tool entry renders exactly as before: {file:#}"
+        );
+    }
+    assert_eq!(groups(claude, "Stop")[0], project_stop(), "{claude:#}");
+    assert_eq!(groups(claude, "Stop").len(), 2, "{claude:#}");
+    for result in json["results"].as_array().unwrap() {
+        let harness = result["harness"].as_str().unwrap();
+        let unsupported = result["unsupported_hooks"].as_array().unwrap();
+        if matches!(harness, "claude-code" | "codex") {
+            assert!(unsupported.is_empty(), "{harness}: {result:#}");
+            continue;
+        }
+        let events: Vec<&str> = unsupported
+            .iter()
+            .map(|hook| hook["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(events, NEW_EVENTS, "{harness}: {result:#}");
+        for hook in unsupported {
+            let event = hook["event"].as_str().unwrap();
+            assert!(!hook["reason"].as_str().unwrap().is_empty(), "{hook}");
+            assert!(
+                stderr.contains(&format!(
+                    "event `{event}` has no native hook in harness `{harness}` and was NOT installed"
+                )),
+                "{harness} {event}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sync_installs_each_new_event_beside_the_projects_own_hooks_and_reports_the_rest() {
+    let world = World::new("sync-project");
+    let config = format!("{RECORD_ENTRIES}{GATE_ENTRY}");
+    let all = project(&world, "all", &config);
+    let gate_only = project(&world, "gate-only", GATE_ENTRY);
+
+    let report = sync(&world, &all, &[]);
+    assert_installed(
+        &report,
+        &read_json(&all.join(".claude/settings.json")),
+        &read_json(&all.join(".codex/hooks.json")),
+    );
+    let check = sync(&world, &all, &["--check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", describe(&check));
+
+    // Where only pre-tool lands (every harness but Claude Code and Codex), the
+    // files are byte for byte what a config holding the pre-tool entry alone
+    // writes.
+    assert_eq!(sync(&world, &gate_only, &[]).status.code(), Some(0));
+    let (with_events, alone) = (tree(&all), tree(&gate_only));
+    let other_files: Vec<_> = alone
+        .keys()
+        .filter(|path| !path.starts_with(".claude") && !path.starts_with(".codex"))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name != "oneharness.toml")
+        })
+        .collect();
+    assert!(other_files.len() >= 6, "{other_files:?}");
+    for path in other_files {
+        assert_eq!(
+            String::from_utf8_lossy(&with_events[path]),
+            String::from_utf8_lossy(&alone[path]),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn global_sync_installs_each_new_event_into_the_user_files() {
+    let world = World::new("sync-global");
+    let dir = project(&world, "global", &format!("{RECORD_ENTRIES}{GATE_ENTRY}"));
+    let user_claude = world.home().join(".claude/settings.json");
+    std::fs::create_dir_all(user_claude.parent().unwrap()).unwrap();
+    std::fs::write(
+        &user_claude,
+        json!({ "hooks": { "Stop": [project_stop()] } }).to_string(),
+    )
+    .unwrap();
+
+    let report = sync(&world, &dir, &["--global"]);
+    assert_installed(
+        &report,
+        &read_json(&user_claude),
+        &read_json(&world.home().join(".codex/hooks.json")),
+    );
+    let check = sync(&world, &dir, &["--global", "--check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", describe(&check));
+}
+
+#[test]
+fn a_matcher_beside_an_event_oneharness_matches_is_a_usage_error() {
+    let world = World::new("sync-matcher");
+    for event in ["user-prompt", "user-answer", "turn-end"] {
+        let dir = project(
+            &world,
+            event,
+            &format!("[[sync.hooks]]\ncommand = \"x\"\nevent = \"{event}\"\nmatcher = \"Bash\"\n"),
+        );
+        let output = sync(&world, &dir, &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{event}: {}",
+            describe(&output)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("takes no `matcher`"),
+            "{event}: {}",
+            describe(&output)
+        );
+        assert_eq!(
+            read_json(&dir.join(".claude/settings.json")),
+            json!({ "hooks": { "Stop": [project_stop()] } }),
+            "{event}: a refused sync writes nothing"
+        );
+    }
+}
+
+// ------------------------------------------------------- history record ----
+
+/// The Claude Code payloads, in the order a session fired them: a multi-line
+/// prompt, a Bash call, the question tool's completion (one picked option, one
+/// free-text answer), a Bash call after it, and the turn's end.
+const CLAUDE_JOURNEY: [&str; 5] = [
+    "claude-code-user-prompt-submit.json",
+    "claude-code-post-tool-use-bash.json",
+    "claude-code-post-tool-use-ask-user-question.json",
+    "claude-code-post-tool-use-bash-after-answer.json",
+    "claude-code-stop.json",
+];
+
+/// The Codex payloads: a prompt, a Bash call's pre- and post-tool payloads, the
+/// question tool's (`request_user_input`) pre- and post-tool payloads, and a
+/// turn end.
+const CODEX_JOURNEY: [&str; 6] = [
+    "codex-user-prompt-submit.json",
+    "codex-pre-tool-use-bash.json",
+    "codex-post-tool-use-bash.json",
+    "codex-pre-tool-use-request-user-input.json",
+    "codex-post-tool-use-request-user-input.json",
+    "codex-stop-after-answer.json",
+];
+
+#[test]
+fn history_record_turns_each_prompt_and_answer_into_a_turn_of_the_harness_session() {
+    let world = World::new("journey");
+    for name in CLAUDE_JOURNEY {
+        world.record("claude-code", name);
+    }
+    for name in CODEX_JOURNEY {
+        world.record("codex", name);
+    }
+    // The other payloads this change reads, fed to the Claude Code session too.
+    for name in [
+        "claude-code-pre-tool-use-bash.json",
+        "claude-code-pre-tool-use-ask-user-question.json",
+        "claude-code-pre-tool-use-bash-after-answer.json",
+    ] {
+        world.record("claude-code", name);
+    }
+
+    let claude = world.turns(CLAUDE_SESSION);
+    assert_eq!(
+        texts(&claude),
+        [
+            (prompt_of(CLAUDE_JOURNEY[0]), UserTurnSource::Prompt),
+            ("Large".to_string(), UserTurnSource::Answer),
+            (
+                "Roughly oval, with one flat edge".to_string(),
+                UserTurnSource::Answer
+            ),
+        ]
+    );
+    assert!(claude[0].text.contains('\n'), "the prompt is multi-line");
+    assert!(claude.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    assert!(claude.iter().all(|turn| turn.labels.is_empty()));
+    assert_eq!(
+        texts(&world.turns(CODEX_SESSION)),
+        [
+            (prompt_of(CODEX_JOURNEY[0]), UserTurnSource::Prompt),
+            ("Red (Recommended)".to_string(), UserTurnSource::Answer),
+            ("A ripe mango, please".to_string(), UserTurnSource::Answer),
+        ]
+    );
+    assert!(world.turns("no-session-recorded-this").is_empty());
+
+    for session in [CLAUDE_SESSION, CODEX_SESSION] {
+        let path = history_io::find_session_path(&world.store(), None, session)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{session} has no session file"));
+        assert_eq!(path.file_stem().unwrap(), session);
+    }
+
+    // The tool calls fed during each turn are that turn's events; the late
+    // pre-tool payloads find their calls already recorded and add nothing.
+    assert_eq!(
+        shown(&world.show(CLAUDE_SESSION)),
+        [
+            (
+                prompt_of(CLAUDE_JOURNEY[0]),
+                vec![
+                    call("tool_call", "Bash", "toolu_01K7mFeTKf4WSZAeLWga7LsQ"),
+                    call("tool_result", "Bash", "toolu_01K7mFeTKf4WSZAeLWga7LsQ"),
+                    call(
+                        "tool_call",
+                        "AskUserQuestion",
+                        "toolu_01Rxkj7t2HEwjQpCp2t8hAHm"
+                    ),
+                    call(
+                        "tool_result",
+                        "AskUserQuestion",
+                        "toolu_01Rxkj7t2HEwjQpCp2t8hAHm"
+                    ),
+                ]
+            ),
+            ("Large".to_string(), vec![]),
+            (
+                "Roughly oval, with one flat edge".to_string(),
+                vec![
+                    call("tool_call", "Bash", "toolu_014A48Vp3GR4vfmVdHxYDMCD"),
+                    call("tool_result", "Bash", "toolu_014A48Vp3GR4vfmVdHxYDMCD"),
+                ]
+            ),
+        ]
+    );
+    let codex = shown(&world.show(CODEX_SESSION));
+    assert_eq!(codex[0].1.len(), 4, "{codex:?}");
+    assert_eq!(
+        codex[0].1[0],
+        call(
+            "tool_call",
+            "Bash",
+            "exec-9dfdacd0-d1fe-458a-abdf-6d63a698e220"
+        )
+    );
+    assert_eq!(codex.len(), 3, "{codex:?}");
+
+    let listed = world.list();
+    assert_eq!(listed.len(), 2, "{listed:#?}");
+    for session in &listed {
+        assert_eq!(
+            session["labels"]["oneharness.recorded"], "hooks",
+            "{session:#}"
+        );
+    }
+}
+
+#[test]
+fn input_that_is_no_payload_and_a_store_that_cannot_be_written_exit_1_and_record_nothing() {
+    let world = World::new("refusals");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let before = tree(&world.store());
+
+    for (harness, stdin) in [
+        ("claude-code", b"not a payload".to_vec()),
+        ("claude-code", fixture("codex-user-prompt-submit.json")),
+        ("codex", fixture("claude-code-post-tool-use-bash.json")),
+        ("goose", fixture("claude-code-stop.json")),
+    ] {
+        let output = world.oh(&["history", "record", harness], &stdin);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{harness}: {}",
+            describe(&output)
+        );
+        assert!(output.stdout.is_empty(), "{}", describe(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("hook payload"), "{stderr}");
+        assert_eq!(stderr.trim_end().lines().count(), 1, "one line: {stderr}");
+    }
+    let missing = world.oh(&["history", "record"], b"");
+    assert_eq!(missing.status.code(), Some(1), "{}", describe(&missing));
+    assert_eq!(
+        tree(&world.store()),
+        before,
+        "a refused payload records nothing"
+    );
+
+    // A store under a regular file cannot be created, let alone written.
+    let blocker = world.scratch.join("blocker");
+    std::fs::write(&blocker, b"").unwrap();
+    let mut command = world.command(oneharness_bin());
+    command.env("ONEHARNESS_HISTORY_DIR", blocker.join("store"));
+    let output = world.oh_with(
+        command,
+        &["history", "record", "claude-code"],
+        &fixture("claude-code-user-prompt-submit.json"),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("could not access history"),
+        "{}",
+        describe(&output)
+    );
+    assert_eq!(std::fs::read(&blocker).unwrap(), b"");
+}
+
+#[test]
+fn an_open_turn_reads_back_and_a_recorded_turn_never_splits_it() {
+    let world = World::new("open-turn");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let prompt = prompt_of("claude-code-user-prompt-submit.json");
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [(prompt.clone(), UserTurnSource::Prompt)]
+    );
+
+    let labels = HistoryLabels::new(
+        [("item".to_string(), "a1".to_string())]
+            .into_iter()
+            .collect(),
+    )
+    .unwrap();
+    let answer = "Yes — ship it.\nBut not on Friday.";
+    history_io::record_user_turn(
+        &world.store(),
+        "claude-code",
+        CLAUDE_SESSION,
+        answer,
+        labels.clone(),
+    )
+    .unwrap();
+    world.record("claude-code", "claude-code-post-tool-use-bash.json");
+
+    let turns = world.turns(CLAUDE_SESSION);
+    assert_eq!(
+        texts(&turns),
+        [
+            (prompt.clone(), UserTurnSource::Prompt),
+            (answer.to_string(), UserTurnSource::Recorded),
+        ]
+    );
+    assert_eq!(turns[1].labels, labels);
+    assert!(turns[0].labels.is_empty());
+
+    // The tool call still belongs to the open prompt turn, shown in flight.
+    let entries = world.show(CLAUDE_SESSION);
+    assert_eq!(entries.len(), 2, "{entries:#?}");
+    assert_eq!(entries[0]["prompt"], answer);
+    assert_eq!(entries[0]["labels"]["item"], "a1");
+    assert_eq!(entries[1]["type"], "incomplete", "{entries:#?}");
+    assert_eq!(
+        shown(&entries[1..])[0].1,
+        [
+            call("tool_call", "Bash", "toolu_01K7mFeTKf4WSZAeLWga7LsQ"),
+            call("tool_result", "Bash", "toolu_01K7mFeTKf4WSZAeLWga7LsQ"),
+        ]
+    );
+
+    // A session with no file: the recorded turn creates it.
+    history_io::record_user_turn(
+        &world.store(),
+        "codex",
+        "fresh-session",
+        "only words",
+        HistoryLabels::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        texts(&world.turns("fresh-session")),
+        [("only words".to_string(), UserTurnSource::Recorded)]
+    );
+}
+
+#[test]
+fn concurrent_recorders_of_one_store_never_lose_or_join_a_line() {
+    let world = World::new("concurrent");
+    let template: Value =
+        serde_json::from_slice(&fixture("claude-code-user-prompt-submit.json")).unwrap();
+    let sessions: Vec<(String, String)> = (0..8)
+        .map(|n| {
+            (
+                format!("concurrent-session-{n}"),
+                format!(
+                    "Writer {n}, line one.\nWriter {n}, line two: {}\n",
+                    "x".repeat(4096)
+                ),
+            )
+        })
+        .collect();
+    let children: Vec<_> = sessions
+        .iter()
+        .map(|(session, prompt)| {
+            let mut payload = template.clone();
+            payload["session_id"] = json!(session);
+            payload["prompt"] = json!(prompt);
+            let mut command = world.command(oneharness_bin());
+            command
+                .args(["history", "record", "claude-code"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = command.spawn().unwrap();
+            let stdin = child.stdin.take().unwrap();
+            (child, stdin, serde_json::to_vec(&payload).unwrap())
+        })
+        .collect();
+    let recorded: Vec<(String, String)> = sessions[..2]
+        .iter()
+        .map(|(session, _)| {
+            (
+                session.clone(),
+                format!("Recorded for {session}\nby the test."),
+            )
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for (session, text) in &recorded {
+            let store = world.store();
+            scope.spawn(move || {
+                history_io::record_user_turn(
+                    &store,
+                    "claude-code",
+                    session,
+                    text,
+                    HistoryLabels::default(),
+                )
+                .unwrap();
+            });
+        }
+        let mut waiting = Vec::new();
+        for (child, mut stdin, payload) in children {
+            scope.spawn(move || {
+                use std::io::Write;
+                stdin.write_all(&payload).unwrap();
+            });
+            waiting.push(child);
+        }
+        for child in waiting {
+            assert_hook_ok(&child.wait_with_output().unwrap(), "concurrent record");
+        }
+    });
+
+    for (session, prompt) in &sessions {
+        let mut got = texts(&world.turns(session));
+        got.sort();
+        let mut want = vec![(prompt.clone(), UserTurnSource::Prompt)];
+        want.extend(
+            recorded
+                .iter()
+                .filter(|(id, _)| id == session)
+                .map(|(_, text)| (text.clone(), UserTurnSource::Recorded)),
+        );
+        want.sort();
+        assert_eq!(got, want, "{session}");
+        let path = history_io::find_session_path(&world.store(), None, session)
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        for line in text.lines() {
+            let line: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            if let Some(prompt) = line["prompt"].as_str() {
+                assert!(
+                    prompt.contains(&session.replace("concurrent-session-", "Writer "))
+                        || prompt.contains(session.as_str()),
+                    "{session} holds another writer's words: {prompt:?}"
+                );
+            }
+        }
+    }
+    let listed = world.list();
+    assert_eq!(listed.len(), 8, "{listed:#?}");
+    assert!(listed
+        .iter()
+        .all(|session| session["labels"]["oneharness.recorded"] == "hooks"));
+}
+
+// ------------------------------------------------- inside oneharness run ----
+
+#[test]
+fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
+    let world = World::new("launched");
+    let payload = world.scratch.join("payload.json");
+    std::fs::write(&payload, fixture("claude-code-user-prompt-submit.json")).unwrap();
+    let hook = format!(
+        "\"{}\" history record claude-code",
+        oneharness_bin().display()
+    );
+    let run = |with_hook: bool, result: &Path| {
+        // Config stays on (the world's own, empty), so the hook resolves its
+        // store from `ONEHARNESS_HISTORY_DIR` exactly as a hook outside a run.
+        let mut command = world.command(oneharness_bin());
+        if with_hook {
+            command
+                .env("MOCK_HOOK_COMMAND", &hook)
+                .env("MOCK_HOOK_PAYLOAD", &payload)
+                .env("MOCK_HOOK_RESULT", result);
+        }
+        let store = world.store().display().to_string();
+        let bin = format!(
+            "claude-code={}",
+            workspace_bin("oneharness-mock-harness").display()
+        );
+        let profiles = world.scratch.join(if with_hook {
+            "profiles-hook"
+        } else {
+            "profiles-plain"
+        });
+        std::fs::create_dir_all(&profiles).unwrap();
+        let redirect = profile_redirect(&profiles);
+        let output = world.oh_with(
+            command,
+            &[
+                "run",
+                "--harness",
+                "claude-code",
+                "--prompt",
+                "launched prompt",
+                "--bin",
+                &bin,
+                "--env",
+                &redirect,
+                "--format",
+                "json",
+                "--history",
+                "--history-dir",
+                &store,
+                "--history-name",
+                if with_hook {
+                    "with-hook"
+                } else {
+                    "without-hook"
+                },
+            ],
+            b"",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    };
+    let result = world.scratch.join("hook-result.json");
+    run(true, &result);
+    let fired = read_json(&result);
+    assert_eq!(
+        fired["exit"], 0,
+        "the hook ran and recorded nothing: {fired}"
+    );
+    assert_eq!(fired["stdout"], "");
+    run(false, &world.scratch.join("unused.json"));
+
+    // Nowhere: neither the store the hook names nor the default one.
+    let default_store = world.home().join("state/oneharness/history");
+    for store in [world.store(), default_store] {
+        assert!(
+            history_io::read_user_turns(&store, CLAUDE_SESSION)
+                .unwrap()
+                .is_empty(),
+            "a launched run's prompt is no person's input: {}",
+            store.display()
+        );
+    }
+    // The run's own history is the same with the hook as without it.
+    let normalized = |name: &str| {
+        let listed = world.list();
+        let session = listed
+            .iter()
+            .find(|session| session["name"] == name)
+            .unwrap_or_else(|| panic!("{name}: {listed:#?}"));
+        let mut records = world.show(session["id"].as_str().unwrap());
+        for record in &mut records {
+            for key in [
+                "history_id",
+                "session",
+                "name",
+                "timestamp",
+                "duration_ms",
+                "started_at",
+                "finished_at",
+                "model_ms",
+                "tool_ms",
+            ] {
+                record.as_object_mut().unwrap().remove(key);
+            }
+        }
+        records
+    };
+    assert_eq!(
+        world.list().len(),
+        2,
+        "only the two runs' sessions: {:#}",
+        json!(world.list())
+    );
+    assert_eq!(normalized("with-hook"), normalized("without-hook"));
+
+    // The same payload fed outside any run is recorded.
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    assert_eq!(world.turns(CLAUDE_SESSION).len(), 1);
+}
+
+// ------------------------------------------------- resolve_history_dir ----
+
+/// The separate process of [`resolve_history_dir_finds_what_history_record_wrote`]:
+/// under the parent's environment, it prints `read_user_turns(resolve_history_dir(), ..)`.
+#[test]
+fn resolve_history_dir_child() {
+    let Ok(session) = std::env::var("OH_RECORDED_CHILD_SESSION") else {
+        return;
+    };
+    let dir = history_io::resolve_history_dir().unwrap();
+    let texts: Vec<String> = history_io::read_user_turns(&dir, &session)
+        .unwrap()
+        .into_iter()
+        .map(|turn| turn.text)
+        .collect();
+    std::fs::write(
+        std::env::var("OH_RECORDED_CHILD_OUT").unwrap(),
+        json!({ "dir": dir, "texts": texts }).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn resolve_history_dir_finds_what_history_record_wrote() {
+    let world = World::new("resolve");
+    let configured = world.scratch.join("configured-store");
+    let prompt = prompt_of("claude-code-user-prompt-submit.json");
+    for (case, project_config, expected) in [
+        (
+            "default",
+            None,
+            world.home().join("state/oneharness/history"),
+        ),
+        (
+            "configured",
+            Some(format!(
+                "history_dir = {:?}\n",
+                configured.display().to_string()
+            )),
+            configured.clone(),
+        ),
+    ] {
+        let cwd = world.scratch.join(case);
+        std::fs::create_dir_all(&cwd).unwrap();
+        if let Some(config) = &project_config {
+            std::fs::write(cwd.join("oneharness.toml"), config).unwrap();
+        }
+        let unset = |mut command: Command| {
+            command
+                .env_remove("ONEHARNESS_HISTORY_DIR")
+                .current_dir(&cwd);
+            command
+        };
+        let output = world.oh_with(
+            unset(world.command(oneharness_bin())),
+            &["history", "record", "claude-code"],
+            &fixture("claude-code-user-prompt-submit.json"),
+        );
+        assert_hook_ok(&output, case);
+
+        let out = world.scratch.join(format!("{case}-child.json"));
+        let mut child = unset(world.command(std::env::current_exe().unwrap()));
+        child
+            .args([
+                "--exact",
+                "resolve_history_dir_child",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env("OH_RECORDED_CHILD_SESSION", CLAUDE_SESSION)
+            .env("OH_RECORDED_CHILD_OUT", &out);
+        let finished = child.output().unwrap();
+        assert!(finished.status.success(), "{case}: {}", describe(&finished));
+        let read = read_json(&out);
+        assert_eq!(
+            std::fs::canonicalize(read["dir"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&expected).unwrap(),
+            "{case}"
+        );
+        assert_eq!(read["texts"], json!([prompt]), "{case}");
+    }
+}
+
+// ------------------------------------------- launched runs stay as before ----
+
+#[test]
+fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_session() {
+    let plain = World::new("compat-plain");
+    let bin = format!(
+        "codex={}",
+        workspace_bin("oneharness-mock-harness").display()
+    );
+    let profiles = plain.scratch.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    let redirect = profile_redirect(&profiles);
+    let store = plain.store().display().to_string();
+    for name in ["first", "second"] {
+        let mut command = plain.command(oneharness_bin());
+        command.env("ONEHARNESS_NO_CONFIG", "1").env(
+            "MOCK_STDOUT",
+            include_str!("../../../tests/fixtures/codex-exec-turn.jsonl"),
+        );
+        let output = plain.oh_with(
+            command,
+            &[
+                "run",
+                "--harness",
+                "codex",
+                "--prompt",
+                "the launched prompt",
+                "--bin",
+                &bin,
+                "--env",
+                &redirect,
+                "--format",
+                "json",
+                "--stream",
+                "--history",
+                "--history-dir",
+                &store,
+                "--history-name",
+                name,
+            ],
+            b"",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    }
+    let with = World::new("compat-recorded");
+    for (path, bytes) in tree(&plain.store()) {
+        let target = with.store().join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, bytes).unwrap();
+    }
+    for name in CLAUDE_JOURNEY {
+        with.record("claude-code", name);
+    }
+
+    // Each store lists its own file paths; everything else is the same.
+    let launched = |world: &World| -> Vec<Value> {
+        world
+            .list()
+            .into_iter()
+            .filter(|session| session["labels"]["oneharness.recorded"].is_null())
+            .map(|mut session| {
+                session.as_object_mut().unwrap().remove("path");
+                session
+            })
+            .collect()
+    };
+    let shows = |world: &World| -> Vec<Value> {
+        launched(&plain)
+            .iter()
+            .map(|session| json!(world.show(session["id"].as_str().unwrap())))
+            .collect()
+    };
+    let recorded: Vec<Value> = with
+        .list()
+        .into_iter()
+        .filter(|session| session["labels"]["oneharness.recorded"] == "hooks")
+        .collect();
+    assert_eq!(
+        recorded.len(),
+        1,
+        "the recorded session is marked: {recorded:#?}"
+    );
+    assert_eq!(recorded[0]["id"], CLAUDE_SESSION);
+    assert_eq!(launched(&plain).len(), 2);
+    assert_eq!(launched(&with), launched(&plain));
+    assert_eq!(shows(&with), shows(&plain));
+
+    let reindex = |world: &World| {
+        let output = world.oh(&["history", "reindex", "--format", "json"], b"");
+        assert!(output.status.success(), "{}", describe(&output));
+        let mut report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let files = report["files_read"].take();
+        (report, files)
+    };
+    let (plain_report, plain_files) = reindex(&plain);
+    let (with_report, with_files) = reindex(&with);
+    assert_eq!(with_report, plain_report);
+    assert_eq!(
+        with_files.as_u64().unwrap(),
+        plain_files.as_u64().unwrap() + 1
+    );
+    assert_eq!(launched(&with), launched(&plain));
+    assert_eq!(shows(&with), shows(&plain));
+
+    for session in launched(&with)
+        .iter()
+        .map(|s| s["id"].as_str().unwrap().to_string())
+        .chain([CLAUDE_SESSION.to_string()])
+    {
+        assert!(
+            with.turns(&session)
+                .iter()
+                .all(|turn| turn.text != "the launched prompt"),
+            "{session}"
+        );
+    }
+}
+
+// ------------------------------------------- hooks run as harnesses run them ----
+
+/// The hook commands a written file holds on one native event, each beside
+/// its matcher.
+fn hook_commands(file: &Value, event: &str) -> Vec<(Option<String>, String)> {
+    groups(file, event)
+        .iter()
+        .flat_map(|group| {
+            let matcher = group
+                .get("matcher")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            group["hooks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(move |hook| {
+                    Some((matcher.clone(), hook["command"].as_str()?.to_string()))
+                })
+        })
+        .collect()
+}
+
+/// The commands a harness runs for one payload: every group on its native
+/// event whose matcher is absent or names the payload's tool (both harnesses
+/// read a matcher as a pattern over the tool name; these are literal names
+/// or `|` alternations).
+fn matching(file: &Value, payload: &[u8]) -> Vec<String> {
+    let payload: Value = serde_json::from_slice(payload).unwrap();
+    let event = payload["hook_event_name"].as_str().unwrap();
+    let tool = payload["tool_name"].as_str();
+    hook_commands(file, event)
+        .into_iter()
+        .filter(|(matcher, _)| match (matcher.as_deref(), tool) {
+            (None | Some("" | "*"), _) => true,
+            (Some(matcher), Some(tool)) => matcher.split('|').any(|name| name == tool),
+            (Some(_), None) => false,
+        })
+        .map(|(_, command)| command)
+        .collect()
+}
+
+/// Run one hook command as Claude Code and Codex run a command hook: through
+/// the shell (`sh -c`), the payload on stdin, in the session's environment.
+fn fire(world: &World, command: &str, payload: &[u8]) -> Output {
+    let mut shell = world.command("sh");
+    shell.args(["-c", command]);
+    run_with_stdin(shell, payload)
+}
+
+/// Fire every command matching `payload` at once, as Claude Code runs the hooks
+/// one event matches, returning how many fired.
+fn fire_all(world: &World, file: &Value, payload: &[u8]) -> usize {
+    let commands = matching(file, payload);
+    std::thread::scope(|scope| {
+        let fired: Vec<_> = commands
+            .iter()
+            .map(|command| scope.spawn(|| fire(world, command, payload)))
+            .collect();
+        for output in fired {
+            assert_hook_ok(&output.join().unwrap(), "hook");
+        }
+    });
+    commands.len()
+}
+
+struct HarnessCase {
+    harness: &'static str,
+    file: &'static str,
+    session: &'static str,
+    prompt: &'static str,
+    completion: &'static str,
+    later_tool: &'static str,
+    stop: &'static str,
+    answers: [&'static str; 2],
+}
+
+const CASES: [HarnessCase; 2] = [
+    HarnessCase {
+        harness: "claude-code",
+        file: ".claude/settings.json",
+        session: CLAUDE_SESSION,
+        prompt: "claude-code-user-prompt-submit.json",
+        completion: "claude-code-post-tool-use-ask-user-question.json",
+        later_tool: "claude-code-post-tool-use-bash-after-answer.json",
+        stop: "claude-code-stop.json",
+        answers: ["Large", "Roughly oval, with one flat edge"],
+    },
+    HarnessCase {
+        harness: "codex",
+        file: ".codex/hooks.json",
+        session: CODEX_SESSION,
+        prompt: "codex-user-prompt-submit.json",
+        completion: "codex-post-tool-use-request-user-input.json",
+        later_tool: "codex-post-tool-use-bash.json",
+        stop: "codex-stop-after-answer.json",
+        answers: ["Red (Recommended)", "A ripe mango, please"],
+    },
+];
+
+#[cfg(unix)]
+#[test]
+fn synced_hooks_run_the_way_each_harness_runs_them_record_the_payload_they_carry() {
+    let world = World::new("synced-run");
+    let dir = project(&world, "synced", RECORD_ENTRIES);
+    assert_eq!(sync(&world, &dir, &[]).status.code(), Some(0));
+    for case in CASES {
+        let file = read_json(&dir.join(case.file));
+        // Each entry's own command, read out of the file sync wrote, fed the
+        // payload of the event it is installed on.
+        let entry = |event: &str, matcher: Option<&str>| {
+            let commands: Vec<String> = hook_commands(&file, event)
+                .into_iter()
+                .filter(|(found, command)| {
+                    found.as_deref() == matcher && command.contains("history record")
+                })
+                .map(|(_, command)| command)
+                .collect();
+            assert_eq!(
+                commands.len(),
+                1,
+                "{} {event} {matcher:?}: {file:#}",
+                case.harness
+            );
+            commands.into_iter().next().unwrap()
+        };
+        let question = if case.harness == "codex" {
+            "request_user_input"
+        } else {
+            "AskUserQuestion"
+        };
+        let fed = [
+            (entry("UserPromptSubmit", None), case.prompt),
+            (entry("PostToolUse", None), case.later_tool),
+            (entry("PostToolUse", Some(question)), case.completion),
+            (entry("Stop", None), case.stop),
+        ];
+        let mut turns = vec![(prompt_of(case.prompt), UserTurnSource::Prompt)];
+        for (step, (command, payload)) in fed.iter().enumerate() {
+            assert_hook_ok(&fire(&world, command, &fixture(payload)), payload);
+            if step == 2 {
+                turns.extend(
+                    case.answers
+                        .map(|answer| (answer.to_string(), UserTurnSource::Answer)),
+                );
+            }
+            assert_eq!(
+                texts(&world.turns(case.session)),
+                turns,
+                "{} after {payload}",
+                case.harness
+            );
+        }
+        let entries = shown(&world.show(case.session));
+        let later: Value = serde_json::from_slice(&fixture(case.later_tool)).unwrap();
+        let later_id = later["tool_use_id"].as_str().unwrap();
+        assert_eq!(entries.len(), 3, "{entries:?}");
+        assert!(
+            entries[0]
+                .1
+                .iter()
+                .any(|(kind, _, id)| kind == "tool_result" && id == later_id),
+            "the post-tool entry recorded its call in the prompt turn: {entries:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn every_hook_matching_a_question_tool_completion_records_its_answers_once() {
+    let world = World::new("overlap");
+    let dir = project(&world, "overlap", RECORD_ENTRIES);
+    assert_eq!(sync(&world, &dir, &[]).status.code(), Some(0));
+    for case in CASES {
+        let file = read_json(&dir.join(case.file));
+        let selected = matching(&file, &fixture(case.completion));
+        assert_eq!(
+            selected,
+            vec![format!("oneharness history record {}", case.harness); 2],
+            "{}: the user-answer and the post-tool entries both match the completion",
+            case.harness
+        );
+        assert_eq!(fire_all(&world, &file, &fixture(case.prompt)), 1);
+        assert_eq!(
+            fire_all(&world, &file, &fixture(case.completion)),
+            2,
+            "both invoked"
+        );
+        assert_eq!(fire_all(&world, &file, &fixture(case.later_tool)), 1);
+        // Claude Code's file also holds the project's own `Stop` hook.
+        let stops = if case.harness == "claude-code" { 2 } else { 1 };
+        assert_eq!(fire_all(&world, &file, &fixture(case.stop)), stops);
+
+        assert_eq!(
+            texts(&world.turns(case.session)),
+            [
+                (prompt_of(case.prompt), UserTurnSource::Prompt),
+                (case.answers[0].to_string(), UserTurnSource::Answer),
+                (case.answers[1].to_string(), UserTurnSource::Answer),
+            ],
+            "{}",
+            case.harness
+        );
+        let entries = shown(&world.show(case.session));
+        let ids = |payload: &str| {
+            let payload: Value = serde_json::from_slice(&fixture(payload)).unwrap();
+            (
+                payload["tool_name"].as_str().unwrap().to_string(),
+                payload["tool_use_id"].as_str().unwrap().to_string(),
+            )
+        };
+        let (ask, ask_id) = ids(case.completion);
+        let (later, later_id) = ids(case.later_tool);
+        assert_eq!(
+            entries,
+            [
+                (
+                    prompt_of(case.prompt),
+                    vec![
+                        call("tool_call", &ask, &ask_id),
+                        call("tool_result", &ask, &ask_id)
+                    ]
+                ),
+                (case.answers[0].to_string(), vec![]),
+                (
+                    case.answers[1].to_string(),
+                    vec![
+                        call("tool_call", &later, &later_id),
+                        call("tool_result", &later, &later_id)
+                    ]
+                ),
+            ],
+            "{}",
+            case.harness
+        );
+    }
+}
+
+#[test]
+fn a_payload_delivered_twice_records_once_and_both_sides_of_a_call_record() {
+    let world = World::new("redelivered");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    world.record("claude-code", "claude-code-pre-tool-use-bash.json");
+    world.record("claude-code", "claude-code-post-tool-use-bash.json");
+    world.record(
+        "claude-code",
+        "claude-code-post-tool-use-ask-user-question.json",
+    );
+    world.record(
+        "claude-code",
+        "claude-code-post-tool-use-ask-user-question.json",
+    );
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>(),
+        [
+            prompt_of("claude-code-user-prompt-submit.json"),
+            "Large".into(),
+            "Roughly oval, with one flat edge".into()
+        ]
+    );
+    let bash = "toolu_01K7mFeTKf4WSZAeLWga7LsQ";
+    let ask = "toolu_01Rxkj7t2HEwjQpCp2t8hAHm";
+    assert_eq!(
+        shown(&world.show(CLAUDE_SESSION))[0].1,
+        [
+            call("tool_call", "Bash", bash),
+            call("tool_result", "Bash", bash),
+            call("tool_call", "AskUserQuestion", ask),
+            call("tool_result", "AskUserQuestion", ask),
+        ]
+    );
+}

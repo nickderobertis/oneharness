@@ -1871,20 +1871,9 @@ fn a_question_completion_cut_short_by_a_failed_write_records_its_answers_when_de
     // The first turn's close made today's run-index segment; a segment that
     // cannot be written fails the completion at the close its first answer
     // turn needs, after its tool events landed.
-    let index = world.store().join(".index.d");
-    let runs: Vec<PathBuf> = std::fs::read_dir(&index)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("runs-")
-        })
-        .collect();
-    assert_eq!(runs.len(), 1, "{runs:?}");
+    let runs = runs_segment(&world);
     let mode = |bits: u32| {
-        std::fs::set_permissions(&runs[0], std::fs::Permissions::from_mode(bits)).unwrap();
+        std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(bits)).unwrap();
     };
     mode(0o444);
     let failed = world.oh(&["history", "record", "claude-code"], &fixture(completion));
@@ -1923,6 +1912,149 @@ fn a_question_completion_cut_short_by_a_failed_write_records_its_answers_when_de
             ]
         ),
         "the completion's events, recorded once"
+    );
+}
+
+/// Today's run-index segment, the one every turn's close appends to.
+fn runs_segment(world: &World) -> PathBuf {
+    let runs: Vec<PathBuf> = std::fs::read_dir(world.store().join(".index.d"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("runs-")
+        })
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    runs.into_iter().next().unwrap()
+}
+
+/// A question completion cut short after its first answer turn landed begins
+/// only the rest when delivered again: each answer is one turn, once.
+#[cfg(unix)]
+#[test]
+fn a_question_completion_cut_short_after_its_first_answer_records_only_the_rest_when_delivered_again(
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid reads the calling process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not bind root");
+        return;
+    }
+    let world = World::new("answers-partly-landed");
+    let completion = "claude-code-post-tool-use-ask-user-question.json";
+    // The prompt's turn is closed, so the first answer turn begins with no
+    // close (no index write); the second closes the first, whose index entry
+    // is what fails.
+    for name in [
+        "claude-code-user-prompt-submit.json",
+        "claude-code-pre-tool-use-bash.json",
+        "claude-code-post-tool-use-bash.json",
+        "claude-code-stop.json",
+    ] {
+        world.record("claude-code", name);
+    }
+    let runs = runs_segment(&world);
+    let mode = |bits: u32| {
+        std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o444);
+    let failed = world.oh(&["history", "record", "claude-code"], &fixture(completion));
+    mode(0o644);
+    assert_eq!(failed.status.code(), Some(1), "{}", describe(&failed));
+    assert!(failed.stdout.is_empty(), "{}", describe(&failed));
+    let typed = prompt_of("claude-code-user-prompt-submit.json");
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [
+            (typed.clone(), UserTurnSource::Prompt),
+            ("Large".to_string(), UserTurnSource::Answer),
+        ],
+        "the first answer turn landed"
+    );
+
+    world.record("claude-code", completion);
+    world.record("claude-code", completion);
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [
+            (typed, UserTurnSource::Prompt),
+            ("Large".to_string(), UserTurnSource::Answer),
+            (
+                "Roughly oval, with one flat edge".to_string(),
+                UserTurnSource::Answer
+            ),
+        ]
+    );
+    world.record("claude-code", "claude-code-stop.json");
+    let shown = shown(&world.show(CLAUDE_SESSION));
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert!(
+        shown[1..].iter().all(|(_, events)| events.is_empty()),
+        "no turn was open to hold the completion's events: {shown:?}"
+    );
+}
+
+/// A session whose registry entry was written but whose file could not be
+/// created is not listed, and recording it again creates it once: one listed
+/// session, holding the one turn.
+#[cfg(unix)]
+#[test]
+fn a_session_file_that_cannot_be_created_after_its_registration_lists_nothing_until_recorded_again()
+{
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid reads the calling process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not bind root");
+        return;
+    }
+    let world = World::new("registered-not-created");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let project = history_io::find_session_path(&world.store(), None, CLAUDE_SESSION)
+        .unwrap()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let later = "registered-before-its-file";
+    let prompt = edited("claude-code-user-prompt-submit.json", |payload| {
+        payload["session_id"] = json!(later);
+    });
+    let mode = |bits: u32| {
+        std::fs::set_permissions(&project, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o555);
+    let failed = world.oh(&["history", "record", "claude-code"], &prompt);
+    mode(0o755);
+    assert_eq!(failed.status.code(), Some(1), "{}", describe(&failed));
+    assert!(failed.stdout.is_empty(), "{}", describe(&failed));
+    let ids = |listed: Vec<Value>| -> Vec<Value> {
+        listed.iter().map(|entry| entry["id"].clone()).collect()
+    };
+    assert_eq!(
+        ids(world.list()),
+        [json!(CLAUDE_SESSION)],
+        "the orphan registration is not listed"
+    );
+    assert!(world.turns(later).is_empty());
+
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &prompt),
+        "retry",
+    );
+    let listed = ids(world.list());
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.contains(&json!(later)), "{listed:?}");
+    assert_eq!(
+        texts(&world.turns(later)),
+        [(
+            prompt_of("claude-code-user-prompt-submit.json"),
+            UserTurnSource::Prompt
+        )]
     );
 }
 

@@ -1568,13 +1568,19 @@ impl SyncConfig {
             .or_else(|| self.harness.get(base).and_then(|h| h.hooks.as_ref()))
     }
 
-    /// The normalized `[[sync.hooks]]` that apply to harness `id`, ready to
-    /// install: entries with no `harnesses` filter or one naming `id`, with
-    /// `{harness}` substituted in the command. Order follows the config (later
-    /// entries install after earlier ones).
+    /// The normalized pre-tool `[[sync.hooks]]` that apply to harness `id`,
+    /// ready for [`crate::io::hooks::install`]: entries with no `harnesses`
+    /// filter or one naming `id`, with `{harness}` substituted in the command.
+    /// Order follows the config (later entries install after earlier ones).
+    ///
+    /// An entry naming another `event` is left out — installing it as a
+    /// pre-tool hook would gate every tool call on, say, a prompt recorder;
+    /// [`event_hook_specs_for`](Self::event_hook_specs_for) returns every entry
+    /// beside its event.
     pub fn hook_specs_for(&self, id: &str) -> Vec<HookSpec> {
         self.event_hook_specs_for(id)
             .into_iter()
+            .filter(|(event, _)| *event == HookEvent::PreTool)
             .map(|(_, spec)| spec)
             .collect()
     }

@@ -19,6 +19,8 @@
 //! there is none), and [`render_native`] lays out.
 
 use serde::{Deserialize, Serialize};
+
+use crate::domain::harness::HookBinding;
 use serde_json::{json, Map, Value};
 
 /// The lifecycle event a normalized hook fires on — the `event` of a
@@ -269,6 +271,65 @@ pub fn render_native(spec: &HookSpec, shape: HookShape, native: NativeHook) -> O
             with_timeout,
         },
     ))
+}
+
+/// Where an event hook lands in one harness's hook binding: the rendered
+/// value, the key path it nests under in the file, and the seed a dedicated
+/// file starts from when absent, beside the binding they came from: what
+/// [`place_native`] returns.
+#[derive(Clone)]
+pub struct NativePlacement<'a> {
+    /// The binding the hook is written through.
+    pub binding: &'a HookBinding,
+    /// What [`render_native`] lays out for the event, before nesting.
+    pub value: Value,
+    /// The keys the value nests under at the file's top level.
+    pub path: &'static [&'static str],
+    /// The text a dedicated hooks file is created with when absent.
+    pub seed: Option<&'static str>,
+}
+
+/// Place `spec` on `native` in a harness's hook `binding`. Only a JSON
+/// binding (shared or dedicated file) with the nested group shape can carry a
+/// native event, so an absent binding, a plugin-delivered one or any other
+/// shape is `Err`, with the reason a sync reports under `unsupported_hooks`.
+///
+/// No registry harness [`native_hook`] maps reaches that `Err` today — Claude
+/// Code and Codex both bind a nested JSON file — so it guards a caller-built
+/// spec, and `tests/hook_events.rs` drives each refusal from the public API.
+///
+/// # Errors
+///
+/// Why `binding` cannot carry a native event.
+pub fn place_native<'a>(
+    spec: &HookSpec,
+    binding: Option<&'a HookBinding>,
+    native: NativeHook,
+) -> Result<NativePlacement<'a>, String> {
+    let Some(binding) = binding else {
+        return Err("the harness declares no hook binding".to_string());
+    };
+    let (shape, path, seed) = match binding {
+        HookBinding::SameFile { shape, path } => (*shape, *path, None),
+        HookBinding::File {
+            shape, path, seed, ..
+        } => (*shape, *path, *seed),
+        HookBinding::GoosePlugin { .. } | HookBinding::JsPlugin { .. } => {
+            return Err("the harness delivers hooks through a plugin".to_string())
+        }
+    };
+    let value = render_native(spec, shape, native).ok_or_else(|| {
+        format!(
+            "the harness's hook shape has no `{}` event group",
+            native.event
+        )
+    })?;
+    Ok(NativePlacement {
+        binding,
+        value,
+        path,
+        seed,
+    })
 }
 
 /// Map each event name to a clone of `entries` (the same hook lands on every

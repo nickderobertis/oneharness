@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::domain::harness::{HarnessSpec, HookBase, HookBinding};
-use crate::domain::hooks::{native_hook, render, render_native, HookEvent, HookSpec};
+use crate::domain::hooks::{native_hook, place_native, render, HookEvent, HookSpec};
 use crate::domain::sync::deep_merge;
 use crate::errors::OneharnessError;
 use crate::io::sync::{write_atomically, FileStatus};
@@ -192,32 +192,24 @@ pub fn install_event(
         Ok(Some(native)) => native,
         Err(reason) => return Ok(EventInstall::Unsupported { reason }),
     };
-    let unsupported = || EventInstall::Unsupported {
-        reason: format!(
-            "harness `{}` delivers hooks in a shape that has no `{}` event",
-            spec.id,
-            event.as_str()
-        ),
-    };
-    let Some(binding) = &spec.hooks else {
-        return Ok(unsupported());
-    };
-    let (shape, path, seed) = match binding {
-        HookBinding::SameFile { shape, path } => (*shape, *path, None),
-        HookBinding::File {
-            shape, path, seed, ..
-        } => (*shape, *path, *seed),
-        HookBinding::GoosePlugin { .. } | HookBinding::JsPlugin { .. } => return Ok(unsupported()),
-    };
-    let Some(rendered) = render_native(hook, shape, native) else {
-        return Ok(unsupported());
+    let placed = match place_native(hook, spec.hooks.as_ref(), native) {
+        Ok(placed) => placed,
+        Err(why) => {
+            return Ok(EventInstall::Unsupported {
+                reason: format!(
+                    "harness `{}` has no `{}` event: {why}",
+                    spec.id,
+                    event.as_str()
+                ),
+            })
+        }
     };
     let name = hook.plugin_name.as_deref().unwrap_or(DEFAULT_PLUGIN_NAME);
-    let anchor = anchor_for(&scope, spec, binding, name)?;
+    let anchor = anchor_for(&scope, spec, placed.binding, name)?;
     Ok(EventInstall::Installed(vec![merge_json(
         &anchor,
-        &wrap(path, rendered),
-        seed,
+        &wrap(placed.path, placed.value),
+        placed.seed,
         check,
     )?]))
 }

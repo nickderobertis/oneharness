@@ -1978,6 +1978,88 @@ fn a_question_tool_completion_records_the_answers_it_holds() {
 }
 
 #[test]
+fn a_tool_payload_missing_its_input_or_response_records_the_call_without_them() {
+    let world = World::new("partial-tool");
+    let shown_events = |session: &str| -> Vec<Value> {
+        world
+            .show(session)
+            .iter()
+            .filter_map(|entry| entry["events"].as_array())
+            .flatten()
+            .cloned()
+            .collect()
+    };
+
+    // A completion with no `tool_response`: the result carries no output, and
+    // the answers come from the question tool's input alone.
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let unanswered = edited(
+        "claude-code-post-tool-use-ask-user-question.json",
+        |payload| {
+            payload.as_object_mut().unwrap().remove("tool_response");
+        },
+    );
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &unanswered),
+        "no tool_response",
+    );
+    let turns = texts(&world.turns(CLAUDE_SESSION));
+    assert_eq!(
+        turns
+            .iter()
+            .skip(1)
+            .map(|(text, _)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["Large", "Roughly oval, with one flat edge"],
+        "{turns:?}"
+    );
+    let events = shown_events(CLAUDE_SESSION);
+    let result = events
+        .iter()
+        .find(|event| event["kind"] == "tool_result")
+        .unwrap_or_else(|| panic!("a result is recorded: {events:?}"));
+    assert!(
+        result.get("output").is_none_or(Value::is_null),
+        "no output is invented: {result}"
+    );
+
+    // A completion with neither `tool_input` nor answers in its response: the
+    // call records a null input and no answer turn begins.
+    let session = "partial-tool-no-input";
+    let prompt = edited("claude-code-user-prompt-submit.json", |payload| {
+        payload["session_id"] = json!(session);
+    });
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &prompt),
+        "prompt",
+    );
+    let inputless = edited(
+        "claude-code-post-tool-use-ask-user-question.json",
+        |payload| {
+            payload["session_id"] = json!(session);
+            payload.as_object_mut().unwrap().remove("tool_input");
+            payload["tool_response"]
+                .as_object_mut()
+                .unwrap()
+                .remove("answers");
+        },
+    );
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &inputless),
+        "no tool_input",
+    );
+    let turns = world.turns(session);
+    assert_eq!(turns.len(), 1, "no answer is invented: {:?}", texts(&turns));
+    let events = shown_events(session);
+    let call = events
+        .iter()
+        .find(|event| event["kind"] == "tool_call")
+        .unwrap_or_else(|| panic!("the call is recorded: {events:?}"));
+    assert!(call["input"].is_null(), "a null input: {call}");
+    assert_eq!(call["name"], "AskUserQuestion", "{call}");
+}
+
+#[test]
 fn a_tool_call_with_no_open_turn_records_nothing_and_a_session_stays_its_harnesss() {
     let world = World::new("no-turn");
     world.record("claude-code", "claude-code-user-prompt-submit.json");

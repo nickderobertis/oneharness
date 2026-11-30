@@ -755,7 +755,6 @@ impl RecordedSession {
     }
 }
 
-/// The registry file for `date`.
 fn registry_path(dir: &Path, date: UtcDate) -> PathBuf {
     dir.join(INDEX_DIR)
         .join(format!("{REGISTRY_PREFIX}{date}.{REGISTRY_EXT}"))

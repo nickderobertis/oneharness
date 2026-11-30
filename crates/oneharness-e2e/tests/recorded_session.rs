@@ -1091,6 +1091,7 @@ fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
 
 /// The separate process of [`resolve_history_dir_finds_what_history_record_wrote`]:
 /// under the parent's environment, it prints `read_user_turns(resolve_history_dir(), ..)`.
+// llmlint: ignore[tests_assert_real_behavior] This is not a test but the child-process entry point `resolve_history_dir_finds_what_history_record_wrote` re-executes this binary into: the criterion needs `resolve_history_dir` read from a separate process, an integration test can only spawn its own binary, and libtest only runs code reached from a test. It returns at once outside that parent; what it reads is asserted by the parent.
 #[test]
 fn resolve_history_dir_child() {
     let Ok(session) = std::env::var("OH_RECORDED_CHILD_SESSION") else {
@@ -1995,6 +1996,100 @@ fn a_question_completion_cut_short_after_its_first_answer_records_only_the_rest_
     assert!(
         shown[1..].iter().all(|(_, events)| events.is_empty()),
         "no turn was open to hold the completion's events: {shown:?}"
+    );
+}
+
+/// A post-tool completion with no pre-tool payload before it records a
+/// synthesized call and then its result. Cut short after the call lands but
+/// before the result is written, it appends only the missing result when
+/// delivered again, then its answer turns, and a further delivery records
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn a_post_tool_completion_cut_short_after_its_synthesized_call_appends_only_the_rest_when_delivered_again(
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid reads the calling process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not bind root");
+        return;
+    }
+    let world = World::new("synthesized-call-cut-short");
+    let completion = "claude-code-post-tool-use-ask-user-question.json";
+    // The turn stays open, so the completion's events land in it. The Bash
+    // call made today's event-index segment; a segment that cannot be written
+    // fails the completion at its synthesized call's index entry, after that
+    // call's session line landed and before its result is written.
+    for name in [
+        "claude-code-user-prompt-submit.json",
+        "claude-code-pre-tool-use-bash.json",
+        "claude-code-post-tool-use-bash.json",
+    ] {
+        world.record("claude-code", name);
+    }
+    let events: Vec<PathBuf> = std::fs::read_dir(world.store().join(".index.d"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("events-")
+        })
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let mode = |bits: u32| {
+        std::fs::set_permissions(&events[0], std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o444);
+    let failed = world.oh(&["history", "record", "claude-code"], &fixture(completion));
+    mode(0o644);
+    assert_eq!(failed.status.code(), Some(1), "{}", describe(&failed));
+    assert!(failed.stdout.is_empty(), "{}", describe(&failed));
+
+    let typed = prompt_of("claude-code-user-prompt-submit.json");
+    let bash = "toolu_01K7mFeTKf4WSZAeLWga7LsQ";
+    let question = "toolu_01Rxkj7t2HEwjQpCp2t8hAHm";
+    let before_answers = vec![
+        call("tool_call", "Bash", bash),
+        call("tool_result", "Bash", bash),
+        call("tool_call", "AskUserQuestion", question),
+    ];
+    let open = shown(&world.show(CLAUDE_SESSION));
+    assert_eq!(open.len(), 1, "no answer turn landed: {open:?}");
+    assert_eq!(
+        open[0].1, before_answers,
+        "the synthesized call landed, its result did not"
+    );
+
+    world.record("claude-code", completion);
+    world.record("claude-code", completion);
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [
+            (typed.clone(), UserTurnSource::Prompt),
+            ("Large".to_string(), UserTurnSource::Answer),
+            (
+                "Roughly oval, with one flat edge".to_string(),
+                UserTurnSource::Answer
+            ),
+        ],
+        "each answer turn once"
+    );
+    let mut completed = before_answers;
+    completed.push(call("tool_result", "AskUserQuestion", question));
+    world.record("claude-code", "claude-code-stop.json");
+    let shown = shown(&world.show(CLAUDE_SESSION));
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(
+        shown[0],
+        (typed, completed),
+        "only the missing result was appended"
+    );
+    assert!(
+        shown[1..].iter().all(|(_, events)| events.is_empty()),
+        "{shown:?}"
     );
 }
 

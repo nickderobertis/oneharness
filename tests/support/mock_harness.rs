@@ -24,8 +24,9 @@
 //!                   holding a newline stays one element), before answering
 //!   MOCK_HOOK_COMMAND  if set, fire a hook as a harness does before it answers:
 //!                   run this command through the platform shell (`sh -c`,
-//!                   `cmd /C` on Windows) in the inherited environment, with the
-//!                   file MOCK_HOOK_PAYLOAD names on its stdin, and write
+//!                   `cmd /d /s /c`, verbatim, on Windows) in the inherited
+//!                   environment, with the file MOCK_HOOK_PAYLOAD names on its
+//!                   stdin, and write
 //!                   `{"exit":N,"stdout":"…"}` to MOCK_HOOK_RESULT once it exits
 //!   MOCK_ECHO_PWD   if set, write `PWD=<the inherited $PWD>` to stdout and exit
 //!                   (used to assert that --cwd keeps $PWD consistent)
@@ -3124,11 +3125,21 @@ fn fire_hook(command: &str) {
         .ok()
         .and_then(|path| std::fs::read(path).ok())
         .unwrap_or_default();
-    let mut shell = if cfg!(windows) {
-        let mut shell = Command::new("cmd");
-        shell.args(["/C", command]);
+    // On Windows the command reaches `cmd` verbatim, as Node's `shell: true`
+    // hands it over (`cmd.exe /d /s /c "<command>"`): Rust's own argument
+    // quoting would escape a quoted binary path's quotes as `\"`, which `cmd`
+    // does not read, so the hook would never start.
+    #[cfg(windows)]
+    let mut shell = {
+        use std::os::windows::process::CommandExt;
+        let mut shell = Command::new("cmd.exe");
         shell
-    } else {
+            .args(["/d", "/s", "/c"])
+            .raw_arg(format!("\"{command}\""));
+        shell
+    };
+    #[cfg(not(windows))]
+    let mut shell = {
         let mut shell = Command::new("sh");
         shell.args(["-c", command]);
         shell

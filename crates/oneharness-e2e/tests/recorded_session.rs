@@ -46,6 +46,16 @@ fn oneharness_bin() -> PathBuf {
     workspace_bin("oneharness")
 }
 
+// llmlint: ignore-block[e2e_not_mocked] Two journeys need a harness that oneharness itself launches: the deterministic gate cannot run the paid, authenticated CLIs, so the repository's mock harness stands in for the harness process alone, at the real `--bin` seam. It fires its hook the way a harness does (`MOCK_HOOK_COMMAND`, through the shell, the captured payload on stdin), and the directly started live sessions in this change's report hold the same path to real Claude Code and Codex.
+/// `--bin` naming the mock harness for `harness`.
+fn mock_harness_bin(harness: &str) -> String {
+    format!(
+        "{harness}={}",
+        workspace_bin("oneharness-mock-harness").display()
+    )
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
 /// A whole captured payload, byte for byte.
 fn fixture(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -173,7 +183,12 @@ fn run_with_stdin(mut command: Command, stdin: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn");
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    // A hook that never reads its payload (the project's own `true` hook) may
+    // exit first; a harness ignores the closed pipe, and so does this.
+    match child.stdin.take().unwrap().write_all(stdin) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => panic!("stdin: {error}"),
+        _ => {}
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -852,65 +867,56 @@ fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
         "\"{}\" history record claude-code",
         oneharness_bin().display()
     );
-    let run = |with_hook: bool, result: &Path| {
+    // Fired from the buffered and the streaming runner alike: each spawns the
+    // harness on its own path.
+    let run = |name: &str, with_hook: bool, stream: bool| {
         // Config stays on (the world's own, empty), so the hook resolves its
         // store from `ONEHARNESS_HISTORY_DIR` exactly as a hook outside a run.
         let mut command = world.command(oneharness_bin());
+        let result = world.scratch.join(format!("{name}-hook.json"));
         if with_hook {
             command
                 .env("MOCK_HOOK_COMMAND", &hook)
                 .env("MOCK_HOOK_PAYLOAD", &payload)
-                .env("MOCK_HOOK_RESULT", result);
+                .env("MOCK_HOOK_RESULT", &result);
         }
         let store = world.store().display().to_string();
-        let bin = format!(
-            "claude-code={}",
-            workspace_bin("oneharness-mock-harness").display()
-        );
-        let profiles = world.scratch.join(if with_hook {
-            "profiles-hook"
-        } else {
-            "profiles-plain"
-        });
+        let bin = mock_harness_bin("claude-code");
+        let profiles = world.scratch.join(format!("profiles-{name}"));
         std::fs::create_dir_all(&profiles).unwrap();
         let redirect = profile_redirect(&profiles);
-        let output = world.oh_with(
-            command,
-            &[
-                "run",
-                "--harness",
-                "claude-code",
-                "--prompt",
-                "launched prompt",
-                "--bin",
-                &bin,
-                "--env",
-                &redirect,
-                "--format",
-                "json",
-                "--history",
-                "--history-dir",
-                &store,
-                "--history-name",
-                if with_hook {
-                    "with-hook"
-                } else {
-                    "without-hook"
-                },
-            ],
-            b"",
-        );
+        let mut args = vec![
+            "run",
+            "--harness",
+            "claude-code",
+            "--prompt",
+            "launched prompt",
+            "--bin",
+            &bin,
+            "--env",
+            &redirect,
+            "--format",
+            "json",
+            "--history",
+            "--history-dir",
+            &store,
+            "--history-name",
+            name,
+        ];
+        if stream {
+            args.push("--stream");
+        }
+        let output = world.oh_with(command, &args, b"");
         assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+        if with_hook {
+            let fired = read_json(&result);
+            assert_eq!(fired["exit"], 0, "{name}: the hook ran: {fired}");
+            assert_eq!(fired["stdout"], "", "{name}");
+        }
     };
-    let result = world.scratch.join("hook-result.json");
-    run(true, &result);
-    let fired = read_json(&result);
-    assert_eq!(
-        fired["exit"], 0,
-        "the hook ran and recorded nothing: {fired}"
-    );
-    assert_eq!(fired["stdout"], "");
-    run(false, &world.scratch.join("unused.json"));
+    run("with-hook", true, false);
+    run("streamed-hook", true, true);
+    run("without-hook", false, false);
 
     // Nowhere: neither the store the hook names nor the default one.
     let default_store = world.home().join("state/oneharness/history");
@@ -950,8 +956,8 @@ fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
     };
     assert_eq!(
         world.list().len(),
-        2,
-        "only the two runs' sessions: {:#}",
+        3,
+        "only the runs' own sessions: {:#}",
         json!(world.list())
     );
     assert_eq!(normalized("with-hook"), normalized("without-hook"));
@@ -1050,10 +1056,7 @@ fn resolve_history_dir_finds_what_history_record_wrote() {
 #[test]
 fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_session() {
     let plain = World::new("compat-plain");
-    let bin = format!(
-        "codex={}",
-        workspace_bin("oneharness-mock-harness").display()
-    );
+    let bin = mock_harness_bin("codex");
     let profiles = plain.scratch.join("profiles");
     std::fs::create_dir_all(&profiles).unwrap();
     let redirect = profile_redirect(&profiles);

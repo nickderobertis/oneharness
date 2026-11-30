@@ -2183,7 +2183,7 @@ fn collect_sessions(
         let session_path = LegacySessionPath::from(&entry.session_path);
         if in_scope(&session_path) {
             let session = sessions.entry(session_path).or_default();
-            session.touch(&entry.harness_id);
+            session.touch(entry.harness_id.as_str());
             session.recorded.get_or_insert(entry);
         }
     }
@@ -2274,7 +2274,7 @@ fn collect_sessions(
             }
             None => match &found.recorded {
                 Some(entry) => (
-                    entry.name.clone(),
+                    entry.name.as_str().to_string(),
                     recorded::RecordedSessionEntry::labels(),
                     entry.project.clone(),
                     entry.created_at.as_str().to_string(),

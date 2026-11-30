@@ -25,6 +25,9 @@ use std::num::NonZeroU32;
 /// Exit codes (clap uses 2 for argument errors).
 const EXIT_OK: i32 = 0;
 const EXIT_NOT_FOUND: i32 = 1;
+/// `history record`'s one failure exit: nothing was recorded. Never 2, which
+/// a harness reads as blocking the prompt.
+const EXIT_NOT_RECORDED: i32 = 1;
 
 pub fn run(args: &crate::cli::HistoryArgs) -> Result<i32, OneharnessError> {
     match &args.command {
@@ -57,12 +60,12 @@ fn record(args: &HistoryRecordArgs) -> i32 {
     }
     let Some(harness) = &args.harness else {
         eprintln!("oneharness: history record: name the harness whose payload stdin holds (`claude-code` or `codex`)");
-        return EXIT_NOT_FOUND;
+        return EXIT_NOT_RECORDED;
     };
     let mut payload = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut payload) {
         eprintln!("oneharness: history record: could not read stdin: {error}");
-        return EXIT_NOT_FOUND;
+        return EXIT_NOT_RECORDED;
     }
     let recorded = history_io::resolve_history_dir()
         .and_then(|dir| history_io::record_payload(&dir, harness, &payload));
@@ -70,7 +73,7 @@ fn record(args: &HistoryRecordArgs) -> i32 {
         Ok(()) => EXIT_OK,
         Err(error) => {
             eprintln!("oneharness: history record: {error}");
-            EXIT_NOT_FOUND
+            EXIT_NOT_RECORDED
         }
     }
 }

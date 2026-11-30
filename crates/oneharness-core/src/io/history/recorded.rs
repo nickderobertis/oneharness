@@ -136,7 +136,7 @@ pub fn record_payload(dir: &Path, harness: &str, payload: &[u8]) -> Result<(), O
     if action == PayloadAction::Nothing {
         return Ok(());
     }
-    let mut store = Store::open(dir, harness, &session_id, cwd.as_deref())?;
+    let mut store = RecordedSession::open(dir, harness, &session_id, cwd.as_deref())?;
     match action {
         PayloadAction::Prompt(text) => store.begin(&text, UserTurnSource::Prompt, None),
         PayloadAction::Tool(tool) => store.tool(&tool),
@@ -188,7 +188,7 @@ pub fn record_user_turn(
     text: &str,
     labels: HistoryLabels,
 ) -> Result<(), OneharnessError> {
-    let mut store = Store::open(dir, harness, session_id, None)?;
+    let mut store = RecordedSession::open(dir, harness, session_id, None)?;
     let turn = store.append_started(text, UserTurnSource::Recorded, None)?;
     store.close(turn, &labels)
 }
@@ -265,8 +265,9 @@ pub(super) struct RecordedSessionEntry {
     // llmlint: ignore[invalid_states_unrepresentable] The registry is read from disk like the index segments beside it, which keep their version as the same wire string; a reader accepts any entry that parses.
     schema_version: String,
     pub(super) session_path: index::SessionPath,
-    pub(super) name: String,
-    pub(super) harness_id: String,
+    pub(super) name: HistorySessionName,
+    pub(super) harness_id: HarnessIdentity,
+    // llmlint: ignore[invalid_states_unrepresentable] The project directory's display string, as every run line and `SessionSummary::project` carry it; a listing echoes it and nothing opens a file through it.
     pub(super) project: String,
     pub(super) created_at: UtcInstant,
 }
@@ -414,7 +415,7 @@ impl SessionState {
 }
 
 /// One recorded session, open for writing under the store's record lock.
-struct Store {
+struct RecordedSession {
     dir: PathBuf,
     harness: HarnessIdentity,
     session: String,
@@ -429,7 +430,7 @@ struct Store {
     _lock: File,
 }
 
-impl Store {
+impl RecordedSession {
     /// Take the record lock, then find the session's file (or plan where it
     /// goes: under the project `cwd` names, else the current directory) and
     /// read it.
@@ -438,7 +439,7 @@ impl Store {
         harness: &str,
         session_id: &str,
         cwd: Option<&str>,
-    ) -> Result<Store, OneharnessError> {
+    ) -> Result<RecordedSession, OneharnessError> {
         let invalid = |reason: String| OneharnessError::HistoryPayloadInvalid { reason };
         let harness: HarnessIdentity = harness
             .parse()
@@ -486,7 +487,7 @@ impl Store {
             ))
         })?;
         let project = state.project.clone().unwrap_or_else(|| project_of(cwd));
-        Ok(Store {
+        Ok(RecordedSession {
             dir,
             name: HistorySessionName::sanitize(harness.as_str()),
             harness,
@@ -705,8 +706,8 @@ impl Store {
         let entry = RecordedSessionEntry {
             schema_version: REGISTRY_SCHEMA_VERSION.to_string(),
             session_path: self.relative.clone(),
-            name: self.name.as_str().to_string(),
-            harness_id: self.harness.as_str().to_string(),
+            name: self.name.clone(),
+            harness_id: self.harness.clone(),
             project: self.project.clone(),
             created_at: UtcInstant::from_epoch(now_epoch_secs()),
         };
@@ -753,4 +754,40 @@ fn project_of(cwd: Option<&str>) -> String {
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     fs::canonicalize(&dir).unwrap_or(dir).display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `docs/history-index.md` declares the registry entry's fields; each one
+    /// the entry serializes is named there.
+    #[test]
+    fn the_index_doc_names_every_registry_entry_field() {
+        let doc = include_str!("../../../../../docs/history-index.md").replace("\r\n", "\n");
+        let entry = RecordedSessionEntry {
+            schema_version: REGISTRY_SCHEMA_VERSION.to_string(),
+            session_path: index::SessionPath::new("project", "session").unwrap(),
+            name: HistorySessionName::sanitize("claude-code"),
+            harness_id: "claude-code".parse().unwrap(),
+            project: "/project".to_string(),
+            created_at: UtcInstant::from_epoch(0),
+        };
+        let value = serde_json::to_value(&entry).unwrap();
+        let paragraph = doc
+            .split("A **recorded session**")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .expect("docs/history-index.md describes the recorded-session registry");
+        for field in value.as_object().unwrap().keys() {
+            if field != "schema_version" {
+                assert!(
+                    paragraph.contains(&format!("`{field}`")),
+                    "{field}: {paragraph}"
+                );
+            }
+        }
+        assert!(doc.contains(&format!("{REGISTRY_PREFIX}YYYY-MM-DD.{REGISTRY_EXT}")));
+        assert!(doc.contains(LOCK_FILE));
+    }
 }

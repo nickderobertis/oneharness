@@ -179,6 +179,20 @@ mod tests {
     }
 
     #[test]
+    fn text_view_names_each_unsupported_hook_event_and_its_reason() {
+        let mut report = report(false);
+        report.results[1].unsupported_hooks = vec![oneharness_core::io::sync::UnsupportedHook {
+            event: oneharness_core::domain::hooks::HookEvent::TurnEnd,
+            reason: "no native event".to_string(),
+        }];
+        let text = render_text(&report);
+        assert!(
+            text.ends_with("  unsupported hook (turn-end): no native event\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn check_mode_speaks_in_the_conditional_and_closes_with_a_verdict() {
         let text = render_text(&report(true));
         assert!(

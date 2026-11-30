@@ -457,6 +457,43 @@ mod tests {
         assert!(reason.contains("`turn-end`"), "{reason}");
     }
 
+    /// The README's event table is what a person configures from, so each row
+    /// is held to what [`native_hook`] installs for Claude Code and Codex.
+    #[test]
+    fn the_readme_event_table_names_each_native_hook() {
+        let readme = include_str!("../../../../README.md");
+        let events = [
+            HookEvent::PreTool,
+            HookEvent::PostTool,
+            HookEvent::UserPrompt,
+            HookEvent::UserAnswer,
+            HookEvent::TurnEnd,
+        ];
+        for event in events {
+            let row = readme
+                .lines()
+                .find(|line| line.starts_with(&format!("| `{}` |", event.as_str())))
+                .unwrap_or_else(|| {
+                    panic!("README has no event-table row for `{}`", event.as_str())
+                });
+            let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+            for (cell, harness) in [(cells[3], "claude-code"), (cells[4], "codex")] {
+                let expected = match native_hook(harness, event).unwrap() {
+                    None => "`PreToolUse`".to_string(),
+                    Some(NativeHook {
+                        event,
+                        matcher: None,
+                    }) => format!("`{event}`"),
+                    Some(NativeHook {
+                        event,
+                        matcher: Some(matcher),
+                    }) => format!("`{event}` matched to `{matcher}`"),
+                };
+                assert_eq!(cell, expected, "{harness}: {row}");
+            }
+        }
+    }
+
     /// A native render is the nested group under the native event, with the
     /// question tool's matcher where oneharness supplies one and the entry's
     /// own otherwise; a non-nested shape has no native render.

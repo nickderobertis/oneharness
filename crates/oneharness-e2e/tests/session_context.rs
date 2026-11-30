@@ -472,6 +472,20 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
     );
     // A call after the compaction whose figure is unreadable: its own reason.
     unknown_size(&[&compacted, &unreadable_call], true, "carries no readable");
+    // A readable call after the compaction is the new context's size.
+    let resumed_call = serde_json::json!({
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": {"last_token_usage": {
+            "input_tokens": 500, "cached_input_tokens": 120,
+        }}},
+    });
+    let mut lines: Vec<String> = ROLLOUT.lines().map(str::to_string).collect();
+    lines.extend([compacted.to_string(), resumed_call.to_string()]);
+    std::fs::write(&rollout, lines.join("\n") + "\n").unwrap();
+    let answer = w.context("a", &[], &env);
+    assert_eq!(answer["status"], "resumable", "{answer}");
+    assert_eq!(answer["context_tokens"], 500, "{answer}");
+    assert!(answer["reason"].is_null(), "{answer}");
 
     // A rollout with no readable `last_token_usage`.
     let stripped: Vec<String> = ROLLOUT

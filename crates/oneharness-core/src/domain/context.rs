@@ -49,6 +49,7 @@ pub struct SessionContext {
     // llmlint: ignore[invalid_states_unrepresentable] The identity as text is this document's wire contract, named by its consumer; it is rendered from a parsed `HarnessIdentity`, never read back.
     pub harness: Option<String>,
     /// The harness's native token the record names; `null` with no record.
+    // llmlint: ignore[invalid_states_unrepresentable] `token: Option<String>` is the field the consumer contract (oneagentgraph's `graph-continue-conversation`) names, and it reports the record as written: a tampered token that `is_conversation_file_token` refuses is echoed here beside its `not-resumable` reason, so a validated type could not carry the fact the answer states.
     pub token: Option<String>,
     /// Whether `run --session` can continue the conversation.
     pub status: ContextStatus,

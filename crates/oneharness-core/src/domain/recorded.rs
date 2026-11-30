@@ -252,19 +252,104 @@ pub struct HookPayload {
 /// oneharness delivered is not a person's input.
 pub const LAUNCHED_ENV: &str = "ONEHARNESS_LAUNCHED_RUN";
 
-/// The harnesses whose payloads [`parse_payload`] reads.
+/// The harnesses whose payloads [`parse_payload`] reads: exactly those with a
+/// [`native_vocabulary`].
 pub const RECORDING_HARNESSES: [&str; 2] = ["claude-code", "codex"];
+
+/// A recording harness's native hook vocabulary: the event names its hooks
+/// fire under and the name of its question tool. This is the one declaration
+/// of both. [`crate::domain::hooks::native_hook`] installs a synced entry under
+/// these names and [`parse_payload`] reads a payload by them, so an entry is
+/// always installed under the event whose payload records what it is for.
+#[derive(Debug, Clone, Copy)]
+pub struct NativeVocabulary {
+    user_prompt: &'static str,
+    pre_tool: &'static str,
+    post_tool: &'static str,
+    turn_end: &'static str,
+    question_tool: &'static str,
+    /// Reads the answers out of the question tool's post-tool payload, given
+    /// its `tool_input` and its `tool_response`.
+    answers: fn(&Value, Option<&Value>) -> Vec<String>,
+}
+
+impl NativeVocabulary {
+    /// The event fired when the user submits a prompt.
+    #[must_use]
+    pub fn user_prompt(&self) -> &'static str {
+        self.user_prompt
+    }
+
+    /// The event fired before a tool call runs.
+    #[must_use]
+    pub fn pre_tool(&self) -> &'static str {
+        self.pre_tool
+    }
+
+    /// The event fired after a tool call completes, the question tool's
+    /// included.
+    #[must_use]
+    pub fn post_tool(&self) -> &'static str {
+        self.post_tool
+    }
+
+    /// The event fired when the agent finishes responding.
+    #[must_use]
+    pub fn turn_end(&self) -> &'static str {
+        self.turn_end
+    }
+
+    /// The tool the harness asks the user a question with, whose post-tool
+    /// payload carries the answers.
+    #[must_use]
+    pub fn question_tool(&self) -> &'static str {
+        self.question_tool
+    }
+}
+
+/// Claude Code's hooks (`AskUserQuestion` is its question tool).
+const CLAUDE_CODE_VOCABULARY: NativeVocabulary = NativeVocabulary {
+    user_prompt: "UserPromptSubmit",
+    pre_tool: "PreToolUse",
+    post_tool: "PostToolUse",
+    turn_end: "Stop",
+    question_tool: "AskUserQuestion",
+    answers: claude_answers,
+};
+
+/// Codex's hooks: `request_user_input` is its question tool, whose
+/// `PostToolUse` carries the answers (captured from Codex 0.159.2 in Plan
+/// mode).
+const CODEX_VOCABULARY: NativeVocabulary = NativeVocabulary {
+    user_prompt: "UserPromptSubmit",
+    pre_tool: "PreToolUse",
+    post_tool: "PostToolUse",
+    turn_end: "Stop",
+    question_tool: "request_user_input",
+    answers: codex_answers,
+};
+
+/// The native hook vocabulary of `harness`, `None` for a harness whose
+/// payloads oneharness does not record.
+#[must_use]
+pub fn native_vocabulary(harness: &str) -> Option<&'static NativeVocabulary> {
+    match harness {
+        "claude-code" => Some(&CLAUDE_CODE_VOCABULARY),
+        "codex" => Some(&CODEX_VOCABULARY),
+        _ => None,
+    }
+}
 
 /// Read one native hook payload of `harness`. `Err` says why the bytes are not
 /// one: not JSON, not an object, missing the fields every payload of that
 /// harness carries, or a harness whose payloads oneharness does not read.
 pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String> {
-    if !RECORDING_HARNESSES.contains(&harness) {
+    let Some(names) = native_vocabulary(harness) else {
         return Err(format!(
             "oneharness records hook payloads of {} only, not `{harness}`",
             RECORDING_HARNESSES.join(" and ")
         ));
-    }
+    };
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|error| format!("not a `{harness}` hook payload: not JSON ({error})"))?;
     let not_payload = |why: &str| format!("not a `{harness}` hook payload: {why}");
@@ -293,26 +378,30 @@ pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String>
         }
         _ => {}
     }
-    let action = match event {
-        "UserPromptSubmit" => PayloadAction::Prompt(
+    let action = if event == names.user_prompt {
+        PayloadAction::Prompt(
             text("prompt")
-                .ok_or_else(|| not_payload("a `UserPromptSubmit` with no `prompt`"))?
+                .ok_or_else(|| not_payload(&format!("a `{event}` with no `prompt`")))?
                 .to_string(),
-        ),
-        "PreToolUse" => PayloadAction::Tool(tool_payload(harness, object, |_, _| ToolSide::Pre)?),
-        "PostToolUse" => PayloadAction::Tool(tool_payload(harness, object, |name, input| {
+        )
+    } else if event == names.pre_tool {
+        PayloadAction::Tool(tool_payload(harness, object, |_, _| ToolSide::Pre)?)
+    } else if event == names.post_tool {
+        PayloadAction::Tool(tool_payload(harness, object, |name, input| {
             let response = object.get("tool_response");
             ToolSide::Post {
                 output: response.map(response_text),
-                answers: match (harness, name) {
-                    ("claude-code", "AskUserQuestion") => claude_answers(input, response),
-                    ("codex", "request_user_input") => codex_answers(input, response),
-                    _ => Vec::new(),
+                answers: if name == names.question_tool {
+                    (names.answers)(input, response)
+                } else {
+                    Vec::new()
                 },
             }
-        })?),
-        "Stop" => PayloadAction::TurnEnd,
-        _ => PayloadAction::Nothing,
+        })?)
+    } else if event == names.turn_end {
+        PayloadAction::TurnEnd
+    } else {
+        PayloadAction::Nothing
     };
     Ok(HookPayload {
         session_id,

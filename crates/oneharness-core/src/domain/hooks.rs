@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::domain::harness::HookBinding;
+use crate::domain::recorded::{native_vocabulary, RECORDING_HARNESSES};
 use serde_json::{json, Map, Value};
 
 /// The lifecycle event a normalized hook fires on — the `event` of a
@@ -96,39 +97,34 @@ impl NativeHook {
     }
 }
 
-/// The harnesses that install the events beyond `pre-tool`: the two whose
-/// payload for every one of them oneharness has captured from a real session
-/// (`tests/fixtures/hook-payloads/`) and `oneharness history record` reads.
-const EVENT_HARNESSES: &str = "claude-code and codex";
-
 /// Where `event` lands in harness `harness_id`'s native hook config. `Ok(None)`
 /// for `pre-tool`, which [`render`] places through the harness's
 /// [`HookShape`]; `Ok(Some)` names the native event; `Err` is why the harness
 /// installs nothing for it — reported, never skipped silently.
 ///
-/// Claude Code's question tool is `AskUserQuestion`; Codex's is
-/// `request_user_input`, whose `PostToolUse` carries the answers (captured
-/// from Codex 0.159.2 in Plan mode).
+/// The events beyond `pre-tool` install for the harnesses whose payloads
+/// `oneharness history record` reads, under the names their
+/// [`native_vocabulary`] declares — the same names the recorder reads a
+/// payload by — with the question tool's name as the `user-answer` matcher.
 pub fn native_hook(harness_id: &str, event: HookEvent) -> Result<Option<NativeHook>, String> {
-    let question_tool = match harness_id {
-        "claude-code" => "AskUserQuestion",
-        "codex" => "request_user_input",
-        _ if event == HookEvent::PreTool => return Ok(None),
-        _ => {
-            return Err(format!(
-                "oneharness installs `{}` hooks for {EVENT_HARNESSES} only: it has no captured \
-                 payload of this harness's native event to install and record against",
-                event.as_str()
-            ))
+    let Some(names) = native_vocabulary(harness_id) else {
+        if event == HookEvent::PreTool {
+            return Ok(None);
         }
+        return Err(format!(
+            "oneharness installs `{}` hooks for {} only: it has no captured \
+             payload of this harness's native event to install and record against",
+            event.as_str(),
+            RECORDING_HARNESSES.join(" and ")
+        ));
     };
     let native = |event, matcher| Ok(Some(NativeHook { event, matcher }));
     match event {
         HookEvent::PreTool => Ok(None),
-        HookEvent::PostTool => native("PostToolUse", None),
-        HookEvent::UserPrompt => native("UserPromptSubmit", None),
-        HookEvent::UserAnswer => native("PostToolUse", Some(question_tool)),
-        HookEvent::TurnEnd => native("Stop", None),
+        HookEvent::PostTool => native(names.post_tool(), None),
+        HookEvent::UserPrompt => native(names.user_prompt(), None),
+        HookEvent::UserAnswer => native(names.post_tool(), Some(names.question_tool())),
+        HookEvent::TurnEnd => native(names.turn_end(), None),
     }
 }
 
@@ -532,6 +528,100 @@ mod tests {
         assert_eq!(hook("goose", HookEvent::PreTool), Ok(None));
         let reason = native_hook("goose", HookEvent::TurnEnd).unwrap_err();
         assert!(reason.contains("`turn-end`"), "{reason}");
+    }
+
+    /// Installation and recording read one vocabulary, and this holds it to
+    /// what each harness really sends: for every recording harness and every
+    /// event it installs, the payload captured from a real session of that
+    /// event names the native event (and, for `user-answer`, the tool) the
+    /// entry is installed under, and the recorder reads that payload as what
+    /// the event is for. The registry's pre-tool hook is installed under the
+    /// pre-tool event the recorder reads.
+    #[test]
+    fn each_installed_event_is_the_one_whose_captured_payload_records_it() {
+        use crate::domain::harness::{self, HookBinding};
+        use crate::domain::recorded::{parse_payload, PayloadAction};
+
+        let captured = |name: &str| -> Vec<u8> {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/hook-payloads")
+                .join(name);
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        };
+        for (harness, prompt, tool, answer, stop) in [
+            (
+                "claude-code",
+                "claude-code-user-prompt-submit.json",
+                "claude-code-post-tool-use-bash.json",
+                "claude-code-post-tool-use-ask-user-question.json",
+                "claude-code-stop.json",
+            ),
+            (
+                "codex",
+                "codex-user-prompt-submit.json",
+                "codex-post-tool-use-bash.json",
+                "codex-post-tool-use-request-user-input.json",
+                "codex-stop.json",
+            ),
+        ] {
+            for (event, fixture) in [
+                (HookEvent::UserPrompt, prompt),
+                (HookEvent::PostTool, tool),
+                (HookEvent::UserAnswer, answer),
+                (HookEvent::TurnEnd, stop),
+            ] {
+                let bytes = captured(fixture);
+                let payload: Value = serde_json::from_slice(&bytes).unwrap();
+                let installed = native_hook(harness, event).unwrap().unwrap();
+                assert_eq!(
+                    payload["hook_event_name"],
+                    installed.event(),
+                    "{harness} {fixture}"
+                );
+                if let Some(matcher) = installed.matcher() {
+                    assert_eq!(payload["tool_name"], matcher, "{harness} {fixture}");
+                }
+                let action = parse_payload(harness, &bytes).unwrap().action;
+                let recorded = match (&action, event) {
+                    (PayloadAction::Prompt(_), HookEvent::UserPrompt) => true,
+                    (PayloadAction::Tool(tool), HookEvent::UserAnswer) => {
+                        !tool.answers().is_empty()
+                    }
+                    (PayloadAction::Tool(tool), HookEvent::PostTool) => tool.answers().is_empty(),
+                    (PayloadAction::TurnEnd, HookEvent::TurnEnd) => true,
+                    _ => false,
+                };
+                assert!(recorded, "{harness} {fixture}: {action:?}");
+            }
+            let shape = match harness::by_id(harness).unwrap().hooks {
+                Some(HookBinding::SameFile { shape, .. } | HookBinding::File { shape, .. }) => {
+                    shape
+                }
+                _ => panic!("{harness}: no nested hook file binding"),
+            };
+            let HookShape::Nested { event, .. } = shape else {
+                panic!("{harness}: {shape:?}");
+            };
+            let pre_tool = captured(&format!("{harness}-pre-tool-use-bash.json"));
+            let payload: Value = serde_json::from_slice(&pre_tool).unwrap();
+            assert_eq!(
+                payload["hook_event_name"], event,
+                "{harness}: the pre-tool hook installs under its payload's event"
+            );
+            let action = parse_payload(harness, &pre_tool).unwrap().action;
+            assert!(
+                matches!(action, PayloadAction::Tool(_)),
+                "{harness}: the pre-tool payload records its call: {action:?}"
+            );
+        }
+        for spec in harness::all() {
+            assert_eq!(
+                native_vocabulary(spec.id).is_some(),
+                RECORDING_HARNESSES.contains(&spec.id),
+                "{}",
+                spec.id
+            );
+        }
     }
 
     /// The README's event table is what a person configures from, so each row

@@ -111,6 +111,16 @@ export const SDK_SCHEMA_ROOTS = Object.freeze([
 		module: "compact-outcome",
 	},
 	{
+		key: "session_context_options",
+		type: "SessionContextOptions",
+		module: "session-context-options",
+	},
+	{
+		key: "session_context",
+		type: "SessionContext",
+		module: "session-context",
+	},
+	{
 		key: "history_clear_options",
 		type: "HistoryClearOptions",
 		module: "history-clear-options",
@@ -169,6 +179,7 @@ export const SDK_SCHEMA_ALIASES = Object.freeze({
 	AbsolutePath: 'ControlReport["socket"]',
 	BatchStrategy: 'BatchReport["strategy"]',
 	ControlShape: 'ControlReport["mechanism"]',
+	ContextStatus: 'SessionContext["status"]',
 	IdentitySelector: 'UsageIdentity["selector"]',
 	IncompleteRunType: 'IncompleteHistoryRun["type"]',
 	ModeHeadless: 'ModeInfo["headless"]',

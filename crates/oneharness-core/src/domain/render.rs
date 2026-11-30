@@ -10,6 +10,7 @@
 
 use serde_json::Value;
 
+use crate::domain::context::{ContextStatus, SessionContext};
 use crate::domain::events::{ActionEvent, ToolCallStatus};
 use crate::domain::report::{RunReport, RunResult, Status};
 
@@ -28,6 +29,34 @@ pub fn printable(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
         .collect()
+}
+
+/// `oneharness session context --format text`: the status, the session and
+/// the identity it is bound to, and the context size when it is known, on one
+/// line; then why it is `not-resumable` (`why:`) or why its size is unknown
+/// (`size unknown:`).
+#[must_use]
+pub fn render_session_context_text(answer: &SessionContext) -> String {
+    let on = answer
+        .harness
+        .as_deref()
+        .map_or_else(String::new, |harness| format!(" on {}", printable(harness)));
+    let tokens = answer
+        .context_tokens
+        .map_or_else(String::new, |tokens| format!(" · context {tokens} tokens"));
+    let mut out = format!(
+        "{status} · session {session}{on}{tokens}\n",
+        status = answer.status.as_str(),
+        session = printable(&answer.session),
+    );
+    if let Some(reason) = &answer.reason {
+        let label = match answer.status {
+            ContextStatus::Resumable => "size unknown",
+            ContextStatus::NotResumable => "why",
+        };
+        out.push_str(&format!("  {label}: {}\n", printable(reason)));
+    }
+    out
 }
 
 /// `text` as an indented block: every line prefixed with `indent`, each

@@ -45,6 +45,8 @@ from ._generated_types import (
     RunOptions,
     RunReport,
     RunStreamEnvelope,
+    SessionContext,
+    SessionContextOptions,
     SyncOptions,
     SyncReport,
     UsageOptions,
@@ -613,6 +615,24 @@ class OneHarness:
                 "compact_options",
                 "compact_outcome",
                 accept_json_on_nonzero=True,
+            ),
+        )
+
+    async def session_context(self, options: SessionContextOptions) -> SessionContext:
+        """Whether a named session can still be resumed, and its context size.
+
+        Read from the harness's own stored conversation, changing nothing. Both
+        statuses are answers: `not-resumable` carries its `reason`, as does a
+        `None` `context_tokens`.
+        """
+        # cast: `_call` validated this document against `session_context`.
+        return cast(
+            "SessionContext",
+            await self._call(
+                "sessionContext",
+                options,
+                "session_context_options",
+                "session_context",
             ),
         )
 

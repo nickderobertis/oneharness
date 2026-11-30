@@ -7,6 +7,8 @@ pub mod app_server;
 pub mod cancel;
 pub mod compact;
 pub mod config;
+// `oneharness session context`: read a session's conversation, writing nothing.
+pub mod context;
 pub mod control;
 // Spawning crush's own session-store reader after a `crush run`; internal to
 // the run driver.

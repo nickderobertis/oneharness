@@ -27,7 +27,11 @@ use crate::domain::signals::FailureKind;
 use crate::io::history::SessionSummary;
 
 /// All core schemas shared by oneharness SDKs.
-#[derive(Debug, Serialize)]
+///
+/// Serialized by hand (below) so a root can join the bundle without a new
+/// field: this is a constructible public struct of a published crate, so a
+/// field is a breaking change, while a root the serialization adds is not.
+#[derive(Debug)]
 pub struct SdkSchemaBundle {
     /// The declared capability surface: what each SDK must expose, and which
     /// CLI flag each of its options renders to. Emitted alongside the schemas
@@ -76,6 +80,99 @@ pub struct SdkSchemaBundle {
     /// `HistoryPointer` — the one declaration of that line, so the SDK types
     /// and the CLI's output are generated from the same source.
     pub history_pointers: Schema,
+}
+
+impl Serialize for SdkSchemaBundle {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        // Destructured whole, so a field added to the struct and not here
+        // fails to compile rather than going missing from every SDK.
+        let SdkSchemaBundle {
+            capabilities,
+            run_report,
+            run_stream_envelope,
+            run_options,
+            history_lookup,
+            history_list_options,
+            history_watch_options,
+            history_line,
+            history_record,
+            history_stream_envelope,
+            history_show_entries,
+            history_list,
+            list_report,
+            detect_report,
+            detect_options,
+            config_options,
+            config_report,
+            sync_options,
+            sync_report,
+            init_options,
+            usage_options,
+            usage_report,
+            gate_options,
+            mock_options,
+            interrupt_options,
+            interrupt_response,
+            compact_options,
+            compact_outcome,
+            history_clear_options,
+            history_clear_report,
+            history_migrate_options,
+            history_migrate_report,
+            history_reindex_options,
+            history_reindex_report,
+            history_pointers_options,
+            history_pointers,
+        } = self;
+        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 2)?;
+        out.serialize_field("capabilities", capabilities)?;
+        out.serialize_field("run_report", run_report)?;
+        out.serialize_field("run_stream_envelope", run_stream_envelope)?;
+        out.serialize_field("run_options", run_options)?;
+        out.serialize_field("history_lookup", history_lookup)?;
+        out.serialize_field("history_list_options", history_list_options)?;
+        out.serialize_field("history_watch_options", history_watch_options)?;
+        out.serialize_field("history_line", history_line)?;
+        out.serialize_field("history_record", history_record)?;
+        out.serialize_field("history_stream_envelope", history_stream_envelope)?;
+        out.serialize_field("history_show_entries", history_show_entries)?;
+        out.serialize_field("history_list", history_list)?;
+        out.serialize_field("list_report", list_report)?;
+        out.serialize_field("detect_report", detect_report)?;
+        out.serialize_field("detect_options", detect_options)?;
+        out.serialize_field("config_options", config_options)?;
+        out.serialize_field("config_report", config_report)?;
+        out.serialize_field("sync_options", sync_options)?;
+        out.serialize_field("sync_report", sync_report)?;
+        out.serialize_field("init_options", init_options)?;
+        out.serialize_field("usage_options", usage_options)?;
+        out.serialize_field("usage_report", usage_report)?;
+        out.serialize_field("gate_options", gate_options)?;
+        out.serialize_field("mock_options", mock_options)?;
+        out.serialize_field("interrupt_options", interrupt_options)?;
+        out.serialize_field("interrupt_response", interrupt_response)?;
+        out.serialize_field("compact_options", compact_options)?;
+        out.serialize_field("compact_outcome", compact_outcome)?;
+        // Roots that joined after the struct's fields froze (see the type).
+        out.serialize_field(
+            "session_context_options",
+            &schema_for!(crate::domain::sdk::SessionContextOptions),
+        )?;
+        out.serialize_field(
+            "session_context",
+            &schema_for_serialize::<crate::domain::context::SessionContext>(),
+        )?;
+        out.serialize_field("history_clear_options", history_clear_options)?;
+        out.serialize_field("history_clear_report", history_clear_report)?;
+        out.serialize_field("history_migrate_options", history_migrate_options)?;
+        out.serialize_field("history_migrate_report", history_migrate_report)?;
+        out.serialize_field("history_reindex_options", history_reindex_options)?;
+        out.serialize_field("history_reindex_report", history_reindex_report)?;
+        out.serialize_field("history_pointers_options", history_pointers_options)?;
+        out.serialize_field("history_pointers", history_pointers)?;
+        out.end()
+    }
 }
 
 /// Generate the shared SDK schema roots from their Rust contract types.

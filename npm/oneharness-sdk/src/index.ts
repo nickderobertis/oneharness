@@ -45,6 +45,8 @@ import type { MockOptions } from "./generated/mock-options.js";
 import type { RunOptions } from "./generated/options.js";
 import type { HarnessInfo } from "./generated/registry.js";
 import type { RunStreamEnvelope } from "./generated/run-stream-envelope.js";
+import type { SessionContext } from "./generated/session-context.js";
+import type { SessionContextOptions } from "./generated/session-context-options.js";
 import type { SyncOptions } from "./generated/sync-options.js";
 import type { SyncReport } from "./generated/sync-report.js";
 import type { UsageOptions } from "./generated/usage-options.js";
@@ -80,6 +82,8 @@ import {
 	RunOptionsSchema,
 	RunReportSchema,
 	RunStreamEnvelopeSchema,
+	SessionContextOptionsSchema,
+	SessionContextSchema,
 	SyncOptionsSchema,
 	SyncReportSchema,
 	UsageOptionsSchema,
@@ -162,6 +166,8 @@ export type { InterruptResponse } from "./generated/interrupt-response.js";
 export type { MockOptions } from "./generated/mock-options.js";
 export type { PermissionMode, RunOptions } from "./generated/options.js";
 export type { RunStreamEnvelope } from "./generated/run-stream-envelope.js";
+export type { SessionContext } from "./generated/session-context.js";
+export type { SessionContextOptions } from "./generated/session-context-options.js";
 export type { SyncOptions } from "./generated/sync-options.js";
 export type { SyncReport } from "./generated/sync-report.js";
 export type { UsageOptions } from "./generated/usage-options.js";
@@ -840,6 +846,26 @@ export class OneHarness {
 			CompactOptionsSchema,
 			CompactOutcomeSchema,
 			{ acceptJsonOnNonzero: true },
+		);
+	}
+
+	/**
+	 * Whether a named session's conversation can still be resumed, and its
+	 * context size at its last model call, read from the harness's own stored
+	 * conversation. Changes nothing.
+	 *
+	 * Both statuses are answers: `not-resumable` (nothing recorded, the
+	 * conversation gone, or a harness whose store oneharness does not read)
+	 * carries its `reason`, as does a `null` `context_tokens`.
+	 */
+	async sessionContext(
+		options: SessionContextOptions,
+	): Promise<SessionContext> {
+		return await this.call(
+			"sessionContext",
+			options,
+			SessionContextOptionsSchema,
+			SessionContextSchema,
 		);
 	}
 

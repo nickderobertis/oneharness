@@ -1,7 +1,7 @@
 //! Thin entry point: parse args (clap handles --help/--version/usage errors),
 //! dispatch, and exit with the returned code. No behavior lives here.
 
-use oneharness::{dispatch, Cli};
+use oneharness::{dispatch_invocation, Invocation};
 
 fn main() {
     // A process the shared Codex app-server pool started as a pool entry's
@@ -11,6 +11,6 @@ fn main() {
     if std::env::var_os(oneharness_core::domain::app_server::MOCK_HARNESS_VAR).is_some() {
         oneharness::mock_harness::run();
     }
-    let cli = Cli::parse_or_exit();
-    std::process::exit(dispatch(cli));
+    let invocation = Invocation::parse_or_exit();
+    std::process::exit(dispatch_invocation(invocation));
 }

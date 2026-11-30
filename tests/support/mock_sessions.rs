@@ -2,9 +2,16 @@
 //! so a journey can compact a session and see what the next turn is handed.
 //!
 //!   MOCK_CLAUDE_SESSIONS  act like Claude Code keeping transcripts under
-//!                   `$CLAUDE_CONFIG_DIR/projects/oneharness-mock/<id>.jsonl`:
-//!                   `-p --input-format text` reads a turn from stdin,
-//!                   `--resume <id>` appends to it,
+//!                   `$CLAUDE_CONFIG_DIR` (else `~/.claude`)
+//!                   `/projects/<dir>/<id>.jsonl`, where
+//!                   `<dir>` is the working directory with every character
+//!                   that is not an ASCII letter or digit made `-`, as Claude
+//!                   Code files them: `-p --input-format text` reads a turn
+//!                   from stdin, `--resume <id>` appends to it, and each turn
+//!                   records its one call's usage on an assistant message
+//!                   (input 3, cache-read 1000×n, cache-write 100+n on the
+//!                   conversation's nth call) and reports the same in its
+//!                   result's `usage`,
 //!                   and `-p /compact --resume <id> --fork-session` writes a
 //!                   compacted FORK and replays the captured compaction
 //!                   (`tests/fixtures/claude-compact-fork.jsonl`) under the
@@ -150,12 +157,32 @@ fn say(lines: &[String]) -> ! {
     std::process::exit(0);
 }
 
+/// `$CLAUDE_CONFIG_DIR` (else `~/.claude`)
+/// `/projects/<working directory as a dir name>`: the
+/// directory as the process sees it, every unit that is not an ASCII letter or
+/// digit replaced with `-` (Claude Code's `replace(/[^a-zA-Z0-9]/g, "-")`).
 fn claude_store() -> PathBuf {
-    PathBuf::from(
-        std::env::var("CLAUDE_CONFIG_DIR").expect("MOCK_CLAUDE_SESSIONS needs CLAUDE_CONFIG_DIR"),
-    )
-    .join("projects")
-    .join("oneharness-mock")
+    let cwd = std::env::current_dir().expect("mock claude working directory");
+    let dir: String = cwd
+        .display()
+        .to_string()
+        .chars()
+        .flat_map(|c| {
+            let units = if c.is_ascii_alphanumeric() {
+                1
+            } else {
+                c.len_utf16()
+            };
+            std::iter::repeat_n(if c.is_ascii_alphanumeric() { c } else { '-' }, units)
+        })
+        .collect();
+    let user = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|_| std::env::var(user).map(|home| PathBuf::from(home).join(".claude")))
+        .expect("MOCK_CLAUDE_SESSIONS needs CLAUDE_CONFIG_DIR or a home directory")
+        .join("projects")
+        .join(dir)
 }
 
 /// The prompts a transcript hands its next turn: from the last compact
@@ -299,10 +326,30 @@ fn claude(argv: &[String]) -> ! {
         &[serde_json::json!({"type":"user","message":{"role":"user","content":prompt},"session_id":id}).to_string()],
     );
     let text = format!("context: [{}]", claude_context(&path).join(", "));
+    // This turn is the conversation's nth call; its usage grows with n, so
+    // only the last call's figures describe the context.
+    let calls = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(r#""type":"assistant""#))
+        .count() as u64
+        + 1;
+    let usage = serde_json::json!({
+        "input_tokens": 3, "output_tokens": 2,
+        "cache_read_input_tokens": 1000 * calls, "cache_creation_input_tokens": 100 + calls,
+    });
+    append(
+        &path,
+        &[serde_json::json!({
+            "type": "assistant", "sessionId": id,
+            "message": {"id": format!("msg_mock_{calls}"), "role": "assistant", "model": "mock",
+                        "content": [{"type": "text", "text": text}], "usage": usage},
+        })
+        .to_string()],
+    );
     let result = serde_json::json!({
         "type": "result", "subtype": "success", "is_error": false,
-        "result": text, "session_id": id,
-        "usage": {"input_tokens": 3, "output_tokens": 2},
+        "result": text, "session_id": id, "usage": usage,
     });
     say(&[result.to_string()]);
 }

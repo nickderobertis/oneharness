@@ -661,6 +661,27 @@ dependencies = [
 
 [[package]]
 name = "oneharness-core"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dbfecb065c6e7aa08bb84113c2fd303d744ee9725651a74a89e3771d8ab420c"
+dependencies = [
+ "fs2",
+ "jsonschema",
+ "libc",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+ "uuid",
+ "wait-timeout",
+ "which",
+ "windows-sys",
+]
+
+[[package]]
+name = "oneharness-core"
 version = "0.35.3"
 dependencies = [
  "fs2",
@@ -686,6 +707,7 @@ dependencies = [
  "fs2",
  "libc",
  "oneharness",
+ "oneharness-core 0.34.0",
  "oneharness-core 0.35.3",
  "serde_json",
  "toml",

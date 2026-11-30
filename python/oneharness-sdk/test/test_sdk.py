@@ -1202,6 +1202,22 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome["context_tokens_before"], 6809)
         after = await turn("gamma")
         self.assertEqual(after["results"][0]["text"], "context: [summary of: alpha, beta, gamma]")
+        # The name continues the fork, whose one call so far is `gamma`'s.
+        reader = OneHarness(
+            executable=str(BINARY),
+            env={"ONEHARNESS_NO_CONFIG": "1", "CLAUDE_CONFIG_DIR": home},
+        )
+        context = await reader.session_context(
+            {"session": "watch", "session_dir": store, "cwd": str(root)}
+        )
+        self.assertEqual(context["status"], "resumable")
+        self.assertEqual(context["token"], outcome["token"])
+        self.assertEqual(context["context_tokens"], 3 + 1000 + 101)
+        nobody = await reader.session_context(
+            {"session": "nobody", "session_dir": store, "cwd": str(root)}
+        )
+        self.assertEqual(nobody["status"], "not-resumable")
+        self.assertIn("no conversation is recorded", nobody["reason"])
         with self.assertRaises(OneHarnessProcessError):
             await client.compact(compact_options("nobody"))
 

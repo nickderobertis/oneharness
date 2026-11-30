@@ -162,6 +162,13 @@
     "timeout_seconds": "timeoutSeconds",
     "tool_set": "toolSet"
   },
+  "session_context_options": {
+    "config": "config",
+    "cwd": "cwd",
+    "no_config": "noConfig",
+    "session": "session",
+    "session_dir": "sessionDir"
+  },
   "sync_options": {
     "check": "check",
     "config": "config",

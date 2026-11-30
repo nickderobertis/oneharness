@@ -160,6 +160,7 @@ entry point a consumer calls instead of spawning the binary; **Python** and
 | `mock` | `oneharness mock` | `oneharness_core::domain::mock::decide` | yes | yes | text (see notes) |
 | `interrupt` | `oneharness interrupt` | `oneharness_core::io::control::send` | yes | yes | `interrupt_response` |
 | `compact` | `oneharness compact` | `oneharness_core::io::compact::compact_session` | yes | yes | `compact_outcome` |
+| `sessionContext` | `oneharness session context` | `oneharness_core::io::context::session_context` | yes | yes | `session_context` |
 | `history` | `oneharness history show` | `oneharness_core::io::history::read_session_display` | yes | yes | `history_show_entries` |
 | `historyList` | `oneharness history list` | `oneharness_core::io::history::list_sessions` | yes | yes | `history_list` |
 | `historyWatch` | `oneharness history watch` | `oneharness_core::io::history::HistoryWatcher` | yes | yes | `history_stream_envelope` (one per line) |
@@ -409,6 +410,18 @@ which clients do. `tests/capability.rs` fails if a flag appears in
 | `--config` | `config` | `--flag VALUE` per element (refused beside `noConfig`) |
 | `--no-config` | `noConfig` | `--flag` when true |
 
+#### `sessionContext` — `oneharness session context`
+
+| CLI flag | SDK option | How it is sent |
+| --- | --- | --- |
+| `--compact` | _(always sent)_ | fixed |
+| `--format` | _(always sent)_ | fixed |
+| `--session` | `session` | `--flag VALUE` |
+| `--cwd` | `cwd` | `--flag VALUE` |
+| `--session-dir` | `sessionDir` | `--flag VALUE` |
+| `--config` | `config` | `--flag VALUE` per element (refused beside `noConfig`) |
+| `--no-config` | `noConfig` | `--flag` when true |
+
 #### `history` — `oneharness history show`
 
 | CLI flag | SDK option | How it is sent |
@@ -522,6 +535,7 @@ caller rather than being dropped.
 | `usage_report` | `identities`, `observed_at`, `schema_version` | 42 | yes | yes | yes |
 | `interrupt_response` | `error`, `mechanism`, `ok`, `reason`, `redirected`, `v` | 6 | yes | yes | yes |
 | `compact_outcome` | `context_tokens_after`, `context_tokens_before`, `error`, `harness`, `schema_version`, `session`, `status`, `token`, `usage` | 14 | yes | yes | yes |
+| `session_context` | `context_tokens`, `harness`, `reason`, `schema_version`, `session`, `status`, `token` | 7 | yes | yes | yes |
 | `history_show_entries` | `duration_ms`, `error`, `events`, `exit_code`, `failure_kind`, `finished_at`, `harness`, `harness_id`, `history_id`, `labels`, `model`, `model_ms`, `name`, `observed_model`, `observed_tool_ms`, `permission_mode`, `project`, `prompt`, `run_id`, `schema_version`, `session`, `session_id`, `started_at`, `status`, `text`, `text_source`, `time_to_first_token_ms`, `timestamp`, `tool_ms`, `type`, `usage`, `variant`, `work` | 44 | yes | yes | yes |
 | `history_list` | `harnesses`, `id`, `labels`, `name`, `path`, `project`, `record_count`, `running`, `started` | 9 | yes | yes | yes |
 | `history_stream_envelope` | `line`, `record`, `type` | 48 | yes | yes | yes |
@@ -531,6 +545,35 @@ caller rather than being dropped.
 | `history_pointers` | `pointers`, `skipped` | 15 | yes | yes | yes |
 
 <!-- END GENERATED: capability-tables -->
+
+## Session context
+
+`sessionContext` (`oneharness session context --session NAME [--cwd DIR]
+[--session-dir DIR] [--config FILE]... [--no-config]`; Rust
+`io::context::session_context`) is the read-only companion of `compact`: it
+answers whether a named session's conversation can still be resumed and how
+large its context is, writing nothing.
+
+- **Statuses.** `resumable` when the conversation the record names is still in
+  the harness's store; `not-resumable` when nothing is recorded for the name in
+  `cwd`, the transcript or rollout is gone, or the record belongs to a harness
+  other than Claude Code or Codex. `reason` says which.
+- **Context size.** `context_tokens` is the size at the last model call:
+  Claude Code's last assistant message's input + cache-read + cache-write
+  tokens, from its transcript in the `cwd` project directory of its config
+  directory; Codex's last `token_count` event's
+  `info.last_token_usage.input_tokens` (which already counts its cached
+  tokens), from the thread's rollout. `null`, with a `reason`, when it cannot
+  be read; the status is then still `resumable`.
+- **Exit codes.** `0` for both statuses, so the SDK methods return either as an
+  answer; `2` for a refused invocation, which the SDKs raise.
+
+Both of its additions stay inside the published crates' current minor line:
+`session` joins the clap tree through the builder rather than as a new
+`Command` variant, and the schema bundle emits `session_context_options` and
+`session_context` from its hand-written `Serialize` rather than as new
+`SdkSchemaBundle` fields — each of those would be a breaking change to a public
+type.
 
 ## Prompt delivery
 

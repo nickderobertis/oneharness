@@ -24,7 +24,7 @@ use profile_scratch::profile_redirect;
 
 const CLAUDE_SESSION: &str = "52beb43b-5782-4a2d-a40b-92439b068006";
 const CODEX_SESSION: &str = "01a22a48-d31d-7362-aaa0-f61580f7679e";
-/// The four events this change adds, in the order the configs below list them.
+/// The events beyond `pre-tool`, in the order the configs below list them.
 const NEW_EVENTS: [&str; 4] = ["user-prompt", "user-answer", "post-tool", "turn-end"];
 
 fn workspace_bin(name: &str) -> PathBuf {
@@ -46,7 +46,7 @@ fn oneharness_bin() -> PathBuf {
     workspace_bin("oneharness")
 }
 
-// llmlint: ignore-block[e2e_not_mocked] Two journeys need a harness that oneharness itself launches: the deterministic gate cannot run the paid, authenticated CLIs, so the repository's mock harness stands in for the harness process alone, at the real `--bin` seam. It fires its hook the way a harness does (`MOCK_HOOK_COMMAND`, through the shell, the captured payload on stdin), and the directly started live sessions in this change's report hold the same path to real Claude Code and Codex.
+// llmlint: ignore-block[e2e_not_mocked] Two journeys need a harness that oneharness itself launches: the deterministic gate cannot run the paid, authenticated CLIs, so the repository's mock harness stands in for the harness process alone, at the real `--bin` seam. It fires its hook the way a harness does (`MOCK_HOOK_COMMAND`, through the shell, the captured payload on stdin), with a payload captured whole from a real Claude Code session (`tests/fixtures/hook-payloads/`).
 /// `--bin` naming the mock harness for `harness`.
 fn mock_harness_bin(harness: &str) -> String {
     format!(
@@ -304,6 +304,14 @@ command = "oneharness history record {harness}"
 event = "turn-end"
 "#;
 
+/// A `post-tool` entry with a matcher of its own, which lands as written.
+const MATCHED_POST_ENTRY: &str = r#"
+[[sync.hooks]]
+command = "after {harness}"
+event = "post-tool"
+matcher = "Bash"
+"#;
+
 const GATE_ENTRY: &str = r#"
 [[sync.hooks]]
 command = "gate {harness}"
@@ -377,6 +385,13 @@ fn assert_installed(report: &Output, claude: &Value, codex: &Value) {
         record_group(file, "PostToolUse", harness, Some(question));
         record_group(file, "PostToolUse", harness, None);
         record_group(file, "Stop", harness, None);
+        assert!(
+            groups(file, "PostToolUse").contains(&json!({
+                "matcher": "Bash",
+                "hooks": [ { "type": "command", "command": format!("after {harness}") } ],
+            })),
+            "a post-tool matcher lands as written: {file:#}"
+        );
         assert_eq!(
             groups(file, "PreToolUse"),
             [
@@ -398,7 +413,9 @@ fn assert_installed(report: &Output, claude: &Value, codex: &Value) {
             .iter()
             .map(|hook| hook["event"].as_str().unwrap())
             .collect();
-        assert_eq!(events, NEW_EVENTS, "{harness}: {result:#}");
+        let mut expected = NEW_EVENTS.to_vec();
+        expected.push("post-tool");
+        assert_eq!(events, expected, "{harness}: {result:#}");
         for hook in unsupported {
             let event = hook["event"].as_str().unwrap();
             assert!(!hook["reason"].as_str().unwrap().is_empty(), "{hook}");
@@ -415,7 +432,7 @@ fn assert_installed(report: &Output, claude: &Value, codex: &Value) {
 #[test]
 fn sync_installs_each_new_event_beside_the_projects_own_hooks_and_reports_the_rest() {
     let world = World::new("sync-project");
-    let config = format!("{RECORD_ENTRIES}{GATE_ENTRY}");
+    let config = format!("{RECORD_ENTRIES}{MATCHED_POST_ENTRY}{GATE_ENTRY}");
     let all = project(&world, "all", &config);
     let gate_only = project(&world, "gate-only", GATE_ENTRY);
 
@@ -469,7 +486,11 @@ fn sync_installs_each_new_event_beside_the_projects_own_hooks_and_reports_the_re
 #[test]
 fn global_sync_installs_each_new_event_into_the_user_files() {
     let world = World::new("sync-global");
-    let dir = project(&world, "global", &format!("{RECORD_ENTRIES}{GATE_ENTRY}"));
+    let dir = project(
+        &world,
+        "global",
+        &format!("{RECORD_ENTRIES}{MATCHED_POST_ENTRY}{GATE_ENTRY}"),
+    );
     let user_claude = world.home().join(".claude/settings.json");
     std::fs::create_dir_all(user_claude.parent().unwrap()).unwrap();
     std::fs::write(
@@ -549,7 +570,7 @@ fn history_record_turns_each_prompt_and_answer_into_a_turn_of_the_harness_sessio
     for name in CODEX_JOURNEY {
         world.record("codex", name);
     }
-    // The other payloads this change reads, fed to the Claude Code session too.
+    // The pre-tool payloads too, fed to the Claude Code session after their calls.
     for name in [
         "claude-code-pre-tool-use-bash.json",
         "claude-code-pre-tool-use-ask-user-question.json",
@@ -924,7 +945,7 @@ fn concurrent_recorders_of_one_store_never_lose_or_join_a_line() {
         .all(|session| session["labels"]["oneharness.recorded"] == "hooks"));
 }
 
-// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs. The directly started live Claude Code and Codex sessions in this change's report hold the same recording path to the real harnesses.
+// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs. What the hooks feed `history record` are payloads captured whole from real Claude Code and Codex sessions (`tests/fixtures/hook-payloads/`).
 #[test]
 fn a_prompt_hook_fired_inside_oneharness_run_records_nothing() {
     let world = World::new("launched");
@@ -1117,7 +1138,7 @@ fn resolve_history_dir_finds_what_history_record_wrote() {
     }
 }
 
-// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs. The directly started live Claude Code and Codex sessions in this change's report hold the same recording path to the real harnesses.
+// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs. What the hooks feed `history record` are payloads captured whole from real Claude Code and Codex sessions (`tests/fixtures/hook-payloads/`).
 #[test]
 fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_session() {
     let plain = World::new("compat-plain");
@@ -1844,5 +1865,132 @@ fn a_write_that_fails_exits_1_and_reindex_indexes_what_landed() {
             call("tool_call", "Bash", bash),
             call("tool_result", "Bash", bash)
         ]
+    );
+}
+
+#[test]
+fn a_question_tool_completion_records_the_answers_it_holds() {
+    let world = World::new("answers");
+    let session = |n: usize| format!("answers-session-{n}");
+    let begin = |n: usize, harness: &str, prompt: &str| {
+        let payload = edited(prompt, |payload| payload["session_id"] = json!(session(n)));
+        assert_hook_ok(&world.oh(&["history", "record", harness], &payload), prompt);
+    };
+    let complete = |n: usize, harness: &str, name: &str, edit: &dyn Fn(&mut Value)| {
+        let payload = edited(name, |payload| {
+            payload["session_id"] = json!(session(n));
+            edit(payload);
+        });
+        assert_hook_ok(&world.oh(&["history", "record", harness], &payload), name);
+        texts(&world.turns(&session(n)))
+            .into_iter()
+            .skip(1)
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+    };
+    let claude = "claude-code-post-tool-use-ask-user-question.json";
+    let codex = "codex-post-tool-use-request-user-input.json";
+
+    // The answers a response leaves out are read from the tool's input.
+    begin(0, "claude-code", "claude-code-user-prompt-submit.json");
+    let from_input = complete(0, "claude-code", claude, &|payload| {
+        payload["tool_response"]
+            .as_object_mut()
+            .unwrap()
+            .remove("answers");
+    });
+    assert_eq!(from_input, ["Large", "Roughly oval, with one flat edge"]);
+
+    // No answers anywhere: the call is recorded, no answer turn begins.
+    begin(1, "claude-code", "claude-code-user-prompt-submit.json");
+    let none = complete(1, "claude-code", claude, &|payload| {
+        payload["tool_response"]
+            .as_object_mut()
+            .unwrap()
+            .remove("answers");
+        payload["tool_input"]
+            .as_object_mut()
+            .unwrap()
+            .remove("answers");
+    });
+    assert!(none.is_empty(), "{none:?}");
+    assert_eq!(
+        shown(&world.show(&session(1)))[0].1.len(),
+        2,
+        "the call and its result"
+    );
+
+    // A question the user left unanswered begins no turn.
+    begin(2, "claude-code", "claude-code-user-prompt-submit.json");
+    let partial = complete(2, "claude-code", claude, &|payload| {
+        let answers = json!({ "Which size?": "Large" });
+        payload["tool_input"]["answers"] = answers.clone();
+        payload["tool_response"]["answers"] = answers;
+    });
+    assert_eq!(partial, ["Large"]);
+
+    // A Codex response that is not JSON holds no answers; an answer that is
+    // not text is skipped.
+    begin(3, "codex", "codex-user-prompt-submit.json");
+    let unparsed = complete(3, "codex", codex, &|payload| {
+        payload["tool_response"] = json!("not json");
+    });
+    assert!(unparsed.is_empty(), "{unparsed:?}");
+    begin(4, "codex", "codex-user-prompt-submit.json");
+    let mixed = complete(4, "codex", codex, &|payload| {
+        payload["tool_response"] =
+            json!(r#"{"answers":{"colour":{"answers":[7,"Blue"]},"fruit":{"answers":"Pear"}}}"#);
+    });
+    assert_eq!(mixed, ["Blue"]);
+}
+
+#[test]
+fn a_tool_call_with_no_open_turn_records_nothing_and_a_session_stays_its_harnesss() {
+    let world = World::new("no-turn");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    world.record("claude-code", "claude-code-stop.json");
+    let before = tree(&world.store());
+    world.record("claude-code", "claude-code-post-tool-use-bash.json");
+    assert_eq!(tree(&world.store()), before, "no turn holds the call");
+
+    // Codex's payload naming the Claude Code session is refused, not recorded
+    // under the wrong harness.
+    let foreign = edited("codex-user-prompt-submit.json", |payload| {
+        payload["session_id"] = json!(CLAUDE_SESSION);
+    });
+    let output = world.oh(&["history", "record", "codex"], &foreign);
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("is a `claude-code` session"),
+        "{}",
+        describe(&output)
+    );
+    assert_eq!(tree(&world.store()), before);
+}
+
+/// A recorded session file the reader cannot open is an error, never an empty
+/// read that would pass for a session with no turns.
+#[cfg(unix)]
+#[test]
+fn read_user_turns_reports_a_session_file_it_cannot_read() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid reads the calling process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not bind root");
+        return;
+    }
+    let world = World::new("unreadable");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let path = history_io::find_session_path(&world.store(), None, CLAUDE_SESSION)
+        .unwrap()
+        .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read = history_io::read_user_turns(&world.store(), CLAUDE_SESSION);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let error = read.unwrap_err();
+    assert!(
+        error.to_string().contains("could not access history"),
+        "{error}"
     );
 }

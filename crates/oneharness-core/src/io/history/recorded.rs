@@ -215,11 +215,12 @@ pub fn read_user_turns(dir: &Path, session_id: &str) -> Result<Vec<UserTurn>, On
         .turns
         .into_iter()
         .filter_map(|turn| {
+            let labels = turn.labels();
             Some(UserTurn {
                 source: turn.recorded?.source(),
                 text: turn.started.prompt,
                 at: turn.started.started,
-                labels: turn.labels,
+                labels,
             })
         })
         .collect())
@@ -336,16 +337,46 @@ fn with_mark(labels: &HistoryLabels) -> HistoryLabels {
     HistoryLabels::new(map).expect("the reserved label is a valid label beside valid labels")
 }
 
+/// Whether a turn has its closing line yet; only a closed turn has labels.
+enum TurnState {
+    Open,
+    /// Closed, with the caller's labels from its closing line.
+    Closed {
+        labels: HistoryLabels,
+    },
+}
+
 /// One turn as a session file holds it.
 struct Turn {
     started: HistoryRunStarted,
     /// `None` for a turn oneharness launched: not a recorded one.
     recorded: Option<RecordedTurn>,
-    closed: bool,
+    state: TurnState,
     /// The index the turn's next event takes.
     next_event: usize,
-    /// The caller's labels, from the closing line (empty while open).
-    labels: HistoryLabels,
+}
+
+impl Turn {
+    fn opened(started: HistoryRunStarted, recorded: Option<RecordedTurn>) -> Self {
+        Turn {
+            started,
+            recorded,
+            state: TurnState::Open,
+            next_event: 0,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        matches!(self.state, TurnState::Open)
+    }
+
+    /// The caller's labels: a closed turn's, and none while open.
+    fn labels(&self) -> HistoryLabels {
+        match &self.state {
+            TurnState::Closed { labels } => labels.clone(),
+            TurnState::Open => HistoryLabels::default(),
+        }
+    }
 }
 
 /// What a session file holds that recording decides by.
@@ -381,13 +412,7 @@ impl SessionState {
                         state.answered.insert(answer_of.clone());
                     }
                     state.by_id.insert(started.history_id, state.turns.len());
-                    state.turns.push(Turn {
-                        started,
-                        recorded,
-                        closed: false,
-                        next_event: 0,
-                        labels: HistoryLabels::default(),
-                    });
+                    state.turns.push(Turn::opened(started, recorded));
                 }
                 Ok(HistoryLine::Event(line)) => {
                     if let Some(identity) = tool_identity(&line.event) {
@@ -400,10 +425,12 @@ impl SessionState {
                 Ok(HistoryLine::Run(run)) => {
                     state.project = Some(run.project.clone());
                     if let Some(turn) = state.turn_mut(run.history_id) {
-                        turn.closed = true;
-                        turn.labels =
-                            HistoryLabels::new(recorded::caller_labels(run.labels.as_map()))
-                                .unwrap_or_default();
+                        turn.state = TurnState::Closed {
+                            labels: HistoryLabels::new(recorded::caller_labels(
+                                run.labels.as_map(),
+                            ))
+                            .unwrap_or_default(),
+                        };
                     }
                 }
                 Err(_) => {}
@@ -418,7 +445,7 @@ impl SessionState {
 
     /// The turn still open: the last one with no closing line.
     fn open_turn(&self) -> Option<usize> {
-        self.turns.iter().rposition(|turn| !turn.closed)
+        self.turns.iter().rposition(Turn::is_open)
     }
 }
 
@@ -467,7 +494,22 @@ impl RecordedSession {
             Some(path) => {
                 let text =
                     fs::read_to_string(&path).map_err(|source| history_io_error(&path, source))?;
-                (path, SessionState::parse(&text))
+                let state = SessionState::parse(&text);
+                // One session is one harness's: another's payload naming its
+                // id is refused rather than recorded under the wrong identity.
+                if let Some(other) = state
+                    .turns
+                    .iter()
+                    .map(|turn| &turn.started.harness_id)
+                    .find(|owner| **owner != harness)
+                {
+                    return Err(invalid(format!(
+                        "session `{session}` is a `{}` session, not `{}`'s",
+                        other.as_str(),
+                        harness.as_str()
+                    )));
+                }
+                (path, state)
             }
             None => {
                 let project = project_of(cwd);
@@ -579,13 +621,7 @@ impl RecordedSession {
         }
         let turn = self.state.turns.len();
         self.state.by_id.insert(started.history_id, turn);
-        self.state.turns.push(Turn {
-            started,
-            recorded: Some(recorded),
-            closed: false,
-            next_event: 0,
-            labels: HistoryLabels::default(),
-        });
+        self.state.turns.push(Turn::opened(started, Some(recorded)));
         Ok(turn)
     }
 
@@ -669,9 +705,9 @@ impl RecordedSession {
             span: None,
         };
         let span = self.append_line(&HistoryLine::Run(run))?;
-        let closed = &mut self.state.turns[turn];
-        closed.closed = true;
-        closed.labels = labels.clone();
+        self.state.turns[turn].state = TurnState::Closed {
+            labels: labels.clone(),
+        };
         self.index(&HistoryIndexEntry::Run(RunIndexEntry {
             span: Some(span),
             ..entry

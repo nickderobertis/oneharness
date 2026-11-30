@@ -2059,6 +2059,53 @@ fn a_tool_payload_missing_its_input_or_response_records_the_call_without_them() 
     assert_eq!(call["name"], "AskUserQuestion", "{call}");
 }
 
+/// A session file is read from disk, so an event index may be anything that
+/// parses: one at `usize::MAX` leaves no index to record the next tool call
+/// at, and recording refuses it (exit 1) rather than overflow, leaving the
+/// file as it was.
+#[test]
+fn a_session_whose_recorded_event_index_has_no_successor_refuses_the_next_tool_call() {
+    let world = World::new("index-exhausted");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    world.record("claude-code", "claude-code-post-tool-use-bash.json");
+    let path = history_io::find_session_path(&world.store(), None, CLAUDE_SESSION)
+        .unwrap()
+        .expect("the session has a file");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut events = 0;
+    let exhausted: String = text
+        .lines()
+        .map(|line| {
+            let mut value: Value = serde_json::from_str(line).unwrap();
+            if value["type"] == "event" {
+                events += 1;
+                value["event"]["index"] = json!(u64::MAX);
+            }
+            format!("{value}\n")
+        })
+        .collect();
+    assert!(events > 0, "the tool call recorded events: {text}");
+    std::fs::write(&path, &exhausted).unwrap();
+
+    let output = world.oh(
+        &["history", "record", "claude-code"],
+        &fixture("claude-code-post-tool-use-bash-after-answer.json"),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(output.stdout.is_empty(), "{}", describe(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("leave no index to record at"),
+        "{}",
+        describe(&output)
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), exhausted);
+
+    // A turn end takes no event index, so the session still closes.
+    world.record("claude-code", "claude-code-stop.json");
+    assert_eq!(world.turns(CLAUDE_SESSION).len(), 1);
+}
+
 #[test]
 fn a_tool_call_with_no_open_turn_records_nothing_and_a_session_stays_its_harnesss() {
     let world = World::new("no-turn");

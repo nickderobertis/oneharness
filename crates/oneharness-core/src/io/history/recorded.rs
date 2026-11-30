@@ -419,7 +419,9 @@ impl SessionState {
                         state.tool_ids.insert(identity);
                     }
                     if let Some(turn) = state.turn_mut(line.run_id) {
-                        turn.next_event = turn.next_event.max(line.event.index + 1);
+                        // A disk-supplied index may be `usize::MAX`: saturate
+                        // here, and `tool` refuses to record past it.
+                        turn.next_event = turn.next_event.max(line.event.index.saturating_add(1));
                     }
                 }
                 Ok(HistoryLine::Run(run)) => {
@@ -580,6 +582,18 @@ impl RecordedSession {
             return Ok(());
         }
         if let Some(turn) = self.state.open_turn() {
+            // A call and its result take two indices from `next_event`, and the
+            // last one's successor becomes the turn's next: refuse a session
+            // file whose recorded indices leave no room, rather than overflow.
+            if self.state.turns[turn].next_event.checked_add(2).is_none() {
+                return Err(OneharnessError::HistoryIo {
+                    path: self.path.display().to_string(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "the session's recorded event indices leave no index to record at",
+                    ),
+                });
+            }
             let call_recorded = self
                 .state
                 .tool_ids

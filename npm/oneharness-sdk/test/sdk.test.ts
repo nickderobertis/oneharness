@@ -1587,7 +1587,8 @@ describe("OneHarness", () => {
 		const where = { sessionDir: session.sessionDir, cwd: dir };
 		const context = await reader.sessionContext({ session: "watch", ...where });
 		expect(context.status).toBe("resumable");
-		expect(context.token).toBe(outcome.token);
+		expect(outcome.token).toEqual(expect.any(String));
+		expect(context.token).toBe(outcome.token ?? null);
 		expect(context.context_tokens).toBe(3 + 1000 + 101);
 		const nobody = await reader.sessionContext({ session: "nobody", ...where });
 		expect(nobody.status).toBe("not-resumable");

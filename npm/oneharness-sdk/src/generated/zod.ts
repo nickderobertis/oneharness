@@ -78,7 +78,7 @@ import type { MockOptions } from "./mock-options.js";
 import type { HistoryLabels, OutputFormat, PermissionMode, RunMode, RunOptions, ToolClass } from "./options.js";
 import type { HarnessInfo, ListReport, ModeInfo, VariantInfo } from "./registry.js";
 import type { RunStreamEnvelope } from "./run-stream-envelope.js";
-import type { ContextStatus, SessionContext } from "./session-context.js";
+import type { SessionContext } from "./session-context.js";
 import type { SessionContextOptions } from "./session-context-options.js";
 import type { SyncOptions } from "./sync-options.js";
 import type {
@@ -111,6 +111,7 @@ import type {
 
 export type AbsolutePath = ControlReport["socket"];
 export type BatchStrategy = BatchReport["strategy"];
+export type ContextStatus = SessionContext["status"];
 export type ControlShape = ControlReport["mechanism"];
 export type IdentitySelector = UsageIdentity["selector"];
 export type IncompleteRunType = IncompleteHistoryRun["type"];

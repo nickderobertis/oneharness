@@ -179,6 +179,7 @@ export const SDK_SCHEMA_ALIASES = Object.freeze({
 	AbsolutePath: 'ControlReport["socket"]',
 	BatchStrategy: 'BatchReport["strategy"]',
 	ControlShape: 'ControlReport["mechanism"]',
+	ContextStatus: 'SessionContext["status"]',
 	IdentitySelector: 'UsageIdentity["selector"]',
 	IncompleteRunType: 'IncompleteHistoryRun["type"]',
 	ModeHeadless: 'ModeInfo["headless"]',

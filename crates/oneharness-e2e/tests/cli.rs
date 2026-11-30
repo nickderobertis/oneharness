@@ -38821,6 +38821,15 @@ fn json_document_verbs(history_dir: &str) -> Vec<Vec<String>> {
             }
             ["history", "show"] => vec!["--last", "--history-dir", history_dir],
             ["history", "pointers"] => vec![&pointer_file],
+            // Nothing recorded: a whole `not-resumable` answer, exit 0.
+            ["session", "context"] => vec![
+                "--session",
+                "ghost",
+                "--session-dir",
+                history_dir,
+                "--cwd",
+                history_dir,
+            ],
             other => panic!(
                 "`{}` takes --format json but has no runnable spelling in json_document_verbs; add one",
                 other.join(" ")
@@ -38861,6 +38870,7 @@ fn every_json_verb_documents_the_format_flag_with_text_as_its_default() {
             "usage",
             "interrupt",
             "compact",
+            "session context",
         ],
         "the JSON-document verbs read off the clap tree"
     );

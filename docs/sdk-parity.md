@@ -546,6 +546,35 @@ caller rather than being dropped.
 
 <!-- END GENERATED: capability-tables -->
 
+## Session context
+
+`sessionContext` (`oneharness session context --session NAME [--cwd DIR]
+[--session-dir DIR] [--config FILE]... [--no-config]`; Rust
+`io::context::session_context`) is the read-only companion of `compact`: it
+answers whether a named session's conversation can still be resumed and how
+large its context is, writing nothing.
+
+- **Statuses.** `resumable` when the conversation the record names is still in
+  the harness's store; `not-resumable` when nothing is recorded for the name in
+  `cwd`, the transcript or rollout is gone, or the record belongs to a harness
+  other than Claude Code or Codex. `reason` says which.
+- **Context size.** `context_tokens` is the size at the last model call:
+  Claude Code's last assistant message's input + cache-read + cache-write
+  tokens, from its transcript in the `cwd` project directory of its config
+  directory; Codex's last `token_count` event's
+  `info.last_token_usage.input_tokens` (which already counts its cached
+  tokens), from the thread's rollout. `null`, with a `reason`, when it cannot
+  be read; the status is then still `resumable`.
+- **Exit codes.** `0` for both statuses, so the SDK methods return either as an
+  answer; `2` for a refused invocation, which the SDKs raise.
+
+Both of its additions stay inside the published crates' current minor line:
+`session` joins the clap tree through the builder rather than as a new
+`Command` variant, and the schema bundle emits `session_context_options` and
+`session_context` from its hand-written `Serialize` rather than as new
+`SdkSchemaBundle` fields — each of those would be a breaking change to a public
+type.
+
 ## Prompt delivery
 
 CLI and SDK runs always deliver user and supplied system text outside the child

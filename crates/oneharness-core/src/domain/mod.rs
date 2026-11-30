@@ -9,6 +9,8 @@ pub mod batch;
 pub mod capability;
 pub mod compact;
 pub mod config;
+// Whether a named session's conversation can be resumed, and its size.
+pub mod context;
 pub mod control;
 // Reading a `crush run` reply its stdout cut short back from crush's session
 // store. Internal: only `io::crush_store` reads it.

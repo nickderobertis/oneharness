@@ -33,6 +33,7 @@ INPUT_ROOTS = (
     "mock_options",
     "interrupt_options",
     "compact_options",
+    "session_context_options",
     "history_clear_options",
     "history_migrate_options",
     "history_pointers_options",
@@ -56,6 +57,7 @@ TYPED_DICTS = (
     ("MockOptions", "mock_options"),
     ("InterruptOptions", "interrupt_options"),
     ("CompactOptions", "compact_options"),
+    ("SessionContextOptions", "session_context_options"),
     ("HistoryClearOptions", "history_clear_options"),
     ("HistoryMigrateOptions", "history_migrate_options"),
     ("HistoryPointersOptions", "history_pointers_options"),
@@ -83,6 +85,8 @@ OUTPUT_ALIASES = (
     "InterruptResponse",
     # llmlint: ignore[modern_domain_modeling] CompactOutcome's `status` values are checked by its generated JSON Schema on every call, as for every mapping in this tuple.
     "CompactOutcome",
+    # llmlint: ignore[modern_domain_modeling] SessionContext's `status` values are checked by its generated JSON Schema on every call, as for every mapping in this tuple.
+    "SessionContext",
     "HistoryClearReport",
     "HistoryMigrateReport",
     "HistoryPointers",

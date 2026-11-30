@@ -678,6 +678,116 @@ fn compacting_answers_for_the_session_the_store_holds_and_refuses_one_it_does_no
     assert!(outcome.error.unwrap_or_default().contains("opencode"));
 }
 
+// capability: sessionContext
+#[test]
+fn session_context_answers_from_the_store_and_the_variants_own_config_dir() {
+    // A caller deciding whether to resume, compact or start fresh: every fact
+    // about the session is an answer, and the variant's configured
+    // `CLAUDE_CONFIG_DIR` is where its conversation is looked for.
+    use oneharness_core::domain::context::{claude_project_dir_name, ContextStatus};
+    use oneharness_core::io::context::{session_context, ContextRequest};
+    use oneharness_core::io::session as session_io;
+
+    let dir = scratch("session-context");
+    // A project path past the length Claude Code keeps verbatim, so its
+    // transcripts sit in a cut-and-hashed directory only the prefix predicts
+    // (and short enough that the session store's own slug is a file name).
+    let pad = 215usize
+        .saturating_sub(dir.display().to_string().len())
+        .max(1);
+    let project = dir.join("p".repeat(pad));
+    std::fs::create_dir_all(&project).unwrap();
+    let (store, home) = (dir.join("store"), dir.join("home"));
+    let config = dir.join("oneharness.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[harness.claude-code.variant.alt.env]\nCLAUDE_CONFIG_DIR = {:?}\n",
+            home.display().to_string()
+        ),
+    )
+    .unwrap();
+    let ask = |name: &str| {
+        session_context(
+            &ContextRequest {
+                cwd: project.clone(),
+                session: name.to_string(),
+                session_dir: Some(store.clone()),
+            },
+            std::slice::from_ref(&config),
+            false,
+        )
+        .expect("a valid request")
+    };
+    let record = |name: &str, harness: &str, token: &str| {
+        let path = session_io::session_path(&store, &project, name);
+        session_io::write(
+            &path,
+            &project,
+            &harness.parse().unwrap(),
+            name,
+            token,
+            None,
+        )
+        .unwrap();
+        path
+    };
+
+    let none = ask("never-run");
+    assert_eq!(none.status, ContextStatus::NotResumable, "{none:?}");
+    assert_eq!((none.harness, none.token), (None, None));
+    let empty = ask("");
+    assert_eq!(empty.status, ContextStatus::NotResumable, "{empty:?}");
+
+    record("kept", "claude-code:alt", "sess-1");
+    let name = claude_project_dir_name(
+        &std::fs::canonicalize(&project)
+            .unwrap()
+            .display()
+            .to_string(),
+    );
+    assert!(name.len() > 200, "{name}");
+    let transcripts = home.join("projects").join(format!("{}-hash", &name[..200]));
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(
+        transcripts.join("sess-1.jsonl"),
+        r#"{"type":"assistant","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":7,"cache_creation_input_tokens":11}}}"#,
+    )
+    .unwrap();
+    let kept = ask("kept");
+    assert_eq!(kept.status, ContextStatus::Resumable, "{kept:?}");
+    assert_eq!(kept.harness.as_deref(), Some("claude-code:alt"));
+    assert_eq!(kept.context_tokens, Some(23), "{kept:?}");
+
+    // A variant the configuration no longer declares cannot be located.
+    record("orphan", "claude-code:gone", "sess-2");
+    let orphan = ask("orphan");
+    assert_eq!(orphan.status, ContextStatus::NotResumable, "{orphan:?}");
+    assert!(orphan.reason.unwrap_or_default().contains("`gone`"));
+
+    // A record from before variant qualification: `run --session` starts fresh.
+    let legacy = record("legacy", "claude-code:alt", "sess-1");
+    let text = std::fs::read_to_string(&legacy).unwrap();
+    std::fs::write(&legacy, text.replace("\"0.2\"", "\"0.1\"")).unwrap();
+    let old = ask("legacy");
+    assert_eq!(old.status, ContextStatus::NotResumable, "{old:?}");
+    assert!(old.reason.unwrap_or_default().contains("predates"));
+
+    // The failure path: a configuration that does not load is the caller's
+    // mistake, not an answer.
+    std::fs::write(&config, "not = [toml").unwrap();
+    assert!(session_context(
+        &ContextRequest {
+            cwd: project.clone(),
+            session: "kept".to_string(),
+            session_dir: Some(store.clone()),
+        },
+        std::slice::from_ref(&config),
+        false,
+    )
+    .is_err());
+}
+
 // capability: historyList
 // capability: history
 // capability: historyClear

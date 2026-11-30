@@ -202,6 +202,17 @@ class CompactOptions(_CompactOptionsOptional):
     session: str
 
 
+class _SessionContextOptionsOptional(TypedDict, total=False):
+    config: Sequence[str]
+    cwd: str
+    no_config: bool
+    session_dir: str
+
+
+class SessionContextOptions(_SessionContextOptionsOptional):
+    session: str
+
+
 class _HistoryClearOptionsOptional(TypedDict, total=False):
     all_projects: bool
     config: Sequence[str]
@@ -258,6 +269,7 @@ SyncReport = dict[str, Any]
 UsageReport = dict[str, Any]
 InterruptResponse = dict[str, Any]
 CompactOutcome = dict[str, Any]
+SessionContext = dict[str, Any]
 HistoryClearReport = dict[str, Any]
 HistoryMigrateReport = dict[str, Any]
 HistoryPointers = dict[str, Any]

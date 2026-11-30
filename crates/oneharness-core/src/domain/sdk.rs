@@ -919,6 +919,32 @@ pub struct CompactOptions {
     pub no_config: Option<bool>,
 }
 
+/// Options accepted by the language SDKs' `sessionContext()`: whether a
+/// named session's conversation can be resumed, and its context size
+/// (`oneharness session context`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SessionContextOptions")]
+pub struct SessionContextOptions {
+    /// The caller-owned session name (`run`'s `session`).
+    pub session: NonEmptyString,
+    /// The project the session belongs to (the run's `cwd`); the CLI's
+    /// working directory when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub session_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    // llmlint: ignore[invalid_states_unrepresentable] The same config/no_config pair every options contract carries; the SDKs refuse both together.
+    pub config: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub no_config: Option<bool>,
+}
+
 /// Options accepted by the language SDKs' `historyClear()`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

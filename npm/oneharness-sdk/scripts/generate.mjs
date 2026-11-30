@@ -184,6 +184,17 @@ const CONTRACT_MODULES = Object.freeze([
 		output: true,
 	},
 	{
+		module: "session-context-options",
+		key: "session_context_options",
+		type: "SessionContextOptions",
+	},
+	{
+		module: "session-context",
+		key: "session_context",
+		type: "SessionContext",
+		output: true,
+	},
+	{
 		module: "history-clear-options",
 		key: "history_clear_options",
 		type: "HistoryClearOptions",

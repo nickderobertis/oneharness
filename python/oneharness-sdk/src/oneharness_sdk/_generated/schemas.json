@@ -17991,6 +17991,115 @@
     ],
     "title": "RunStreamEnvelope"
   },
+  "session_context": {
+    "$defs": {
+      "ContextStatus": {
+        "description": "Whether a session's conversation can be continued by `run --session`.",
+        "oneOf": [
+          {
+            "const": "resumable",
+            "description": "The record names a conversation the harness still holds.",
+            "type": "string"
+          },
+          {
+            "const": "not-resumable",
+            "description": "There is no record, the conversation it names is gone, or it belongs to\na harness whose stored conversation oneharness does not read.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "What `oneharness session context` answers about one named session. Every\nkey is always present; an unknown value is `null`, never a guess.",
+    "properties": {
+      "context_tokens": {
+        "description": "The conversation's context size at its last model call, read from the\nharness's own stored conversation; `null` when it cannot be read.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "harness": {
+        "description": "The harness identity the record is bound to; `null` with no record.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "description": "Why the status is `not-resumable`, or why `context_tokens` is `null`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schema_version": {
+        "description": "This document's schema version (`0.1`).",
+        "type": "string"
+      },
+      "session": {
+        "description": "The session name asked about.",
+        "type": "string"
+      },
+      "status": {
+        "$ref": "#/$defs/ContextStatus",
+        "description": "Whether `run --session` can continue the conversation."
+      },
+      "token": {
+        "description": "The harness's native token the record names; `null` with no record.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "schema_version",
+      "session",
+      "harness",
+      "token",
+      "status",
+      "context_tokens",
+      "reason"
+    ],
+    "title": "SessionContext",
+    "type": "object"
+  },
+  "session_context_options": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Options accepted by the language SDKs' `sessionContext()`: whether a\nnamed session's conversation can be resumed, and its context size\n(`oneharness session context`).",
+    "properties": {
+      "config": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "cwd": {
+        "description": "The project the session belongs to (the run's `cwd`); the CLI's\nworking directory when absent.",
+        "type": "string"
+      },
+      "no_config": {
+        "type": "boolean"
+      },
+      "session": {
+        "description": "The caller-owned session name (`run`'s `session`).",
+        "minLength": 1,
+        "type": "string"
+      },
+      "session_dir": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "session"
+    ],
+    "title": "SessionContextOptions",
+    "type": "object"
+  },
   "sync_options": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

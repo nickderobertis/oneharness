@@ -232,6 +232,12 @@ env overrides still apply on top).";
 
 #[derive(Parser, Debug)]
 #[command(name = "oneharness", version, about = ABOUT, long_about = LONG_ABOUT)]
+// `session` joins the tree through the builder rather than as a `Command`
+// variant: `Command` is an exhaustive public enum of this published crate, so
+// a new variant would break every embedder that matches on it. It is parsed by
+// [`Invocation::parse_or_exit`], and every walk of `Cli::command()` (help,
+// the capability reconciliation) sees it like any other verb.
+#[command(subcommands = [session_command()])]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -262,6 +268,103 @@ impl Cli {
                 .exit(),
         }
     }
+}
+
+/// `oneharness session`, as the clap command [`Cli`] carries.
+fn session_command() -> clap::Command {
+    use clap::Args as _;
+    SessionArgs::augment_args(clap::Command::new("session"))
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+}
+
+/// What one invocation asked for: a [`Command`] verb, or a `session` verb.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Invocation {
+    /// Every verb [`Cli`] parses into a [`Command`].
+    Cli(Cli),
+    /// `oneharness session <SUBCOMMAND>`.
+    Session(SessionArgs),
+}
+
+impl Invocation {
+    /// Parse argv as [`Cli::parse_or_exit`] does, including the `session`
+    /// verbs.
+    pub fn parse_or_exit() -> Self {
+        use clap::{CommandFactory, FromArgMatches};
+
+        let mut command = Cli::command();
+        let matches = command.get_matches_mut();
+        let parsed = match matches.subcommand() {
+            Some(("session", sub)) => SessionArgs::from_arg_matches(sub).map(Invocation::Session),
+            _ => Cli::from_arg_matches(&matches).map(Invocation::Cli),
+        };
+        match parsed {
+            Ok(invocation) => invocation,
+            Err(refusal) => refusal
+                .format(matched_command(&mut command, &matches))
+                .exit(),
+        }
+    }
+}
+
+/// Read what a named `run --session` session holds, without changing it.
+#[derive(Args, Debug)]
+pub struct SessionArgs {
+    #[command(subcommand)]
+    pub command: SessionCommand,
+}
+
+#[derive(Subcommand, Debug)]
+#[non_exhaustive]
+pub enum SessionCommand {
+    /// Whether a named session's conversation can still be resumed, and how
+    /// large its context is — read from the harness's own stored conversation,
+    /// changing nothing.
+    ///
+    /// `status` is `resumable` when the record's conversation is still there
+    /// (Claude Code's transcript in the `--cwd` project directory of its config
+    /// directory, or codex's rollout under its `CODEX_HOME`), and
+    /// `not-resumable` when nothing is recorded for `--session` in `--cwd`, the
+    /// conversation it names is gone, or it belongs to a harness whose stored
+    /// conversation oneharness does not read; `reason` says which.
+    /// `context_tokens` is the size at the last model call — Claude Code's last
+    /// assistant message's input + cache-read + cache-write tokens, codex's
+    /// last `token_count` `last_token_usage.input_tokens` (which already counts
+    /// its cached tokens) — or null, with `reason` saying why. Exits 0 for
+    /// either status (`--format json` for the JSON document); a refused
+    /// invocation exits 2.
+    Context(SessionContextArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct SessionContextArgs {
+    /// The caller-owned session name (`run --session <NAME>`); not empty.
+    #[arg(long, value_name = "NAME", value_parser = non_empty_parser())]
+    pub session: NonEmptyString,
+
+    /// The project the session belongs to: the directory `run --session` ran
+    /// in (default: the current directory).
+    #[arg(long, value_name = "DIR")]
+    pub cwd: Option<PathBuf>,
+
+    /// Directory the session store lives in; must match the run's.
+    /// Default: `<platform state dir>/oneharness/sessions`.
+    #[arg(long, value_name = "DIR")]
+    pub session_dir: Option<PathBuf>,
+
+    /// Load configuration from exactly this file (repeatable).
+    #[arg(long, value_name = "FILE")]
+    pub config: Vec<PathBuf>,
+
+    /// Ignore every configuration file and ONEHARNESS_* override.
+    #[arg(long)]
+    pub no_config: bool,
+
+    /// `--format <text|json>` and `--compact`: how the answer reaches stdout.
+    #[command(flatten)]
+    pub stdout: StdoutFormat,
 }
 
 /// The deepest subcommand `matches` selected, or `command` itself when the

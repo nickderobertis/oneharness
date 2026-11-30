@@ -740,6 +740,23 @@ pub const CAPABILITIES: &[Capability] = &[
         uncovered: &[],
     },
     Capability {
+        method: "sessionContext",
+        argv: &["session", "context"],
+        options: Some("session_context_options"),
+        stdout: StdoutShape::Json("session_context"),
+        stdin: false,
+        rust: "oneharness_core::io::context::session_context",
+        always: JSON_DOCUMENT,
+        bindings: &[
+            bind("session", FlagKind::Value("--session")),
+            bind("cwd", FlagKind::Value("--cwd")),
+            bind("sessionDir", FlagKind::Value("--session-dir")),
+            bind_refuse("config", FlagKind::Repeated("--config"), "noConfig"),
+            bind("noConfig", FlagKind::Switch("--no-config")),
+        ],
+        uncovered: &[],
+    },
+    Capability {
         method: "history",
         argv: &["history", "show"],
         options: Some("history_lookup"),

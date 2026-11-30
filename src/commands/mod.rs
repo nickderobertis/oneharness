@@ -11,6 +11,7 @@ pub mod interrupt;
 pub mod list;
 pub mod mock;
 pub mod run;
+pub mod session;
 pub mod sync;
 pub mod usage;
 

@@ -78,6 +78,8 @@ import type { MockOptions } from "./mock-options.js";
 import type { HistoryLabels, OutputFormat, PermissionMode, RunMode, RunOptions, ToolClass } from "./options.js";
 import type { HarnessInfo, ListReport, ModeInfo, VariantInfo } from "./registry.js";
 import type { RunStreamEnvelope } from "./run-stream-envelope.js";
+import type { ContextStatus, SessionContext } from "./session-context.js";
+import type { SessionContextOptions } from "./session-context-options.js";
 import type { SyncOptions } from "./sync-options.js";
 import type {
   FileStatus,
@@ -267,6 +269,11 @@ export const ConfigReportSchema: z.ZodType<ConfigReport> = z.looseObject({
   timeout: z.lazy(() => Field5Schema).refine((value) => value !== undefined, { message: "Required" }),
   tool_set: z.lazy(() => Field6Schema).refine((value) => value !== undefined, { message: "Required" }),
 });
+
+export const ContextStatusSchema: z.ZodType<ContextStatus> = z.union([
+  z.literal("resumable"),
+  z.literal("not-resumable"),
+]);
 
 export const ControlEventSchema: z.ZodType<ControlEvent> = z.union([
   z.looseObject({
@@ -3523,6 +3530,27 @@ export const SegmentReindexSummarySchema: z.ZodType<SegmentReindexSummary> = z.l
     .refine((value) => value !== undefined, { message: "Required" }),
   path: z.string().refine((value) => value !== undefined, { message: "Required" }),
   segment: z.string().refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const SessionContextSchema: z.ZodType<SessionContext> = z.looseObject({
+  context_tokens: z.union([z.int().gte(0), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  harness: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  reason: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  schema_version: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  status: z.lazy(() => ContextStatusSchema).refine((value) => value !== undefined, { message: "Required" }),
+  token: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const SessionContextOptionsSchema: z.ZodType<SessionContextOptions> = z.strictObject({
+  config: z.array(z.string()).optional(),
+  cwd: z.string().optional(),
+  noConfig: z.boolean().optional(),
+  session: z
+    .string()
+    .min(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  sessionDir: z.string().optional(),
 });
 
 export const SessionPhaseSchema: z.ZodType<SessionPhase> = z.union([z.literal("create"), z.literal("continue")]);

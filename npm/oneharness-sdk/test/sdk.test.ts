@@ -1575,6 +1575,23 @@ describe("OneHarness", () => {
 		expect(next.results[0]?.text).toBe(
 			"context: [summary of: alpha, beta, gamma]",
 		);
+		// The name continues the fork, whose one call so far is `gamma`'s: its
+		// input + cache-read + cache-write, read from the transcript.
+		const reader = new OneHarness({
+			executable: binary,
+			env: {
+				ONEHARNESS_NO_CONFIG: "1",
+				CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR,
+			},
+		});
+		const where = { sessionDir: session.sessionDir, cwd: dir };
+		const context = await reader.sessionContext({ session: "watch", ...where });
+		expect(context.status).toBe("resumable");
+		expect(context.token).toBe(outcome.token);
+		expect(context.context_tokens).toBe(3 + 1000 + 101);
+		const nobody = await reader.sessionContext({ session: "nobody", ...where });
+		expect(nobody.status).toBe("not-resumable");
+		expect(nobody.reason).toContain("no conversation is recorded");
 		const unknown = await sdk()
 			.compact({ ...session, session: "nobody" })
 			.catch((error: unknown) => error);

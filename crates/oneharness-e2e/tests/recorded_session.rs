@@ -2073,6 +2073,7 @@ fn a_session_whose_recorded_event_index_has_no_successor_refuses_the_next_tool_c
         .expect("the session has a file");
     let text = std::fs::read_to_string(&path).unwrap();
     let mut events = 0;
+    // llmlint: ignore-block[tests_mirror_real_usage] The state under test is a session file whose persisted index no interface can reach (it takes 2^64 recorded events): the file is the store's documented on-disk contract (`docs/history-index.md`), read back from disk, and a corrupted index is exactly what the boundary check guards against.
     let exhausted: String = text
         .lines()
         .map(|line| {
@@ -2086,6 +2087,7 @@ fn a_session_whose_recorded_event_index_has_no_successor_refuses_the_next_tool_c
         .collect();
     assert!(events > 0, "the tool call recorded events: {text}");
     std::fs::write(&path, &exhausted).unwrap();
+    // llmlint: ignore-end[tests_mirror_real_usage]
 
     let output = world.oh(
         &["history", "record", "claude-code"],
@@ -2195,4 +2197,88 @@ fn reindex_rebuilds_a_lost_index_for_a_session_whose_only_turn_is_open() {
         .collect();
     assert_eq!(registry.concat().lines().count(), 1, "{registry:?}");
     assert_eq!(world.list().len(), 1);
+}
+
+#[test]
+fn reindex_rebuilds_a_lost_index_for_a_closed_recorded_session() {
+    let world = World::new("reindex-closed");
+    for name in CLAUDE_JOURNEY {
+        world.record("claude-code", name);
+    }
+    let before = world.list();
+    assert_eq!(before.len(), 1, "{before:#?}");
+    assert_eq!(before[0]["id"], CLAUDE_SESSION);
+    let turns = texts(&world.turns(CLAUDE_SESSION));
+
+    // The index is derived: losing all of it loses no history, and reindex
+    // lists the closed session again exactly as before — its project, its
+    // harness, when it began and its labels.
+    std::fs::remove_dir_all(world.store().join(".index.d")).unwrap();
+    let reindexed = world.oh(&["history", "reindex", "--format", "json"], b"");
+    assert!(reindexed.status.success(), "{}", describe(&reindexed));
+    assert_eq!(world.list(), before);
+    assert_eq!(texts(&world.turns(CLAUDE_SESSION)), turns);
+}
+
+/// A harness session id that names a launched run's history file is refused
+/// (exit 1, nothing written): a person's turns never land in a launched run.
+#[test]
+fn a_payload_naming_a_launched_runs_history_file_records_nothing() {
+    let world = World::new("launched-collision");
+    let bin = mock_harness_bin("codex");
+    let profiles = world.scratch.join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    let redirect = profile_redirect(&profiles);
+    let store = world.store().display().to_string();
+    let mut command = world.command(oneharness_bin());
+    command.env("ONEHARNESS_NO_CONFIG", "1").env(
+        "MOCK_STDOUT",
+        include_str!("../../../tests/fixtures/codex-exec-turn.jsonl"),
+    );
+    let output = world.oh_with(
+        command,
+        &[
+            "run",
+            "--harness",
+            "codex",
+            "--prompt",
+            "the launched prompt",
+            "--bin",
+            &bin,
+            "--env",
+            &redirect,
+            "--format",
+            "json",
+            "--history",
+            "--history-dir",
+            &store,
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+    let launched = world.list();
+    assert_eq!(launched.len(), 1, "{launched:#?}");
+    let id = launched[0]["id"].as_str().unwrap().to_string();
+    let before = tree(&world.store());
+
+    let work = std::fs::canonicalize(world.work()).unwrap();
+    let payload = edited("codex-user-prompt-submit.json", |payload| {
+        payload["session_id"] = json!(id);
+        payload["cwd"] = json!(work.display().to_string());
+    });
+    let output = world.oh(&["history", "record", "codex"], &payload);
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(output.stdout.is_empty(), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("launched run's history file"),
+        "{}",
+        describe(&output)
+    );
+    let unchanged = |tree: BTreeMap<PathBuf, Vec<u8>>| -> BTreeMap<PathBuf, Vec<u8>> {
+        tree.into_iter()
+            .filter(|(path, _)| !path.ends_with(".index.d/recorded.lock"))
+            .collect()
+    };
+    assert_eq!(unchanged(tree(&world.store())), unchanged(before));
+    assert!(world.turns(&id).is_empty());
 }

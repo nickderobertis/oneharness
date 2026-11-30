@@ -516,14 +516,19 @@ impl RecordedSession {
             None => {
                 let project = project_of(cwd);
                 let slug = history::project_slug(&project);
+                let path = dir.join(slug).join(format!("{session}.{SESSION_EXT}"));
+                // No recorded session holds the id, so a file already there is
+                // a launched run's history: never append a person's turns to it.
+                if path.exists() {
+                    return Err(invalid(format!(
+                        "session `{session}` names a launched run's history file, which a recorded session never writes into"
+                    )));
+                }
                 let state = SessionState {
                     project: Some(project),
                     ..SessionState::default()
                 };
-                (
-                    dir.join(slug).join(format!("{session}.{SESSION_EXT}")),
-                    state,
-                )
+                (path, state)
             }
         };
         let slug = path

@@ -48,3 +48,8 @@ Subtree rules for the binary e2e journeys (`tests/cli.rs`), which drive the buil
   that facility is `/proc`, which `scripts/measure-app-server-sharing.sh` reads
   the server's memory from; the reuse workload reads one `ps` listing and runs
   everywhere, as do `PooledSession`'s own journeys (`a_library_pooled_session_*`).
+- **A `session context` journey's config goes through `write_config`**
+  (`tests/session_context.rs`), which holds it to the published
+  `oneharness-core` 0.34 reader onejudge links (the `oneharness-core-0-34`
+  dev-dependency, fixed by design): that reader refuses unknown keys, so the
+  verb must add no `oneharness.toml` key.

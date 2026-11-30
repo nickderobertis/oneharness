@@ -137,6 +137,31 @@ fn find(root: &Path, name: &str) -> PathBuf {
     found[0].clone()
 }
 
+/// Writes `text` as the configuration file at `path`, holding it first to the
+/// reader of `oneharness-core` 0.34, the engine onejudge links: that reader
+/// refuses an unknown key, so a key the verb needed but 0.34 never knew would
+/// break onejudge's reading of the same file. Every journey writes its
+/// configuration through here, so none is left unchecked.
+fn write_config(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    let written = std::fs::read_to_string(path).unwrap();
+    if let Err(message) = oneharness_core_0_34::domain::config::parse(&written) {
+        panic!(
+            "oneharness-core 0.34 refuses {}: {message}\n{written}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn the_0_34_reader_refuses_a_key_it_does_not_know() {
+    // What makes `write_config`'s check a check: the anchor is the strict
+    // reader, not one that accepts anything.
+    let refused = oneharness_core_0_34::domain::config::parse("context_budget = 1\n")
+        .expect_err("0.34 refuses an unknown key");
+    assert!(refused.contains("context_budget"), "{refused}");
+}
+
 struct World {
     dir: ScratchDir,
 }
@@ -185,14 +210,13 @@ fn session_context_reads_a_claude_conversation_through_its_life() {
     // The identity's environment comes from configuration, as a variant's
     // would: the same file locates the conversation for every verb.
     let config = w.path("oneharness.toml");
-    std::fs::write(
+    write_config(
         &config,
-        format!(
+        &format!(
             "[env]\nCLAUDE_CONFIG_DIR = {:?}\nMOCK_CLAUDE_SESSIONS = \"1\"\n",
             w.s("home")
         ),
-    )
-    .unwrap();
+    );
     let (cfg, a, store, b) = (
         config.display().to_string(),
         w.s("a"),
@@ -868,7 +892,7 @@ fn session_context_finds_claude_code_where_its_identity_keeps_it() {
     let store = w.s("store");
     let config = |name: &str, toml: &str| {
         let path = w.path(name);
-        std::fs::write(&path, toml).unwrap();
+        write_config(&path, toml);
         path.display().to_string()
     };
 

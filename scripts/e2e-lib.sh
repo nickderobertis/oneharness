@@ -5560,7 +5560,7 @@ _oh_lean_session() {
 #   $1 harness id, $2 oneharness binary, $3 scratch directory, $4… the
 #   session's --session/--session-dir/--cwd arguments
 _oh_lean_context() {
-  local id="$1" bin="$2" dir="$3" errf answer rc token want got
+  local id="$1" bin="$2" dir="$3" errf answer rc token want got=""
   shift 3
   local reader="domain::context's reader of $id's stored conversation (crates/oneharness-core/src/domain/context.rs, crates/oneharness-core/src/io/context.rs)"
   errf="$dir/context.stderr"
@@ -5574,9 +5574,13 @@ _oh_lean_context() {
     oh_dump
     fail "$id: the recall turn reported no last call's input figure to hold session context to — compare the harness stdout above with the calls entry in the $id row of domain::lean's translation table"
   }
-  got="$(printf '%s' "$answer" | jq -r --arg token "$token" \
-    'if .status == "resumable" and .token == $token then (.context_tokens // "null" | tostring) else "unresumable" end' 2>/dev/null)" || got=""
-  [ "$got" = "$want" ] && return
+  if [ "$rc" -eq 0 ]; then
+    got="$(printf '%s' "$answer" | jq -r --arg token "$token" \
+      'if .status == "resumable" and .token == $token then (.context_tokens // "null" | tostring) else "unresumable" end' 2>"$dir/context.jq")" ||
+      got="unparsed: $(cat "$dir/context.jq" 2>/dev/null || printf 'jq failed and its error could not be read')"
+    [ "$got" = "$want" ] && return
+    note "  read: $got"
+  fi
   note "  session context exited $rc: ${answer:-<no stdout>}"
   sed 's/^/    /' "$errf" >&2 || note "  could not read its stderr from $errf — check its permissions with ls -la"
   note "  want: resumable, token $token, context_tokens $want (the recall turn's last call)"

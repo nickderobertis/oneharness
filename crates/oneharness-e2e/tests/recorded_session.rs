@@ -2694,3 +2694,261 @@ fn a_payload_naming_a_launched_runs_history_file_records_nothing() {
     assert!(world.turns(&id).is_empty());
 }
 // llmlint: ignore-end[e2e_not_mocked]
+
+/// One recording to interrupt: the payloads recorded before it, and the
+/// payload whose sequential writes are cut short.
+struct Interruption {
+    what: &'static str,
+    harness: &'static str,
+    session: &'static str,
+    before: &'static [&'static str],
+    payload: &'static str,
+    /// A prompt carries no identity and records on every delivery, so a
+    /// delivery after all its writes landed is a second prompt, not a retry.
+    records_every_delivery: bool,
+}
+
+const INTERRUPTIONS: [Interruption; 7] = [
+    Interruption {
+        what: "a question completion with no pre-tool payload, in an open turn",
+        harness: "claude-code",
+        session: CLAUDE_SESSION,
+        before: &[
+            "claude-code-user-prompt-submit.json",
+            "claude-code-post-tool-use-bash.json",
+        ],
+        payload: "claude-code-post-tool-use-ask-user-question.json",
+        records_every_delivery: false,
+    },
+    Interruption {
+        what: "a question completion after its pre-tool payload",
+        harness: "claude-code",
+        session: CLAUDE_SESSION,
+        before: &[
+            "claude-code-user-prompt-submit.json",
+            "claude-code-pre-tool-use-ask-user-question.json",
+        ],
+        payload: "claude-code-post-tool-use-ask-user-question.json",
+        records_every_delivery: false,
+    },
+    Interruption {
+        what: "a question completion with no turn open",
+        harness: "claude-code",
+        session: CLAUDE_SESSION,
+        before: &[
+            "claude-code-user-prompt-submit.json",
+            "claude-code-post-tool-use-bash.json",
+            "claude-code-stop.json",
+        ],
+        payload: "claude-code-post-tool-use-ask-user-question.json",
+        records_every_delivery: false,
+    },
+    Interruption {
+        what: "a Codex question completion",
+        harness: "codex",
+        session: CODEX_SESSION,
+        before: &[
+            "codex-user-prompt-submit.json",
+            "codex-pre-tool-use-bash.json",
+            "codex-post-tool-use-bash.json",
+        ],
+        payload: "codex-post-tool-use-request-user-input.json",
+        records_every_delivery: false,
+    },
+    Interruption {
+        what: "a post-tool call with no pre-tool payload",
+        harness: "claude-code",
+        session: CLAUDE_SESSION,
+        before: &["claude-code-user-prompt-submit.json"],
+        payload: "claude-code-post-tool-use-bash.json",
+        records_every_delivery: false,
+    },
+    Interruption {
+        what: "a turn end",
+        harness: "claude-code",
+        session: CLAUDE_SESSION,
+        before: &[
+            "claude-code-user-prompt-submit.json",
+            "claude-code-post-tool-use-bash.json",
+        ],
+        payload: "claude-code-stop.json",
+        records_every_delivery: false,
+    },
+    Interruption {
+        what: "a prompt that closes the open turn",
+        harness: "claude-code",
+        session: CLAUDE_SESSION,
+        before: &[
+            "claude-code-user-prompt-submit.json",
+            "claude-code-post-tool-use-bash.json",
+        ],
+        payload: "claude-code-user-prompt-submit.json",
+        records_every_delivery: true,
+    },
+];
+
+/// The byte offset each line of `bytes` ends at, its newline included.
+fn line_ends(bytes: &[u8]) -> Vec<usize> {
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'\n')
+        .map(|(at, _)| at + 1)
+        .collect()
+}
+
+/// The session's index entries of `kind` (`events-` or `runs-` segments), each
+/// as the id its line carries: `(run id, event index)` or `(history id, 0)`.
+fn indexed(store: &Path, relative: &str, kind: &str) -> Vec<(String, u64)> {
+    let mut keys = Vec::new();
+    for (path, bytes) in tree(&store.join(".index.d")) {
+        if !path.to_string_lossy().starts_with(kind) {
+            continue;
+        }
+        for line in String::from_utf8(bytes).unwrap().lines() {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            if entry["session_path"] != relative {
+                continue;
+            }
+            keys.push(if kind == "events-" {
+                (
+                    entry["run_id"].as_str().unwrap().to_string(),
+                    entry["event_index"].as_u64().unwrap(),
+                )
+            } else {
+                (entry["history_id"].as_str().unwrap().to_string(), 0)
+            });
+        }
+    }
+    keys.sort();
+    keys
+}
+
+/// What the session file holds, as the same keys: its event lines' and its
+/// closing lines'.
+fn held(session_file: &Path, kind: &str) -> Vec<(String, u64)> {
+    let mut keys: Vec<(String, u64)> = std::fs::read_to_string(session_file)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter_map(|line| match (kind, line["type"].as_str()) {
+            ("events-", Some("event")) => Some((
+                line["run_id"].as_str().unwrap().to_string(),
+                line["event"]["index"].as_u64().unwrap(),
+            )),
+            ("runs-", Some("run")) => Some((line["history_id"].as_str().unwrap().to_string(), 0)),
+            _ => None,
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// Recording a payload is a sequence of writes: each session line (a tool
+/// call, possibly one synthesized from a post-tool payload, its result, the
+/// close of the turn an answer or prompt ends, each answer turn's opening line)
+/// and, after each event or close, its index entry. Interrupted after any one
+/// of them, delivering the same payload again leaves the session holding every
+/// turn and event exactly once, as one uninterrupted delivery does, and after
+/// `history reindex` the index names each of its lines exactly once.
+#[test]
+fn a_recording_interrupted_after_any_of_its_writes_is_completed_by_delivering_it_again() {
+    for case in &INTERRUPTIONS {
+        let world = World::new("interrupted");
+        for name in case.before {
+            world.record(case.harness, name);
+        }
+        let session_file = history_io::find_session_path(&world.store(), None, case.session)
+            .unwrap()
+            .unwrap();
+        let landed_before = line_ends(&std::fs::read(&session_file).unwrap()).len();
+        world.record(case.harness, case.payload);
+        let whole = (
+            texts(&world.turns(case.session)),
+            shown(&world.show(case.session)),
+        );
+        let written = std::fs::read(&session_file).unwrap();
+        let ends = line_ends(&written);
+        assert!(
+            ends.len() > landed_before,
+            "{}: the payload wrote no line",
+            case.what
+        );
+        let relative = session_file
+            .strip_prefix(world.store())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let store = tree(&world.store());
+
+        // `lines` of the session file landed, and the index entries of the
+        // first `indexed_lines` of them: the line before the cut either got
+        // its index entry or was interrupted before it.
+        let last = ends.len() - usize::from(case.records_every_delivery);
+        let mut cuts = Vec::new();
+        for lines in landed_before + 1..=last {
+            if lines < ends.len() {
+                cuts.push((lines, lines));
+            }
+            cuts.push((lines, lines - 1));
+        }
+        for (lines, indexed_lines) in cuts {
+            let at = format!(
+                "{}, cut after line {lines} with {indexed_lines} lines indexed",
+                case.what
+            );
+            let cut = World::new("interrupted-cut");
+            // llmlint: ignore-block[tests_mirror_real_usage] The state under test is the store as a recording interrupted between two of its writes leaves it, at every such point; no interface stops a writer there on demand. Each write is one whole line appended to the session file or an index segment (the store's documented on-disk contract, `docs/history-index.md`), so the session file's first lines and the index entries naming them are exactly what such a writer leaves behind.
+            for (path, bytes) in &store {
+                let target = cut.store().join(path);
+                std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                let name = path.to_string_lossy().replace('\\', "/");
+                let kept = if name == relative {
+                    bytes[..ends[lines - 1]].to_vec()
+                } else if name.contains("/events-") || name.contains("/runs-") {
+                    let indexed_to = if indexed_lines == 0 {
+                        0
+                    } else {
+                        ends[indexed_lines - 1] as u64
+                    };
+                    let mut kept = Vec::new();
+                    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                        let entry: Value = serde_json::from_slice(line).unwrap();
+                        let end =
+                            entry["offset"].as_u64().unwrap() + entry["length"].as_u64().unwrap();
+                        if entry["session_path"] != relative.as_str() || end <= indexed_to {
+                            kept.extend_from_slice(line);
+                        }
+                    }
+                    kept
+                } else {
+                    bytes.clone()
+                };
+                std::fs::write(target, kept).unwrap();
+            }
+            // llmlint: ignore-end[tests_mirror_real_usage]
+
+            let retried = cut.oh(&["history", "record", case.harness], &fixture(case.payload));
+            assert_hook_ok(&retried, &at);
+            assert_eq!(
+                (
+                    texts(&cut.turns(case.session)),
+                    shown(&cut.show(case.session))
+                ),
+                whole,
+                "{at}: every turn and event once, nothing lost"
+            );
+            let cut_file = cut.store().join(&relative);
+            let reindexed = cut.oh(&["history", "reindex"], b"");
+            assert!(reindexed.status.success(), "{at}: {}", describe(&reindexed));
+            for kind in ["events-", "runs-"] {
+                assert_eq!(
+                    indexed(&cut.store(), &relative, kind),
+                    held(&cut_file, kind),
+                    "{at}: the {kind} index names each line once"
+                );
+            }
+            assert_eq!(cut.list().len(), 1, "{at}");
+        }
+    }
+}

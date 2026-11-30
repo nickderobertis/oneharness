@@ -4,7 +4,9 @@ A pooled `codex app-server --listen` serves every concurrent dispatch with its
 key, so it is one launch over its whole life — startup to linger — with one
 `start` line of kind `shared-app-server` and one measurement line, and no
 dispatch's line counting its bytes. The suites wait for every such server to
-exit before their budget check, since its line lands only after its linger.
+exit before their budget check, since its line lands only after its linger, and
+for every launch still being measured: a version probe oneharness terminated
+gets its line from the recorder's supervisor after the dispatch has exited.
 
 The real oneharness binary drives the real shim, recorder and budget command;
 the mock harness stands in for Codex and the tests' loopback server for the
@@ -60,6 +62,35 @@ def shim_for(tmp: Path, real: Path, file: Path) -> Path:
     return shim
 
 
+def held_probe(tmp: Path, real: Path) -> tuple[Path, Path]:
+    """A `codex` that is `real`, but for the first `--version` asked of it once
+    the returned arming file exists: that one ignores SIGTERM and outstays
+    oneharness's version probe, so oneharness terminates it and the recorder's
+    supervisor, outliving the dispatch, writes its measurement line only once
+    the namespace's SIGKILL ends it — seconds after the dispatch has exited.
+    The suites' budget step waits on that launch's `.pending` marker; a reader
+    that does not counts the launch as unmeasured."""
+    armed = tmp / "hold-next-probe"
+    claimed = tmp / "held-probe"
+    wrapper = tmp / "held-probe-codex"
+    wrapper.write_text(
+        "#!/usr/bin/env bash\n"
+        f'if [ "${{1:-}}" = --version ] && [ -e "{armed}" ] && mkdir "{claimed}" 2>/dev/null; then\n'
+        "  trap '' TERM\n"
+        "  sleep 60\n"
+        "fi\n"
+        f'exec "{real}" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    return wrapper, armed
+
+
+def pending_markers(telemetry: Path) -> list[str]:
+    """The launches still being measured: each `.pending` marker is removed
+    only once its launch's measurement line is in."""
+    return sorted(marker.name for marker in (telemetry / ".pending").glob("*"))
+
+
 @dataclass(frozen=True)
 class MockState:
     """What one mock app-server's state file says, as far as these tests read it."""
@@ -112,7 +143,8 @@ class OneLaunchOverItsLife(unittest.TestCase):
         telemetry = tmp / "telemetry"
         telemetry.mkdir()
         file = telemetry / "codex.jsonl"
-        shim = shim_for(tmp, MOCK, file)
+        real, hold_next_probe = held_probe(tmp, MOCK)
+        shim = shim_for(tmp, real, file)
         release = tmp / "release"
         env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("ONEHARNESS_")},
@@ -154,6 +186,9 @@ class OneLaunchOverItsLife(unittest.TestCase):
 
         first = dispatch("one")
         wait_for("the first turn", 60, lambda: live_turns(tmp / "mock") == 1)
+        # The second dispatch's probe is held, so its measurement line lands
+        # only after that dispatch has gone on and the record is read below.
+        hold_next_probe.touch()
         second = dispatch("two")
         wait_for("both turns live on the server", 60, lambda: live_turns(tmp / "mock") == 2)
         release.touch()
@@ -174,6 +209,10 @@ class OneLaunchOverItsLife(unittest.TestCase):
             lambda: len(server_starts()) == 1
             and len(measurements(lines(file), server_starts()[0]["launch_id"])) == 1,
         )
+        self.assertTrue((tmp / "held-probe").is_dir(), "no version probe was held")
+        # As the suites' budget step does, wait out every launch still being
+        # measured before reading the record.
+        wait_for("every launch's measurement line", 30, lambda: not pending_markers(telemetry))
         records = lines(file)
         (launch,) = server_starts()
         (line,) = measurements(records, launch["launch_id"])

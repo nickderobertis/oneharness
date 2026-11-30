@@ -427,6 +427,20 @@ fn sync_installs_each_new_event_beside_the_projects_own_hooks_and_reports_the_re
     );
     let check = sync(&world, &all, &["--check"]);
     assert_eq!(check.status.code(), Some(0), "{}", describe(&check));
+    // The text view names each one too, under its harness.
+    let mut text = world.command(oneharness_bin());
+    text.current_dir(&all);
+    let text = world.oh_with(text, &["sync", "--check", "--format", "text"], b"");
+    assert_eq!(text.status.code(), Some(0), "{}", describe(&text));
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    let goose = stdout.split("goose:\n").nth(1).unwrap_or_default();
+    for event in NEW_EVENTS {
+        assert!(
+            goose.contains(&format!("  unsupported hook ({event}): ")),
+            "{event}: {stdout}"
+        );
+    }
+    assert!(stdout.ends_with("check: in sync\n"), "{stdout}");
 
     // Where only pre-tool lands (every harness but Claude Code and Codex), the
     // files are byte for byte what a config holding the pre-tool entry alone
@@ -670,6 +684,40 @@ fn input_that_is_no_payload_and_a_store_that_cannot_be_written_exit_1_and_record
         "{}",
         describe(&output)
     );
+    // A config it cannot load is a reason on stderr and exit 1, never 2.
+    let mut unloadable = world.command(oneharness_bin());
+    unloadable.env(
+        "ONEHARNESS_CONFIG",
+        world.scratch.join("no-such-config.toml"),
+    );
+    let output = world.oh_with(
+        unloadable,
+        &["history", "record", "claude-code"],
+        &fixture("claude-code-user-prompt-submit.json"),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no-such-config.toml"),
+        "{}",
+        describe(&output)
+    );
+    // Stdin it cannot read (a directory) is the same.
+    #[cfg(unix)]
+    {
+        let mut unreadable = world.command(oneharness_bin());
+        unreadable
+            .args(["history", "record", "claude-code"])
+            .stdin(std::fs::File::open(world.work()).unwrap());
+        let output = unreadable.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("could not read stdin"),
+            "{}",
+            describe(&output)
+        );
+    }
     // The library refuses a harness it cannot name, as the verb does.
     let refused = history_io::record_user_turn(
         &world.store(),

@@ -36,6 +36,7 @@ use super::{
     append_index_entry, history_io_error, now_epoch_secs, read_subdirs_if_present, resolve_dir,
     stream_lines, today, SessionFile, SESSION_EXT,
 };
+use crate::domain::events::ActionEvent;
 use crate::domain::harness::HarnessIdentity;
 use crate::domain::history::{
     self, HistoryEventLine, HistoryId, HistoryLabels, HistoryLine, HistoryRunRecord,
@@ -47,8 +48,8 @@ use crate::domain::history_index::{
 };
 use crate::domain::mode::PermissionMode;
 use crate::domain::recorded::{
-    self, HookPayload, PayloadAction, RecordedTurn, ToolPayload, UserTurnSource, RECORDED_FIELD,
-    RECORDED_LABEL,
+    self, HookPayload, PayloadAction, RecordedTurn, ToolCallId, ToolEventKind, ToolPayload,
+    UserTurnSource, RECORDED_FIELD, RECORDED_LABEL,
 };
 use crate::domain::report::Status;
 use crate::domain::usage::UtcInstant;
@@ -322,7 +323,13 @@ pub(super) fn registry_entries(
     Ok(entries)
 }
 
-/// `labels` with the reserved recorded mark added.
+/// A tool event's identity: its kind and its call id.
+fn tool_identity(event: &ActionEvent) -> Option<(ToolEventKind, ToolCallId)> {
+    let kind = ToolEventKind::of_kind(&event.kind)?;
+    let id = ToolCallId::try_from(event.tool_call_id.clone()?).ok()?;
+    Some((kind, id))
+}
+
 fn with_mark(labels: &HistoryLabels) -> HistoryLabels {
     let mut map = labels.as_map().clone();
     map.insert(RECORDED_LABEL.0.to_string(), RECORDED_LABEL.1.to_string());
@@ -348,9 +355,9 @@ struct SessionState {
     by_id: HashMap<HistoryId, usize>,
     /// `(event kind, tool call id)` of every tool event: a tool payload's
     /// identity once recorded.
-    tool_ids: HashSet<(String, String)>,
+    tool_ids: HashSet<(ToolEventKind, ToolCallId)>,
     /// The question-tool call ids answer turns were begun for.
-    answered: HashSet<String>,
+    answered: HashSet<ToolCallId>,
     /// The project the session's closing lines name.
     project: Option<String>,
 }
@@ -371,7 +378,7 @@ impl SessionState {
             match serde_json::from_value::<HistoryLine>(value) {
                 Ok(HistoryLine::RunStarted(started)) => {
                     if let Some(answer_of) = recorded.as_ref().and_then(RecordedTurn::answer_of) {
-                        state.answered.insert(answer_of.to_string());
+                        state.answered.insert(answer_of.clone());
                     }
                     state.by_id.insert(started.history_id, state.turns.len());
                     state.turns.push(Turn {
@@ -383,8 +390,8 @@ impl SessionState {
                     });
                 }
                 Ok(HistoryLine::Event(line)) => {
-                    if let Some(id) = &line.event.tool_call_id {
-                        state.tool_ids.insert((line.event.kind.clone(), id.clone()));
+                    if let Some(identity) = tool_identity(&line.event) {
+                        state.tool_ids.insert(identity);
                     }
                     if let Some(turn) = state.turn_mut(line.run_id) {
                         turn.next_event = turn.next_event.max(line.event.index + 1);
@@ -419,7 +426,7 @@ impl SessionState {
 struct RecordedSession {
     dir: PathBuf,
     harness: HarnessIdentity,
-    session: String,
+    session: history::HistoryPathComponent,
     name: HistorySessionName,
     path: PathBuf,
     relative: index::SessionPath,
@@ -450,12 +457,11 @@ impl RecordedSession {
                 invalid(format!(
                     "session id `{session_id}` cannot name a session file (letters, digits, `.`, `_` and `-` only)"
                 ))
-            })?
-            .to_string();
+            })?;
         fs::create_dir_all(dir).map_err(|source| history_io_error(dir, source))?;
         let dir = fs::canonicalize(dir).map_err(|source| history_io_error(dir, source))?;
         let lock = lock_store(&dir).map_err(|source| history_io_error(&dir, source))?;
-        let found = recorded_session_path(&dir, &session)?;
+        let found = recorded_session_path(&dir, session.as_str())?;
         let exists = found.is_some();
         let (path, state) = match found {
             Some(path) => {
@@ -482,7 +488,7 @@ impl RecordedSession {
             .and_then(|name| name.to_str())
             .unwrap_or_default()
             .to_string();
-        let relative = index::SessionPath::new(&slug, &session).ok_or_else(|| {
+        let relative = index::SessionPath::new(&slug, session.as_str()).ok_or_else(|| {
             invalid(format!(
                 "`{slug}/{session}` cannot name a session file in the store"
             ))
@@ -513,7 +519,6 @@ impl RecordedSession {
         self.append_started(text, turn).map(|_| ())
     }
 
-    /// Close the open turn, if there is one.
     fn close_open(&mut self) -> Result<(), OneharnessError> {
         match self.state.open_turn() {
             Some(turn) => self.close(turn, &HistoryLabels::default()),
@@ -524,11 +529,11 @@ impl RecordedSession {
     /// Record a tool payload: its events in the open turn, then the turns its
     /// answers begin. A payload the session already holds records nothing.
     fn tool(&mut self, tool: &ToolPayload) -> Result<(), OneharnessError> {
-        let held = self.state.tool_ids.contains(&(
-            tool.side.identity_kind().to_string(),
-            tool.call_id.as_str().to_string(),
-        )) || (!tool.answers().is_empty()
-            && self.state.answered.contains(tool.call_id.as_str()));
+        let held = self
+            .state
+            .tool_ids
+            .contains(&(tool.side.identity_kind(), tool.call_id.clone()))
+            || (!tool.answers().is_empty() && self.state.answered.contains(&tool.call_id));
         if held {
             return Ok(());
         }
@@ -536,7 +541,7 @@ impl RecordedSession {
             let call_recorded = self
                 .state
                 .tool_ids
-                .contains(&("tool_call".to_string(), tool.call_id.as_str().to_string()));
+                .contains(&(ToolEventKind::Call, tool.call_id.clone()));
             let events =
                 recorded::tool_events(tool, call_recorded, self.state.turns[turn].next_event);
             for event in events {
@@ -570,7 +575,7 @@ impl RecordedSession {
         line[RECORDED_FIELD] = serde_json::to_value(&recorded).map_err(OneharnessError::from)?;
         self.append_line(&line)?;
         if let Some(answer_of) = recorded.answer_of() {
-            self.state.answered.insert(answer_of.to_string());
+            self.state.answered.insert(answer_of.clone());
         }
         let turn = self.state.turns.len();
         self.state.by_id.insert(started.history_id, turn);
@@ -585,14 +590,10 @@ impl RecordedSession {
     }
 
     /// Append one tool event to `turn`, and its index entry.
-    fn append_event(
-        &mut self,
-        turn: usize,
-        event: crate::domain::events::ActionEvent,
-    ) -> Result<(), OneharnessError> {
+    fn append_event(&mut self, turn: usize, event: ActionEvent) -> Result<(), OneharnessError> {
         let run_id = self.state.turns[turn].started.history_id;
-        if let Some(id) = &event.tool_call_id {
-            self.state.tool_ids.insert((event.kind.clone(), id.clone()));
+        if let Some(identity) = tool_identity(&event) {
+            self.state.tool_ids.insert(identity);
         }
         self.state.turns[turn].next_event = event.index + 1;
         let line = HistoryEventLine {
@@ -626,7 +627,7 @@ impl RecordedSession {
         let run = HistoryRunRecord {
             schema_version: history::PREVIOUS_CURRENT_SCHEMA_VERSION.to_string(),
             history_id: started.history_id,
-            session: self.session.clone(),
+            session: self.session.to_string(),
             name: self.name.as_str().to_string(),
             labels: marked.clone(),
             project: self.project.clone(),
@@ -650,7 +651,7 @@ impl RecordedSession {
             text: None,
             text_source: None,
             usage: Default::default(),
-            session_id: Some(self.session.clone()),
+            session_id: Some(self.session.to_string()),
             failure_kind: None,
             work: None,
             error: None,
@@ -659,7 +660,7 @@ impl RecordedSession {
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             history_id: run.history_id,
             session_path: self.relative.clone(),
-            session: self.session.clone(),
+            session: self.session.to_string(),
             name: run.name.clone(),
             project_slug: self.slug.clone(),
             harness_id: self.harness.as_str().to_string(),
@@ -697,7 +698,9 @@ impl RecordedSession {
         Ok(span)
     }
 
-    /// Append the session's registry entry, dated today.
+    /// Append the session's registry entry to today's registry file: the day
+    /// a listing's window must reach to name the session before any closing
+    /// line or event does.
     fn register(&self) -> Result<(), OneharnessError> {
         let entry = RecordedSessionEntry {
             schema_version: REGISTRY_SCHEMA_VERSION.to_string(),

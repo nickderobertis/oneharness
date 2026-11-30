@@ -134,9 +134,9 @@ impl RecordedTurn {
 
     /// The question-tool call an answer turn answers.
     #[must_use]
-    pub fn answer_of(&self) -> Option<&str> {
+    pub fn answer_of(&self) -> Option<&ToolCallId> {
         match self {
-            RecordedTurn::Answer { answer_of } => Some(answer_of.as_str()),
+            RecordedTurn::Answer { answer_of } => Some(answer_of),
             RecordedTurn::Prompt | RecordedTurn::Recorded => None,
         }
     }
@@ -158,14 +158,43 @@ pub enum ToolSide {
     },
 }
 
+/// The two kinds of tool event line a recorded session holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolEventKind {
+    /// `tool_call`.
+    Call,
+    /// `tool_result`.
+    Result,
+}
+
+impl ToolEventKind {
+    /// The kind of an event line's `kind`, when it is a tool event.
+    #[must_use]
+    pub fn of_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "tool_call" => Some(ToolEventKind::Call),
+            "tool_result" => Some(ToolEventKind::Result),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolEventKind::Call => "tool_call",
+            ToolEventKind::Result => "tool_result",
+        }
+    }
+}
+
 impl ToolSide {
     /// The kind of the event line whose `tool_call_id` identifies a payload of
     /// this side as already recorded.
     #[must_use]
-    pub fn identity_kind(&self) -> &'static str {
+    pub fn identity_kind(&self) -> ToolEventKind {
         match self {
-            ToolSide::Pre => "tool_call",
-            ToolSide::Post { .. } => "tool_result",
+            ToolSide::Pre => ToolEventKind::Call,
+            ToolSide::Post { .. } => ToolEventKind::Result,
         }
     }
 }
@@ -270,8 +299,18 @@ pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String>
                 .ok_or_else(|| not_payload("a `UserPromptSubmit` with no `prompt`"))?
                 .to_string(),
         ),
-        "PreToolUse" => PayloadAction::Tool(tool_payload(harness, object, false)?),
-        "PostToolUse" => PayloadAction::Tool(tool_payload(harness, object, true)?),
+        "PreToolUse" => PayloadAction::Tool(tool_payload(harness, object, |_, _| ToolSide::Pre)?),
+        "PostToolUse" => PayloadAction::Tool(tool_payload(harness, object, |name, input| {
+            let response = object.get("tool_response");
+            ToolSide::Post {
+                output: response.map(response_text),
+                answers: match (harness, name) {
+                    ("claude-code", "AskUserQuestion") => claude_answers(input, response),
+                    ("codex", "request_user_input") => codex_answers(input, response),
+                    _ => Vec::new(),
+                },
+            }
+        })?),
         "Stop" => PayloadAction::TurnEnd,
         _ => PayloadAction::Nothing,
     };
@@ -282,11 +321,12 @@ pub fn parse_payload(harness: &str, bytes: &[u8]) -> Result<HookPayload, String>
     })
 }
 
-/// A `PreToolUse` (`post` false) or `PostToolUse` payload's tool call.
+/// A tool payload's call, with the side `side` reads from its tool name and
+/// input.
 fn tool_payload(
     harness: &str,
     object: &Map<String, Value>,
-    post: bool,
+    side: impl FnOnce(&str, &Value) -> ToolSide,
 ) -> Result<ToolPayload, String> {
     let missing =
         |key: &str| format!("not a `{harness}` hook payload: a tool event with no `{key}`");
@@ -300,19 +340,7 @@ fn tool_payload(
         .filter(|id| !id.is_empty())
         .ok_or_else(|| missing("tool_use_id"))?;
     let input = object.get("tool_input").cloned().unwrap_or(Value::Null);
-    let response = object.get("tool_response");
-    let side = if post {
-        ToolSide::Post {
-            output: response.map(response_text),
-            answers: match (harness, name) {
-                ("claude-code", "AskUserQuestion") => claude_answers(&input, response),
-                ("codex", "request_user_input") => codex_answers(&input, response),
-                _ => Vec::new(),
-            },
-        }
-    } else {
-        ToolSide::Pre
-    };
+    let side = side(name, &input);
     Ok(ToolPayload {
         call_id: ToolCallId::try_from(call_id.to_string())?,
         name: name.to_string(),
@@ -460,15 +488,32 @@ pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -
         status: None,
         timing_source: None,
     };
-    let call = || event("tool_call", next_index, Some(tool.input.clone()), None);
+    let call = || {
+        event(
+            ToolEventKind::Call.as_str(),
+            next_index,
+            Some(tool.input.clone()),
+            None,
+        )
+    };
     match &tool.side {
         ToolSide::Pre => vec![call()],
         ToolSide::Post { output, .. } if call_recorded => {
-            vec![event("tool_result", next_index, None, output.clone())]
+            vec![event(
+                ToolEventKind::Result.as_str(),
+                next_index,
+                None,
+                output.clone(),
+            )]
         }
         ToolSide::Post { output, .. } => vec![
             call(),
-            event("tool_result", next_index + 1, None, output.clone()),
+            event(
+                ToolEventKind::Result.as_str(),
+                next_index + 1,
+                None,
+                output.clone(),
+            ),
         ],
     }
 }

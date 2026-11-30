@@ -1,12 +1,15 @@
 //! The hook-event surface driven from *outside* the crate, the way a sibling
 //! tool links it: `oneharness-core` publishes `hook_specs_for` + `install` so a
 //! consumer (allowlister) can install its own pre-tool gate, and
-//! `place_native` decides which hook bindings can carry a native event.
+//! `place_native` decides which hook bindings can carry a native event;
+//! `tool_events` numbers a captured tool payload's events.
 
 use oneharness_core::domain::config::parse;
+use oneharness_core::domain::events::ActionEvent;
 use oneharness_core::domain::harness::{by_id, HookBinding};
 use oneharness_core::domain::harness::{HarnessSpec, LargeInput};
 use oneharness_core::domain::hooks::{native_hook, place_native, HookEvent, HookShape, HookSpec};
+use oneharness_core::domain::recorded::{parse_payload, tool_events, PayloadAction, ToolPayload};
 use oneharness_core::io::hooks::{install, install_event, EventInstall, Scope};
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
@@ -155,4 +158,49 @@ fn install_event_reports_a_binding_with_no_native_event_and_writes_nothing() {
         }
     );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// A captured Claude Code tool payload, parsed the way `history record` does.
+fn captured_tool(name: &str) -> ToolPayload {
+    let path = format!(
+        "{}/../../tests/fixtures/hook-payloads/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let payload = parse_payload("claude-code", &std::fs::read(path).unwrap()).unwrap();
+    match payload.action {
+        PayloadAction::Tool(tool) => tool,
+        _ => panic!("{name} is a tool payload"),
+    }
+}
+
+/// `next_index` is read back from a session file, so it can be anything that
+/// parses: the events are numbered only while each index and the one after the
+/// last fit, and `None` otherwise, never an overflow.
+#[test]
+fn tool_events_number_only_indices_whose_successor_fits() {
+    let pre = captured_tool("claude-code-pre-tool-use-bash.json");
+    let post = captured_tool("claude-code-post-tool-use-bash.json");
+    let indices = |events: Option<Vec<_>>| {
+        events.map(|events: Vec<ActionEvent>| {
+            events.iter().map(|event| event.index).collect::<Vec<_>>()
+        })
+    };
+
+    // A post-tool payload with no recorded call is the call and its result.
+    assert_eq!(
+        indices(tool_events(&post, false, usize::MAX - 2)),
+        Some(vec![usize::MAX - 2, usize::MAX - 1])
+    );
+    assert_eq!(indices(tool_events(&post, false, usize::MAX - 1)), None);
+    // A pre-tool payload, or a result whose call is recorded, is one event.
+    assert_eq!(
+        indices(tool_events(&pre, false, usize::MAX - 1)),
+        Some(vec![usize::MAX - 1])
+    );
+    assert_eq!(
+        indices(tool_events(&post, true, usize::MAX - 1)),
+        Some(vec![usize::MAX - 1])
+    );
+    assert_eq!(indices(tool_events(&pre, false, usize::MAX)), None);
+    assert_eq!(indices(tool_events(&post, true, usize::MAX)), None);
 }

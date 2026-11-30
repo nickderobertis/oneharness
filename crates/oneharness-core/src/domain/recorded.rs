@@ -473,8 +473,21 @@ fn codex_answers(input: &Value, response: Option<&Value>) -> Vec<String> {
 /// pre-tool payload is the call. A post-tool payload is the result, preceded
 /// by the call when the session holds none for it (no pre-tool entry
 /// recorded it), so a viewer that draws calls draws this one.
+///
+/// `None` when the events' indices, and the one after the last, which the
+/// session numbers its next event from, do not fit in a `usize`: `next_index`
+/// is read back from a session file, so it can be anything that parses.
 #[must_use]
-pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -> Vec<ActionEvent> {
+pub fn tool_events(
+    tool: &ToolPayload,
+    call_recorded: bool,
+    next_index: usize,
+) -> Option<Vec<ActionEvent>> {
+    let count = match &tool.side {
+        ToolSide::Post { .. } if !call_recorded => 2,
+        _ => 1,
+    };
+    next_index.checked_add(count)?;
     let event = |kind: &str, index, input: Option<Value>, output: Option<String>| ActionEvent {
         kind: kind.to_string(),
         name: Some(tool.name.clone()),
@@ -496,7 +509,7 @@ pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -
             None,
         )
     };
-    match &tool.side {
+    Some(match &tool.side {
         ToolSide::Pre => vec![call()],
         ToolSide::Post { output, .. } if call_recorded => {
             vec![event(
@@ -515,7 +528,7 @@ pub fn tool_events(tool: &ToolPayload, call_recorded: bool, next_index: usize) -
                 output.clone(),
             ),
         ],
-    }
+    })
 }
 
 /// A turn's labels without the reserved [`RECORDED_LABEL`]: what the caller
@@ -615,11 +628,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            kinds(tool_events(&bash, false, 3)),
+            kinds(tool_events(&bash, false, 3).unwrap()),
             [("tool_call".to_string(), 3), ("tool_result".to_string(), 4)]
         );
         assert_eq!(
-            kinds(tool_events(&bash, true, 3)),
+            kinds(tool_events(&bash, true, 3).unwrap()),
             [("tool_result".to_string(), 3)]
         );
         let codex = tool("codex", "codex-post-tool-use-bash.json");

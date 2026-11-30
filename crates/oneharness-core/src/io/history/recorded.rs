@@ -587,10 +587,15 @@ impl RecordedSession {
             return Ok(());
         }
         if let Some(turn) = self.state.open_turn() {
-            // A call and its result take two indices from `next_event`, and the
-            // last one's successor becomes the turn's next: refuse a session
-            // file whose recorded indices leave no room, rather than overflow.
-            if self.state.turns[turn].next_event.checked_add(2).is_none() {
+            let call_recorded = self
+                .state
+                .tool_ids
+                .contains(&(ToolEventKind::Call, tool.call_id.clone()));
+            // `next_event` is read back from the file, so a corrupted index may
+            // leave no room: refuse the record rather than overflow.
+            let Some(events) =
+                recorded::tool_events(tool, call_recorded, self.state.turns[turn].next_event)
+            else {
                 return Err(OneharnessError::HistoryIo {
                     path: self.path.display().to_string(),
                     source: std::io::Error::new(
@@ -598,13 +603,7 @@ impl RecordedSession {
                         "the session's recorded event indices leave no index to record at",
                     ),
                 });
-            }
-            let call_recorded = self
-                .state
-                .tool_ids
-                .contains(&(ToolEventKind::Call, tool.call_id.clone()));
-            let events =
-                recorded::tool_events(tool, call_recorded, self.state.turns[turn].next_event);
+            };
             for event in events {
                 self.append_event(turn, event)?;
             }

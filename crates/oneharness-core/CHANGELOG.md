@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.35.4...oneharness-core-v0.36.0) - 2026-11-30
+
+### Added
+
+- *(history)* record a session oneharness did not launch as a regular history session through synced hooks ([#1690](https://github.com/nickderobertis/oneharness/pull/1690))
+
 ## [0.35.4](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.35.3...oneharness-core-v0.35.4) - 2026-11-30
 
 ### Added

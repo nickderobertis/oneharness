@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.32.6](https://github.com/nickderobertis/oneharness/compare/v0.32.5...v0.32.6) - 2026-11-30
+
+### Added
+
+- *(session)* report whether a session's conversation can be resumed, and its context size ([#1689](https://github.com/nickderobertis/oneharness/pull/1689))
+
 ## [0.32.5](https://github.com/nickderobertis/oneharness/compare/v0.32.4...v0.32.5) - 2026-11-25
 
 ### Fixed

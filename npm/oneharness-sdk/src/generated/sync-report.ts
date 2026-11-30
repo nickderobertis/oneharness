@@ -83,6 +83,12 @@ export interface SyncResult {
    * dropped. Omitted when empty.
    */
   unmapped_rules?: UnmappedRule[] | undefined;
+  /**
+   * Each `[[sync.hooks]]` entry whose `event` this harness has no native
+   * hook for: nothing was installed for it, and stderr warned naming it.
+   * The harness still counts as in sync under `--check`. Empty otherwise.
+   */
+  unsupported_hooks: UnsupportedHook[];
   [k: string]: unknown;
 }
 /**
@@ -122,5 +128,19 @@ export interface UnmappedRule {
    * The rule exactly as configured.
    */
   rule: string;
+  [k: string]: unknown;
+}
+/**
+ * One `[[sync.hooks]]` entry a harness installed nothing for.
+ */
+export interface UnsupportedHook {
+  /**
+   * The entry's `event`.
+   */
+  event: "pre-tool" | "post-tool" | "user-prompt" | "user-answer" | "turn-end";
+  /**
+   * Why the harness has no native hook for it.
+   */
+  reason: string;
   [k: string]: unknown;
 }

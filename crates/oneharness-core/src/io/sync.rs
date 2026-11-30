@@ -447,6 +447,10 @@ pub struct SyncResult {
     /// dropped. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmapped_rules: Vec<UnmappedRule>,
+    /// Each `[[sync.hooks]]` entry whose `event` this harness has no native
+    /// hook for: nothing was installed for it, and stderr warned naming it.
+    /// The harness still counts as in sync under `--check`. Empty otherwise.
+    pub unsupported_hooks: Vec<UnsupportedHook>,
     /// Under `--exact`: each entry the sync added (or would add) to this
     /// harness's permission lists. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -469,10 +473,20 @@ impl SyncResult {
             hooks: Vec::new(),
             unmapped: Vec::new(),
             unmapped_rules: Vec::new(),
+            unsupported_hooks: Vec::new(),
             added_rules: Vec::new(),
             removed_rules: Vec::new(),
         }
     }
+}
+
+/// One `[[sync.hooks]]` entry a harness installed nothing for.
+#[derive(Debug, Clone, PartialEq, Eq, schemars::JsonSchema, serde::Serialize)]
+pub struct UnsupportedHook {
+    /// The entry's `event`.
+    pub event: crate::domain::hooks::HookEvent,
+    /// Why the harness has no native hook for it.
+    pub reason: String,
 }
 
 /// One installed `[[sync.hooks]]` file.
@@ -668,17 +682,28 @@ pub fn sync_with(request: &SyncRequest, mode: SyncMode) -> Result<SyncReport, On
         // Normalized `[[sync.hooks]]` install into this harness's native shape,
         // independent of the permission/settings fragment above.
         let mut hooks = Vec::new();
-        for hook in cfg.sync.hook_specs_for(spec.id) {
+        let mut unsupported_hooks = Vec::new();
+        for (event, hook) in cfg.sync.event_hook_specs_for(spec.id) {
             let scope = if request.global {
                 crate::io::hooks::Scope::Global(&global_dirs)
             } else {
                 crate::io::hooks::Scope::Project(&project_dir)
             };
-            for write in crate::io::hooks::install(scope, spec, &hook, request.check)? {
-                hooks.push(HookFileResult {
-                    file: write.path.display().to_string(),
-                    status: write.status,
-                });
+            match crate::io::hooks::install_event(scope, spec, &hook, event, request.check)? {
+                crate::io::hooks::EventInstall::Installed(writes) => {
+                    hooks.extend(writes.into_iter().map(|write| HookFileResult {
+                        file: write.path.display().to_string(),
+                        status: write.status,
+                    }));
+                }
+                crate::io::hooks::EventInstall::Unsupported { reason } => {
+                    eprintln!(
+                        "oneharness: warning: `[[sync.hooks]]` event `{}` has no native hook in harness `{}` and was NOT installed into it: {reason}",
+                        event.as_str(),
+                        spec.id
+                    );
+                    unsupported_hooks.push(UnsupportedHook { event, reason });
+                }
             }
         }
 
@@ -689,6 +714,7 @@ pub fn sync_with(request: &SyncRequest, mode: SyncMode) -> Result<SyncReport, On
             hooks,
             unmapped: plan.unmapped,
             unmapped_rules,
+            unsupported_hooks,
             added_rules,
             removed_rules,
         });

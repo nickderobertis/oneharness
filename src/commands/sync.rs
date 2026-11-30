@@ -95,6 +95,13 @@ fn render_text(report: &SyncReport) -> String {
                 rule.reason
             ));
         }
+        for hook in &r.unsupported_hooks {
+            out.push_str(&format!(
+                "  unsupported hook ({}): {}\n",
+                hook.event.as_str(),
+                printable(&hook.reason)
+            ));
+        }
         for (verb, changes) in [("added", &r.added_rules), ("removed", &r.removed_rules)] {
             for change in changes {
                 out.push_str(&format!("  {tense}{verb}{}\n", rule_change(change)));

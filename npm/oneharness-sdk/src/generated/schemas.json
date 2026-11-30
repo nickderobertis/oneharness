@@ -18333,12 +18333,23 @@
         ]
       },
       "HookEntry": {
-        "description": "One `[[sync.hooks]]` entry: a pre-tool gate installed into each targeted harness.\nThe `command` may contain `{harness}`, replaced with the harness id when the\nhook is built (so one entry can route `mygate hook {harness}` to every CLI).",
+        "description": "One `[[sync.hooks]]` entry: a command installed into each targeted harness on\none lifecycle [`HookEvent`] — a pre-tool gate unless `event` names another.\nThe `command` may contain `{harness}`, replaced with the harness id when the\nhook is built (so one entry can route `mygate hook {harness}` to every CLI).\n\nNon-exhaustive so a field added later is no break: build one with\n`HookEntry { command, ..Default::default() }` inside this crate, or parse it.",
         "type": "object",
         "properties": {
           "command": {
-            "description": "The command the harness runs before a tool call. `{harness}` is\nsubstituted with the harness id. Required and non-empty.",
+            "description": "The command the harness runs on `event`. `{harness}` is substituted with\nthe harness id. Required and non-empty.",
             "type": "string"
+          },
+          "event": {
+            "description": "The event the command fires on. Absent means `pre-tool`, which renders\nexactly as an entry did before this field existed; a harness with no\nnative hook for the event installs nothing for the entry and `sync`\nreports it under `unsupported_hooks`.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HookEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "harnesses": {
             "description": "Restrict this entry to these harness ids; absent means every harness\nbeing synced.",
@@ -18351,7 +18362,7 @@
             }
           },
           "matcher": {
-            "description": "Tool-name matcher in the harness's dialect (most read it as a regex);\napplied to every targeted harness as written. Absent means match-all.",
+            "description": "Tool-name matcher in the harness's dialect (most read it as a regex);\napplied to every targeted harness as written. Absent means match-all.\nRefused beside `user-prompt`, `user-answer` and `turn-end`, whose matcher\noneharness chooses.",
             "type": [
               "string",
               "null"
@@ -18381,6 +18392,36 @@
           "timeout",
           "plugin_name",
           "harnesses"
+        ]
+      },
+      "HookEvent": {
+        "description": "The lifecycle event a normalized hook fires on — the `event` of a\n`[[sync.hooks]]` entry.",
+        "oneOf": [
+          {
+            "description": "Before a tool call runs: the gate every harness can install.",
+            "type": "string",
+            "const": "pre-tool"
+          },
+          {
+            "description": "After a tool call completes (Claude Code's and Codex's `PostToolUse`).",
+            "type": "string",
+            "const": "post-tool"
+          },
+          {
+            "description": "When the user submits a prompt (`UserPromptSubmit`).",
+            "type": "string",
+            "const": "user-prompt"
+          },
+          {
+            "description": "After the user answers the harness's own question tool, carrying the\nanswers: the `PostToolUse` of that one tool.",
+            "type": "string",
+            "const": "user-answer"
+          },
+          {
+            "description": "When the agent finishes responding (`Stop`).",
+            "type": "string",
+            "const": "turn-end"
+          }
         ]
       },
       "OutputFormat": {
@@ -18781,6 +18822,36 @@
           }
         ]
       },
+      "HookEvent": {
+        "description": "The lifecycle event a normalized hook fires on — the `event` of a\n`[[sync.hooks]]` entry.",
+        "oneOf": [
+          {
+            "description": "Before a tool call runs: the gate every harness can install.",
+            "type": "string",
+            "const": "pre-tool"
+          },
+          {
+            "description": "After a tool call completes (Claude Code's and Codex's `PostToolUse`).",
+            "type": "string",
+            "const": "post-tool"
+          },
+          {
+            "description": "When the user submits a prompt (`UserPromptSubmit`).",
+            "type": "string",
+            "const": "user-prompt"
+          },
+          {
+            "description": "After the user answers the harness's own question tool, carrying the\nanswers: the `PostToolUse` of that one tool.",
+            "type": "string",
+            "const": "user-answer"
+          },
+          {
+            "description": "When the agent finishes responding (`Stop`).",
+            "type": "string",
+            "const": "turn-end"
+          }
+        ]
+      },
       "HookFileResult": {
         "description": "One installed `[[sync.hooks]]` file.",
         "type": "object",
@@ -18887,6 +18958,13 @@
             "items": {
               "$ref": "#/$defs/UnmappedRule"
             }
+          },
+          "unsupported_hooks": {
+            "description": "Each `[[sync.hooks]]` entry whose `event` this harness has no native\nhook for: nothing was installed for it, and stderr warned naming it.\nThe harness still counts as in sync under `--check`. Empty otherwise.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/UnsupportedHook"
+            }
           }
         },
         "required": [
@@ -18894,7 +18972,8 @@
           "file",
           "status",
           "hooks",
-          "unmapped"
+          "unmapped",
+          "unsupported_hooks"
         ]
       },
       "SyncStatus": {
@@ -18941,6 +19020,24 @@
         "required": [
           "list",
           "rule",
+          "reason"
+        ]
+      },
+      "UnsupportedHook": {
+        "description": "One `[[sync.hooks]]` entry a harness installed nothing for.",
+        "type": "object",
+        "properties": {
+          "event": {
+            "description": "The entry's `event`.",
+            "$ref": "#/$defs/HookEvent"
+          },
+          "reason": {
+            "description": "Why the harness has no native hook for it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
           "reason"
         ]
       }

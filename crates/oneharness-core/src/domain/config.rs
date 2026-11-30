@@ -17,7 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::domain::fallback::RunMode;
 use crate::domain::harness::{self, SyncSpec};
 use crate::domain::history::{self, HistoryLabels};
-use crate::domain::hooks::HookSpec;
+use crate::domain::hooks::{HookEvent, HookSpec};
 use crate::domain::lean::ToolClass;
 use crate::domain::mode::PermissionMode;
 use crate::domain::report::OutputFormat;
@@ -544,17 +544,30 @@ pub struct SyncVariantConfig {
     pub settings: Option<toml::Value>,
 }
 
-/// One `[[sync.hooks]]` entry: a pre-tool gate installed into each targeted harness.
+/// One `[[sync.hooks]]` entry: a command installed into each targeted harness on
+/// one lifecycle [`HookEvent`] — a pre-tool gate unless `event` names another.
 /// The `command` may contain `{harness}`, replaced with the harness id when the
 /// hook is built (so one entry can route `mygate hook {harness}` to every CLI).
+///
+/// Non-exhaustive so a field added later is no break: build one with
+/// `HookEntry { command, ..Default::default() }` inside this crate, or parse it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct HookEntry {
-    /// The command the harness runs before a tool call. `{harness}` is
-    /// substituted with the harness id. Required and non-empty.
+    /// The command the harness runs on `event`. `{harness}` is substituted with
+    /// the harness id. Required and non-empty.
     pub command: String,
+    /// The event the command fires on. Absent means `pre-tool`, which renders
+    /// exactly as an entry did before this field existed; a harness with no
+    /// native hook for the event installs nothing for the entry and `sync`
+    /// reports it under `unsupported_hooks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<HookEvent>,
     /// Tool-name matcher in the harness's dialect (most read it as a regex);
     /// applied to every targeted harness as written. Absent means match-all.
+    /// Refused beside `user-prompt`, `user-answer` and `turn-end`, whose matcher
+    /// oneharness chooses.
     pub matcher: Option<String>,
     /// Timeout in seconds, for the harnesses whose hook schema carries one
     /// (Goose, Crush); ignored by the others.
@@ -867,6 +880,14 @@ fn validate_sync(sync_config: &SyncConfig) -> Result<(), String> {
     for entry in sync_config.hooks.iter().flatten() {
         if entry.command.trim().is_empty() {
             return Err("a `[[sync.hooks]]` entry needs a non-empty `command`".to_string());
+        }
+        if let (Some(event), Some(_)) = (entry.event, &entry.matcher) {
+            if event.owns_matcher() {
+                return Err(format!(
+                    "a `[[sync.hooks]]` entry with `event = \"{}\"` takes no `matcher`: oneharness chooses it",
+                    event.as_str()
+                ));
+            }
         }
         for id in entry.harnesses.iter().flatten() {
             if id.contains(':') {
@@ -1551,6 +1572,15 @@ impl SyncConfig {
     /// `{harness}` substituted in the command. Order follows the config (later
     /// entries install after earlier ones).
     pub fn hook_specs_for(&self, id: &str) -> Vec<HookSpec> {
+        self.event_hook_specs_for(id)
+            .into_iter()
+            .map(|(_, spec)| spec)
+            .collect()
+    }
+
+    /// [`hook_specs_for`](Self::hook_specs_for), each spec beside the
+    /// [`HookEvent`] its entry fires on (`pre-tool` when it names none).
+    pub fn event_hook_specs_for(&self, id: &str) -> Vec<(HookEvent, HookSpec)> {
         self.hooks
             .iter()
             .flatten()
@@ -1558,12 +1588,17 @@ impl SyncConfig {
                 Some(ids) => ids.iter().any(|h| h == id),
                 None => true,
             })
-            .map(|entry| HookSpec {
-                command: entry.command.replace("{harness}", id),
-                matcher: entry.matcher.clone(),
-                timeout: entry.timeout,
-                plugin_name: entry.plugin_name.clone(),
-                description: None,
+            .map(|entry| {
+                (
+                    entry.event.unwrap_or_default(),
+                    HookSpec {
+                        command: entry.command.replace("{harness}", id),
+                        matcher: entry.matcher.clone(),
+                        timeout: entry.timeout,
+                        plugin_name: entry.plugin_name.clone(),
+                        description: None,
+                    },
+                )
             })
             .collect()
     }
@@ -2397,6 +2432,59 @@ SHARED = "variant"
         let specs = merged.sync.hook_specs_for("claude-code");
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].command, "project gate");
+    }
+
+    #[test]
+    fn a_hook_entry_names_its_event_and_defaults_to_pre_tool() {
+        let c = parsed(
+            r#"
+            [[sync.hooks]]
+            command = "gate"
+
+            [[sync.hooks]]
+            command = "record {harness}"
+            event = "user-prompt"
+
+            [[sync.hooks]]
+            command = "after"
+            event = "post-tool"
+            matcher = "Bash"
+            "#,
+        );
+        let events: Vec<_> = c
+            .sync
+            .event_hook_specs_for("codex")
+            .into_iter()
+            .map(|(event, spec)| (event, spec.command, spec.matcher))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (HookEvent::PreTool, "gate".to_string(), None),
+                (HookEvent::UserPrompt, "record codex".to_string(), None),
+                (
+                    HookEvent::PostTool,
+                    "after".to_string(),
+                    Some("Bash".to_string())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matcher_beside_an_event_oneharness_matches_is_rejected() {
+        for event in ["user-prompt", "user-answer", "turn-end"] {
+            let err = parse(&format!(
+                "[[sync.hooks]]\ncommand = \"x\"\nevent = \"{event}\"\nmatcher = \"Bash\""
+            ))
+            .unwrap_err();
+            assert!(
+                err.contains(&format!("`event = \"{event}\"` takes no `matcher`")),
+                "{err}"
+            );
+        }
+        let err = parse("[[sync.hooks]]\ncommand = \"x\"\nevent = \"later\"").unwrap_err();
+        assert!(err.contains("later"), "{err}");
     }
 
     #[test]

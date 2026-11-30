@@ -120,7 +120,14 @@ pub fn session_context(
     let env_remove = cfg
         .variant_for(identity.as_str())
         .map_or_else(Vec::new, |variant| variant.unset_env.clone());
+    let token_is_a_file_name = context::is_conversation_file_token(&record.token);
     let found = match spec.id {
+        "claude-code" | "codex" if !token_is_a_file_name => Err(format!(
+            "the record at {} names token `{}`, which is no single file name, so no \
+             conversation file is looked up for it",
+            path.display(),
+            record.token.escape_debug()
+        )),
         "claude-code" => claude_conversation(&record, &env, &env_remove, project),
         "codex" => codex_conversation(&record, &env, &env_remove, project),
         other => Err(format!(

@@ -2,7 +2,8 @@
 //! so a journey can compact a session and see what the next turn is handed.
 //!
 //!   MOCK_CLAUDE_SESSIONS  act like Claude Code keeping transcripts under
-//!                   `$CLAUDE_CONFIG_DIR/projects/<dir>/<id>.jsonl`, where
+//!                   `$CLAUDE_CONFIG_DIR` (else `~/.claude`)
+//!                   `/projects/<dir>/<id>.jsonl`, where
 //!                   `<dir>` is the working directory with every character
 //!                   that is not an ASCII letter or digit made `-`, as Claude
 //!                   Code files them: `-p --input-format text` reads a turn
@@ -156,7 +157,8 @@ fn say(lines: &[String]) -> ! {
     std::process::exit(0);
 }
 
-/// `$CLAUDE_CONFIG_DIR/projects/<working directory as a dir name>`: the
+/// `$CLAUDE_CONFIG_DIR` (else `~/.claude`)
+/// `/projects/<working directory as a dir name>`: the
 /// directory as the process sees it, every unit that is not an ASCII letter or
 /// digit replaced with `-` (Claude Code's `replace(/[^a-zA-Z0-9]/g, "-")`).
 fn claude_store() -> PathBuf {
@@ -174,11 +176,13 @@ fn claude_store() -> PathBuf {
             std::iter::repeat_n(if c.is_ascii_alphanumeric() { c } else { '-' }, units)
         })
         .collect();
-    PathBuf::from(
-        std::env::var("CLAUDE_CONFIG_DIR").expect("MOCK_CLAUDE_SESSIONS needs CLAUDE_CONFIG_DIR"),
-    )
-    .join("projects")
-    .join(dir)
+    let user = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|_| std::env::var(user).map(|home| PathBuf::from(home).join(".claude")))
+        .expect("MOCK_CLAUDE_SESSIONS needs CLAUDE_CONFIG_DIR or a home directory")
+        .join("projects")
+        .join(dir)
 }
 
 /// The prompts a transcript hands its next turn: from the last compact

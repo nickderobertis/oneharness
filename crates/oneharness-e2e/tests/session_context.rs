@@ -57,6 +57,11 @@ fn oh(args: &[&str], envs: &[(&str, &str)]) -> Output {
 
 /// [`oh`] with the variables `unset` also removed from the environment.
 fn oh_unset(args: &[&str], envs: &[(&str, &str)], unset: &[&str]) -> Output {
+    oh_in(None, args, envs, unset)
+}
+
+/// [`oh_unset`] run from `dir` when it is given, as a caller in that project.
+fn oh_in(dir: Option<&Path>, args: &[&str], envs: &[(&str, &str)], unset: &[&str]) -> Output {
     let profiles = ProfileScratch::new();
     let mut cmd = Command::new(workspace_bin("oneharness"));
     for (var, _) in std::env::vars().filter(|(var, _)| {
@@ -81,6 +86,9 @@ fn oh_unset(args: &[&str], envs: &[(&str, &str)], unset: &[&str]) -> Output {
     }
     for key in unset {
         cmd.env_remove(key);
+    }
+    if let Some(dir) = dir {
+        cmd.current_dir(dir);
     }
     cmd.output().expect("run oneharness")
 }
@@ -495,12 +503,38 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
         "names the rollout: {reason}"
     );
 
-    // A record bound to a harness whose conversations oneharness does not read.
-    let record = find(&w.path("store"), "watch.json");
-    let mut other: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
-    other["harness"] = Value::from("opencode");
-    other["name"] = Value::from("elsewhere");
-    std::fs::write(record.with_file_name("elsewhere.json"), other.to_string()).unwrap();
+    // A session `run --session` recorded on a harness whose conversations
+    // oneharness does not read: OpenCode, answering with its captured stream.
+    let opencode = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/opencode_run.jsonl"),
+    )
+    .unwrap();
+    let ob = bin("opencode");
+    let out = oh(
+        &[
+            "run",
+            "--harness",
+            "opencode",
+            "--mode",
+            "bypass",
+            "--prompt",
+            "alpha",
+            "--session",
+            "elsewhere",
+            "--session-dir",
+            &store,
+            "--cwd",
+            &a,
+            "--bin",
+            &ob,
+        ],
+        &[("MOCK_STDOUT", &opencode)],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let opencode_token = json(&out)["session"]["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("opencode records its session: {out:?}"))
+        .to_string();
     let out = oh(
         &[
             "session",
@@ -518,8 +552,32 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
     let answer = json(&out);
     assert_eq!(answer["status"], "not-resumable", "{answer}");
     assert_eq!(answer["harness"], "opencode");
+    assert_eq!(answer["token"], opencode_token.as_str());
     let reason = answer["reason"].as_str().unwrap();
     assert!(reason.contains("`opencode`"), "{reason}");
+
+    // With neither `CODEX_HOME` nor a home directory there is no rollout to
+    // look for, and the answer says so.
+    let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let out = oh_unset(
+        &[
+            "session",
+            "context",
+            "--session",
+            "watch",
+            "--cwd",
+            &a,
+            "--session-dir",
+            &store,
+        ],
+        &[],
+        &[home_var],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let answer = json(&out);
+    assert_eq!(answer["status"], "not-resumable", "{answer}");
+    let reason = answer["reason"].as_str().unwrap();
+    assert!(reason.contains("no codex home"), "{reason}");
 
     // A refused invocation is not an answer.
     let out = oh(
@@ -539,5 +597,427 @@ fn session_context_reads_a_codex_rollout_and_refuses_what_it_cannot_answer() {
         String::from_utf8_lossy(&out.stderr).contains("--session"),
         "{out:?}"
     );
+}
+
+/// The answer about the size, when the conversation is there but its size is
+/// not read: `resumable`, `context_tokens` null, and a reason saying `says`.
+fn unknown_size(answer: &Value, says: &str) {
+    assert_eq!(answer["status"], "resumable", "{answer}");
+    assert!(answer["context_tokens"].is_null(), "{answer}");
+    let reason = answer["reason"].as_str().unwrap();
+    assert!(reason.contains(says), "expected `{says}`: {reason}");
+}
+
+/// The working-directory spelling Claude Code files a project under: every
+/// unit that is not an ASCII letter or digit made `-`.
+fn claude_dir_name(path: &Path) -> String {
+    path.display()
+        .to_string()
+        .chars()
+        .flat_map(|c| {
+            let (ch, n) = if c.is_ascii_alphanumeric() {
+                (c, 1)
+            } else {
+                ('-', c.len_utf16())
+            };
+            std::iter::repeat_n(ch, n)
+        })
+        .collect()
+}
+
+#[test]
+fn session_context_reads_a_claude_transcript_as_claude_code_writes_it() {
+    let w = World::new("claude-shapes");
+    // A project whose path is not ASCII: Claude Code files it one `-` per
+    // UTF-16 unit, so `é` is one and `🦀` two.
+    let sub = "a-é🦀";
+    std::fs::create_dir_all(w.path(sub)).unwrap();
+    let (project, store, home, b) = (w.s(sub), w.s("store"), w.s("home"), bin("claude-code"));
+    let env = [
+        ("CLAUDE_CONFIG_DIR", home.as_str()),
+        ("MOCK_CLAUDE_SESSIONS", "1"),
+    ];
+    let out = oh(
+        &[
+            "run",
+            "--harness",
+            "claude-code",
+            "--mode",
+            "bypass",
+            "--prompt",
+            "alpha",
+            "--session",
+            "watch",
+            "--session-dir",
+            &store,
+            "--cwd",
+            &project,
+            "--bin",
+            &b,
+        ],
+        &env,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let token = json(&out)["session"]["token"].as_str().unwrap().to_string();
+    let transcript = find(&w.path("home"), &format!("{token}.jsonl"));
+    let filed = transcript.parent().unwrap().file_name().unwrap();
+    assert!(
+        filed.to_string_lossy().ends_with("a----"),
+        "filed per UTF-16 unit: {}",
+        transcript.display()
+    );
+    let read = || w.context(sub, &[], &env);
+    let answer = read();
+    assert_eq!(answer["status"], "resumable", "{answer}");
+    assert_eq!(answer["token"], token.as_str());
+    assert_eq!(answer["context_tokens"], 3 + 1_000 + 101, "{answer}");
+
+    let original: Vec<String> = std::fs::read_to_string(&transcript)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let read_with = |lines: &[String]| {
+        std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+        read()
+    };
+    // The same transcript with its last assistant message's usage replaced.
+    let with_usage = |usage: Value| {
+        let mut lines: Vec<Value> = original
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let last = lines
+            .iter_mut()
+            .rev()
+            .find(|v| v["type"] == "assistant")
+            .expect("the mock recorded the call");
+        last["message"]["usage"] = usage;
+        lines.iter().map(Value::to_string).collect::<Vec<_>>()
+    };
+
+    // What is no model call of this conversation is passed over: a
+    // subagent's message, one Claude Code wrote itself, a line that is not
+    // JSON, and a final record cut off mid-write.
+    let mut noisy = original.clone();
+    noisy.extend([
+        r#"{"type":"assistant","isSidechain":true,"message":{"model":"claude","usage":{"input_tokens":99999}}}"#.to_string(),
+        r#"{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0}}}"#.to_string(),
+        "not json".to_string(),
+        r#"{"type":"assistant","message":{"usage":{"input_tokens":9"#.to_string(),
+    ]);
+    assert_eq!(read_with(&noisy)["context_tokens"], 3 + 1_000 + 101);
+
+    // Cache figures the message does not carry count as none.
+    let answer = read_with(&with_usage(serde_json::json!({"input_tokens": 7})));
+    assert_eq!(answer["context_tokens"], 7, "{answer}");
+    assert!(answer["reason"].is_null(), "{answer}");
+    // A cache figure that is there but is no count, and figures whose sum
+    // overflows, leave the size unread rather than guessed.
+    unknown_size(
+        &read_with(&with_usage(
+            serde_json::json!({"input_tokens": 4, "cache_read_input_tokens": -5}),
+        )),
+        "carries no readable usage",
+    );
+    unknown_size(
+        &read_with(&with_usage(
+            serde_json::json!({"input_tokens": u64::MAX, "cache_creation_input_tokens": 1}),
+        )),
+        "carries no readable usage",
+    );
+
+    // A transcript with no assistant message has no call to read.
+    let unanswered: Vec<String> = original
+        .iter()
+        .filter(|l| !l.contains(r#""type":"assistant""#))
+        .cloned()
+        .collect();
+    unknown_size(&read_with(&unanswered), "no assistant message");
+
+    // Compacted after its last call, the size is the old context's; the next
+    // call after the compaction is read again.
+    let mut compacted = original.clone();
+    compacted.push(r#"{"type":"system","subtype":"compact_boundary"}"#.to_string());
+    unknown_size(
+        &read_with(&compacted),
+        "compacted after its last model call",
+    );
+    compacted.push(
+        r#"{"type":"assistant","message":{"model":"claude","usage":{"input_tokens":8}}}"#
+            .to_string(),
+    );
+    assert_eq!(read_with(&compacted)["context_tokens"], 8);
+
+    // A transcript that is there but cannot be read: resumable, size unknown.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&transcript, original.join("\n") + "\n").unwrap();
+        std::fs::set_permissions(&transcript, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A superuser reads it regardless; there is nothing to show then.
+        if std::fs::read(&transcript).is_err() {
+            unknown_size(&read(), "could not be read");
+        }
+        std::fs::set_permissions(&transcript, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    // The store is a file anything may rewrite. A record whose token would
+    // step out of the transcript directory is not followed, even to a
+    // readable transcript waiting where it points.
+    std::fs::write(
+        w.path("home").join("escaped.jsonl"),
+        original.join("\n") + "\n",
+    )
+    .unwrap();
+    let record = find(&w.path("store"), "watch.json");
+    let mut tampered: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    tampered["token"] = Value::from("../../escaped");
+    std::fs::write(&record, tampered.to_string()).unwrap();
+    let answer = read();
+    assert_eq!(answer["status"], "not-resumable", "{answer}");
+    assert_eq!(answer["token"], "../../escaped");
+    let reason = answer["reason"].as_str().unwrap();
+    assert!(reason.contains("no single file name"), "{reason}");
+}
+
+#[test]
+fn session_context_finds_claude_code_where_its_identity_keeps_it() {
+    let w = World::new("claude-identity");
+    let b = bin("claude-code");
+    let (home_var, state_var) = if cfg!(windows) {
+        ("USERPROFILE", "LOCALAPPDATA")
+    } else {
+        ("HOME", "XDG_STATE_HOME")
+    };
+    let turn = |dir: Option<&Path>, args: &[&str], envs: &[(&str, &str)]| {
+        let mut argv = vec!["run", "--mode", "bypass", "--prompt", "alpha", "--bin", &b];
+        argv.extend_from_slice(args);
+        if !args.contains(&"--harness") {
+            argv.extend(["--harness", "claude-code"]);
+        }
+        let out = oh_in(dir, &argv, envs, &[]);
+        assert!(out.status.success(), "{out:?}");
+        json(&out)["session"]["token"].as_str().unwrap().to_string()
+    };
+    let ask = |dir: Option<&Path>, args: &[&str], envs: &[(&str, &str)]| {
+        let mut argv = vec!["session", "context"];
+        argv.extend_from_slice(args);
+        oh_in(dir, &argv, envs, &[])
+    };
+    let answer = |out: Output| {
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        json(&out)
+    };
+    let refused = |out: Output, says: &str| {
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(says), "expected `{says}`: {stderr}");
+    };
+
+    // No `--cwd`, no `--session-dir`, no `CLAUDE_CONFIG_DIR`: the caller's
+    // own directory, the platform's state directory and `~/.claude`.
+    let (home, state) = (w.s("home"), w.s("state"));
+    let env = [
+        (home_var, home.as_str()),
+        (state_var, state.as_str()),
+        ("MOCK_CLAUDE_SESSIONS", "1"),
+    ];
+    let a = w.path("a");
+    let token = turn(Some(&a), &["--session", "watch"], &env);
+    find(&w.path("home").join(".claude"), &format!("{token}.jsonl"));
+    find(&w.path("state"), "watch.json");
+    let got = answer(ask(Some(&a), &["--session", "watch"], &env));
+    assert_eq!(got["status"], "resumable", "{got}");
+    assert_eq!(got["token"], token.as_str());
+    assert_eq!(got["context_tokens"], 3 + 1_000 + 101, "{got}");
+    // Asked from another directory, the session is that directory's: none.
+    let got = answer(ask(Some(&w.path("b")), &["--session", "watch"], &env));
+    assert_eq!(got["status"], "not-resumable", "{got}");
+    // With no state directory either, there is no store to read: refused.
+    let out = oh_in(
+        Some(&a),
+        &["session", "context", "--session", "watch"],
+        &[],
+        &[home_var, state_var],
+    );
+    refused(out, "cannot resolve a session store directory");
+
+    let store = w.s("store");
+    let config = |name: &str, toml: &str| {
+        let path = w.path(name);
+        std::fs::write(&path, toml).unwrap();
+        path.display().to_string()
+    };
+
+    // A relative `CLAUDE_CONFIG_DIR` is the project's, for the harness and
+    // the answer alike.
+    let relative = config(
+        "relative.toml",
+        "[env]\nCLAUDE_CONFIG_DIR = \"rel-claude\"\nMOCK_CLAUDE_SESSIONS = \"1\"\n",
+    );
+    let bdir = w.s("b");
+    let at_b = [
+        "--session",
+        "rel",
+        "--session-dir",
+        &store,
+        "--cwd",
+        &bdir,
+        "--config",
+        &relative,
+    ];
+    let token = turn(None, &at_b, &[]);
+    find(&w.path("b").join("rel-claude"), &format!("{token}.jsonl"));
+    let got = answer(ask(None, &at_b, &[]));
+    assert_eq!(got["status"], "resumable", "{got}");
+    assert_eq!(got["token"], token.as_str());
+
+    // A variant's `env_file` names its identity's directory.
+    let env_file = w.path("work.env");
+    std::fs::write(
+        &env_file,
+        format!(
+            "CLAUDE_CONFIG_DIR={}\nMOCK_CLAUDE_SESSIONS=1\n",
+            w.s("work")
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let work = config(
+        "work.toml",
+        &format!(
+            "[harness.claude-code.variant.work]\nenv_file = {:?}\n",
+            env_file.display().to_string()
+        ),
+    );
+    let adir = w.s("a");
+    let as_work = |cfg: &str| -> Vec<String> {
+        [
+            "--session",
+            "work",
+            "--session-dir",
+            &store,
+            "--cwd",
+            &adir,
+            "--config",
+            cfg,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    };
+    let work_args = as_work(&work);
+    let work_args: Vec<&str> = work_args.iter().map(String::as_str).collect();
+    let mut run_args = work_args.clone();
+    run_args.extend(["--harness", "claude-code:work"]);
+    let token = turn(None, &run_args, &[]);
+    find(&w.path("work"), &format!("{token}.jsonl"));
+    let got = answer(ask(None, &work_args, &[]));
+    assert_eq!(got["status"], "resumable", "{got}");
+    assert_eq!(got["harness"], "claude-code:work");
+    assert_eq!(got["token"], token.as_str());
+    // An `env_from` whose source is unset is a configuration fault, as for a
+    // run: refused, not answered.
+    let missing = config(
+        "missing.toml",
+        "[harness.claude-code.variant.work.env_from]\n\
+         CLAUDE_CONFIG_DIR = \"OH_SESSION_CONTEXT_UNSET_SOURCE\"\n",
+    );
+    let missing_args = as_work(&missing);
+    let missing_args: Vec<&str> = missing_args.iter().map(String::as_str).collect();
+    refused(
+        oh_in(
+            None,
+            &[&["session", "context"][..], &missing_args].concat(),
+            &[],
+            &["OH_SESSION_CONTEXT_UNSET_SOURCE"],
+        ),
+        "variant environment indirection",
+    );
+    // So is an `env_file` that is gone.
+    std::fs::remove_file(&env_file).unwrap();
+    refused(
+        ask(None, &work_args, &[]),
+        "could not read variant environment file",
+    );
+
+    // A variant's `unset_env` keeps an ambient `CLAUDE_CONFIG_DIR` from
+    // locating its conversation: the harness falls back to `~/.claude`, and
+    // so does the answer.
+    let bare = config(
+        "bare.toml",
+        "[harness.claude-code.variant.bare]\nunset_env = [\"CLAUDE_CONFIG_DIR\"]\n",
+    );
+    let (ambient, home2) = (w.s("ambient"), w.s("home2"));
+    let env = [
+        ("CLAUDE_CONFIG_DIR", ambient.as_str()),
+        (home_var, home2.as_str()),
+        ("MOCK_CLAUDE_SESSIONS", "1"),
+    ];
+    let bare_args = [
+        "--session",
+        "bare",
+        "--session-dir",
+        &store,
+        "--cwd",
+        &adir,
+        "--config",
+        &bare,
+    ];
+    let token = turn(
+        None,
+        &[&bare_args[..], &["--harness", "claude-code:bare"]].concat(),
+        &env,
+    );
+    find(&w.path("home2").join(".claude"), &format!("{token}.jsonl"));
+    assert!(
+        !w.path("ambient").exists(),
+        "the ambient directory is unused"
+    );
+    let got = answer(ask(None, &bare_args, &env));
+    assert_eq!(got["status"], "resumable", "{got}");
+    assert_eq!(got["token"], token.as_str());
+
+    #[cfg(unix)]
+    {
+        // A project named through a symlink: a transcript filed under the
+        // spelling the project was named by, not the resolved one, is found.
+        std::fs::create_dir_all(w.path("c")).unwrap();
+        let link = w.path("link");
+        std::os::unix::fs::symlink(w.path("c"), &link).unwrap();
+        let (l, home3) = (link.display().to_string(), w.s("home3"));
+        let env = [
+            ("CLAUDE_CONFIG_DIR", home3.as_str()),
+            ("MOCK_CLAUDE_SESSIONS", "1"),
+        ];
+        let at_link = ["--session", "linked", "--session-dir", &store, "--cwd", &l];
+        let token = turn(None, &at_link, &env);
+        let transcript = find(&w.path("home3"), &format!("{token}.jsonl"));
+        let named = w
+            .path("home3")
+            .join("projects")
+            .join(claude_dir_name(&link));
+        assert_ne!(transcript.parent().unwrap(), named.as_path());
+        std::fs::rename(transcript.parent().unwrap(), &named).unwrap();
+        let got = answer(ask(None, &at_link, &env));
+        assert_eq!(got["status"], "resumable", "{got}");
+        assert_eq!(got["context_tokens"], 3 + 1_000 + 101, "{got}");
+
+        // A `--session-dir` that is not UTF-8 addresses no store: refused.
+        use std::os::unix::ffi::OsStrExt;
+        let out = Command::new(workspace_bin("oneharness"))
+            .args(["session", "context", "--session", "watch", "--session-dir"])
+            .arg(std::ffi::OsStr::from_bytes(b"/nowhere/\xff-store"))
+            .env("ONEHARNESS_NO_CONFIG", "1")
+            .output()
+            .expect("run oneharness");
+        refused(out, "is not valid UTF-8");
+    }
 }
 // llmlint: ignore-end[e2e_not_mocked]

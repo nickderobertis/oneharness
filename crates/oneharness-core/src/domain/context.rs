@@ -78,6 +78,21 @@ pub fn claude_project_dir_name(cwd: &str) -> String {
     out
 }
 
+/// Whether a recorded token can name a conversation file: one plain file-name
+/// component, so joining it under a harness's store can never reach outside
+/// that store. The session record is read back from disk, where anything may
+/// have rewritten it; a token with a path separator, a NUL, a drive prefix or
+/// a `.`/`..` component is refused rather than joined.
+#[must_use]
+pub fn is_conversation_file_token(token: &str) -> bool {
+    !token.is_empty()
+        && token != "."
+        && token != ".."
+        && !token
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':' | '\0') || c.is_control())
+}
+
 /// The longest [`claude_project_dir_name`] Claude Code uses verbatim; a
 /// longer one is cut to this many characters and suffixed with a hash of the
 /// path, so only its prefix can be predicted.
@@ -91,7 +106,9 @@ pub const CLAUDE_PROJECT_DIR_MAX: usize = 200;
 /// subagent's (`isSidechain`) and the ones Claude Code writes itself (model
 /// `<synthetic>`, all zeroes). A cache figure the message does not carry
 /// counts as none; a missing `input_tokens` does not, because then nothing
-/// says how large the prompt was.
+/// says how large the prompt was. A figure that is present but is no
+/// non-negative count (a string, a negative or fractional number), or a sum
+/// that overflows a `u64`, leaves the size unread rather than guessed.
 ///
 /// # Errors
 ///
@@ -115,10 +132,14 @@ pub fn claude_context_tokens(transcript: &str) -> Result<u64, String> {
                 }
                 let usage = value.pointer("/message/usage").and_then(Value::as_object);
                 let size = usage.and_then(|usage| {
-                    let figure = |key: &str| usage.get(key).and_then(Value::as_u64);
-                    let input = figure("input_tokens")?;
-                    let read = figure("cache_read_input_tokens").unwrap_or(0);
-                    let write = figure("cache_creation_input_tokens").unwrap_or(0);
+                    let input = usage.get("input_tokens").and_then(Value::as_u64)?;
+                    // Absent (or `null`) is none; present, it must be a count.
+                    let cached = |key: &str| match usage.get(key) {
+                        None | Some(Value::Null) => Some(0),
+                        Some(figure) => figure.as_u64(),
+                    };
+                    let read = cached("cache_read_input_tokens")?;
+                    let write = cached("cache_creation_input_tokens")?;
                     input.checked_add(read)?.checked_add(write)
                 });
                 last = Some(size);
@@ -143,7 +164,8 @@ pub fn claude_context_tokens(transcript: &str) -> Result<u64, String> {
             .to_string()),
         Some(None) => Err(
             "the transcript's last assistant message carries no readable \
-                           usage (`input_tokens`), so its context size could not be read"
+                           usage (an `input_tokens` count, and its cache figures as \
+                           counts if present), so its context size could not be read"
                 .to_string(),
         ),
         Some(Some(size)) => Ok(size),
@@ -318,6 +340,34 @@ mod tests {
             after.contains("compacted after its last model call"),
             "{after}"
         );
+    }
+
+    #[test]
+    fn claude_refuses_cache_figures_that_are_present_but_no_count() {
+        for bad in [r#""12""#, "-5", "1.5", "true"] {
+            let usage = format!(r#"{{"input_tokens":4,"cache_read_input_tokens":{bad}}}"#);
+            let err = claude_context_tokens(&assistant(&usage)).unwrap_err();
+            assert!(err.contains("carries no readable usage"), "{bad}: {err}");
+        }
+        // `null` is as absent.
+        assert_eq!(
+            claude_context_tokens(&assistant(
+                r#"{"input_tokens":4,"cache_creation_input_tokens":null}"#
+            )),
+            Ok(4)
+        );
+    }
+
+    #[test]
+    fn only_a_plain_file_name_is_a_conversation_token() {
+        for good in ["9e02ec47-3a9e-4737-a89a-ce9ed05abf43", "mock-1a-2", "a.b"] {
+            assert!(is_conversation_file_token(good), "{good}");
+        }
+        for bad in [
+            "", ".", "..", "../x", "a/b", r"a\b", "/abs", "C:x", "a\0b", "a\nb",
+        ] {
+            assert!(!is_conversation_file_token(bad), "{bad:?}");
+        }
     }
 
     #[test]

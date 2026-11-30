@@ -62,9 +62,19 @@ def shim_for(tmp: Path, real: Path, file: Path) -> Path:
     return shim
 
 
-def held_probe(tmp: Path, real: Path) -> tuple[Path, Path]:
+@dataclass(frozen=True)
+class HeldProbe:
+    """A `codex` wrapper whose next `--version` is held once `armed` exists."""
+
+    executable: Path
+    """The wrapper to measure in place of the real `codex`."""
+    armed: Path
+    """Touch it to hold the next version probe."""
+
+
+def held_probe(tmp: Path, real: Path) -> HeldProbe:
     """A `codex` that is `real`, but for the first `--version` asked of it once
-    the returned arming file exists: that one ignores SIGTERM and outstays
+    the returned `armed` file exists: that one ignores SIGTERM and outstays
     oneharness's version probe, so oneharness terminates it and the recorder's
     supervisor, outliving the dispatch, writes its measurement line only once
     the namespace's SIGKILL ends it — seconds after the dispatch has exited.
@@ -82,7 +92,7 @@ def held_probe(tmp: Path, real: Path) -> tuple[Path, Path]:
         f'exec "{real}" "$@"\n'
     )
     wrapper.chmod(0o755)
-    return wrapper, armed
+    return HeldProbe(executable=wrapper, armed=armed)
 
 
 def pending_markers(telemetry: Path) -> list[str]:
@@ -143,8 +153,8 @@ class OneLaunchOverItsLife(unittest.TestCase):
         telemetry = tmp / "telemetry"
         telemetry.mkdir()
         file = telemetry / "codex.jsonl"
-        real, hold_next_probe = held_probe(tmp, MOCK)
-        shim = shim_for(tmp, real, file)
+        probe = held_probe(tmp, MOCK)
+        shim = shim_for(tmp, probe.executable, file)
         release = tmp / "release"
         env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("ONEHARNESS_")},
@@ -188,7 +198,7 @@ class OneLaunchOverItsLife(unittest.TestCase):
         wait_for("the first turn", 60, lambda: live_turns(tmp / "mock") == 1)
         # The second dispatch's probe is held, so its measurement line lands
         # only after that dispatch has gone on and the record is read below.
-        hold_next_probe.touch()
+        probe.armed.touch()
         second = dispatch("two")
         wait_for("both turns live on the server", 60, lambda: live_turns(tmp / "mock") == 2)
         release.touch()

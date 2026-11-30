@@ -1824,6 +1824,144 @@ fn a_session_whose_only_turn_is_open_lists_inside_its_window_past_a_torn_registr
         listed(&["--since", "9999-12-31"]).is_empty(),
         "a later window omits it"
     );
+
+    // A session first recorded after the damage registers past the torn line
+    // rather than onto its end, so its one open turn lists too.
+    let later = "registry-after-torn-tail";
+    let prompt = edited("claude-code-user-prompt-submit.json", |payload| {
+        payload["session_id"] = json!(later);
+    });
+    assert_hook_ok(
+        &world.oh(&["history", "record", "claude-code"], &prompt),
+        "prompt",
+    );
+    let ids: Vec<Value> = listed(&[])
+        .iter()
+        .map(|entry| entry["id"].clone())
+        .collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert!(ids.contains(&json!(later)), "{ids:?}");
+}
+
+/// A question completion whose recording fails after its tool events land but
+/// before its answer turns do loses no answer: delivering it again records
+/// the answers alone, each once, and its events stay recorded once.
+#[cfg(unix)]
+#[test]
+fn a_question_completion_cut_short_by_a_failed_write_records_its_answers_when_delivered_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: geteuid reads the calling process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not bind root");
+        return;
+    }
+    let world = World::new("answers-cut-short");
+    let prompt = "claude-code-user-prompt-submit.json";
+    let completion = "claude-code-post-tool-use-ask-user-question.json";
+    for name in [
+        prompt,
+        "claude-code-pre-tool-use-bash.json",
+        "claude-code-post-tool-use-bash.json",
+        "claude-code-stop.json",
+        prompt,
+    ] {
+        world.record("claude-code", name);
+    }
+    // The first turn's close made today's run-index segment; a segment that
+    // cannot be written fails the completion at the close its first answer
+    // turn needs, after its tool events landed.
+    let index = world.store().join(".index.d");
+    let runs: Vec<PathBuf> = std::fs::read_dir(&index)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("runs-")
+        })
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let mode = |bits: u32| {
+        std::fs::set_permissions(&runs[0], std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o444);
+    let failed = world.oh(&["history", "record", "claude-code"], &fixture(completion));
+    mode(0o644);
+    assert_eq!(failed.status.code(), Some(1), "{}", describe(&failed));
+    assert!(failed.stdout.is_empty(), "{}", describe(&failed));
+    assert_eq!(
+        world.turns(CLAUDE_SESSION).len(),
+        2,
+        "no answer turn landed"
+    );
+
+    world.record("claude-code", completion);
+    world.record("claude-code", completion);
+    let typed = prompt_of(prompt);
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [
+            (typed.clone(), UserTurnSource::Prompt),
+            (typed.clone(), UserTurnSource::Prompt),
+            ("Large".to_string(), UserTurnSource::Answer),
+            (
+                "Roughly oval, with one flat edge".to_string(),
+                UserTurnSource::Answer
+            ),
+        ]
+    );
+    let question = "toolu_01Rxkj7t2HEwjQpCp2t8hAHm";
+    assert_eq!(
+        shown(&world.show(CLAUDE_SESSION))[1],
+        (
+            typed,
+            vec![
+                call("tool_call", "AskUserQuestion", question),
+                call("tool_result", "AskUserQuestion", question),
+            ]
+        ),
+        "the completion's events, recorded once"
+    );
+}
+
+/// A file whose first line carries the recorded mark but no `run-started`
+/// envelope is not a recorded session: no reader finds it as one, and a hook
+/// naming its id is refused rather than writing into it.
+#[test]
+fn a_first_line_with_the_recorded_mark_but_no_run_started_envelope_is_no_recorded_session() {
+    let world = World::new("foreign-opening");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let path = history_io::find_session_path(&world.store(), None, CLAUDE_SESSION)
+        .unwrap()
+        .expect("the recorded session's file");
+    let foreign = b"{\"recorded\":{\"source\":\"prompt\"}}\n";
+    // llmlint: ignore-block[tests_mirror_real_usage] A session file whose opening line is foreign is a state no interface produces on demand; the session file's line kinds are the store's documented on-disk contract (`docs/history-index.md`).
+    std::fs::write(&path, foreign).unwrap();
+    // llmlint: ignore-end[tests_mirror_real_usage]
+
+    assert_eq!(
+        history_io::find_session_path(&world.store(), None, CLAUDE_SESSION).unwrap(),
+        None
+    );
+    assert!(world.turns(CLAUDE_SESSION).is_empty());
+    let refused = world.oh(
+        &["history", "record", "claude-code"],
+        &fixture("claude-code-user-prompt-submit.json"),
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", describe(&refused));
+    assert!(refused.stdout.is_empty(), "{}", describe(&refused));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("is not a recorded session"),
+        "{}",
+        describe(&refused)
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        foreign,
+        "the file is untouched"
+    );
 }
 
 /// The store's writes can fail after the lock is taken: a registry that cannot
@@ -2271,7 +2409,7 @@ fn a_payload_naming_a_launched_runs_history_file_records_nothing() {
     assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
     assert!(output.stdout.is_empty(), "{}", describe(&output));
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("launched run's history file"),
+        String::from_utf8_lossy(&output.stderr).contains("is not a recorded session"),
         "{}",
         describe(&output)
     );

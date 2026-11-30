@@ -127,7 +127,9 @@ pub fn resolve_history_dir_from(
 ///
 /// [`OneharnessError::HistoryPayloadInvalid`] when the bytes are not a payload
 /// of `harness`, and [`OneharnessError::HistoryIo`] when the store cannot be
-/// written. Nothing is recorded in either case.
+/// written. An invalid payload records nothing. A write that fails part way
+/// keeps the lines that landed before it, and delivering the same payload
+/// again records only what did not land.
 pub fn record_payload(dir: &Path, harness: &str, payload: &[u8]) -> Result<(), OneharnessError> {
     let HookPayload {
         session_id,
@@ -249,16 +251,26 @@ pub(super) fn recorded_session_path(
     Ok(None)
 }
 
-/// Whether a session file's first line is a recorded turn's opening line.
+/// Whether a session file's first line is a recorded turn's opening line: a
+/// whole `run-started` line, newline-terminated, that carries the recorded
+/// mark. A line carrying the mark but no valid `run-started` envelope is not
+/// one, so such a file is never read or written as a recorded session.
 fn opens_recorded(path: &Path) -> std::io::Result<bool> {
     use std::io::BufRead;
 
     let mut first = Vec::new();
     std::io::BufReader::new(File::open(path)?).read_until(b'\n', &mut first)?;
-    Ok(serde_json::from_slice::<Value>(&first)
-        .ok()
-        .and_then(|line| RecordedTurn::of_line(&line))
-        .is_some())
+    let Some(first) = first.strip_suffix(b"\n") else {
+        return Ok(false);
+    };
+    let Ok(line) = serde_json::from_slice::<Value>(first) else {
+        return Ok(false);
+    };
+    Ok(RecordedTurn::of_line(&line).is_some()
+        && matches!(
+            serde_json::from_value::<HistoryLine>(line),
+            Ok(HistoryLine::RunStarted(_))
+        ))
 }
 
 /// A recorded session's registry entry: written once, when its file is
@@ -387,8 +399,9 @@ struct SessionState {
     /// `(event kind, tool call id)` of every tool event: a tool payload's
     /// identity once recorded.
     tool_ids: HashSet<(ToolEventKind, ToolCallId)>,
-    /// The question-tool call ids answer turns were begun for.
-    answered: HashSet<ToolCallId>,
+    /// How many answer turns were begun for each question-tool call id: a
+    /// completion whose recording was cut short begins only the rest.
+    answered: HashMap<ToolCallId, usize>,
     /// The project the session's closing lines name.
     project: Option<String>,
 }
@@ -409,7 +422,7 @@ impl SessionState {
             match serde_json::from_value::<HistoryLine>(value) {
                 Ok(HistoryLine::RunStarted(started)) => {
                     if let Some(answer_of) = recorded.as_ref().and_then(RecordedTurn::answer_of) {
-                        state.answered.insert(answer_of.clone());
+                        *state.answered.entry(answer_of.clone()).or_default() += 1;
                     }
                     state.by_id.insert(started.history_id, state.turns.len());
                     state.turns.push(Turn::opened(started, recorded));
@@ -518,10 +531,11 @@ impl RecordedSession {
                 let slug = history::project_slug(&project);
                 let path = dir.join(slug).join(format!("{session}.{SESSION_EXT}"));
                 // No recorded session holds the id, so a file already there is
-                // a launched run's history: never append a person's turns to it.
+                // a launched run's history, or one whose opening line is no
+                // recorded turn's: never append a person's turns to it.
                 if path.exists() {
                     return Err(invalid(format!(
-                        "session `{session}` names a launched run's history file, which a recorded session never writes into"
+                        "session `{session}` names a history file that is not a recorded session (a launched run's, or one with no recorded opening line), which a recorded session never writes into"
                     )));
                 }
                 let state = SessionState {
@@ -576,16 +590,33 @@ impl RecordedSession {
     }
 
     /// Record a tool payload: its events in the open turn, then the turns its
-    /// answers begin. A payload the session already holds records nothing.
+    /// answers begin. What the session already holds of it records nothing:
+    /// its events once their identity is held or any answer turn answers its
+    /// call (the events step runs before the first answer turn begins, so it
+    /// already ran, open turn or none), and as many of its answers as turns
+    /// already answer the call. A delivery repeated after a write cut it short
+    /// records only what did not land.
     fn tool(&mut self, tool: &ToolPayload) -> Result<(), OneharnessError> {
-        let held = self
-            .state
-            .tool_ids
-            .contains(&(tool.side.identity_kind(), tool.call_id.clone()))
-            || (!tool.answers().is_empty() && self.state.answered.contains(&tool.call_id));
-        if held {
-            return Ok(());
+        let answers_held = self.state.answered.get(&tool.call_id).copied().unwrap_or(0);
+        let events_held = answers_held > 0
+            || self
+                .state
+                .tool_ids
+                .contains(&(tool.side.identity_kind(), tool.call_id.clone()));
+        if !events_held {
+            self.tool_events(tool)?;
         }
+        for answer in tool.answers().iter().skip(answers_held) {
+            let turn = RecordedTurn::Answer {
+                answer_of: tool.call_id.clone(),
+            };
+            self.begin(answer, turn)?;
+        }
+        Ok(())
+    }
+
+    /// Append a tool payload's events to the open turn, if one is open.
+    fn tool_events(&mut self, tool: &ToolPayload) -> Result<(), OneharnessError> {
         if let Some(turn) = self.state.open_turn() {
             let call_recorded = self
                 .state
@@ -608,12 +639,6 @@ impl RecordedSession {
                 self.append_event(turn, event)?;
             }
         }
-        for answer in tool.answers() {
-            let turn = RecordedTurn::Answer {
-                answer_of: tool.call_id.clone(),
-            };
-            self.begin(answer, turn)?;
-        }
         Ok(())
     }
 
@@ -635,7 +660,7 @@ impl RecordedSession {
         line[RECORDED_FIELD] = serde_json::to_value(&recorded).map_err(OneharnessError::from)?;
         self.append_line(&line)?;
         if let Some(answer_of) = recorded.answer_of() {
-            self.state.answered.insert(answer_of.clone());
+            *self.state.answered.entry(answer_of.clone()).or_default() += 1;
         }
         let turn = self.state.turns.len();
         self.state.by_id.insert(started.history_id, turn);
@@ -779,7 +804,8 @@ fn registry_path(dir: &Path, date: UtcDate) -> PathBuf {
 }
 
 /// Append one registry entry to `date`'s registry file as one whole-line
-/// write, returning that file's name.
+/// write, returning that file's name. A torn tail an interrupted writer left
+/// is closed off in that same write, so it never swallows this entry.
 fn append_registry_entry(
     dir: &Path,
     entry: &RecordedSessionEntry,
@@ -788,13 +814,14 @@ fn append_registry_entry(
     let path = registry_path(dir, date);
     let segments = dir.join(INDEX_DIR);
     fs::create_dir_all(&segments).map_err(|source| history_io_error(&segments, source))?;
-    let mut bytes = serde_json::to_vec(entry).map_err(OneharnessError::from)?;
+    let mut file =
+        super::open_for_append(&path).map_err(|source| history_io_error(&path, source))?;
+    let mut bytes = Vec::new();
+    if super::ends_torn(&mut file).map_err(|source| history_io_error(&path, source))? {
+        bytes.push(b'\n');
+    }
+    serde_json::to_writer(&mut bytes, entry).map_err(OneharnessError::from)?;
     bytes.push(b'\n');
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|source| history_io_error(&path, source))?;
     super::write_whole_line(&mut file, &bytes).map_err(|source| history_io_error(&path, source))?;
     Ok(format!("{REGISTRY_PREFIX}{date}.{REGISTRY_EXT}"))
 }

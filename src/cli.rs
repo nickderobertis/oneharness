@@ -564,7 +564,9 @@ pub enum HistoryCommand {
     Migrate(HistoryMigrateArgs),
     /// Index every session line the dated index lacks: read every session file
     /// in the store and append one entry for each run or event line its date's
-    /// segment does not hold yet. Idempotent and append-only — it never
+    /// segment does not hold yet, and the registry entry each recorded session
+    /// lacks (what lists a session whose only turn is open). Idempotent and
+    /// append-only — it never
     /// rewrites a segment, a legacy index file or a session file — and never
     /// run implicitly. Reports what it added to each segment and names every
     /// file it could not read (`--format json` for the contract).

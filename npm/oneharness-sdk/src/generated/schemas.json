@@ -20449,7 +20449,7 @@
             "type": "string"
           },
           "segment": {
-            "description": "The segment's file name (`runs-YYYY-MM-DD.ndjson` or\n`events-YYYY-MM-DD.ndjson`).",
+            "description": "The segment's file name (`runs-YYYY-MM-DD.ndjson`,\n`events-YYYY-MM-DD.ndjson`, or a recorded-session registry's\n`recorded-YYYY-MM-DD.ndjson`).",
             "type": "string"
           }
         },

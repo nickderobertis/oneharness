@@ -1114,8 +1114,9 @@ impl Spill {
 /// What [`reindex`] appended to one segment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SegmentReindexSummary {
-    /// The segment's file name (`runs-YYYY-MM-DD.ndjson` or
-    /// `events-YYYY-MM-DD.ndjson`).
+    /// The segment's file name (`runs-YYYY-MM-DD.ndjson`,
+    /// `events-YYYY-MM-DD.ndjson`, or a recorded-session registry's
+    /// `recorded-YYYY-MM-DD.ndjson`).
     pub segment: String,
     /// The segment's path, as a display string.
     // llmlint: ignore[invalid_states_unrepresentable] An output projection for a JSON/SDK consumer, like `SessionSummary::path`; reindex appends through the typed path it built, never through this string.
@@ -1232,6 +1233,16 @@ pub fn reindex(dir: &Path) -> Result<HistoryReindexReport, OneharnessError> {
                 added,
             });
         }
+    }
+    // A recorded session whose only turn is open has no run or event line to
+    // index; its registry entry is what lists it, so a lost one is rebuilt too.
+    for registry in recorded::reindex_registry(dir)? {
+        report.entries_added += registry.added;
+        report.segments.push(SegmentReindexSummary {
+            segment: registry.file_name,
+            path: registry.path.display().to_string(),
+            added: registry.added,
+        });
     }
     Ok(report)
 }

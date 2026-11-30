@@ -34,7 +34,9 @@ entries as they land. Its one `recorded-YYYY-MM-DD.ndjson` entry, written when
 its file is created, is what lists it while its only turn is still open, before
 any event or closing line names it; that entry names the session's
 `session_path`, `name`, `harness_id`, `project` and `created_at`. No segment
-reader parses that file name, and `reindex` does not rewrite it. A recorded
+reader parses that file name. `reindex` never rewrites it, and appends the
+entry a recorded session file lacks, rebuilt from the file and dated by its
+first turn. A recorded
 turn's closing run line carries the instant the turn **began** in its
 `timestamp`, so its run entry's `recorded_at` is that instant too.
 

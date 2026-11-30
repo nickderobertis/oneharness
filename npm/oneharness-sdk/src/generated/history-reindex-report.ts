@@ -37,8 +37,9 @@ export interface SegmentReindexSummary {
    */
   path: string;
   /**
-   * The segment's file name (`runs-YYYY-MM-DD.ndjson` or
-   * `events-YYYY-MM-DD.ndjson`).
+   * The segment's file name (`runs-YYYY-MM-DD.ndjson`,
+   * `events-YYYY-MM-DD.ndjson`, or a recorded-session registry's
+   * `recorded-YYYY-MM-DD.ndjson`).
    */
   segment: string;
   [k: string]: unknown;

@@ -746,24 +746,117 @@ impl RecordedSession {
             project: self.project.clone(),
             created_at: UtcInstant::from_epoch(now_epoch_secs()),
         };
-        let path = self
-            .dir
-            .join(INDEX_DIR)
-            .join(format!("{REGISTRY_PREFIX}{}.{REGISTRY_EXT}", today()));
-        let mut bytes = serde_json::to_vec(&entry).map_err(OneharnessError::from)?;
-        bytes.push(b'\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(|source| history_io_error(&path, source))?;
-        super::write_whole_line(&mut file, &bytes).map_err(|source| history_io_error(&path, source))
+        append_registry_entry(&self.dir, &entry, today()).map(|_| ())
     }
 
     fn index(&self, entry: &HistoryIndexEntry) -> Result<(), OneharnessError> {
         append_index_entry(&self.dir, entry, Some(today()))
             .map_err(|source| history_io_error(&self.dir.join(INDEX_DIR), source))
     }
+}
+
+/// The registry file for `date`.
+fn registry_path(dir: &Path, date: UtcDate) -> PathBuf {
+    dir.join(INDEX_DIR)
+        .join(format!("{REGISTRY_PREFIX}{date}.{REGISTRY_EXT}"))
+}
+
+/// Append one registry entry to `date`'s registry file as one whole-line
+/// write, returning that file's name.
+fn append_registry_entry(
+    dir: &Path,
+    entry: &RecordedSessionEntry,
+    date: UtcDate,
+) -> Result<String, OneharnessError> {
+    let path = registry_path(dir, date);
+    let segments = dir.join(INDEX_DIR);
+    fs::create_dir_all(&segments).map_err(|source| history_io_error(&segments, source))?;
+    let mut bytes = serde_json::to_vec(entry).map_err(OneharnessError::from)?;
+    bytes.push(b'\n');
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|source| history_io_error(&path, source))?;
+    super::write_whole_line(&mut file, &bytes).map_err(|source| history_io_error(&path, source))?;
+    Ok(format!("{REGISTRY_PREFIX}{date}.{REGISTRY_EXT}"))
+}
+
+/// What [`reindex_registry`] appended to one registry file.
+pub(super) struct RegistryReindexed {
+    pub(super) file_name: String,
+    pub(super) path: PathBuf,
+    pub(super) added: usize,
+}
+
+/// Give every recorded session file the registry entry it lacks, as
+/// `history reindex` does for run and event lines: the entry a session whose
+/// only turn is open needs to be listed at all. Each is rebuilt from the file
+/// itself and dated by its first turn, whose instant it takes as `created_at`.
+/// A session file is read only when its first line marks it recorded, and one
+/// that cannot be read is skipped here (the reindex that walks the store has
+/// already named it). The existing entries are read once, so a second run
+/// appends nothing.
+pub(super) fn reindex_registry(dir: &Path) -> Result<Vec<RegistryReindexed>, OneharnessError> {
+    let held: HashSet<index::SessionPath> = registry_entries(dir, None)?
+        .into_iter()
+        .map(|entry| entry.session_path)
+        .collect();
+    let mut added: Vec<RegistryReindexed> = Vec::new();
+    for project in read_subdirs_if_present(dir)? {
+        let Some(slug) = project.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Ok(files) = fs::read_dir(&project) else {
+            continue;
+        };
+        for path in files.flatten().map(|file| file.path()) {
+            let Some(stem) = path
+                .extension()
+                .filter(|ext| *ext == SESSION_EXT)
+                .and(path.file_stem())
+                .and_then(|stem| stem.to_str())
+            else {
+                continue;
+            };
+            let Some(session_path) = index::SessionPath::new(slug, stem) else {
+                continue;
+            };
+            if held.contains(&session_path) || !opens_recorded(&path).unwrap_or(false) {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let state = SessionState::parse(&text);
+            let Some(first) = state.turns.first() else {
+                continue;
+            };
+            let created_at = first.started.started.clone();
+            let Some(date) = UtcDate::of_instant(&created_at) else {
+                continue;
+            };
+            let entry = RecordedSessionEntry {
+                schema_version: REGISTRY_SCHEMA_VERSION.to_string(),
+                session_path,
+                name: HistorySessionName::sanitize(first.started.harness_id.as_str()),
+                harness_id: first.started.harness_id.clone(),
+                project: state.project.clone().unwrap_or_else(|| slug.to_string()),
+                created_at,
+            };
+            let file_name = append_registry_entry(dir, &entry, date)?;
+            match added.iter_mut().find(|row| row.file_name == file_name) {
+                Some(row) => row.added += 1,
+                None => added.push(RegistryReindexed {
+                    path: registry_path(dir, date),
+                    file_name,
+                    added: 1,
+                }),
+            }
+        }
+    }
+    added.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+    Ok(added)
 }
 
 /// The store's record lock, taken exclusively: every recording writer of every

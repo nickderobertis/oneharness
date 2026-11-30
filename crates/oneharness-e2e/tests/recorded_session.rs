@@ -1994,3 +1994,43 @@ fn read_user_turns_reports_a_session_file_it_cannot_read() {
         "{error}"
     );
 }
+
+#[test]
+fn reindex_rebuilds_a_lost_index_for_a_session_whose_only_turn_is_open() {
+    let world = World::new("reindex-open");
+    world.record("claude-code", "claude-code-user-prompt-submit.json");
+    let prompt = prompt_of("claude-code-user-prompt-submit.json");
+    assert_eq!(world.list().len(), 1, "listed before the index is lost");
+
+    // The index is derived: losing all of it loses no history.
+    std::fs::remove_dir_all(world.store().join(".index.d")).unwrap();
+    assert!(world.list().is_empty(), "nothing names the session now");
+
+    let reindexed = world.oh(&["history", "reindex", "--format", "json"], b"");
+    assert!(reindexed.status.success(), "{}", describe(&reindexed));
+    let listed = world.list();
+    assert_eq!(listed.len(), 1, "{listed:#?}");
+    assert_eq!(listed[0]["id"], CLAUDE_SESSION);
+    assert_eq!(listed[0]["labels"]["oneharness.recorded"], "hooks");
+    assert_eq!(
+        texts(&world.turns(CLAUDE_SESSION)),
+        [(prompt, UserTurnSource::Prompt)]
+    );
+
+    // A second reindex finds the registry whole and adds nothing to it.
+    let again = world.oh(&["history", "reindex", "--format", "json"], b"");
+    assert!(again.status.success(), "{}", describe(&again));
+    let registry: Vec<String> = std::fs::read_dir(world.store().join(".index.d"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("recorded-")
+        })
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert_eq!(registry.concat().lines().count(), 1, "{registry:?}");
+    assert_eq!(world.list().len(), 1);
+}

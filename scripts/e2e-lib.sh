@@ -5354,6 +5354,13 @@ OH_RED_PNG_ESCAPED='\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44
 #      `compacted` record in the thread's rollout), where turn 1 had none.
 #   3. `oneharness compact`: answers `completed`.
 #   4. a resumed turn still recalls the code word planted in turn 1.
+# After the recall turn, `oneharness session context` must find the
+# conversation in the harness's own store and read its size as the last call
+# the report shows: the drift alarm for `domain::context`'s reading of that
+# store (claude-code's project-directory naming, cut and hashed past 200
+# characters, so its session runs in a cwd that long off Windows; its
+# transcript's usage and compaction boundary; codex's rollout `token_count`
+# and `compacted` records).
 # Quiet on success: the turns' own lines (oh_run's `driving:` among them) are
 # buffered and replayed only when the phase does not end in its PASS line, so
 # a pass prints that line alone and a failure or skip prints everything.
@@ -5427,7 +5434,19 @@ _oh_lean_session() {
   image="$native/red.png"
   printf '%b' "$OH_RED_PNG_ESCAPED" >"$dir/red.png" ||
     fail "could not write the test image into $dir — check that the host temp dir is writable"
-  local at=(--session "$session" --session-dir "$store" --cwd "$native")
+  local cwd="$native"
+  if [ "$id" = claude-code ]; then
+    case "$(uname -s)" in
+      MINGW* | MSYS* | CYGWIN*) ;;
+      *)
+        # Past Claude Code's 200-character project-directory name, which it
+        # cuts and suffixes with a hash.
+        cwd="$native/$(printf 'deep%.0s' {1..50})"
+        mkdir "$cwd" || fail "could not create the long working directory $cwd — check that the host temp dir is writable"
+        ;;
+    esac
+  fi
+  local at=(--session "$session" --session-dir "$store" --cwd "$cwd")
   local events=()
   [ "$id" = claude-code ] && events=(--events)
   local table="the $id row of domain::lean's translation table (crates/oneharness-core/src/domain/lean.rs)"
@@ -5522,12 +5541,44 @@ _oh_lean_session() {
     fail "$id: oneharness compact did not complete — read its outcome and stderr above, then check the compact-now entry in $table"
   fi
 
-  oh_run "$id" "What code word did I ask you to remember? Reply with only the code word." "${at[@]}"
+  oh_run "$id" "What code word did I ask you to remember? Reply with only the code word." "${at[@]}" "${events[@]+"${events[@]}"}"
   _oh_lean_turn_ok "$id" recall
   case "$(oh_field '(.results[0].text // "") + (.results[0].stdout // "")')" in *"$word"*) ;; *)
     oh_dump
     fail "$id: after compaction the session no longer recalls the code word ${word} — check the compact-now entry in $table"
     ;;
   esac
-  note "PASS: $id lean session (tool set, skills, MCP, image, calls, auto-compact, compact)"
+  _oh_lean_context "$id" "$bin" "$dir" "${at[@]}"
+  note "PASS: $id lean session (tool set, skills, MCP, image, calls, auto-compact, compact, session context)"
+}
+
+# `oneharness session context` over the session the last turn continued must
+# answer `resumable` with that turn's token, and a `context_tokens` equal to
+# the turn's last call as the report shows it: claude-code's input plus cache
+# figures (read from stream-json, not the transcript the verb reads); codex's
+# `input_tokens`, which already counts its cached ones.
+#   $1 harness id, $2 oneharness binary, $3 scratch directory, $4… the
+#   session's --session/--session-dir/--cwd arguments
+_oh_lean_context() {
+  local id="$1" bin="$2" dir="$3" errf answer rc token want got
+  shift 3
+  local reader="domain::context's reader of $id's stored conversation (crates/oneharness-core/src/domain/context.rs, crates/oneharness-core/src/io/context.rs)"
+  errf="$dir/context.stderr"
+  answer="$(ONEHARNESS_NO_CONFIG=1 "$bin" session context "$@" --format json 2>"$errf")" && rc=0 || rc=$?
+  token="$(oh_field '.results[0].session_id // ""')"
+  case "$id" in
+    claude-code) want="$(oh_field '(.results[0].calls // [])[-1] // {} | if .input_tokens then .input_tokens + (.cache_read_tokens // 0) + (.cache_write_tokens // 0) else "" end')" ;;
+    *) want="$(oh_field '(.results[0].calls // [])[-1].input_tokens // ""')" ;;
+  esac
+  [ -n "$want" ] || {
+    oh_dump
+    fail "$id: the recall turn reported no last call's input figure to hold session context to — compare the harness stdout above with the calls entry in the $id row of domain::lean's translation table"
+  }
+  got="$(printf '%s' "$answer" | jq -r --arg token "$token" \
+    'if .status == "resumable" and .token == $token then (.context_tokens // "null" | tostring) else "unresumable" end' 2>/dev/null)" || got=""
+  [ "$got" = "$want" ] && return
+  note "  session context exited $rc: ${answer:-<no stdout>}"
+  sed 's/^/    /' "$errf" >&2 || note "  could not read its stderr from $errf — check its permissions with ls -la"
+  note "  want: resumable, token $token, context_tokens $want (the recall turn's last call)"
+  fail "$id: session context did not read the conversation the harness stored as the report did — check $reader against the harness's store"
 }

@@ -11,6 +11,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::domain::lean::{
+    self, CLAUDE_CACHE_READ_TOKENS, CLAUDE_CACHE_WRITE_TOKENS, CLAUDE_INPUT_TOKENS,
+    CODEX_INPUT_TOKENS,
+};
+
 /// The [`SessionContext`] document's schema version, independent of the run
 /// report's and the session store's: the answer versions on its own cadence.
 pub const SCHEMA_VERSION: &str = "0.1";
@@ -99,6 +104,12 @@ pub fn is_conversation_file_token(token: &str) -> bool {
 /// path, so only its prefix can be predicted.
 pub const CLAUDE_PROJECT_DIR_MAX: usize = 200;
 
+/// Why no size is read when `domain::lean`'s `calls` row no longer names a
+/// usage record in the shape this reader takes.
+const USAGE_SELECTOR_UNREADABLE: &str =
+    "the usage selector in domain::lean's `calls` row is not the shape this reader \
+     takes, so no context size is read";
+
 /// The context size a Claude Code transcript's conversation had at its last
 /// model call: the input plus cache-read plus cache-write tokens of its last
 /// assistant message.
@@ -117,6 +128,14 @@ pub const CLAUDE_PROJECT_DIR_MAX: usize = 200;
 /// missing, or a compaction recorded after it, which leaves the last call's
 /// figure describing a context the conversation no longer has.
 pub fn claude_context_tokens(transcript: &str) -> Result<u64, String> {
+    // The usage record's place and names are the `calls` row's in
+    // `domain::lean`'s translation table: a transcript's `assistant` line is
+    // the stream-json `assistant` event as Claude Code persists it.
+    let Some((event, message_field, usage_field)) = lean::claude_usage_selector() else {
+        return Err(USAGE_SELECTOR_UNREADABLE.to_string());
+    };
+    let model = format!("/{message_field}/model");
+    let usage_at = format!("/{message_field}/{usage_field}");
     let mut last: Option<Option<u64>> = None;
     let mut compacted = false;
     for value in transcript
@@ -124,23 +143,22 @@ pub fn claude_context_tokens(transcript: &str) -> Result<u64, String> {
         .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
     {
         match value.get("type").and_then(Value::as_str) {
-            Some("assistant") => {
+            Some(found) if found == event => {
                 if value.get("isSidechain").and_then(Value::as_bool) == Some(true)
-                    || value.pointer("/message/model").and_then(Value::as_str)
-                        == Some("<synthetic>")
+                    || value.pointer(&model).and_then(Value::as_str) == Some("<synthetic>")
                 {
                     continue;
                 }
-                let usage = value.pointer("/message/usage").and_then(Value::as_object);
+                let usage = value.pointer(&usage_at).and_then(Value::as_object);
                 let size = usage.and_then(|usage| {
-                    let input = usage.get("input_tokens").and_then(Value::as_u64)?;
+                    let input = usage.get(CLAUDE_INPUT_TOKENS).and_then(Value::as_u64)?;
                     // Absent (or `null`) is none; present, it must be a count.
                     let cached = |key: &str| match usage.get(key) {
                         None | Some(Value::Null) => Some(0),
                         Some(figure) => figure.as_u64(),
                     };
-                    let read = cached("cache_read_input_tokens")?;
-                    let write = cached("cache_creation_input_tokens")?;
+                    let read = cached(CLAUDE_CACHE_READ_TOKENS)?;
+                    let write = cached(CLAUDE_CACHE_WRITE_TOKENS)?;
                     input.checked_add(read)?.checked_add(write)
                 });
                 last = Some(size);
@@ -188,6 +206,16 @@ pub fn claude_context_tokens(transcript: &str) -> Result<u64, String> {
 /// that does carries no readable `last_token_usage.input_tokens`, or a
 /// compaction (`compacted`) is recorded after it.
 pub fn codex_context_tokens(rollout: &str) -> Result<u64, String> {
+    // The record, its payload type and the usage record's pointer are the
+    // `calls` row's in `domain::lean`'s translation table, which
+    // `lean::codex_rollout_calls` reads the same rollout by.
+    let Some((record, kind, usage_at)) = lean::codex_usage_selector() else {
+        return Err(USAGE_SELECTOR_UNREADABLE.to_string());
+    };
+    // The object that reports a call is the usage record's parent (`info`).
+    let reported_at = usage_at
+        .rsplit_once('/')
+        .map_or(usage_at.as_str(), |(parent, _)| parent);
     // The last call's figure: `Some(None)` when that call's is unreadable.
     let mut last: Option<Option<u64>> = None;
     let mut compacted = false;
@@ -196,15 +224,17 @@ pub fn codex_context_tokens(rollout: &str) -> Result<u64, String> {
         .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
     {
         match value.get("type").and_then(Value::as_str) {
-            Some("event_msg")
-                if value.pointer("/payload/type").and_then(Value::as_str)
-                    == Some("token_count") =>
+            Some(found)
+                if found == record
+                    && value.pointer("/payload/type").and_then(Value::as_str) == Some(kind) =>
             {
-                let Some(info) = value.pointer("/payload/info").filter(|i| !i.is_null()) else {
+                if value.pointer(reported_at).is_none_or(Value::is_null) {
                     continue;
-                };
+                }
                 last = Some(
-                    info.pointer("/last_token_usage/input_tokens")
+                    value
+                        .pointer(&usage_at)
+                        .and_then(|usage| usage.get(CODEX_INPUT_TOKENS))
                         .and_then(Value::as_u64),
                 );
                 compacted = false;

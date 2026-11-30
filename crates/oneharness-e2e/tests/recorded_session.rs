@@ -597,6 +597,34 @@ fn history_record_turns_each_prompt_and_answer_into_a_turn_of_the_harness_sessio
     ] {
         world.record("claude-code", name);
     }
+    // More prompts in the same session: one after the Stop above, a Bash call
+    // in its turn, then one while that turn is still open (no Stop between),
+    // and a Bash call in that newest turn. Each is the captured payload with
+    // only its prompt, or its call id, changed.
+    let after_stop = "Now the second thing:\n  keep the  spacing,\ttabs and \u{e9}.\n";
+    let while_open = "And a third,\r\nsent before the second turn ended.";
+    let prompt = |text: &str| {
+        edited("claude-code-user-prompt-submit.json", |payload| {
+            payload["prompt"] = json!(text);
+        })
+    };
+    let bash = |id: &str| {
+        edited("claude-code-post-tool-use-bash.json", |payload| {
+            payload["tool_use_id"] = json!(id);
+        })
+    };
+    for (payload, what) in [
+        (prompt(after_stop), "a prompt after Stop"),
+        (bash("toolu_second_turn_bash"), "the second turn's call"),
+        (prompt(while_open), "a prompt while a turn is open"),
+        (bash("toolu_third_turn_bash"), "the third turn's call"),
+        (fixture("claude-code-stop.json"), "the last Stop"),
+    ] {
+        assert_hook_ok(
+            &world.oh(&["history", "record", "claude-code"], &payload),
+            what,
+        );
+    }
 
     let claude = world.turns(CLAUDE_SESSION);
     assert_eq!(
@@ -608,7 +636,10 @@ fn history_record_turns_each_prompt_and_answer_into_a_turn_of_the_harness_sessio
                 "Roughly oval, with one flat edge".to_string(),
                 UserTurnSource::Answer
             ),
-        ]
+            (after_stop.to_string(), UserTurnSource::Prompt),
+            (while_open.to_string(), UserTurnSource::Prompt),
+        ],
+        "every prompt and answer, byte for byte, in the order each began"
     );
     assert!(claude[0].text.contains('\n'), "the prompt is multi-line");
     assert!(claude.windows(2).all(|pair| pair[0].at <= pair[1].at));
@@ -658,6 +689,20 @@ fn history_record_turns_each_prompt_and_answer_into_a_turn_of_the_harness_sessio
                 vec![
                     call("tool_call", "Bash", "toolu_014A48Vp3GR4vfmVdHxYDMCD"),
                     call("tool_result", "Bash", "toolu_014A48Vp3GR4vfmVdHxYDMCD"),
+                ]
+            ),
+            (
+                after_stop.to_string(),
+                vec![
+                    call("tool_call", "Bash", "toolu_second_turn_bash"),
+                    call("tool_result", "Bash", "toolu_second_turn_bash"),
+                ]
+            ),
+            (
+                while_open.to_string(),
+                vec![
+                    call("tool_call", "Bash", "toolu_third_turn_bash"),
+                    call("tool_result", "Bash", "toolu_third_turn_bash"),
                 ]
             ),
         ]

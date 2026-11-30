@@ -140,6 +140,17 @@ fn install_event_reports_a_binding_with_no_native_event_and_writes_nothing() {
         ..*by_id("claude-code").unwrap()
     };
     let dir = ScratchDir::new("hook-events-unbound").unwrap();
+    // Compared rather than counted: under the leak gate the scratch dir
+    // already holds its run marker before anything is installed.
+    let entries = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = entries();
     let hook = HookSpec::command("record claude-code");
     let outcome = install_event(
         Scope::Project(dir.path()),
@@ -157,7 +168,7 @@ fn install_event_reports_a_binding_with_no_native_event_and_writes_nothing() {
                 .to_string()
         }
     );
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(entries(), before);
 }
 
 /// A captured Claude Code tool payload, parsed the way `history record` does.

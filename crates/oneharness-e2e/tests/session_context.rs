@@ -686,7 +686,9 @@ fn unknown_size(answer: &Value, says: &str) {
 }
 
 /// The working-directory spelling Claude Code files a project under: every
-/// unit that is not an ASCII letter or digit made `-`.
+/// unit that is not an ASCII letter or digit made `-`. Only the symlinked
+/// project, a unix-only journey, needs it spelled out.
+#[cfg(unix)]
 fn claude_dir_name(path: &Path) -> String {
     path.display()
         .to_string()

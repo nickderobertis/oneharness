@@ -24,7 +24,7 @@
 //!                   holding a newline stays one element), before answering
 //!   MOCK_HOOK_COMMAND  if set, fire a hook as a harness does before it answers:
 //!                   run this command through the platform shell (`sh -c`,
-//!                   `cmd /d /s /c`, verbatim, on Windows) in the inherited
+//!                   `%COMSPEC% /C`, verbatim, on Windows, as Codex does) in the inherited
 //!                   environment, with the file MOCK_HOOK_PAYLOAD names on its
 //!                   stdin, and write
 //!                   `{"exit":N,"stdout":"…"}` to MOCK_HOOK_RESULT once it exits
@@ -3125,17 +3125,20 @@ fn fire_hook(command: &str) {
         .ok()
         .and_then(|path| std::fs::read(path).ok())
         .unwrap_or_default();
-    // On Windows the command reaches `cmd` verbatim, as Node's `shell: true`
-    // hands it over (`cmd.exe /d /s /c "<command>"`): Rust's own argument
+    // On Windows the command reaches `cmd` verbatim, as Codex's hook runner
+    // hands it over (codex-rs/hooks/src/engine/command_runner.rs,
+    // `build_command`: `%COMSPEC%` else `cmd.exe`, `/C`, then the command
+    // wrapped in one pair of quotes through `raw_arg`). Rust's own argument
     // quoting would escape a quoted binary path's quotes as `\"`, which `cmd`
-    // does not read, so the hook would never start.
+    // does not read, so the hook would never start. (Claude Code runs a
+    // shell-form hook on Windows through Git Bash, else PowerShell, where the
+    // same quoted path is read as one word.)
     #[cfg(windows)]
     let mut shell = {
         use std::os::windows::process::CommandExt;
-        let mut shell = Command::new("cmd.exe");
-        shell
-            .args(["/d", "/s", "/c"])
-            .raw_arg(format!("\"{command}\""));
+        let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
+        let mut shell = Command::new(comspec);
+        shell.arg("/C").raw_arg(format!("\"{command}\""));
         shell
     };
     #[cfg(not(windows))]

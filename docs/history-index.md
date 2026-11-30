@@ -21,10 +21,22 @@ index**: nothing renames, rewrites, truncates or deletes a segment.
   .index.d/
     runs-YYYY-MM-DD.ndjson            # one entry per closing run line
     events-YYYY-MM-DD.ndjson          # one entry per event line
+    recorded-YYYY-MM-DD.ndjson        # one entry per recorded session, on its creation
+    recorded.lock                     # the lock every recorded-session write holds
   .index.jsonl                        # legacy: an older core's index
   .event-index.jsonl                  # legacy: an older core's event index
   .index.lock                         # legacy: an older core's lock
 ```
+
+A **recorded session** (`oneharness history record`, `record_user_turn`) is
+indexed like any other: its event and closing run lines get event and run
+entries as they land. Its one `recorded-YYYY-MM-DD.ndjson` entry, written when
+its file is created, is what lists it while its only turn is still open, before
+any event or closing line names it; that entry names the session's
+`session_path`, `name`, `harness_id`, `project` and `created_at`. No segment
+reader parses that file name, and `reindex` does not rewrite it. A recorded
+turn's closing run line carries the instant the turn **began** in its
+`timestamp`, so its run entry's `recorded_at` is that instant too.
 
 Dates are UTC. The segment extension is deliberately **not** `.jsonl`: every
 released core treats any subdirectory of the store as a project and any

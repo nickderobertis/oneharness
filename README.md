@@ -742,6 +742,8 @@ denied_tools = ["Bash(rm:*)"]        # synced into each harness's deny list
 # verbatim `[sync.harness.<id>.hooks]` table below, this reaches ALL harnesses.
 [[sync.hooks]]
 command = "mygate hook {harness}"   # required; {harness} → claude-code, codex, …
+# event = "post-tool"               # optional; pre-tool (default), post-tool,
+#                                   # user-prompt, user-answer, turn-end
 matcher = "Bash"                    # optional tool-name matcher (harness dialect)
 timeout = 10                        # optional; honored where the schema has one
 # plugin_name = "mygate"            # optional identity for plugin/Copilot files
@@ -1000,6 +1002,76 @@ shared file (Claude Code, Qwen, crush), written to a dedicated hooks file
 `hooks.json`, OpenCode's JS shim). One `[[sync.hooks]]` entry therefore installs the
 same gate into **all eight** harnesses. The per-harness install appears under a
 `hooks` array in each entry of the `sync` JSON report.
+
+An entry fires on one **`event`**. `pre-tool`, the default, is the gate above,
+rendered exactly as an entry with no `event` always was. The others land on
+the harness's own native event, beside any hook the project already declares
+there (a project's own `Stop` hook stays as it was):
+
+| `event` | fires | Claude Code | Codex |
+| --- | --- | --- | --- |
+| `pre-tool` | before a tool call | `PreToolUse` | `PreToolUse` |
+| `post-tool` | after a tool call completes | `PostToolUse` | `PostToolUse` |
+| `user-prompt` | when the user submits a prompt | `UserPromptSubmit` | `UserPromptSubmit` |
+| `user-answer` | after the user answers the harness's question tool | `PostToolUse` matched to `AskUserQuestion` | `PostToolUse` matched to `request_user_input` |
+| `turn-end` | when the agent finishes responding | `Stop` | `Stop` |
+
+oneharness chooses the matcher for `user-prompt`, `user-answer` and `turn-end`,
+so a `matcher` beside one of them is a usage error (exit 2); beside `post-tool`
+it means what it means beside `pre-tool`. Only Claude Code and Codex install
+the four new events today. Every other harness installs nothing for such an
+entry: its entry in the JSON report lists it under **`unsupported_hooks:
+[{event, reason}]`** (empty otherwise), stderr warns naming it, and the sync
+still succeeds, `--check` included, as `unmapped_rules` are treated. Project and
+`--global` syncs install the new events alike. Codex runs its hooks only with
+its hooks feature on (`codex -c features.hooks=true`, or `[features] hooks =
+true` in its config) and asks you to trust a new hook the first time it starts.
+
+**Recording a session you start yourself.** Four entries make a person's own
+Claude Code or Codex session (such as the one that launches an orchestration
+run) record itself into oneharness's history as a regular session, one turn per
+prompt and per question-tool answer, each holding that turn's tool calls:
+
+```toml
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "user-prompt"
+
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "user-answer"
+
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "post-tool"
+
+[[sync.hooks]]
+command = "oneharness history record {harness}"
+event = "turn-end"
+```
+
+```console
+oneharness sync            # this project; or `oneharness sync --global` for every project
+```
+
+**`oneharness history record <harness>`** reads one native hook payload of
+that harness (`claude-code` or `codex`) on stdin and records it into the
+history session whose id is the harness's own session id (`session_id` in the
+payload — what the harness exports to its tools as `CLAUDE_CODE_SESSION_ID` or
+`CODEX_THREAD_ID`). A prompt begins a turn whose prompt is the typed text, byte
+for byte; a question-tool answer begins one turn per answer (the picked
+option's label, or the text typed in its place); a pre- or post-tool payload
+adds the open turn's tool events; a turn end closes the turn; anything else
+records nothing. One payload delivered by two matching entries — an
+`AskUserQuestion` completion reaches both the `user-answer` and the matcher-less
+`post-tool` entry — records once. It writes to the store `history list` reads
+with no flags (`ONEHARNESS_HISTORY_DIR`, else `history_dir`, else the default),
+never writes stdout (a prompt hook's stdout joins the model's context), exits 0
+when it recorded or deliberately recorded nothing, and exits 1 with a one-line
+reason on stderr for input that is not a payload of that harness or a store it
+cannot write. It never exits 2, which a harness reads as blocking the prompt.
+Inside a harness session `oneharness run` launched it records nothing: that run
+keeps its own history, and a prompt oneharness delivered is no person's input.
 
 ```console
 oneharness sync                  # write/merge the harness config files in this project
@@ -3078,6 +3150,34 @@ oneharness history show <history-id>            # a run the dated index holds
 
 Opening a line's session by name reads that one file and no index, so it works
 for a run of any age — recorded before the dated index, or never reindexed.
+
+**Recorded sessions.** A harness session oneharness did not launch can record
+itself into the same store through synced hooks (see *Recording a session you
+start yourself* under *Syncing harness configs*). It is a regular session:
+`<history_dir>/<project-slug>/<harness session id>.jsonl`, holding the same
+`run-started`, `event` and `run` lines a launched session holds, so every
+reader shows it unchanged. Each turn's `prompt` is the person's words, its
+events are the tool calls made during it, and a turn still open (a session that
+ended without a turn end) reads as a run in flight. `history list` lists it
+beside the runs with the reserved label `oneharness.recorded: hooks` (so
+`--label oneharness.recorded=hooks` selects them), `history show <session id>`
+prints its turns in the order they began, and `find_session_path(dir, None,
+<session id>)` returns its file. Launched runs are reported exactly as before.
+
+`oneharness_core::io::history` is the one authoritative reading of the record:
+
+| name | does |
+| --- | --- |
+| `resolve_history_dir()` | the directory `history list` reads with no flags, from this process's environment and layered config |
+| `record_payload(dir, harness, payload)` | what `history record` itself calls with the stdin it read — how a test seeds a store through the real writer |
+| `record_user_turn(dir, harness, session_id, text, labels)` | append one complete turn whose prompt is `text`, byte for byte, read back with source `Recorded` and the caller's labels; creates the session file when none exists, and never closes, splits or reorders a turn the hooks hold open |
+| `read_user_turns(dir, session_id)` | every turn of that recorded session in the order they began, the open one included: `text`, `source` (`Prompt`, `Answer` or `Recorded`), `at` (UTC) and `labels`; a missing directory or session reads as empty |
+
+`record_user_turn` is how a program other than the harness records words a
+person gave that session elsewhere, such as an answer to an action item about
+it. Concurrent recorders — many sessions at once, or a hook and
+`record_user_turn` writing one session — take the store's record lock
+(`.index.d/recorded.lock`), so no line is lost or interleaved.
 
 `oneharness_core::io::history::read_pointers(path)` is the same read for a Rust
 consumer (`historyPointers()` / `history_pointers()` in the SDKs): the lines in

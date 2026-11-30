@@ -1274,8 +1274,15 @@ fn compact_hands_the_next_turn_the_compacted_context_on_claude_and_codex() {
 
         let argv_file = s.dir.join("argv");
         let argv_env = format!("MOCK_ARGV_FILE={}", argv_file.display());
-        let out = s.compact(id, &["--env", &argv_env]);
+        let env_file = s.dir.join("compaction-env.json");
+        let env_env = format!("MOCK_ENV_FILE={}", env_file.display());
+        let out = s.compact(id, &["--env", &argv_env, "--env", &env_env]);
         assert!(out.status.success(), "{id}: {out:?}");
+        // The compaction's harness is one oneharness launched, so a prompt hook
+        // it fires (`history record`) records no person's words.
+        let child_env: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&env_file).unwrap()).unwrap();
+        assert_eq!(child_env["ONEHARNESS_LAUNCHED_RUN"], "1", "{id}");
         let outcome = json(&out);
         assert_eq!(outcome["status"], "completed", "{id}: {outcome}");
         assert_eq!(outcome["harness"], id);

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::{
     HistoryClearArgs, HistoryCommand, HistoryListArgs, HistoryMigrateArgs, HistoryPointersArgs,
-    HistoryReindexArgs, HistoryShowArgs, HistoryWatchArgs, HistoryWatchFormat, StdoutFormat,
+    HistoryRecordArgs, HistoryReindexArgs, HistoryShowArgs, HistoryWatchArgs, HistoryWatchFormat,
+    StdoutFormat,
 };
 use crate::commands::{print_report, printable};
 use oneharness_core::domain::history::{
@@ -17,7 +18,6 @@ use oneharness_core::domain::history::{
 };
 use oneharness_core::domain::render::{render_event, render_history_show_text};
 use oneharness_core::errors::OneharnessError;
-use oneharness_core::io::config as config_io;
 use oneharness_core::io::history as history_io;
 use oneharness_core::io::history::{HistoryWindow, SessionSummary, UtcDate};
 use std::num::NonZeroU32;
@@ -25,6 +25,11 @@ use std::num::NonZeroU32;
 /// Exit codes (clap uses 2 for argument errors).
 const EXIT_OK: i32 = 0;
 const EXIT_NOT_FOUND: i32 = 1;
+/// `history record`'s one failure exit: the payload was not recorded whole —
+/// refused before any write, or a write that failed part way, whose landed
+/// lines stay and whose rest a repeated delivery records. Never 2, which a
+/// harness reads as blocking the prompt.
+const EXIT_RECORD_FAILED: i32 = 1;
 
 pub fn run(args: &crate::cli::HistoryArgs) -> Result<i32, OneharnessError> {
     match &args.command {
@@ -35,6 +40,43 @@ pub fn run(args: &crate::cli::HistoryArgs) -> Result<i32, OneharnessError> {
         HistoryCommand::Migrate(a) => migrate(a),
         HistoryCommand::Reindex(a) => reindex(a),
         HistoryCommand::Pointers(a) => pointers(a),
+        HistoryCommand::Record(a) => Ok(record(a)),
+    }
+}
+
+/// `history record <harness>`: one hook payload from stdin into the store
+/// `history list` reads with no flags. It is a harness's hook, so every way it
+/// can end is an exit code the harness reads as "carry on" or "this hook
+/// failed": 0 or 1 with a one-line reason on stderr, never 2 (a blocked
+/// prompt), and never a byte on stdout (which a prompt hook adds to the
+/// model's context).
+fn record(args: &HistoryRecordArgs) -> i32 {
+    use std::io::Read;
+
+    // A harness `oneharness run` launched already keeps its own history, and a
+    // prompt oneharness delivered is no person's input.
+    if std::env::var_os(oneharness_core::domain::recorded::LAUNCHED_ENV)
+        .is_some_and(|value| !value.is_empty())
+    {
+        return EXIT_OK;
+    }
+    let Some(harness) = &args.harness else {
+        eprintln!("oneharness: history record: name the harness whose payload stdin holds (`claude-code` or `codex`)");
+        return EXIT_RECORD_FAILED;
+    };
+    let mut payload = Vec::new();
+    if let Err(error) = std::io::stdin().read_to_end(&mut payload) {
+        eprintln!("oneharness: history record: could not read stdin: {error}");
+        return EXIT_RECORD_FAILED;
+    }
+    let recorded = history_io::resolve_history_dir()
+        .and_then(|dir| history_io::record_payload(&dir, harness, &payload));
+    match recorded {
+        Ok(()) => EXIT_OK,
+        Err(error) => {
+            eprintln!("oneharness: history record: {error}");
+            EXIT_RECORD_FAILED
+        }
     }
 }
 
@@ -248,12 +290,10 @@ fn resolve_dir(
 ) -> Result<PathBuf, OneharnessError> {
     let configured = match history_dir {
         Some(p) => Some(p.display().to_string()),
-        None => {
-            // Discover config from the current directory, mirroring `config`.
-            let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            let loaded = config_io::load(config, no_config, &start)?;
-            loaded.config.history_dir.clone()
-        }
+        // Discover config from the current directory, mirroring `config`:
+        // the library's resolution, so `history record` and a consumer's
+        // `resolve_history_dir` read the store these verbs read.
+        None => return history_io::resolve_history_dir_from(config, no_config),
     };
     history_io::resolve_dir(configured.as_deref()).ok_or(OneharnessError::HistoryNoDir)
 }
@@ -306,7 +346,15 @@ fn show(args: &HistoryShowArgs) -> Result<i32, OneharnessError> {
                 Ok(record) => {
                     return render_records(args.stdout, &[record]);
                 }
+                // A recorded session's id is the harness's own, often a UUID:
+                // a UUID no record holds may still name one.
                 Err(error @ OneharnessError::HistoryNotFound { .. }) => {
+                    if let Some(path) = history_io::find_session_path(&dir, None, needle)? {
+                        return render_entries(
+                            args.stdout,
+                            &history_io::read_session_display(&path)?,
+                        );
+                    }
                     eprintln!("oneharness: {error}");
                     return Ok(EXIT_NOT_FOUND);
                 }

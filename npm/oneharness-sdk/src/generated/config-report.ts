@@ -32,6 +32,11 @@ export type OutputFormat = "text" | "json" | "stream-json";
  */
 export type RunMode = "parallel" | "fallback";
 /**
+ * The lifecycle event a normalized hook fires on — the `event` of a
+ * `[[sync.hooks]]` entry.
+ */
+export type HookEvent = "pre-tool" | "post-tool" | "user-prompt" | "user-answer" | "turn-end";
+/**
  * A harness-agnostic class of built-in tool a turn may load (`tool_set`).
  */
 export type ToolClass = "shell" | "read";
@@ -388,16 +393,27 @@ export interface Field11 {
   [k: string]: unknown;
 }
 /**
- * One `[[sync.hooks]]` entry: a pre-tool gate installed into each targeted harness.
+ * One `[[sync.hooks]]` entry: a command installed into each targeted harness on
+ * one lifecycle [`HookEvent`] — a pre-tool gate unless `event` names another.
  * The `command` may contain `{harness}`, replaced with the harness id when the
  * hook is built (so one entry can route `mygate hook {harness}` to every CLI).
+ *
+ * Non-exhaustive so a field added later is no break: build one with
+ * `HookEntry { command, ..Default::default() }` inside this crate, or parse it.
  */
 export interface HookEntry {
   /**
-   * The command the harness runs before a tool call. `{harness}` is
-   * substituted with the harness id. Required and non-empty.
+   * The command the harness runs on `event`. `{harness}` is substituted with
+   * the harness id. Required and non-empty.
    */
   command: string;
+  /**
+   * The event the command fires on. Absent means `pre-tool`, which renders
+   * exactly as an entry did before this field existed; a harness with no
+   * native hook for the event installs nothing for the entry and `sync`
+   * reports it under `unsupported_hooks`.
+   */
+  event?: HookEvent | null | undefined;
   /**
    * Restrict this entry to these harness ids; absent means every harness
    * being synced.
@@ -406,6 +422,8 @@ export interface HookEntry {
   /**
    * Tool-name matcher in the harness's dialect (most read it as a regex);
    * applied to every targeted harness as written. Absent means match-all.
+   * Refused beside `user-prompt`, `user-answer` and `turn-end`, whose matcher
+   * oneharness chooses.
    */
   matcher: string | null;
   /**

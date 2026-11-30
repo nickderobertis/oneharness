@@ -33,6 +33,7 @@ pub mod mode;
 // it, so it is no surface of this crate.
 pub(crate) mod model_catalog;
 pub mod normalize;
+pub mod recorded;
 pub mod render;
 pub mod report;
 pub mod sdk;

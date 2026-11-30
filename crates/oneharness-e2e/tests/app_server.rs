@@ -1013,6 +1013,9 @@ fn server_may_hold(name: &str) -> bool {
         || CODEX_SERVER_ENV.contains(&name)
         || name.starts_with(CODEX_SERVER_ENV_PREFIX)
         || name == "ONEHARNESS_APP_SERVER_MARKER"
+        // Every harness oneharness spawns carries it, so the turns this server
+        // runs fire hooks that record no person's words (`history record`).
+        || name == oneharness_core::domain::recorded::LAUNCHED_ENV
         // Set by an instrumented mock's own profiling runtime inside its
         // process (the coverage run), never passed in by oneharness.
         || name.starts_with("__LLVM_PROFILE_")
@@ -1287,6 +1290,13 @@ fn each_pooled_dispatch_s_commands_see_exactly_its_own_environment() {
         .collect();
     assert!(stray.is_empty(), "the server was launched with {stray:?}");
     assert!(server_env.contains_key("ONEHARNESS_APP_SERVER_MARKER"));
+    // llmlint: ignore-block[e2e_not_mocked] Like every journey of this suite (module doc), the shared server is the shipped mock's app-server: the real Codex app-server cannot run in the deterministic gate, and the mock records the environment oneharness started it with, which is the thing asserted.
+    assert_eq!(
+        server_env[oneharness_core::domain::recorded::LAUNCHED_ENV],
+        "1",
+        "the shared server is a harness oneharness launched"
+    );
+    // llmlint: ignore-end[e2e_not_mocked]
     for dispatch_only in [
         "PER_DISPATCH",
         "ONLY_IN_THE_FIRST",

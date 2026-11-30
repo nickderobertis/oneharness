@@ -95,6 +95,13 @@ fn render_text(report: &SyncReport) -> String {
                 rule.reason
             ));
         }
+        for hook in &r.unsupported_hooks {
+            out.push_str(&format!(
+                "  unsupported hook ({}): {}\n",
+                hook.event.as_str(),
+                printable(&hook.reason)
+            ));
+        }
         for (verb, changes) in [("added", &r.added_rules), ("removed", &r.removed_rules)] {
             for change in changes {
                 out.push_str(&format!("  {tense}{verb}{}\n", rule_change(change)));
@@ -168,6 +175,20 @@ mod tests {
              goose:\n\
              \x20 settings: nothing to sync for this harness\n\
              \x20 unmapped (no mapping for this harness): allowed_tools, denied_tools\n"
+        );
+    }
+
+    #[test]
+    fn text_view_names_each_unsupported_hook_event_and_its_reason() {
+        let mut report = report(false);
+        report.results[1].unsupported_hooks = vec![oneharness_core::io::sync::UnsupportedHook {
+            event: oneharness_core::domain::hooks::HookEvent::TurnEnd,
+            reason: "no native event".to_string(),
+        }];
+        let text = render_text(&report);
+        assert!(
+            text.ends_with("  unsupported hook (turn-end): no native event\n"),
+            "{text}"
         );
     }
 

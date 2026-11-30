@@ -790,6 +790,7 @@ fn start(entry: &Path, plan: &LaunchPlan, linger: Duration) -> io::Result<Server
     if plan.env_clear {
         command.env_clear();
     }
+    command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     for (key, value) in &plan.env {
         command.env(key, value);
     }

@@ -667,7 +667,9 @@ pub enum HistoryCommand {
     Migrate(HistoryMigrateArgs),
     /// Index every session line the dated index lacks: read every session file
     /// in the store and append one entry for each run or event line its date's
-    /// segment does not hold yet. Idempotent and append-only — it never
+    /// segment does not hold yet, and the registry entry each recorded session
+    /// lacks (what lists a session whose only turn is open). Idempotent and
+    /// append-only — it never
     /// rewrites a segment, a legacy index file or a session file — and never
     /// run implicitly. Reports what it added to each segment and names every
     /// file it could not read (`--format json` for the contract).
@@ -681,6 +683,26 @@ pub enum HistoryCommand {
     /// A missing file reads as empty; a torn or foreign line is counted as
     /// skipped, never an error.
     Pointers(HistoryPointersArgs),
+    /// Record one native hook payload (read on stdin) into the history of the
+    /// harness session that fired it: the command a synced `[[sync.hooks]]`
+    /// entry runs (`oneharness history record {harness}`), so a session
+    /// oneharness did not launch records itself as a regular history session.
+    /// A prompt begins a turn, a question-tool answer begins one turn per
+    /// answer, a tool payload adds the open turn's tool events, and a turn end
+    /// closes it. Writes nothing to stdout, exits 0 when it recorded the payload
+    /// or deliberately recorded nothing (inside a harness `oneharness run`
+    /// launched, or for an event nothing is recorded for), and 1 with a reason
+    /// on stderr otherwise; never 2, which a harness reads as blocking the
+    /// prompt. The store is the one `history list` reads with no flags.
+    Record(HistoryRecordArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct HistoryRecordArgs {
+    /// The harness whose payload stdin holds: `claude-code` or `codex`.
+    /// Optional to clap, so a hook missing it exits 1 rather than clap's 2.
+    #[arg(value_name = "HARNESS")]
+    pub harness: Option<String>,
 }
 
 #[derive(Args, Debug)]

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::domain::harness::{HarnessSpec, HookBase, HookBinding};
-use crate::domain::hooks::{render, HookSpec};
+use crate::domain::hooks::{native_hook, place_native, render, HookEvent, HookSpec};
 use crate::domain::sync::deep_merge;
 use crate::errors::OneharnessError;
 use crate::io::sync::{write_atomically, FileStatus};
@@ -158,6 +158,60 @@ pub fn install(
             Ok(vec![write_text(&anchor, &content, check)?])
         }
     }
+}
+
+/// What [`install_event`] did with one hook on one event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventInstall {
+    /// Installed (or, under `check`, planned): a write per file touched.
+    Installed(Vec<HookWrite>),
+    /// The harness has no native hook for the event, so nothing was touched;
+    /// `reason` says why, for the caller to report rather than drop.
+    Unsupported { reason: String },
+}
+
+/// Install `hook` on `event` into `spec`'s config at `scope`. `pre-tool` is
+/// exactly [`install`]; any other event lands on the harness's native event
+/// for it ([`native_hook`]), beside whatever the file already holds there — a
+/// project's own `Stop` hook stays as it was, since the merge unions hook
+/// lists. A harness with no such event is [`EventInstall::Unsupported`], with
+/// no file touched.
+///
+/// # Errors
+///
+/// As [`install`].
+pub fn install_event(
+    scope: Scope,
+    spec: &HarnessSpec,
+    hook: &HookSpec,
+    event: HookEvent,
+    check: bool,
+) -> Result<EventInstall, OneharnessError> {
+    let native = match native_hook(spec.id, event) {
+        Ok(None) => return install(scope, spec, hook, check).map(EventInstall::Installed),
+        Ok(Some(native)) => native,
+        Err(reason) => return Ok(EventInstall::Unsupported { reason }),
+    };
+    let placed = match place_native(hook, spec.hooks.as_ref(), native) {
+        Ok(placed) => placed,
+        Err(why) => {
+            return Ok(EventInstall::Unsupported {
+                reason: format!(
+                    "harness `{}` has no `{}` event: {why}",
+                    spec.id,
+                    event.as_str()
+                ),
+            })
+        }
+    };
+    let name = hook.plugin_name.as_deref().unwrap_or(DEFAULT_PLUGIN_NAME);
+    let anchor = anchor_for(&scope, spec, placed.binding, name)?;
+    Ok(EventInstall::Installed(vec![merge_json(
+        &anchor,
+        &wrap(placed.path, placed.value),
+        placed.seed,
+        check,
+    )?]))
 }
 
 /// A byte-level snapshot of config files about to be touched by an ephemeral

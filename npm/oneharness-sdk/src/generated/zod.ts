@@ -21,6 +21,7 @@ import type {
   Field9,
   HarnessReport,
   HookEntry,
+  HookEvent,
   SyncHarnessPolicyReport,
   SyncPolicyReport,
   SyncVariantPolicyReport,
@@ -90,6 +91,7 @@ import type {
   SyncResult,
   SyncStatus,
   UnmappedRule,
+  UnsupportedHook,
 } from "./sync-report.js";
 import type { UsageOptions } from "./usage-options.js";
 import type {
@@ -3122,11 +3124,20 @@ export const HistoryWindowSchema: z.ZodType<HistoryWindow> = z.union([
 
 export const HookEntrySchema: z.ZodType<HookEntry> = z.strictObject({
   command: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  event: z.union([z.lazy(() => HookEventSchema), z.null()]).optional(),
   harnesses: z.union([z.array(z.string()), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   matcher: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   plugin_name: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   timeout: z.union([z.int().gte(0), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
 });
+
+export const HookEventSchema: z.ZodType<HookEvent> = z.union([
+  z.literal("pre-tool"),
+  z.literal("post-tool"),
+  z.literal("user-prompt"),
+  z.literal("user-answer"),
+  z.literal("turn-end"),
+]);
 
 export const HookFileResultSchema: z.ZodType<HookFileResult> = z.looseObject({
   file: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -3638,6 +3649,9 @@ export const SyncResultSchema: z.ZodType<SyncResult> = z.looseObject({
   status: z.lazy(() => SyncStatusSchema).refine((value) => value !== undefined, { message: "Required" }),
   unmapped: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   unmapped_rules: z.array(z.lazy(() => UnmappedRuleSchema)).optional(),
+  unsupported_hooks: z
+    .array(z.lazy(() => UnsupportedHookSchema))
+    .refine((value) => value !== undefined, { message: "Required" }),
 });
 
 export const SyncStatusSchema: z.ZodType<SyncStatus> = z.union([
@@ -3699,6 +3713,11 @@ export const UnmappedRuleSchema: z.ZodType<UnmappedRule> = z.looseObject({
 export const UnreadableSessionFileSchema: z.ZodType<UnreadableSessionFile> = z.looseObject({
   error: z.string().refine((value) => value !== undefined, { message: "Required" }),
   path: z.string().refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const UnsupportedHookSchema: z.ZodType<UnsupportedHook> = z.looseObject({
+  event: z.lazy(() => HookEventSchema).refine((value) => value !== undefined, { message: "Required" }),
+  reason: z.string().refine((value) => value !== undefined, { message: "Required" }),
 });
 
 export const UsageSchema: z.ZodType<Usage> = z.looseObject({

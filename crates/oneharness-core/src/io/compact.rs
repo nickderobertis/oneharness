@@ -525,6 +525,7 @@ fn drive(
     if let Some(dir) = &launch.cwd {
         command.current_dir(dir);
     }
+    command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     for key in &launch.env_remove {
         command.env_remove(key);
     }

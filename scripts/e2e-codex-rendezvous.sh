@@ -87,7 +87,8 @@ args[at]="unix://$private"
 child=$!
 # A stop reaches Codex itself too (every process carrying the server marker);
 # passing it on just keeps this wrapper from outliving its child.
-trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT HUP
+stopped=false
+trap 'stopped=true; kill -TERM "$child" 2>/dev/null || true' TERM INT HUP
 
 # Nothing can reach the server until PATH exists, so waiting here races only
 # Codex itself.
@@ -138,11 +139,15 @@ printf '%s\n' "$line" >>"$evidence" || die "cannot append the rendezvous evidenc
 { ln -s "$target" "$path.$$.partial" && mv -f "$path.$$.partial" "$path"; } ||
   die "cannot link $path to the socket at $target (the error above); check the permissions of $dir"
 
+# A stop interrupts `wait`, which then returns the signal's status (143), not
+# Codex's. Codex can be gone, and reaped, before this wrapper runs again, so
+# whether it is alive cannot tell the two apart: wait again after any stop,
+# which returns the status Codex exited with.
 rc=0
 while :; do
-  rc=0
+  stopped=false rc=0
   wait "$child" || rc=$?
-  kill -0 "$child" 2>/dev/null || break
+  [ "$stopped" = true ] || break
 done
 rm -f "$private" || printf 'e2e-codex-rendezvous: could not remove %s; delete it by hand\n' "$private" >&2
 exit "$rc"

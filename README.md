@@ -2843,6 +2843,41 @@ timeout; `error` says which) or `unsupported` (exit 1), with
 and the compaction's own `usage`. A session unknown to the store, or bound to
 another identity than `--harness`, is refused (exit 2) as `run` refuses it.
 
+**`oneharness session context --session NAME [--cwd DIR] [--session-dir DIR]
+[--config FILE]... [--no-config] [--format json]`** reads a named session
+without changing anything (library: `oneharness_core::io::context::
+session_context`; SDKs: `sessionContext` / `session_context`), so a caller can
+decide, before continuing it, whether to `compact` it first or to start fresh.
+`--cwd` is the project the session was run in (default: the current
+directory): it keys both the session store and the harness's own. The answer:
+
+```json
+{"schema_version": "0.1", "session": "watch", "harness": "claude-code",
+ "token": "9e02ec47-…", "status": "resumable", "context_tokens": 2105, "reason": null}
+```
+
+- **`status`** is `resumable` when the record's conversation is still in the
+  harness's store, and `not-resumable` when nothing is recorded for `NAME` in
+  `--cwd`, when the record outlives its conversation (the transcript or rollout
+  is gone, which a `run --session` would hit as `session_not_found`), or when
+  it is bound to a harness other than Claude Code or Codex, whose stored
+  conversation oneharness does not read. `reason` says which, naming the path
+  it looked under.
+- **`context_tokens`** is the conversation's size at its last model call, read
+  from the harness's own store. Claude Code: the input + cache-read +
+  cache-write tokens of the last assistant message in
+  `<config dir>/projects/<cwd, every non-alphanumeric character as ->/<token>.jsonl`.
+  Codex: `info.last_token_usage.input_tokens` of the last `event_msg`
+  `token_count` in `$CODEX_HOME/sessions/**/rollout-*-<thread>.jsonl`, which
+  already counts its `cached_input_tokens`. It is `null`, with `reason` saying
+  why, when that usage cannot be read — or when the conversation was compacted
+  after its last call — and the status stays `resumable`.
+- The config dir is the bound identity's environment, as for `run` and
+  `compact`: a variant's `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, else the
+  process's, else `~/.claude` / `~/.codex`.
+- **Exit codes:** `0` for both statuses (an answer, not a failure); `2` for a
+  refused invocation (an empty `--session`, an invalid config).
+
 The translation, from one table in the source (`domain::lean::TRANSLATIONS`,
 which also cites the evidence for each entry):
 

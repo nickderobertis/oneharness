@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.4](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.35.3...oneharness-core-v0.35.4) - 2026-11-30
+
+### Added
+
+- *(session)* report whether a session's conversation can be resumed, and its context size ([#1689](https://github.com/nickderobertis/oneharness/pull/1689))
+
 ## [0.35.3](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.35.2...oneharness-core-v0.35.3) - 2026-11-23
 
 ### Fixed

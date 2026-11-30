@@ -1444,6 +1444,61 @@ pub fn claude_image_frame(prompt: &str, images: &[ImageInput]) -> String {
     format!("{frame}\n")
 }
 
+/// The prompt-size figures of a Claude Code usage record — what each call
+/// was sent, read from cache and written to cache. The stream-json `assistant`
+/// events and the transcript's `assistant` lines carry the same record, so
+/// [`claude_stream_calls`] and [`crate::domain::context::claude_context_tokens`]
+/// both read these names.
+pub(crate) const CLAUDE_INPUT_TOKENS: &str = "input_tokens";
+pub(crate) const CLAUDE_CACHE_READ_TOKENS: &str = "cache_read_input_tokens";
+pub(crate) const CLAUDE_CACHE_WRITE_TOKENS: &str = "cache_creation_input_tokens";
+/// A codex `last_token_usage` record's prompt-size figure, which already
+/// counts its `cached_input_tokens`.
+pub(crate) const CODEX_INPUT_TOKENS: &str = "input_tokens";
+
+/// The claude-code `calls` row's selector, split: `(event type, message
+/// field, usage field)` — `assistant`, `message`, `usage`. `None` only if the
+/// table's row stopped being a three-part stream field.
+#[must_use]
+pub fn claude_usage_selector() -> Option<(&'static str, &'static str, &'static str)> {
+    let selector = match translation(CLAUDE, Setting::Calls)
+        .knobs
+        .first()
+        .map(|k| k.knob)
+    {
+        Some(Knob::StreamField(selector)) => selector,
+        _ => return None,
+    };
+    let mut parts = selector.split('.');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(event), Some(message), Some(usage), None) => Some((event, message, usage)),
+        _ => None,
+    }
+}
+
+/// The codex `calls` row's selector, split: `(record type, payload type,
+/// JSON pointer to the usage record)` — `event_msg`, `token_count`,
+/// `/payload/info/last_token_usage`. `None` only if the table's row stopped
+/// being a three-part session-record selector.
+#[must_use]
+pub fn codex_usage_selector() -> Option<(&'static str, &'static str, String)> {
+    let selector = match translation(CODEX, Setting::Calls)
+        .knobs
+        .first()
+        .map(|k| k.knob)
+    {
+        Some(Knob::SessionRecord(selector)) => selector,
+        _ => return None,
+    };
+    let mut parts = selector.split_whitespace();
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(record), Some(kind), Some(path), None) => {
+            Some((record, kind, format!("/payload/{}", path.replace('.', "/"))))
+        }
+        _ => None,
+    }
+}
+
 /// Per-call usage from claude-code's stream-json stdout: one entry per
 /// distinct `message.id` of its `assistant` events, in first-seen order. Each
 /// entry's input, cache-read and cache-write figures are that message's last
@@ -1463,21 +1518,7 @@ pub fn claude_image_frame(prompt: &str, images: &[ImageInput]) -> String {
 /// usage.
 #[must_use]
 pub fn claude_stream_calls(stdout: &str) -> Option<Vec<Usage>> {
-    // The table's selector, `<event type>.<message field>.<usage field>`.
-    let selector = match translation(CLAUDE, Setting::Calls)
-        .knobs
-        .first()
-        .map(|k| k.knob)
-    {
-        Some(Knob::StreamField(selector)) => selector,
-        _ => "assistant.message.usage",
-    };
-    let mut parts = selector.split('.');
-    let (Some(event), Some(message_field), Some(usage_field)) =
-        (parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
+    let (event, message_field, usage_field) = claude_usage_selector()?;
     let tokens =
         |usage: &serde_json::Map<String, Value>, key: &str| usage.get(key).and_then(Value::as_u64);
     let mut order: Vec<String> = Vec::new();
@@ -1548,10 +1589,10 @@ pub fn claude_stream_calls(stdout: &str) -> Option<Vec<Usage>> {
                     continue;
                 };
                 let reading = Usage {
-                    input_tokens: tokens(usage, "input_tokens"),
+                    input_tokens: tokens(usage, CLAUDE_INPUT_TOKENS),
                     output_tokens: tokens(usage, "output_tokens"),
-                    cache_read_tokens: tokens(usage, "cache_read_input_tokens"),
-                    cache_write_tokens: tokens(usage, "cache_creation_input_tokens"),
+                    cache_read_tokens: tokens(usage, CLAUDE_CACHE_READ_TOKENS),
+                    cache_write_tokens: tokens(usage, CLAUDE_CACHE_WRITE_TOKENS),
                     cost_usd: None,
                 };
                 if !by_id.contains_key(id) {
@@ -1578,9 +1619,9 @@ pub fn claude_stream_calls(stdout: &str) -> Option<Vec<Usage>> {
         // absent on both sides is not a match.
         let (Some(output), Some(input), Some(read), Some(write)) = (
             tokens(iteration, "output_tokens"),
-            tokens(iteration, "input_tokens"),
-            tokens(iteration, "cache_read_input_tokens"),
-            tokens(iteration, "cache_creation_input_tokens"),
+            tokens(iteration, CLAUDE_INPUT_TOKENS),
+            tokens(iteration, CLAUDE_CACHE_READ_TOKENS),
+            tokens(iteration, CLAUDE_CACHE_WRITE_TOKENS),
         ) else {
             continue;
         };
@@ -1621,20 +1662,9 @@ pub fn codex_rollout_calls(rollout: &str) -> Vec<Usage> {
 /// list per `task_started`, or a single list when there is none.
 #[must_use]
 pub fn codex_rollout_turn_calls(rollout: &str) -> Vec<Vec<Usage>> {
-    // The table's selector, `<record type> <payload type> <payload path>`.
-    let selector = match translation(CODEX, Setting::Calls)
-        .knobs
-        .first()
-        .map(|k| k.knob)
-    {
-        Some(Knob::SessionRecord(selector)) => selector,
-        _ => "event_msg token_count info.last_token_usage",
-    };
-    let mut parts = selector.split_whitespace();
-    let (Some(record), Some(kind), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
+    let Some((record, kind, pointer)) = codex_usage_selector() else {
         return Vec::new();
     };
-    let pointer = format!("/payload/{}", path.replace('.', "/"));
     let event_type = |value: &Value| -> Option<String> {
         (value.get("type").and_then(Value::as_str) == Some(record))
             .then(|| value.pointer("/payload/type").and_then(Value::as_str))
@@ -1664,7 +1694,7 @@ pub fn codex_rollout_turn_calls(rollout: &str) -> Vec<Vec<Usage>> {
                     continue;
                 };
                 turn.push(Usage {
-                    input_tokens: last.get("input_tokens").and_then(Value::as_u64),
+                    input_tokens: last.get(CODEX_INPUT_TOKENS).and_then(Value::as_u64),
                     output_tokens: last.get("output_tokens").and_then(Value::as_u64),
                     cache_read_tokens: last.get("cached_input_tokens").and_then(Value::as_u64),
                     cache_write_tokens: last

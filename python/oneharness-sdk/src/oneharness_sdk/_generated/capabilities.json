@@ -1414,6 +1414,57 @@
       }
     ]
   },
+  "sessionContext": {
+    "always": [
+      "--compact",
+      "--format",
+      "json"
+    ],
+    "argv": [
+      "session",
+      "context"
+    ],
+    "bindings": [
+      {
+        "flag": "--session",
+        "kind": "value",
+        "option": "session",
+        "unless": null
+      },
+      {
+        "flag": "--cwd",
+        "kind": "value",
+        "option": "cwd",
+        "unless": null
+      },
+      {
+        "flag": "--session-dir",
+        "kind": "value",
+        "option": "sessionDir",
+        "unless": null
+      },
+      {
+        "flag": "--config",
+        "kind": "repeated",
+        "option": "config",
+        "unless": "noConfig",
+        "unless_resolution": "refuse"
+      },
+      {
+        "flag": "--no-config",
+        "kind": "switch",
+        "option": "noConfig",
+        "unless": null
+      }
+    ],
+    "method": "sessionContext",
+    "options": "session_context_options",
+    "output": "session_context",
+    "rust": "oneharness_core::io::context::session_context",
+    "stdin": false,
+    "stdout": "json",
+    "uncovered": []
+  },
   "sync": {
     "always": [
       "--compact",

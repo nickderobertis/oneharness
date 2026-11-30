@@ -97,12 +97,15 @@ class Wrapper(unittest.TestCase):
             check=False,
         )
 
-    def serve(self, fake: str, *args: str) -> subprocess.Popen[str]:
-        """Start a shared server through the wrapper and return once it has
-        published the --listen path; the test stops it."""
+    def serve(
+        self, fake: str, *args: str, extra: dict[str, str] | None = None
+    ) -> subprocess.Popen[str]:
+        """Start a shared server through the wrapper, `extra` added to its
+        environment, and return once it has published the --listen path; the
+        test stops it."""
         process = subprocess.Popen(
             self.wrapper(*(args or self.shared())),
-            env=self.env(fake),
+            env={**self.env(fake), **(extra or {})},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -265,6 +268,23 @@ class Wrapper(unittest.TestCase):
                 self.assertEqual(record["mode"], recorded)
                 self.assertEqual(record["mode"], f"{bits:o}", "not as `stat -c %a` prints it")
                 self.assertEqual(self.stop(process)[0], 0)
+
+    def test_a_stop_keeps_codexs_status_when_codex_is_reaped_before_the_wrapper_resumes(
+        self,
+    ) -> None:
+        # The stop interrupts the wrapper's `wait`, which then says 143. A
+        # loaded runner can deschedule the wrapper until Codex has exited and
+        # been reaped (macOS CI did); a `kill` exported over the builtin holds
+        # the trap there, so the wrapper's status must still be Codex's 0.
+        self.prepare()
+        hold = (
+            '() { builtin kill "$@" || return; [ "$1" != -TERM ] ||'
+            ' while builtin kill -0 "$2" 2>/dev/null; do sleep 0.01; done; }'
+        )
+        process = self.serve("link", extra={"BASH_FUNC_kill%%": hold})
+        code, stderr = self.stop(process)
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(self.child_gone())
 
     def test_a_listen_name_that_starts_with_a_dot_gets_a_distinct_private_twin(self) -> None:
         self.prepare()

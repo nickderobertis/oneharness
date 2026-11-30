@@ -10,8 +10,28 @@ pub mod commands;
 #[path = "../tests/support/mock_harness.rs"]
 pub mod mock_harness;
 
-pub use cli::{Cli, Command};
+pub use cli::{Cli, Command, Invocation};
 pub use oneharness_core::errors::OneharnessError;
+
+/// Run a parsed [`Invocation`] — a [`Command`] verb through [`dispatch`], or a
+/// `session` verb — and return the process exit code, mapped as [`dispatch`]
+/// maps it.
+pub fn dispatch_invocation(invocation: Invocation) -> i32 {
+    match invocation {
+        Invocation::Cli(cli) => dispatch(cli),
+        Invocation::Session(args) => exit_code(commands::session::run(&args)),
+    }
+}
+
+fn exit_code(result: Result<i32, OneharnessError>) -> i32 {
+    match result {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("oneharness: {err}");
+            2
+        }
+    }
+}
 
 /// Run the parsed command and return the process exit code.
 ///
@@ -34,11 +54,5 @@ pub fn dispatch(cli: Cli) -> i32 {
         Command::Interrupt(args) => commands::interrupt::run(&args),
         Command::Compact(args) => commands::compact::run(&args),
     };
-    match result {
-        Ok(code) => code,
-        Err(err) => {
-            eprintln!("oneharness: {err}");
-            2
-        }
-    }
+    exit_code(result)
 }

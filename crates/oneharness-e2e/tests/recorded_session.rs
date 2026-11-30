@@ -1334,6 +1334,7 @@ fn list_show_and_reindex_report_launched_runs_exactly_as_without_a_recorded_sess
 
 /// The hook commands a written file holds on one native event, each beside
 /// its matcher.
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 fn hook_commands(file: &Value, event: &str) -> Vec<(Option<String>, String)> {
     groups(file, event)
         .iter()
@@ -1357,6 +1358,7 @@ fn hook_commands(file: &Value, event: &str) -> Vec<(Option<String>, String)> {
 /// event whose matcher is absent or names the payload's tool (both harnesses
 /// read a matcher as a pattern over the tool name; these are literal names
 /// or `|` alternations).
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 fn matching(file: &Value, payload: &[u8]) -> Vec<String> {
     let payload: Value = serde_json::from_slice(payload).unwrap();
     let event = payload["hook_event_name"].as_str().unwrap();
@@ -1374,6 +1376,7 @@ fn matching(file: &Value, payload: &[u8]) -> Vec<String> {
 
 /// Run one hook command as Claude Code and Codex run a command hook: through
 /// the shell (`sh -c`), the payload on stdin, in the session's environment.
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 fn fire(world: &World, command: &str, payload: &[u8]) -> Output {
     let mut shell = world.command("sh");
     shell.args(["-c", command]);
@@ -1382,6 +1385,7 @@ fn fire(world: &World, command: &str, payload: &[u8]) -> Output {
 
 /// Fire every command matching `payload` at once, as Claude Code runs the hooks
 /// one event matches, returning how many fired.
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 fn fire_all(world: &World, file: &Value, payload: &[u8]) -> usize {
     let commands = matching(file, payload);
     std::thread::scope(|scope| {
@@ -1396,6 +1400,7 @@ fn fire_all(world: &World, file: &Value, payload: &[u8]) -> usize {
     commands.len()
 }
 
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 struct HarnessCase {
     harness: &'static str,
     file: &'static str,
@@ -1407,6 +1412,7 @@ struct HarnessCase {
     answers: [&'static str; 2],
 }
 
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 const CASES: [HarnessCase; 2] = [
     HarnessCase {
         harness: "claude-code",
@@ -1962,6 +1968,7 @@ fn a_question_completion_cut_short_by_a_failed_write_records_its_answers_when_de
 }
 
 /// Today's run-index segment, the one every turn's close appends to.
+#[cfg(unix)] // only the unix-only `sh -c` and permission tests use it
 fn runs_segment(world: &World) -> PathBuf {
     let runs: Vec<PathBuf> = std::fs::read_dir(world.store().join(".index.d"))
         .unwrap()

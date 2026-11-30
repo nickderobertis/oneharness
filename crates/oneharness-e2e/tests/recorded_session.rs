@@ -536,6 +536,25 @@ fn a_matcher_beside_an_event_oneharness_matches_is_a_usage_error() {
             "{event}: a refused sync writes nothing"
         );
     }
+    // An event no harness has is refused the same way, naming it.
+    let dir = project(
+        &world,
+        "unknown-event",
+        "[[sync.hooks]]\ncommand = \"x\"\nevent = \"after-lunch\"\n",
+    );
+    let output = sync(&world, &dir, &[]);
+    assert_eq!(output.status.code(), Some(2), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("after-lunch"),
+        "{}",
+        describe(&output)
+    );
+    assert_eq!(
+        read_json(&dir.join(".claude/settings.json")),
+        json!({ "hooks": { "Stop": [project_stop()] } }),
+        "a refused sync writes nothing"
+    );
+    assert!(!dir.join(".codex").exists());
 }
 
 /// The Claude Code payloads, in the order a session fired them: a multi-line
@@ -673,6 +692,7 @@ fn input_that_is_no_payload_and_a_store_that_cannot_be_written_exit_1_and_record
 
     for (harness, stdin) in [
         ("claude-code", b"not a payload".to_vec()),
+        ("claude-code", b"[\"a JSON array\"]".to_vec()),
         ("claude-code", fixture("codex-user-prompt-submit.json")),
         ("codex", fixture("claude-code-post-tool-use-bash.json")),
         ("goose", fixture("claude-code-stop.json")),
@@ -739,6 +759,19 @@ fn input_that_is_no_payload_and_a_store_that_cannot_be_written_exit_1_and_record
             describe(&output)
         );
     }
+    // The library refuses a session id that names no file, as the verb does.
+    let refused = history_io::record_user_turn(
+        &world.store(),
+        "claude-code",
+        "../outside",
+        "words",
+        HistoryLabels::default(),
+    )
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("cannot name a session file"),
+        "{refused}"
+    );
     // The library refuses a harness it cannot name, as the verb does.
     let refused = history_io::record_user_turn(
         &world.store(),

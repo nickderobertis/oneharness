@@ -447,6 +447,14 @@ boundary every surface (the CLI, the SDKs, an embedder) drives.
   deadline, and `Process::spawn`'s own process group is out of reach of any
   signal sent to the caller's. Every Rust test runs under a nextest per-test bound (`.config/nextest.toml`): a hang
   fails as TIMEOUT by name.
+- **Every harness spawn sets `domain::recorded::LAUNCHED_ENV`** (the runner's
+  two spawns, compaction's, the shared app-server's start). That variable is
+  how a synced `history record` hook inside a harness oneharness launched knows
+  to record nothing. A spawn path without it records oneharness's own prompts as
+  a person's words in a recorded session. A recorded session must stay
+  readable by `oneharness-core` 0.34.0, which `crates/history-compat` pins, so
+  it writes only `run-started`, `event` and `run` lines, and its extra keys ride
+  inside them.
 
 ## Adding or changing a harness
 

@@ -99,7 +99,8 @@ impl World {
         self.scratch.join("home")
     }
 
-    /// `program` in this world's environment, with the store named by
+    /// `program` in this world's environment — its per-user state dir under
+    /// `home/state` on every platform — with the store named by
     /// `ONEHARNESS_HISTORY_DIR` and the directory holding the binary under
     /// test first on `PATH`, so a hook's `oneharness` is this build.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -121,6 +122,9 @@ impl World {
             .env("USERPROFILE", self.home())
             .env("XDG_CONFIG_HOME", self.home().join(".config"))
             .env("XDG_STATE_HOME", self.home().join("state"))
+            // Windows's per-user state dir: unset, the default store would be
+            // the host's real `%LOCALAPPDATA%\oneharness\history`.
+            .env("LOCALAPPDATA", self.home().join("state"))
             .env("ONEHARNESS_CONFIG", self.scratch.join("user.toml"))
             .env("ONEHARNESS_HISTORY_DIR", self.store());
         command

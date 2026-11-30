@@ -2220,6 +2220,7 @@ fn reindex_rebuilds_a_lost_index_for_a_closed_recorded_session() {
     assert_eq!(texts(&world.turns(CLAUDE_SESSION)), turns);
 }
 
+// llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its history writers run; only the harness process is the repository's mock harness, at the real `--bin` seam, because the deterministic gate cannot run the paid, authenticated CLIs and the test needs a launched run's history file to collide with. The payload fed to `history record` is one captured whole from a real Codex session (`tests/fixtures/hook-payloads/`).
 /// A harness session id that names a launched run's history file is refused
 /// (exit 1, nothing written): a person's turns never land in a launched run.
 #[test]
@@ -2282,3 +2283,4 @@ fn a_payload_naming_a_launched_runs_history_file_records_nothing() {
     assert_eq!(unchanged(tree(&world.store())), unchanged(before));
     assert!(world.turns(&id).is_empty());
 }
+// llmlint: ignore-end[e2e_not_mocked]

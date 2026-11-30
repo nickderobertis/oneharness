@@ -1094,6 +1094,18 @@ fn session_context_finds_claude_code_where_its_identity_keeps_it() {
         let got = answer(ask(None, &at_link, &env));
         assert_eq!(got["status"], "resumable", "{got}");
         assert_eq!(got["context_tokens"], 3 + 1_000 + 101, "{got}");
+        // Gone, the answer names every place it looked — the spelling the
+        // project was named by among them, where the transcript last was.
+        let named_transcript = named.join(format!("{token}.jsonl"));
+        std::fs::remove_file(&named_transcript).unwrap();
+        let got = answer(ask(None, &at_link, &env));
+        assert_eq!(got["status"], "not-resumable", "{got}");
+        let reason = got["reason"].as_str().unwrap();
+        assert!(
+            reason.contains(&named_transcript.display().to_string()),
+            "names {}: {reason}",
+            named_transcript.display()
+        );
 
         // A `--session-dir` that is not UTF-8 addresses no store: refused.
         use std::os::unix::ffi::OsStrExt;

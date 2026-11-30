@@ -210,17 +210,34 @@ fn claude_config_dir(env: &EnvView<'_>, cwd: &Path) -> Option<PathBuf> {
     })
 }
 
-/// The project directories Claude Code may have filed `cwd`'s transcripts
-/// under, most likely first: the directory as the process sees it (symlinks
-/// resolved), then as it was named.
-fn claude_project_dirs(projects: &Path, cwd: &Path) -> Vec<PathBuf> {
+/// The spellings of `cwd` a harness process started in it may report as its
+/// working directory, most likely first. Its `run` spawns the harness in `cwd`
+/// as named — the spelling the session store is keyed by — and the harness
+/// files its conversation under what the operating system then reports: on
+/// unix `getcwd`, which resolves symlinks, so the resolved spelling first and
+/// the named one after it; on Windows `GetCurrentDirectory`, which reports the
+/// directory as it was set (an 8.3 short name stays short), so the named
+/// spelling alone. Windows' `canonicalize` is no such spelling: it expands
+/// short names and adds a `\\?\` verbatim prefix no harness ever reports.
+fn harness_cwd_spellings(cwd: &Path) -> Vec<PathBuf> {
     let absolute = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    let mut spellings = vec![std::fs::canonicalize(&absolute).unwrap_or_else(|_| absolute.clone())];
+    let mut spellings = Vec::new();
+    if cfg!(unix) {
+        if let Ok(resolved) = std::fs::canonicalize(&absolute) {
+            spellings.push(resolved);
+        }
+    }
     if !spellings.contains(&absolute) {
         spellings.push(absolute);
     }
+    spellings
+}
+
+/// The project directories Claude Code may have filed `cwd`'s transcripts
+/// under, most likely first, one per [`harness_cwd_spellings`] spelling.
+fn claude_project_dirs(projects: &Path, cwd: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    for spelling in spellings {
+    for spelling in harness_cwd_spellings(cwd) {
         let name = context::claude_project_dir_name(&spelling.display().to_string());
         if name.len() > CLAUDE_PROJECT_DIR_MAX {
             // Cut and hashed: the prefix is all that can be predicted.
@@ -260,7 +277,10 @@ fn claude_conversation(
         None => Err(format!(
             "claude-code's transcript of session `{}` is gone: {} does not exist",
             record.token,
-            dirs.first().unwrap_or(&projects).join(&file).display()
+            dirs.iter()
+                .map(|dir| dir.join(&file).display().to_string())
+                .collect::<Vec<_>>()
+                .join(" nor ")
         )),
     }
 }

@@ -219,7 +219,13 @@ fn claude_config_dir(env: &EnvView<'_>, cwd: &Path) -> Option<PathBuf> {
 /// directory as it was set (an 8.3 short name stays short), so the named
 /// spelling alone. Windows' `canonicalize` is no such spelling: it expands
 /// short names and adds a `\\?\` verbatim prefix no harness ever reports.
-fn harness_cwd_spellings(cwd: &Path) -> Vec<PathBuf> {
+///
+/// Public so a caller that plants or predicts a conversation (a test
+/// fixture, a sibling tool) derives its directory from the spelling this
+/// reader looks under, rather than from a `canonicalize` that disagrees with
+/// it on Windows.
+#[must_use]
+pub fn harness_cwd_spellings(cwd: &Path) -> Vec<PathBuf> {
     let absolute = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let mut spellings = Vec::new();
     if cfg!(unix) {

@@ -685,7 +685,7 @@ fn session_context_answers_from_the_store_and_the_variants_own_config_dir() {
     // about the session is an answer, and the variant's configured
     // `CLAUDE_CONFIG_DIR` is where its conversation is looked for.
     use oneharness_core::domain::context::{claude_project_dir_name, ContextStatus};
-    use oneharness_core::io::context::{session_context, ContextRequest};
+    use oneharness_core::io::context::{harness_cwd_spellings, session_context, ContextRequest};
     use oneharness_core::io::session as session_io;
 
     let dir = scratch("session-context");
@@ -740,12 +740,10 @@ fn session_context_answers_from_the_store_and_the_variants_own_config_dir() {
     assert_eq!(empty.status, ContextStatus::NotResumable, "{empty:?}");
 
     record("kept", "claude-code:alt", "sess-1");
-    let name = claude_project_dir_name(
-        &std::fs::canonicalize(&project)
-            .unwrap()
-            .display()
-            .to_string(),
-    );
+    // Filed under the spelling the harness reports, from the one source the
+    // reader uses: on Windows that is the short name as given, which
+    // `canonicalize` would have expanded into a directory never looked under.
+    let name = claude_project_dir_name(&harness_cwd_spellings(&project)[0].display().to_string());
     assert!(name.len() > 200, "{name}");
     let transcripts = home.join("projects").join(format!("{}-hash", &name[..200]));
     std::fs::create_dir_all(&transcripts).unwrap();

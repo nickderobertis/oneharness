@@ -660,6 +660,30 @@ fn input_that_is_no_payload_and_a_store_that_cannot_be_written_exit_1_and_record
     }
     let missing = world.oh(&["history", "record"], b"");
     assert_eq!(missing.status.code(), Some(1), "{}", describe(&missing));
+    // A session id that would name a path outside its project directory.
+    let mut escaping: Value =
+        serde_json::from_slice(&fixture("claude-code-user-prompt-submit.json")).unwrap();
+    escaping["session_id"] = json!("../outside");
+    let output = world.oh(
+        &["history", "record", "claude-code"],
+        &serde_json::to_vec(&escaping).unwrap(),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("cannot name a session file"),
+        "{}",
+        describe(&output)
+    );
+    // The library refuses a harness it cannot name, as the verb does.
+    let refused = history_io::record_user_turn(
+        &world.store(),
+        "no-such-harness",
+        CLAUDE_SESSION,
+        "words",
+        HistoryLabels::default(),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("no-such-harness"), "{refused}");
     assert_eq!(
         tree(&world.store()),
         before,

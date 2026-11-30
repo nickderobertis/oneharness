@@ -5,8 +5,9 @@
 
 use oneharness_core::domain::config::parse;
 use oneharness_core::domain::harness::{by_id, HookBinding};
+use oneharness_core::domain::harness::{HarnessSpec, LargeInput};
 use oneharness_core::domain::hooks::{native_hook, place_native, HookEvent, HookShape, HookSpec};
-use oneharness_core::io::hooks::{install, Scope};
+use oneharness_core::io::hooks::{install, install_event, EventInstall, Scope};
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 
@@ -120,4 +121,38 @@ fn place_native_refuses_every_binding_but_a_nested_json_file() {
         "record claude-code"
     );
     assert_eq!(placed.path, ["hooks"]);
+}
+
+/// A caller-built spec whose binding cannot carry a native event installs
+/// nothing for it, and `install_event` reports why — naming the harness and
+/// the event — rather than failing the sync or skipping it silently.
+#[test]
+fn install_event_reports_a_binding_with_no_native_event_and_writes_nothing() {
+    // Claude Code with no hook binding; its sync and large-input specs are
+    // not `Copy`, and nothing an unsupported install reads.
+    let unbound = HarnessSpec {
+        hooks: None,
+        sync: None,
+        large_input: LargeInput::NONE,
+        ..*by_id("claude-code").unwrap()
+    };
+    let dir = ScratchDir::new("hook-events-unbound").unwrap();
+    let hook = HookSpec::command("record claude-code");
+    let outcome = install_event(
+        Scope::Project(dir.path()),
+        &unbound,
+        &hook,
+        HookEvent::TurnEnd,
+        false,
+    )
+    .expect("an unsupported event is data, not an error");
+    assert_eq!(
+        outcome,
+        EventInstall::Unsupported {
+            reason: "harness `claude-code` has no `turn-end` event: the harness declares no hook \
+                     binding"
+                .to_string()
+        }
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

@@ -61,6 +61,7 @@ import {
 	type RunStreamEnvelope,
 	RunStreamEnvelopeSchema,
 	SessionReportSchema,
+	type StreamRuntime,
 	SyncOptionsSchema,
 	type Usage,
 	UsageOptionsSchema,
@@ -98,6 +99,7 @@ const contractMatrix = JSON.parse(
 // boundary check that runs before the subprocess is the only way to see the
 // validation error rather than this path's spawn failure.
 const unspawnable = resolve(here, "missing-oneharness-fixture");
+const streamAbortFixture = resolve(here, "stream-abort.fixture.mjs");
 const historyTrace = [
 	'{"type":"turn.started"}',
 	'{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"history"}}',
@@ -300,6 +302,67 @@ function sdk(): OneHarness {
 		executable: binary,
 		env: { ONEHARNESS_NO_CONFIG: "1" },
 	});
+}
+
+/**
+ * Every streaming method, each started so it stays quiet without doubling
+ * oneharness: the watch reads a history that records nothing, and the run's
+ * harness — the paid boundary, the only thing doubled — sleeps and writes
+ * nothing. A pending `next()` on either can only settle by being cancelled.
+ */
+const quietStreams: Array<
+	[
+		method: string,
+		start: (
+			historyDir: string,
+			runtime: StreamRuntime,
+		) => AsyncGenerator<unknown>,
+	]
+> = [
+	[
+		"historyWatch",
+		(historyDir, runtime) =>
+			sdk().historyWatch({ allProjects: true, historyDir }, runtime),
+	],
+	[
+		"runStream",
+		(_, runtime) =>
+			sdk().runStream(
+				{
+					prompt: "stay quiet",
+					harnesses: ["opencode"],
+					mode: "bypass",
+					env: { MOCK_SLEEP_MS: "60000" },
+					bins: { opencode: mock },
+				},
+				runtime,
+			),
+	],
+];
+
+/**
+ * The one documented outcome of aborting a stream's signal while a `next()` is
+ * pending, held identically for every streaming method: the read rejects with
+ * the signal's own reason — an `AbortError` by default — without another line
+ * arriving, and the stream is finished afterwards. A guard stands in for "never
+ * settles", which is what a pending read did before the signal was honoured.
+ */
+async function expectAbortSettles(
+	stream: AsyncGenerator<unknown>,
+	pending: Promise<IteratorResult<unknown>>,
+	signal: AbortSignal,
+): Promise<void> {
+	const outcome = await Promise.race([
+		pending.then(
+			(value) => ({ resolved: value }),
+			(error: unknown) => ({ rejected: error }),
+		),
+		Bun.sleep(10_000).then(() => "still pending 10s after the abort"),
+	]);
+	expect(outcome).toEqual({ rejected: signal.reason });
+	expect(signal.reason).toBeInstanceOf(DOMException);
+	expect((signal.reason as DOMException).name).toBe("AbortError");
+	expect(await stream.next()).toEqual({ done: true, value: undefined });
 }
 
 /**
@@ -585,6 +648,99 @@ describe("OneHarness", () => {
 		await Bun.sleep(700);
 		expect(await readFile(log, "utf8")).not.toContain("COMPLETE");
 	});
+
+	for (const [method, start] of quietStreams) {
+		test(`${method}: aborting settles a pending read on a quiet stream`, async () => {
+			const historyDir = await scratch("abort-pending");
+			const controller = new AbortController();
+			const stream = start(historyDir, { signal: controller.signal });
+			const pending = stream.next();
+			// Long enough for the CLI to be up and blocked on its quiet source.
+			await Bun.sleep(500);
+			controller.abort();
+			await expectAbortSettles(stream, pending, controller.signal);
+			// A second abort is a no-op, not an error.
+			expect(() => controller.abort()).not.toThrow();
+		}, 30_000);
+
+		test(`${method}: an already-aborted signal refuses the first read`, async () => {
+			const historyDir = await scratch("abort-early");
+			const controller = new AbortController();
+			controller.abort();
+			const stream = start(historyDir, { signal: controller.signal });
+			await expect(stream.next()).rejects.toBe(controller.signal.reason);
+			expect(await stream.next()).toEqual({ done: true, value: undefined });
+		});
+	}
+
+	test("refuses a stream runtime it cannot honour before spawning", () => {
+		// A refusal is thrown by the method call itself, before any read, so
+		// neither stream ever reaches its subprocess.
+		for (const [, start] of quietStreams) {
+			expect(() => start("unused", { signl: undefined } as never)).toThrow(
+				"invalid oneharness stream runtime: unknown key signl",
+			);
+			expect(() =>
+				start("unused", { signal: { aborted: true } } as never),
+			).toThrow(
+				"invalid oneharness stream runtime: signal must be an AbortSignal",
+			);
+		}
+	});
+
+	test("an aborted stream leaves no child, process handle or pipe in a Node consumer", async () => {
+		// Bun's `getActiveResourcesInfo()` is a stub that answers `[]`, so the
+		// handle accounting is read where consumers run: the SDK bundled for
+		// Node, driven by the fixture under `node`.
+		const directory = await scratch("abort-node");
+		const bundle = await Bun.build({
+			entrypoints: [resolve(here, "../src/index.ts")],
+			target: "node",
+			outdir: directory,
+			naming: "sdk.mjs",
+		});
+		expect(bundle.success).toBe(true);
+		const historyDir = resolve(directory, "history");
+		await mkdir(historyDir);
+		const report = JSON.parse(
+			execFileSync(
+				"node",
+				[
+					streamAbortFixture,
+					resolve(directory, "sdk.mjs"),
+					binary,
+					mock,
+					historyDir,
+				],
+				{ encoding: "utf8", timeout: 60_000 },
+			),
+		);
+		for (const [method] of quietStreams) {
+			const { before, after, harnessLog: _, ...outcome } = report[method];
+			expect([method, outcome]).toEqual([
+				method,
+				{
+					// One child was up and pending when the abort came...
+					startedBeforeAbort: 1,
+					// ...the read settled with the signal's reason, like in Bun...
+					settled: { rejected: "AbortError", isReason: true },
+					// ...and that child is no longer running.
+					running: [],
+					secondAbort: "ok",
+					alreadyAborted: {
+						spawned: 0,
+						refused: { rejected: "AbortError", isReason: true },
+					},
+				},
+			]);
+			// No child-process or pipe handle the call opened is still held.
+			expect([method, after]).toEqual([method, before]);
+		}
+		// The run's harness started and was cancelled by the CLI it belongs to,
+		// never left running out its sleep: a repeated signal would make the CLI
+		// exit at once and orphan it.
+		expect(report.runStream.harnessLog).toBe("S\n");
+	}, 60_000);
 
 	test("preserves unknown output fields but rejects unknown run options", async () => {
 		const report = await sdk().run({

@@ -202,6 +202,23 @@ export type OneHarnessOptions = {
 	env?: Readonly<Record<string, string>>;
 };
 
+/**
+ * Per-call controls for a streaming method (`runStream`, `historyWatch`).
+ *
+ * `signal` cancels the stream. Aborting it closes the line reader, signals
+ * the oneharness child once (a run then cancels its harness and that
+ * harness's descendants), waits for the child to exit and releases its pipes,
+ * then settles a pending `next()` — without waiting for another line — by
+ * rejecting it with `signal.reason`: by default a `DOMException` named
+ * `AbortError`, exactly what `signal.throwIfAborted()` throws. Every later
+ * `next()` resolves `{ done: true }`. A signal already aborted when the stream
+ * is first read starts no subprocess and rejects that first `next()` the same
+ * way. Aborting more than once is harmless.
+ */
+export type StreamRuntime = {
+	signal?: AbortSignal;
+};
+
 /** Script for the shipped deterministic provider substitute. */
 export type MockHarnessScript = {
 	stdout?: string;
@@ -371,6 +388,25 @@ function asHistoryNotFound(
 	return new HistoryNotFoundError(error.message, error.exitCode, error.stderr);
 }
 
+/**
+ * The caller's `StreamRuntime`, validated before anything is spawned like every
+ * other input: an unknown key is a misspelling this SDK cannot honour, and a
+ * `signal` that is not an `AbortSignal` could never cancel the stream.
+ */
+function streamSignal(runtime: StreamRuntime): AbortSignal | undefined {
+	for (const key of Object.keys(runtime))
+		if (key !== "signal")
+			throw new TypeError(
+				`invalid oneharness stream runtime: unknown key ${key}`,
+			);
+	const { signal } = runtime;
+	if (signal !== undefined && !(signal instanceof AbortSignal))
+		throw new TypeError(
+			"invalid oneharness stream runtime: signal must be an AbortSignal",
+		);
+	return signal;
+}
+
 async function* invokeStreamWith<T>(
 	options: OneHarnessOptions,
 	args: readonly string[],
@@ -378,7 +414,10 @@ async function* invokeStreamWith<T>(
 	label: string,
 	cwd?: string,
 	historyStream = false,
+	signal?: AbortSignal,
 ): AsyncGenerator<T> {
+	// Before anything is spawned: an aborted signal starts no subprocess.
+	signal?.throwIfAborted();
 	const bin = executable(options);
 	const child = spawn(bin.command, [...bin.prefix, ...args], {
 		cwd,
@@ -404,8 +443,27 @@ async function* invokeStreamWith<T>(
 		input: child.stdout,
 		crlfDelay: Number.POSITIVE_INFINITY,
 	});
+	// A pending read is an `await` inside this generator, and a generator's
+	// `return()` queues behind it — so cancelling from outside has to settle
+	// that await itself. Abort signals the subprocess and rejects `aborted`,
+	// which every read races; the `finally` below then reaps it.
+	let rejectAborted: (reason: unknown) => void = () => {};
+	const aborted = new Promise<never>((_, reject) => {
+		rejectAborted = reject;
+	});
+	aborted.catch(() => {});
+	const onAbort = () => {
+		lines.close();
+		if (!closed) child.kill();
+		rejectAborted(signal?.reason);
+	};
+	signal?.addEventListener("abort", onAbort, { once: true });
+	const reader = lines[Symbol.asyncIterator]();
 	try {
-		for await (const line of lines) {
+		for (;;) {
+			const next = await Promise.race([reader.next(), aborted]);
+			if (next.done) break;
+			const line = next.value;
 			if (line.trim() === "") continue;
 			let value: unknown;
 			try {
@@ -415,7 +473,7 @@ async function* invokeStreamWith<T>(
 			}
 			yield parseContract(schema, value, label);
 		}
-		const code = await completion;
+		const code = await Promise.race([completion, aborted]);
 		if (spawnError) throw spawnError;
 		if (code !== 0) {
 			const error = processError(code, stderr);
@@ -424,12 +482,21 @@ async function* invokeStreamWith<T>(
 			throw error;
 		}
 	} finally {
+		signal?.removeEventListener("abort", onAbort);
 		lines.close();
-		child.stdout.destroy();
+		child.stdin.destroy();
 		if (!closed) {
-			child.kill();
+			// One SIGTERM makes the CLI cancel its harness and the harness's
+			// descendants, then print a final report; a second makes it exit at
+			// once, orphaning them. So an abort's signal is never repeated, and
+			// stdout is drained rather than destroyed until the CLI has exited,
+			// so that last write neither fails nor blocks the teardown.
+			child.stdout.resume();
+			if (!child.killed) child.kill();
 			await completion;
 		}
+		child.stdout.destroy();
+		child.stderr.destroy();
 	}
 }
 
@@ -694,18 +761,29 @@ export class OneHarness {
 		);
 	}
 
-	runStream(options: RunOptions): AsyncGenerator<RunStreamEnvelope> {
+	/**
+	 * Run and yield each validated envelope as its line arrives. Pass
+	 * `runtime.signal` to cancel; see {@link StreamRuntime} for what a pending
+	 * `next()` settles with on abort.
+	 */
+	runStream(
+		options: RunOptions,
+		runtime: StreamRuntime = {},
+	): AsyncGenerator<RunStreamEnvelope> {
 		const input = parseContract(
 			RunOptionsSchema,
 			options,
 			"invalid oneharness run options",
 		);
+		const signal = streamSignal(runtime);
 		return invokeStreamWith(
 			this.options,
 			capabilityArguments("runStream", input),
 			RunStreamEnvelopeSchema,
 			"invalid oneharness run stream contract",
 			input.cwd,
+			false,
+			signal,
 		);
 	}
 
@@ -995,14 +1073,21 @@ export class OneHarness {
 		);
 	}
 
+	/**
+	 * Yield each history record as it is recorded. Pass `runtime.signal` to
+	 * cancel; see {@link StreamRuntime} for what a pending `next()` settles
+	 * with on abort.
+	 */
 	historyWatch(
 		options: HistoryWatchOptions = {},
+		runtime: StreamRuntime = {},
 	): AsyncGenerator<HistoryStreamEnvelope> {
 		const input = parseContract(
 			HistoryWatchOptionsSchema,
 			options,
 			"invalid oneharness history watch options",
 		);
+		const signal = streamSignal(runtime);
 		return invokeStreamWith(
 			this.options,
 			capabilityArguments("historyWatch", input),
@@ -1010,6 +1095,7 @@ export class OneHarness {
 			"invalid oneharness history watch contract",
 			undefined,
 			true,
+			signal,
 		);
 	}
 }

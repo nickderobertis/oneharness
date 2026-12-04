@@ -31,7 +31,18 @@ for await (const envelope of oneharness.historyWatch({
 
 Every JSON-returning method passes `--format json --compact` itself, so the CLI's own default (a human-readable text view) never reaches the SDK. A `run` over several harnesses is a **fallback chain** by default — the first candidate that can run does, and the report's `fallback` block says which; pass `runMode: "parallel"` to run them all at once.
 
-Breaking or returning from either iterator terminates its oneharness subprocess. Every line is validated before it is yielded; malformed or unknown envelope variants fail the iterator. Additive fields within known output envelopes are accepted and preserved.
+Breaking or returning from either iterator terminates its oneharness subprocess. Returning cannot interrupt a `next()` that is still waiting for a line, though — a watch on a quiet session may wait indefinitely — so both streaming methods also take a cancellation signal as their second argument, `runStream(options, { signal })` and `historyWatch(options, { signal })`:
+
+```ts
+const controller = new AbortController();
+const watch = oneharness.historyWatch({ after: lastHistoryId }, { signal: controller.signal });
+// later, e.g. when the page that wanted the watch goes away:
+controller.abort();
+```
+
+Aborting closes the line reader, signals the oneharness subprocess once (a run then cancels its harness and that harness's descendants), waits for it to exit and releases its pipes. A pending `next()` then settles without waiting for another line, by **rejecting with `signal.reason`** — a `DOMException` named `AbortError` unless you passed `controller.abort(reason)` a reason of your own, the same value `signal.throwIfAborted()` throws. Both methods settle identically. Every later `next()` resolves `{ done: true, value: undefined }`. A signal that is already aborted starts no subprocess: the first `next()` rejects with its reason. Aborting more than once is harmless. A `for await` loop over an aborted stream therefore throws the reason; catch it where cancelling is expected.
+
+Every line is validated before it is yielded; malformed or unknown envelope variants fail the iterator. Additive fields within known output envelopes are accepted and preserved.
 
 `null` usage fields mean the harness did not report the value; zero remains a real measured zero. String-valued harness/model/event identifiers should be treated as open sets for forward compatibility. `history` and `historyWatch` raise the exported `HistoryNotFoundError` when a session, record, or watch cursor cannot be resolved.
 

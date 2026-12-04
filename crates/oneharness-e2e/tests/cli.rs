@@ -43133,47 +43133,68 @@ fn pool_pid_alive(pid: u32) -> bool {
 }
 
 /// A pool `server.json` whose pid now names another process — a stand-in this
-/// journey owns, under an identity that is not its own — is left running by
-/// the teardown that stops pooled servers.
+/// journey owns, under an identity that is not its own, or under none it can
+/// check (absent or null) — is left running by the teardown that stops pooled
+/// servers.
 #[cfg(unix)]
 #[test]
 fn stopping_pooled_servers_never_signals_a_recycled_server_pid() {
     use oneharness_core::io::server_pool::{process_identity, Pid};
     let world = ScratchDir::new("pooled-recycled").unwrap();
-    let mut stand_in = Command::new("sleep")
-        .arg("60")
-        .stdin(Stdio::null())
-        .spawn()
-        .unwrap();
-    let pid = stand_in.id();
-    let own = process_identity(Pid::new(pid).unwrap()).expect("a readable birth identity");
-    let entry = world
-        .join("state")
-        .join("oneharness")
-        .join("servers")
-        .join("recycled");
-    std::fs::create_dir_all(&entry).unwrap();
-    // llmlint: ignore[tests_mirror_real_usage] A recycled pid cannot be produced on demand: the kernel hands a pid out again only after its owner is gone, at a moment no test chooses. So the journey writes the record the pool writes, naming a live process it owns under an identity that is not its own — exactly how that record reads once its pid is reused — and asserts on whether that process survives.
-    std::fs::write(
-        entry.join("server.json"),
-        serde_json::json!({
-            "pid": pid,
-            "identity": format!("{}-earlier", serde_json::to_value(own).unwrap().as_str().unwrap()),
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut stand_ins = Vec::new();
+    for name in ["earlier", "absent", "null"] {
+        let stand_in = Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = stand_in.id();
+        let own = process_identity(Pid::new(pid).unwrap()).expect("a readable birth identity");
+        let mut record = serde_json::json!({ "pid": pid });
+        match name {
+            "earlier" => {
+                record["identity"] = Value::String(format!(
+                    "{}-earlier",
+                    serde_json::to_value(own).unwrap().as_str().unwrap()
+                ));
+            }
+            "null" => record["identity"] = Value::Null,
+            _ => {}
+        }
+        let entry = world
+            .join("state")
+            .join("oneharness")
+            .join("servers")
+            .join(name);
+        std::fs::create_dir_all(&entry).unwrap();
+        // llmlint: ignore[tests_mirror_real_usage] A recycled pid cannot be produced on demand: the kernel hands a pid out again only after its owner is gone, at a moment no test chooses. So the journey writes the record the pool writes, naming a live process it owns under an identity that is not its own (or none) — exactly how that record reads once its pid is reused — and asserts on whether that process survives.
+        std::fs::write(entry.join("server.json"), record.to_string()).unwrap();
+        stand_ins.push((name, stand_in));
+    }
+    // llmlint: ignore[tests_mirror_real_usage] This is the teardown under test, called as `CatalogWorld`'s Drop calls it, only without the up-to-15-second wait for the pool to stop its own servers first: no server here belongs to the pool, so that wait could only run out before this same stop.
     stop_pooled_servers_within(&world.join("state"), std::time::Duration::ZERO);
     // A signal is delivered asynchronously: one sent lands well within this.
     let settled = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    let mut running = true;
-    while running && std::time::Instant::now() < settled {
-        running = stand_in.try_wait().unwrap().is_none();
+    while std::time::Instant::now() < settled
+        && stand_ins
+            .iter_mut()
+            .all(|(_, stand_in)| stand_in.try_wait().unwrap().is_none())
+    {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let _ = stand_in.kill();
-    let _ = stand_in.wait();
-    assert!(running, "stopping pooled servers signalled a recycled pid");
+    let survived: Vec<_> = stand_ins
+        .into_iter()
+        .map(|(name, mut stand_in)| {
+            let running = stand_in.try_wait().unwrap().is_none();
+            let _ = stand_in.kill();
+            let _ = stand_in.wait();
+            (name, running)
+        })
+        .collect();
+    assert!(
+        survived.iter().all(|(_, running)| *running),
+        "stopping pooled servers signalled a recycled pid: (record identity, survived) {survived:?}"
+    );
 }
 
 /// The server a pooled dispatch actually started, lingering for long past the
@@ -43197,6 +43218,7 @@ fn stopping_pooled_servers_stops_the_server_a_dispatch_started() {
         .unwrap_or_else(|| panic!("no server pid in {record}"));
     assert!(pool_pid_alive(server), "{record}");
 
+    // llmlint: ignore[tests_mirror_real_usage] This is the teardown under test, called as `CatalogWorld`'s Drop calls it, only without the up-to-15-second wait for the pool to stop the server itself: the journey's server lingers for ten minutes, so that wait could only run out before this same stop.
     stop_pooled_servers_within(&state, std::time::Duration::ZERO);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while pool_pid_alive(server) && std::time::Instant::now() < deadline {

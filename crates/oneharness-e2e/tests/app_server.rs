@@ -3799,10 +3799,10 @@ fn earlier_identity(pid: u32) -> String {
     format!("{}-earlier", own_identity(pid))
 }
 
-/// Stop `stand_in` and say whether it was still running until then — given a
-/// second first for any signal already sent to land, as delivery is
-/// asynchronous.
-fn was_running(mut stand_in: Child) -> bool {
+/// Kill and reap `stand_in`, reporting whether it was still running until
+/// then — given a second first for any signal already sent to land, as
+/// delivery is asynchronous.
+fn reap_reporting_survival(mut stand_in: Child) -> bool {
     let settled = Instant::now() + Duration::from_secs(1);
     let mut running = true;
     while running && Instant::now() < settled {
@@ -3814,35 +3814,68 @@ fn was_running(mut stand_in: Child) -> bool {
     running
 }
 
-/// A server record and a command record left behind by a mock whose pids have
-/// since been handed to other processes: teardown finds both pids alive under
-/// another identity, and signals neither.
+/// A record naming `pid` under `identity`: another incarnation's, or (`None`)
+/// none at all, as a record written before identities were kept reads.
+fn record_of(pid: u32, identity: Option<Value>) -> Value {
+    let mut record = json!({ "pid": pid });
+    if let Some(identity) = identity {
+        record["identity"] = identity;
+    }
+    record
+}
+
+/// Server records and command records left behind by a mock whose pids have
+/// since been handed to other processes: teardown finds each pid alive under
+/// another identity — or under none it can check, absent or null — and
+/// signals none of them.
 #[test]
 fn teardown_never_signals_a_server_or_command_whose_pid_was_recycled() {
-    let (server, command) = (stand_in(), stand_in());
+    let unverifiable: [fn(u32) -> Option<Value>; 3] = [
+        |pid| Some(json!(earlier_identity(pid))),
+        |_| None,
+        |_| Some(Value::Null),
+    ];
     let pool = Pool::new("teardown-recycled");
-    let (server_pid, command_pid) = (server.id(), command.id());
-    // llmlint: ignore[tests_mirror_real_usage] A recycled pid cannot be produced on demand: the kernel hands a pid out again only after its owner is gone, at a moment no test chooses. So the journey writes the records the mock writes, in the mock's own shape, naming two live processes under an identity that is not theirs — exactly what those records read as once their pids are reused — and asserts on what a user sees: whether those processes survive teardown.
-    std::fs::write(
-        pool.path("mock").join(format!("server-{server_pid}.json")),
-        json!({"pid": server_pid, "identity": earlier_identity(server_pid)}).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        pool.path("mock").join(format!("state-{server_pid}.json")),
-        json!({
-            "pid": server_pid,
-            "commands": [{"pid": command_pid, "identity": earlier_identity(command_pid)}],
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut stand_ins = Vec::new();
+    for identity in unverifiable {
+        let (server, command) = (stand_in(), stand_in());
+        let (server_pid, command_pid) = (server.id(), command.id());
+        let records = [
+            (
+                format!("server-{server_pid}.json"),
+                record_of(server_pid, identity(server_pid)),
+            ),
+            (
+                format!("state-{server_pid}.json"),
+                json!({
+                    "pid": server_pid,
+                    "commands": [record_of(command_pid, identity(command_pid))],
+                }),
+            ),
+        ];
+        for (name, record) in records {
+            // llmlint: ignore[tests_mirror_real_usage] A recycled pid cannot be produced on demand: the kernel hands a pid out again only after its owner is gone, at a moment no test chooses. So the journey writes the server and state records the mock writes, in the mock's own shape, naming live processes under an identity that is not theirs (or none) — exactly what those records read as once their pids are reused — and asserts on what a user sees: whether those processes survive teardown.
+            std::fs::write(pool.path("mock").join(name), record.to_string()).unwrap();
+        }
+        stand_ins.push((identity(server_pid), server, command));
+    }
     drop(pool);
-    let survived = (was_running(server), was_running(command));
-    assert_eq!(
-        survived,
-        (true, true),
-        "teardown signalled a recycled pid: (server stand-in, command stand-in) survived"
+    let survived: Vec<_> = stand_ins
+        .into_iter()
+        .map(|(identity, server, command)| {
+            (
+                identity,
+                reap_reporting_survival(server),
+                reap_reporting_survival(command),
+            )
+        })
+        .collect();
+    assert!(
+        survived
+            .iter()
+            .all(|(_, server, command)| *server && *command),
+        "teardown signalled a recycled pid: (recorded identity, server stand-in survived, \
+         command stand-in survived) {survived:?}"
     );
 }
 
@@ -3873,7 +3906,7 @@ fn teardown_signals_a_sweeper_only_while_its_lease_names_it() {
     let _ = recorded.kill();
     let _ = recorded.wait();
     assert!(
-        was_running(recycled),
+        reap_reporting_survival(recycled),
         "teardown signalled a recycled sweeper pid"
     );
     assert_eq!(
@@ -3914,6 +3947,7 @@ fn teardown_stops_the_server_command_and_sweeper_a_dispatch_started() {
     ];
     assert!(started.iter().all(|(_, pid)| alive(*pid)), "{started:?}");
 
+    // llmlint: ignore[tests_mirror_real_usage] This is the step `Pool`'s Drop ends with, and the one this journey proves; Drop only first waits up to 15 seconds for the pool to stop its servers itself, which a server held by a never-released turn never does, so going through Drop would spend that whole wait and then run exactly this call.
     pool.stop_recorded();
     let left: Vec<_> = started.iter().filter(|(_, pid)| alive(*pid)).collect();
     sigkill(dispatch.id());

@@ -421,7 +421,6 @@ impl Pool {
         stop_recorded(&self.recorded_processes());
     }
 
-    /// The pool's entries, one directory per pooled server.
     fn servers_dir(&self) -> PathBuf {
         self.dir.join("state").join("oneharness").join("servers")
     }

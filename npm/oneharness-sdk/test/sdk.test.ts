@@ -343,7 +343,8 @@ const quietStreams: Array<
 /**
  * The one documented outcome of aborting a stream's signal while a `next()` is
  * pending, held identically for every streaming method: the read rejects with
- * the signal's own reason — an `AbortError` by default — without another line
+ * the signal's own reason (an `AbortError` by default, or whatever the caller
+ * passed to `abort(reason)`, asserted by the tests that use it) without another line
  * arriving, and the stream is finished afterwards. A guard stands in for "never
  * settles", which is what a pending read did before the signal was honoured.
  */
@@ -360,8 +361,6 @@ async function expectAbortSettles(
 		Bun.sleep(10_000).then(() => "still pending 10s after the abort"),
 	]);
 	expect(outcome).toEqual({ rejected: signal.reason });
-	expect(signal.reason).toBeInstanceOf(DOMException);
-	expect((signal.reason as DOMException).name).toBe("AbortError");
 	expect(await stream.next()).toEqual({ done: true, value: undefined });
 }
 
@@ -659,8 +658,23 @@ describe("OneHarness", () => {
 			await Bun.sleep(500);
 			controller.abort();
 			await expectAbortSettles(stream, pending, controller.signal);
+			// With no reason given, the reason is the platform's `AbortError`.
+			expect(controller.signal.reason).toBeInstanceOf(DOMException);
+			expect(controller.signal.reason).toMatchObject({ name: "AbortError" });
 			// A second abort is a no-op, not an error.
 			expect(() => controller.abort()).not.toThrow();
+		}, 30_000);
+
+		test(`${method}: a caller's own abort reason is what a pending read rejects with`, async () => {
+			const historyDir = await scratch("abort-reason");
+			const controller = new AbortController();
+			const stream = start(historyDir, { signal: controller.signal });
+			const pending = stream.next();
+			await Bun.sleep(500);
+			const reason = new Error("the page was reloaded");
+			controller.abort(reason);
+			await expectAbortSettles(stream, pending, controller.signal);
+			expect(controller.signal.reason).toBe(reason);
 		}, 30_000);
 
 		test(`${method}: an already-aborted signal refuses the first read`, async () => {
@@ -671,12 +685,54 @@ describe("OneHarness", () => {
 			await expect(stream.next()).rejects.toBe(controller.signal.reason);
 			expect(await stream.next()).toEqual({ done: true, value: undefined });
 		});
+
+		test(`${method}: an already-aborted signal refuses with the caller's own reason`, async () => {
+			const reason = { left: "before the first read" };
+			const stream = start(await scratch("abort-early-reason"), {
+				signal: AbortSignal.abort(reason),
+			});
+			await expect(stream.next()).rejects.toBe(reason);
+			expect(await stream.next()).toEqual({ done: true, value: undefined });
+		});
 	}
+
+	test("aborting settles a read still waiting for the subprocess to exit after its output ended", async () => {
+		// A CLI that has closed stdout but not yet exited: the line reader has
+		// ended, and the stream now waits on the exit alone. The real CLI holds
+		// that window for too short a time to abort inside it, so a stand-in
+		// process holds it open — closes its stdout, says so, and stays up.
+		const directory = await scratch("abort-after-eof");
+		const marker = resolve(directory, "stdout-closed");
+		const holder = new OneHarness({
+			executable: process.execPath,
+			executableArgs: [
+				"-e",
+				`require("node:fs").closeSync(1);require("node:fs").writeFileSync(${JSON.stringify(marker)},"");setTimeout(()=>{},60000);`,
+			],
+		});
+		const controller = new AbortController();
+		const stream = holder.historyWatch({}, { signal: controller.signal });
+		const pending = stream.next();
+		for (let waited = 0; !(await Bun.file(marker).exists()); waited += 50) {
+			if (waited > 10_000) throw new Error("the stand-in never closed stdout");
+			await Bun.sleep(50);
+		}
+		// Let the reader see the end of output and the stream reach its exit wait.
+		await Bun.sleep(200);
+		controller.abort();
+		await expectAbortSettles(stream, pending, controller.signal);
+	}, 30_000);
 
 	test("refuses a stream runtime it cannot honour before spawning", () => {
 		// A refusal is thrown by the method call itself, before any read, so
-		// neither stream ever reaches its subprocess.
+		// neither stream ever reaches its subprocess. Each call below bypasses
+		// the type system on purpose (`as never`): these are the shapes an
+		// untyped JavaScript caller can still pass.
 		for (const [, start] of quietStreams) {
+			for (const runtime of [7, true, [], null])
+				expect(() => start("unused", runtime as never)).toThrow(
+					"invalid oneharness stream runtime: expected an object",
+				);
 			expect(() => start("unused", { signl: undefined } as never)).toThrow(
 				"invalid oneharness stream runtime: unknown key signl",
 			);

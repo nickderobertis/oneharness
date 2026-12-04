@@ -391,9 +391,15 @@ function asHistoryNotFound(
 /**
  * The caller's `StreamRuntime`, validated before anything is spawned like every
  * other input: an unknown key is a misspelling this SDK cannot honour, and a
- * `signal` that is not an `AbortSignal` could never cancel the stream.
+ * `signal` that is not an `AbortSignal` could never cancel the stream. The
+ * container itself is checked first: a number, boolean or array has no keys to
+ * refuse, and would otherwise pass as "no signal" without a word.
  */
 function streamSignal(runtime: StreamRuntime): AbortSignal | undefined {
+	if (typeof runtime !== "object" || runtime === null || Array.isArray(runtime))
+		throw new TypeError(
+			"invalid oneharness stream runtime: expected an object",
+		);
 	for (const key of Object.keys(runtime))
 		if (key !== "signal")
 			throw new TypeError(

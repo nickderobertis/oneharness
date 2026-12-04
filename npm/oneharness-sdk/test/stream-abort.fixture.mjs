@@ -15,7 +15,14 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-const [sdkPath, binary, mock, historyDir] = process.argv.slice(2);
+const args = process.argv.slice(2);
+if (args.length !== 4 || args.some((arg) => arg.trim() === "")) {
+	process.stderr.write(
+		`usage: stream-abort.fixture.mjs <bundled sdk> <oneharness binary> <mock harness> <empty history dir>; got ${JSON.stringify(args)}\n`,
+	);
+	process.exit(2);
+}
+const [sdkPath, binary, mock, historyDir] = args;
 const harnessLog = join(dirname(historyDir), "harness.log");
 // How long the run's harness stays quiet before it would finish on its own.
 const HARNESS_SLEEP_MS = 3_000;

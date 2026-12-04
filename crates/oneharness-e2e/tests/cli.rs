@@ -420,6 +420,16 @@ const POOLED_LINGER_MS: &str = "1000";
 /// stop (its linger, a sweep, and the stop), then stop by pid whatever a failed
 /// journey left behind — a test owns the servers its dispatches started.
 fn stop_pooled_servers(state: &Path) {
+    stop_pooled_servers_within(state, std::time::Duration::from_secs(15));
+}
+
+/// [`stop_pooled_servers`], waiting only `grace` for the pool's own stop. A
+/// record's server is signalled only while [`LeaseHolder::is_live`] — asked
+/// immediately before the signal — finds the incarnation it records, so a pid
+/// recycled since the record was written is never signalled.
+///
+/// [`LeaseHolder::is_live`]: oneharness_core::io::server_pool::LeaseHolder::is_live
+fn stop_pooled_servers_within(state: &Path, grace: std::time::Duration) {
     let servers = state.join("oneharness").join("servers");
     let records = || -> Vec<PathBuf> {
         std::fs::read_dir(&servers)
@@ -432,20 +442,21 @@ fn stop_pooled_servers(state: &Path) {
             })
             .unwrap_or_default()
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + grace;
     while !records().is_empty() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     #[cfg(unix)]
     for record in records() {
-        let pid = std::fs::read_to_string(&record)
+        use oneharness_core::io::server_pool::LeaseHolder;
+        let server = std::fs::read_to_string(&record)
             .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|value| value["pid"].as_i64());
-        if let Some(pid) = pid.filter(|pid| *pid > 0) {
-            // SAFETY: plain integers; the pid is a server this test started.
+            .and_then(|text| serde_json::from_str::<LeaseHolder>(&text).ok());
+        if let Some(server) = server.filter(LeaseHolder::is_live) {
+            // SAFETY: plain integers; the pid is, by its recorded identity, a
+            // server this test started.
             unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                libc::kill(server.pid.get() as libc::pid_t, libc::SIGKILL);
             }
         }
     }
@@ -43098,6 +43109,129 @@ fn a_controlled_run_starts_its_shared_server_under_a_pinned_marker_and_recovers_
             assert!(!marker.is_empty() && marker != raw, "{tag}: {record}");
         }
     }
+}
+
+/// The one `server.json` the pool under `state` records, and the record.
+#[cfg(unix)]
+fn the_pool_server_record(state: &Path) -> (PathBuf, Value) {
+    let records: Vec<PathBuf> = std::fs::read_dir(state.join("oneharness").join("servers"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("server.json"))
+        .filter(|record| record.is_file())
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = serde_json::from_str(&std::fs::read_to_string(&records[0]).unwrap()).unwrap();
+    (records[0].clone(), record)
+}
+
+/// Whether `pid` names a running process, by the pool's own reading.
+#[cfg(unix)]
+fn pool_pid_alive(pid: u32) -> bool {
+    use oneharness_core::io::server_pool::{pid_alive, Pid};
+    Pid::new(pid).is_ok_and(pid_alive)
+}
+
+/// A pool `server.json` whose pid now names another process — a stand-in this
+/// journey owns, under an identity that is not its own, or under none it can
+/// check (absent or null) — is left running by the teardown that stops pooled
+/// servers.
+#[cfg(unix)]
+#[test]
+fn stopping_pooled_servers_never_signals_a_recycled_server_pid() {
+    use oneharness_core::io::server_pool::{process_identity, Pid};
+    let world = ScratchDir::new("pooled-recycled").unwrap();
+    let mut stand_ins = Vec::new();
+    for name in ["earlier", "absent", "null"] {
+        let stand_in = Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = stand_in.id();
+        let own = process_identity(Pid::new(pid).unwrap()).expect("a readable birth identity");
+        let mut record = serde_json::json!({ "pid": pid });
+        match name {
+            "earlier" => {
+                record["identity"] = Value::String(format!(
+                    "{}-earlier",
+                    serde_json::to_value(own).unwrap().as_str().unwrap()
+                ));
+            }
+            "null" => record["identity"] = Value::Null,
+            _ => {}
+        }
+        let entry = world
+            .join("state")
+            .join("oneharness")
+            .join("servers")
+            .join(name);
+        std::fs::create_dir_all(&entry).unwrap();
+        // llmlint: ignore[tests_mirror_real_usage] Pid reuse cannot be forced, so the pool's own record is written naming a live stand-in under a wrong or missing identity.
+        std::fs::write(entry.join("server.json"), record.to_string()).unwrap();
+        stand_ins.push((name, stand_in));
+    }
+    // llmlint: ignore[tests_mirror_real_usage] The teardown `CatalogWorld`'s Drop runs, minus its 15-second wait for servers the pool owns; none here are.
+    stop_pooled_servers_within(&world.join("state"), std::time::Duration::ZERO);
+    // A signal is delivered asynchronously: one sent lands well within this.
+    let settled = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while std::time::Instant::now() < settled
+        && stand_ins
+            .iter_mut()
+            .all(|(_, stand_in)| stand_in.try_wait().unwrap().is_none())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let survived: Vec<_> = stand_ins
+        .into_iter()
+        .map(|(name, mut stand_in)| {
+            let running = stand_in.try_wait().unwrap().is_none();
+            let _ = stand_in.kill();
+            let _ = stand_in.wait();
+            (name, running)
+        })
+        .collect();
+    assert!(
+        survived.iter().all(|(_, running)| *running),
+        "stopping pooled servers signalled a recycled pid: (record identity, survived) {survived:?}"
+    );
+}
+
+/// The server a pooled dispatch actually started, lingering for long past the
+/// journey, is stopped by that teardown through the identity its record keeps.
+#[cfg(unix)]
+#[test]
+fn stopping_pooled_servers_stops_the_server_a_dispatch_started() {
+    let world = CatalogWorld::new("pooled-started", "", "");
+    let run = world.launch(
+        CodexLaunchPath::Control,
+        "codex",
+        &[],
+        &[(APP_SERVER_LINGER_ENV, "600000")],
+    );
+    assert!(run.output.status.success(), "{}", run.stderr());
+    let state = world.fx.dir.join("state");
+    let (record_path, record) = the_pool_server_record(&state);
+    let server = record["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .unwrap_or_else(|| panic!("no server pid in {record}"));
+    assert!(pool_pid_alive(server), "{record}");
+
+    // llmlint: ignore[tests_mirror_real_usage] The teardown `CatalogWorld`'s Drop runs, minus its 15-second wait, which a ten-minute linger only runs out.
+    stop_pooled_servers_within(&state, std::time::Duration::ZERO);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pool_pid_alive(server) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let running = pool_pid_alive(server);
+    // The stopped server's record is retired here, so the world's own
+    // teardown has no lingering record to wait out.
+    std::fs::remove_file(record_path).unwrap();
+    assert!(
+        !running,
+        "the pooled server {server} is still running: {record}"
+    );
 }
 
 #[test]

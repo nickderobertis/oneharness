@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 use oneharness_core::io::marked_processes::{find_marked, ProcessMarker};
 use oneharness_core::io::scratch::ScratchDir;
 use oneharness_core::io::server_pool::{
-    pid_alive, LeaseHolder, Pid, DEAD_LEASE_STOP_DEADLINE, DEAD_LEASE_SWEEP_INTERVAL,
+    pid_alive, process_identity, LeaseHolder, Pid, DEAD_LEASE_STOP_DEADLINE,
+    DEAD_LEASE_SWEEP_INTERVAL,
 };
 use serde_json::{json, Value};
 
@@ -131,7 +132,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         // Every server a dispatch here started stops on its own once its
         // linger passes; a journey that failed half way gets them stopped.
-        let servers = self.dir.join("state").join("oneharness").join("servers");
+        let servers = self.servers_dir();
         let deadline = Instant::now() + Duration::from_secs(15);
         let live = || {
             std::fs::read_dir(&servers)
@@ -145,39 +146,30 @@ impl Drop for Pool {
         while live() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
-        // Then every process this world started is stopped and gone before
-        // the journey returns: its servers, their commands, and the sweepers
-        // beside them, which would otherwise run on after the scratch
-        // directory is removed until their next sweep noticed.
-        // A sweeper by the identity it recorded, so a pid recycled since it
-        // ended is never signalled.
-        let sweepers = std::fs::read_dir(&servers)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| std::fs::read_to_string(entry.path().join("sweeper.json")).ok())
-            .filter_map(|text| serde_json::from_str::<LeaseHolder>(&text).ok())
-            .filter(LeaseHolder::is_live)
-            .map(|holder| u64::from(holder.pid.get()));
-        let commands = self
-            .states()
-            .into_iter()
-            .flat_map(|state| state["commands"].as_array().cloned().unwrap_or_default())
-            .filter_map(|command| command["pid"].as_u64());
-        let started: Vec<u32> = self
-            .server_pids()
-            .into_iter()
-            .chain(commands.map(|pid| pid as u32))
-            .chain(sweepers.map(|pid| pid as u32))
-            .filter(|pid| alive(*pid))
-            .collect();
-        for pid in &started {
-            sigkill(*pid);
+        self.stop_recorded();
+    }
+}
+
+/// The process a record names: its pid with the birth identity recorded
+/// beside it, read as the pool reads a lease holder's. A record with no
+/// identity names no process this suite may signal.
+fn recorded_process(record: &Value) -> Option<LeaseHolder> {
+    serde_json::from_value(record.clone()).ok()
+}
+
+/// SIGKILL every one of `recorded` still running as the incarnation its record
+/// names, and wait for them to be gone. [`LeaseHolder::is_live`] is asked
+/// immediately before each signal, so a pid recycled since its record was
+/// written is never signalled.
+fn stop_recorded(recorded: &[LeaseHolder]) {
+    for process in recorded {
+        if process.is_live() {
+            sigkill(process.pid.get());
         }
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while started.iter().any(|pid| alive(*pid)) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while recorded.iter().any(LeaseHolder::is_live) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -397,6 +389,40 @@ impl Pool {
             .unwrap_or_default();
         out.sort_by_key(|record: &Value| record["pid"].as_u64());
         out
+    }
+
+    /// Every process this world recorded starting — the mock's servers and
+    /// their commands, and the pool's sweepers beside them — each by the
+    /// identity recorded with it.
+    fn recorded_processes(&self) -> Vec<LeaseHolder> {
+        let commands = self
+            .states()
+            .into_iter()
+            .flat_map(|state| state["commands"].as_array().cloned().unwrap_or_default());
+        let sweepers = std::fs::read_dir(self.servers_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("sweeper.json")).ok())
+            .filter_map(|text| serde_json::from_str::<Value>(&text).ok());
+        self.mock_servers()
+            .into_iter()
+            .chain(commands)
+            .chain(sweepers)
+            .filter_map(|record| recorded_process(&record))
+            .collect()
+    }
+
+    /// Stop every process this world started that is still running as
+    /// recorded: its servers, their commands, and the sweepers beside them,
+    /// which would otherwise run on after the scratch directory is removed
+    /// until their next sweep noticed.
+    fn stop_recorded(&self) {
+        stop_recorded(&self.recorded_processes());
+    }
+
+    fn servers_dir(&self) -> PathBuf {
+        self.dir.join("state").join("oneharness").join("servers")
     }
 
     /// The pids of every server the mock started.
@@ -3745,6 +3771,193 @@ fn entry_and_sweeper(pool: &Pool) -> (PathBuf, u32) {
     .unwrap();
     (entries[0].clone(), sweeper["pid"].as_u64().unwrap() as u32)
 }
+
+/// A short-lived process this journey starts and owns, standing in for
+/// whatever process a recycled pid names now.
+fn stand_in() -> Child {
+    Command::new("sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("start a stand-in")
+}
+
+/// `pid`'s birth identity, as a record spells it.
+fn own_identity(pid: u32) -> String {
+    let own = process_identity(Pid::new(pid).unwrap()).expect("a readable birth identity");
+    serde_json::to_value(own)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// A birth identity that is not `pid`'s: how a record written for an earlier
+/// incarnation of a since-recycled pid reads.
+fn earlier_identity(pid: u32) -> String {
+    format!("{}-earlier", own_identity(pid))
+}
+
+/// Kill and reap `stand_in`, reporting whether it was still running until
+/// then — given a second first for any signal already sent to land, as
+/// delivery is asynchronous.
+fn reap_reporting_survival(mut stand_in: Child) -> bool {
+    let settled = Instant::now() + Duration::from_secs(1);
+    let mut running = true;
+    while running && Instant::now() < settled {
+        running = stand_in.try_wait().unwrap().is_none();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+    running
+}
+
+/// A record naming `pid` under `identity`: another incarnation's, or (`None`)
+/// none at all, as a record written before identities were kept reads.
+fn record_of(pid: u32, identity: Option<Value>) -> Value {
+    let mut record = json!({ "pid": pid });
+    if let Some(identity) = identity {
+        record["identity"] = identity;
+    }
+    record
+}
+
+/// Server records and command records left behind by a mock whose pids have
+/// since been handed to other processes: teardown finds each pid alive under
+/// another identity — or under none it can check, absent or null — and
+/// signals none of them.
+#[test]
+fn teardown_never_signals_a_server_or_command_whose_pid_was_recycled() {
+    let unverifiable: [fn(u32) -> Option<Value>; 3] = [
+        |pid| Some(json!(earlier_identity(pid))),
+        |_| None,
+        |_| Some(Value::Null),
+    ];
+    let pool = Pool::new("teardown-recycled");
+    let mut stand_ins = Vec::new();
+    for identity in unverifiable {
+        let (server, command) = (stand_in(), stand_in());
+        let (server_pid, command_pid) = (server.id(), command.id());
+        let records = [
+            (
+                format!("server-{server_pid}.json"),
+                record_of(server_pid, identity(server_pid)),
+            ),
+            (
+                format!("state-{server_pid}.json"),
+                json!({
+                    "pid": server_pid,
+                    "commands": [record_of(command_pid, identity(command_pid))],
+                }),
+            ),
+        ];
+        for (name, record) in records {
+            // llmlint: ignore[tests_mirror_real_usage] Pid reuse cannot be forced, so the mock's own records are written naming live stand-ins under a wrong or missing identity.
+            std::fs::write(pool.path("mock").join(name), record.to_string()).unwrap();
+        }
+        stand_ins.push((identity(server_pid), server, command));
+    }
+    drop(pool);
+    let survived: Vec<_> = stand_ins
+        .into_iter()
+        .map(|(identity, server, command)| {
+            (
+                identity,
+                reap_reporting_survival(server),
+                reap_reporting_survival(command),
+            )
+        })
+        .collect();
+    assert!(
+        survived
+            .iter()
+            .all(|(_, server, command)| *server && *command),
+        "teardown signalled a recycled pid: (recorded identity, server stand-in survived, \
+         command stand-in survived) {survived:?}"
+    );
+}
+
+/// A sweeper lease is honoured by the same check: one naming a live process
+/// under another identity leaves it running, and one naming its own process
+/// stops it.
+#[test]
+fn teardown_signals_a_sweeper_only_while_its_lease_names_it() {
+    use std::os::unix::process::ExitStatusExt;
+    let (recycled, recorded) = (stand_in(), stand_in());
+    let pool = Pool::new("teardown-sweepers");
+    for (entry, pid, identity) in [
+        ("recycled", recycled.id(), earlier_identity(recycled.id())),
+        ("recorded", recorded.id(), own_identity(recorded.id())),
+    ] {
+        let entry = pool.servers_dir().join(entry);
+        std::fs::create_dir_all(&entry).unwrap();
+        // llmlint: ignore[tests_mirror_real_usage] Pid reuse cannot be forced (see above), so the sweeper's own lease is written.
+        std::fs::write(
+            entry.join("sweeper.json"),
+            json!({"pid": pid, "identity": identity}).to_string(),
+        )
+        .unwrap();
+    }
+    drop(pool);
+    let mut recorded = recorded;
+    let stopped = recorded.try_wait().unwrap();
+    let _ = recorded.kill();
+    let _ = recorded.wait();
+    assert!(
+        reap_reporting_survival(recycled),
+        "teardown signalled a recycled sweeper pid"
+    );
+    assert_eq!(
+        stopped.and_then(|status| status.signal()),
+        Some(libc::SIGKILL),
+        "teardown left the sweeper its lease names running: {stopped:?}"
+    );
+}
+
+// llmlint: ignore-block[e2e_not_mocked] This drives the real built `oneharness run --control` through the real pool and its real sweeper; only codex is the repository's subprocess double, because the teardown under test reads the server and command records the double writes, and real Codex cannot be held mid-turn with a running command on demand within the gate.
+/// What a dispatch actually started and the mock recorded — its server, the
+/// command a turn runs on it, and the pool's sweeper beside it — is stopped
+/// by teardown, each identified by the identity recorded with it.
+#[test]
+fn teardown_stops_the_server_command_and_sweeper_a_dispatch_started() {
+    let pool = Pool::new("teardown-started");
+    let beat = pool.file("heartbeat");
+    let never = pool.file("never-released");
+    let mut dispatch = pool.spawn(pool.command(
+        "held",
+        &["--mode", "bypass"],
+        &[
+            ("MOCK_CODEX_RUN_COMMAND", &heartbeat(&beat)),
+            ("MOCK_CODEX_HOLD_UNTIL", &never),
+        ],
+    ));
+    let server = pool.await_live_turns(1);
+    wait_for("the heartbeat to start", Duration::from_secs(10), || {
+        lines(&beat) >= 1
+    });
+    let command = command_running(&pool, server, &beat)["pid"]
+        .as_u64()
+        .unwrap() as u32;
+    let (_, sweeper) = entry_and_sweeper(&pool);
+    let started = [
+        ("server", server),
+        ("command", command),
+        ("sweeper", sweeper),
+    ];
+    assert!(started.iter().all(|(_, pid)| alive(*pid)), "{started:?}");
+
+    // llmlint: ignore[tests_mirror_real_usage] Drop's final step, called directly to skip its 15-second wait for a server this held turn never lets stop.
+    pool.stop_recorded();
+    let left: Vec<_> = started.iter().filter(|(_, pid)| alive(*pid)).collect();
+    sigkill(dispatch.id());
+    dispatch.wait().unwrap();
+    // The entry its stopped server leaves is reclaimed here, so the pool's own
+    // teardown has no lingering record to wait out.
+    oneharness_core::io::server_pool::sweep(&pool.servers_dir(), Duration::ZERO).unwrap();
+    assert!(left.is_empty(), "teardown left running: {left:?}");
+}
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// A pool entry removed from under a live server leaves its sweeper the only
 /// one who knows the server: it stops it, by the marker it last saw, and ends.

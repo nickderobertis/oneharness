@@ -3854,7 +3854,7 @@ fn teardown_never_signals_a_server_or_command_whose_pid_was_recycled() {
             ),
         ];
         for (name, record) in records {
-            // llmlint: ignore[tests_mirror_real_usage] A recycled pid cannot be produced on demand: the kernel hands a pid out again only after its owner is gone, at a moment no test chooses. So the journey writes the server and state records the mock writes, in the mock's own shape, naming live processes under an identity that is not theirs (or none) — exactly what those records read as once their pids are reused — and asserts on what a user sees: whether those processes survive teardown.
+            // llmlint: ignore[tests_mirror_real_usage] Pid reuse cannot be forced, so the mock's own records are written naming live stand-ins under a wrong or missing identity.
             std::fs::write(pool.path("mock").join(name), record.to_string()).unwrap();
         }
         stand_ins.push((identity(server_pid), server, command));
@@ -3893,7 +3893,7 @@ fn teardown_signals_a_sweeper_only_while_its_lease_names_it() {
     ] {
         let entry = pool.servers_dir().join(entry);
         std::fs::create_dir_all(&entry).unwrap();
-        // llmlint: ignore[tests_mirror_real_usage] As with the recycled server and command above, a sweeper's pid cannot be recycled on demand, so the journey writes the lease a sweeper writes, in its shape, naming a process it owns; what it asserts is whether that process survives teardown.
+        // llmlint: ignore[tests_mirror_real_usage] Pid reuse cannot be forced (see above), so the sweeper's own lease is written.
         std::fs::write(
             entry.join("sweeper.json"),
             json!({"pid": pid, "identity": identity}).to_string(),
@@ -3947,7 +3947,7 @@ fn teardown_stops_the_server_command_and_sweeper_a_dispatch_started() {
     ];
     assert!(started.iter().all(|(_, pid)| alive(*pid)), "{started:?}");
 
-    // llmlint: ignore[tests_mirror_real_usage] This is the step `Pool`'s Drop ends with, and the one this journey proves; Drop only first waits up to 15 seconds for the pool to stop its servers itself, which a server held by a never-released turn never does, so going through Drop would spend that whole wait and then run exactly this call.
+    // llmlint: ignore[tests_mirror_real_usage] Drop's final step, called directly to skip its 15-second wait for a server this held turn never lets stop.
     pool.stop_recorded();
     let left: Vec<_> = started.iter().filter(|(_, pid)| alive(*pid)).collect();
     sigkill(dispatch.id());

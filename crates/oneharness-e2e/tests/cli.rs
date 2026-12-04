@@ -43167,11 +43167,11 @@ fn stopping_pooled_servers_never_signals_a_recycled_server_pid() {
             .join("servers")
             .join(name);
         std::fs::create_dir_all(&entry).unwrap();
-        // llmlint: ignore[tests_mirror_real_usage] A recycled pid cannot be produced on demand: the kernel hands a pid out again only after its owner is gone, at a moment no test chooses. So the journey writes the record the pool writes, naming a live process it owns under an identity that is not its own (or none) — exactly how that record reads once its pid is reused — and asserts on whether that process survives.
+        // llmlint: ignore[tests_mirror_real_usage] Pid reuse cannot be forced, so the pool's own record is written naming a live stand-in under a wrong or missing identity.
         std::fs::write(entry.join("server.json"), record.to_string()).unwrap();
         stand_ins.push((name, stand_in));
     }
-    // llmlint: ignore[tests_mirror_real_usage] This is the teardown under test, called as `CatalogWorld`'s Drop calls it, only without the up-to-15-second wait for the pool to stop its own servers first: no server here belongs to the pool, so that wait could only run out before this same stop.
+    // llmlint: ignore[tests_mirror_real_usage] The teardown `CatalogWorld`'s Drop runs, minus its 15-second wait for servers the pool owns; none here are.
     stop_pooled_servers_within(&world.join("state"), std::time::Duration::ZERO);
     // A signal is delivered asynchronously: one sent lands well within this.
     let settled = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -43218,7 +43218,7 @@ fn stopping_pooled_servers_stops_the_server_a_dispatch_started() {
         .unwrap_or_else(|| panic!("no server pid in {record}"));
     assert!(pool_pid_alive(server), "{record}");
 
-    // llmlint: ignore[tests_mirror_real_usage] This is the teardown under test, called as `CatalogWorld`'s Drop calls it, only without the up-to-15-second wait for the pool to stop the server itself: the journey's server lingers for ten minutes, so that wait could only run out before this same stop.
+    // llmlint: ignore[tests_mirror_real_usage] The teardown `CatalogWorld`'s Drop runs, minus its 15-second wait, which a ten-minute linger only runs out.
     stop_pooled_servers_within(&state, std::time::Duration::ZERO);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while pool_pid_alive(server) && std::time::Instant::now() < deadline {

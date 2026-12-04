@@ -4182,6 +4182,19 @@ mod listen_server {
         super::refuse("CODEX_MOCK_FAULT=exit-first-thread needs Linux's thread-group exit")
     }
 
+    /// The birth identity of `pid`, as the pool reads one, recorded beside
+    /// every pid this server writes down so a teardown signals that pid only
+    /// while it is still this incarnation; `null` where none can be read,
+    /// which such a teardown never signals.
+    fn birth_identity(pid: u32) -> Value {
+        // llmlint: ignore[shared_internals_are_a_project_not_a_reach_in] This file is library code of the oneharness binary crate (src/lib.rs includes it by path), which already depends on oneharness-core by Cargo and graph edge, so nothing it uses here can change unseen; mock-responder cannot restate that edge itself — tools/workspace/boundaries.json lets a type:lib depend only on type:contract — and the mock already read oneharness_core::domain::history this way before this change.
+        use oneharness_core::io::server_pool::{process_identity, Pid};
+        Pid::new(pid)
+            .ok()
+            .and_then(process_identity)
+            .map_or(Value::Null, |identity| json!(identity))
+    }
+
     pub fn run(argv: &[String]) -> ! {
         if std::env::var_os("CODEX_MOCK_SHIM").is_some()
             && std::env::var_os("ONEHARNESS_MOCK_SHIM_CHILD").is_none()
@@ -4330,7 +4343,8 @@ mod listen_server {
             let env: BTreeMap<String, String> = std::env::vars().collect();
             let _ = std::fs::write(
                 dir.join(format!("server-{pid}.json")),
-                json!({"pid": pid, "argv": argv, "env": env}).to_string(),
+                json!({"pid": pid, "identity": birth_identity(pid), "argv": argv, "env": env})
+                    .to_string(),
             );
         }
         let orphaned = late_listener();
@@ -5911,7 +5925,7 @@ mod listen_server {
                 return;
             }
         };
-        s.commands.push(json!({"thread": thread_id, "turn": turn, "command": command, "cwd": cwd, "pid": child.id()}));
+        s.commands.push(json!({"thread": thread_id, "turn": turn, "command": command, "cwd": cwd, "pid": child.id(), "identity": birth_identity(child.id())}));
         if let Some(thread) = s.threads.get_mut(thread_id) {
             thread.commands_running += 1;
         }

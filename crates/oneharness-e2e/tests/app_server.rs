@@ -3916,6 +3916,7 @@ fn teardown_signals_a_sweeper_only_while_its_lease_names_it() {
     );
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This drives the real built `oneharness run --control` through the real pool and its real sweeper; only codex is the repository's subprocess double, because the teardown under test reads the server and command records the double writes, and real Codex cannot be held mid-turn with a running command on demand within the gate.
 /// What a dispatch actually started and the mock recorded — its server, the
 /// command a turn runs on it, and the pool's sweeper beside it — is stopped
 /// by teardown, each identified by the identity recorded with it.
@@ -3957,6 +3958,7 @@ fn teardown_stops_the_server_command_and_sweeper_a_dispatch_started() {
     oneharness_core::io::server_pool::sweep(&pool.servers_dir(), Duration::ZERO).unwrap();
     assert!(left.is_empty(), "teardown left running: {left:?}");
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// A pool entry removed from under a live server leaves its sweeper the only
 /// one who knows the server: it stops it, by the marker it last saw, and ends.

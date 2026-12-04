@@ -467,6 +467,9 @@ async function* invokeStreamWith<T>(
 	const reader = lines[Symbol.asyncIterator]();
 	try {
 		for (;;) {
+			// An abort while the consumer held the last envelope arrives here,
+			// after the `yield`, where an already-settled read could win the race.
+			signal?.throwIfAborted();
 			const next = await Promise.race([reader.next(), aborted]);
 			if (next.done) break;
 			const line = next.value;
@@ -480,6 +483,7 @@ async function* invokeStreamWith<T>(
 			yield parseContract(schema, value, label);
 		}
 		const code = await Promise.race([completion, aborted]);
+		signal?.throwIfAborted();
 		if (spawnError) throw spawnError;
 		if (code !== 0) {
 			const error = processError(code, stderr);

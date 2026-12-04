@@ -696,6 +696,42 @@ describe("OneHarness", () => {
 		});
 	}
 
+	test("aborting between reads, with an envelope already received, ends the stream with the reason", async () => {
+		const directory = await scratch("abort-at-yield");
+		const log = resolve(directory, "mock.log");
+		const controller = new AbortController();
+		const stream = sdk().runStream(
+			{
+				prompt: "stop after the first action",
+				harnesses: ["opencode"],
+				mode: "bypass",
+				env: {
+					MOCK_LOG_FILE: log,
+					MOCK_STREAM_DELAY_MS: "500",
+					MOCK_STDOUT: [
+						'{"type":"tool_use","part":{"type":"tool","tool":"first","state":{"input":{}}}}',
+						'{"type":"tool_use","part":{"type":"tool","tool":"second","state":{"input":{}}}}',
+						'{"type":"tool_use","part":{"type":"tool","tool":"third","state":{"input":{}}}}',
+					].join("\n"),
+				},
+				bins: { opencode: mock },
+			},
+			{ signal: controller.signal },
+		);
+		expect(await stream.next()).toMatchObject({
+			done: false,
+			value: { type: "event", event: { name: "first" } },
+		});
+		// The consumer holds the first envelope without asking for the next, so
+		// the abort reaches the generator while it is suspended at its `yield`
+		// and the second line arrives in the meantime.
+		controller.abort();
+		await Bun.sleep(700);
+		await expectAbortSettles(stream, stream.next(), controller.signal);
+		await Bun.sleep(700);
+		expect(await readFile(log, "utf8")).not.toContain("COMPLETE");
+	}, 30_000);
+
 	test("aborting settles a read still waiting for the subprocess to exit after its output ended", async () => {
 		// A CLI that has closed stdout but not yet exited: the line reader has
 		// ended, and the stream now waits on the exit alone. The real CLI holds
@@ -776,11 +812,8 @@ describe("OneHarness", () => {
 			expect([method, outcome]).toEqual([
 				method,
 				{
-					// One child was up and pending when the abort came...
 					startedBeforeAbort: 1,
-					// ...the read settled with the signal's reason, like in Bun...
 					settled: { rejected: "AbortError", isReason: true },
-					// ...and that child is no longer running.
 					running: [],
 					secondAbort: "ok",
 					alreadyAborted: {
@@ -789,7 +822,6 @@ describe("OneHarness", () => {
 					},
 				},
 			]);
-			// No child-process or pipe handle the call opened is still held.
 			expect([method, after]).toEqual([method, before]);
 		}
 		// The run's harness started and was cancelled by the CLI it belongs to,

@@ -24,7 +24,6 @@ if (args.length !== 4 || args.some((arg) => arg.trim() === "")) {
 }
 const [sdkPath, binary, mock, historyDir] = args;
 const harnessLog = join(dirname(historyDir), "harness.log");
-// How long the run's harness stays quiet before it would finish on its own.
 const HARNESS_SLEEP_MS = 3_000;
 const { OneHarness } = await import(pathToFileURL(sdkPath).href);
 const client = new OneHarness({

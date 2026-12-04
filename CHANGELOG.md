@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.33.1](https://github.com/nickderobertis/oneharness/compare/v0.33.0...v0.33.1) - 2026-12-04
+
+### Added
+
+- *(sdk)* cancel a quiet history watch with an AbortSignal ([#1699](https://github.com/nickderobertis/oneharness/pull/1699))
+
 ## [0.33.0](https://github.com/nickderobertis/oneharness/compare/v0.32.6...v0.33.0) - 2026-11-30
 
 ### Added

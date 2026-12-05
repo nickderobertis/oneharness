@@ -154,6 +154,34 @@ def fabricated_invalid_key(real: str) -> str:
 CODEX_API_OVERLAY = 'forced_login_method = "api"\ncli_auth_credentials_store = "file"\n'
 
 
+class ProbeTimeout(Exception):
+    pass
+
+
+def strace_argv(prefix: Path) -> list[str]:
+    # --kill-on-exit: a tracee cannot outlive a killed strace and keep writing into the root
+    return ["strace", "--kill-on-exit", "-f", "-ff", "-ttt", "-yy", "-s", "160", "-o", str(prefix),
+            "-e", "trace=%file,%network,write,writev,pwrite64,pwritev,pwritev2,io_uring_setup,chdir"]
+
+
+def run_group(argv: list[str], timeout: int, what: str, input: str | None = None, **kw) -> subprocess.CompletedProcess:
+    """Run argv in its own session; on timeout SIGKILL that whole group (it is ours: we
+    started it) and wait, so nothing is left writing into the root when it is removed."""
+    import signal
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **kw)
+    try:
+        out, err = p.communicate(input=input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
+        raise ProbeTimeout(f"{what} exceeded {timeout}s; its process group was killed") from None
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
 def deliver_codex_key(args, env: dict, root: Path, rawdir: Path, ipmap: dict, key: str) -> dict:
     """Put the key where the chosen delivery puts it; for `login`, run the login
     itself under strace so its writes and connections are measured too."""
@@ -164,11 +192,9 @@ def deliver_codex_key(args, env: dict, root: Path, rawdir: Path, ipmap: dict, ke
     (cfg / "config.toml").write_text(CODEX_API_OVERLAY)
     tdir = rawdir / "login"
     tdir.mkdir(exist_ok=True)
-    strace = ["strace", "-f", "-ff", "-ttt", "-yy", "-s", "160", "-o", str(tdir / "trace"),
-              "-e", "trace=%file,%network,write,writev,pwrite64,pwritev,pwritev2,io_uring_setup,chdir"]
     started = time.time()
-    p = subprocess.run(strace + ["codex", "login", "--with-api-key"], input=key, text=True, capture_output=True,
-                       env=env, cwd=root / "work", timeout=120)
+    p = run_group(strace_argv(tdir / "trace") + ["codex", "login", "--with-api-key"], 120, "codex login",
+                  input=key, env=env, cwd=root / "work")
     parsed = parse_strace(tdir, root, ipmap, "codex")
     return {"delivery": "login", "config_overlay": CODEX_API_OVERLAY,
             "login_argv": ["codex", "login", "--with-api-key"], "login_exit": p.returncode,
@@ -565,13 +591,34 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--keep-root", action="store_true")
     args = ap.parse_args()
+    if args.codex_delivery:
+        if args.harness != "codex":
+            ap.error("--codex-delivery needs --harness codex")
+        # strace records the key (the login's auth.json write, children's argv/env reads),
+        # so a key delivery's traces live in the root and the root never outlives the run
+        if args.work_dir:
+            ap.error("--codex-delivery keeps raw traces inside the deleted root; --work-dir would retain the key")
+        if args.keep_root:
+            ap.error("--codex-delivery always removes its root; --keep-root would retain the key")
 
     root = Path(tempfile.mkdtemp(prefix="oh-sealed-root-")).resolve()
+    rc = 1
+    try:
+        rc = probe(args, root)
+    except ProbeTimeout as e:
+        print(json.dumps({"error": "timeout", "detail": str(e), "routed_root": str(root)}), file=sys.stderr)
+    finally:
+        if not args.keep_root:
+            shutil.rmtree(root, ignore_errors=True)
+            # ignore_errors hides a failed removal, so say what is actually left
+            print(json.dumps({"routed_root": str(root), "removed": not root.exists()}), file=sys.stderr)
+    return rc
+
+
+def probe(args: argparse.Namespace, root: Path) -> int:
     for d in ("config", "tmp", "work"):
         (root / d).mkdir()
-    if args.codex_delivery and not args.work_dir:
-        # strace records the key (the login's auth.json write, children's argv/env
-        # reads), so a key delivery keeps its raw traces inside the root it deletes
+    if args.codex_delivery:
         rawdir = root / "raw"
     else:
         rawdir = Path(args.work_dir or tempfile.mkdtemp(prefix="oh-probe-raw-", dir=os.environ.get("ONEPIPELINE_NODE_SCRATCH_DIR")))
@@ -585,16 +632,10 @@ def main() -> int:
     delivery = None
     key = ""
     if args.codex_delivery:
-        if args.harness != "codex":
-            sys.exit("--codex-delivery needs --harness codex")
         real = read_env_file(args.env_file, "OPENAI_API_KEY")
         key = fabricated_invalid_key(real) if args.invalid_key else real
         secrets_early = [real, key]
-        try:
-            delivery = deliver_codex_key(args, env, root, rawdir, ipmap, key)
-        except Exception:
-            shutil.rmtree(root, ignore_errors=True)
-            raise
+        delivery = deliver_codex_key(args, env, root, rawdir, ipmap, key)
         delivery = json.loads(redact(json.dumps(delivery), secrets_early))
         delivery["key"] = "invalid (fabricated, same shape)" if args.invalid_key else "OPENAI_API_KEY from --env-file"
     secrets = [env.get("ANTHROPIC_API_KEY", ""), env.get("OPENAI_API_KEY", ""), env.get("CODEX_API_KEY", ""),
@@ -615,15 +656,11 @@ def main() -> int:
             cap.mkdir(parents=True, exist_ok=True)
             (cap / f"predicate-{args.label or args.credential}.report.json").write_text(text + "\n")
         print(text)
-        shutil.rmtree(root, ignore_errors=True)
         return 0
     argv, prompt = harness_argv(args, root / "work")
     trace_prefix = rawdir / "trace"
-    strace = ["strace", "-f", "-ff", "-ttt", "-yy", "-s", "160", "-o", str(trace_prefix),
-              "-e", "trace=%file,%network,write,writev,pwrite64,pwritev,pwritev2,io_uring_setup,chdir"]
     started = time.time()
-    proc = subprocess.run(strace + argv, cwd=root / "work", env=env, capture_output=True, text=True,
-                          stdin=subprocess.DEVNULL, timeout=args.timeout)
+    proc = run_group(strace_argv(trace_prefix) + argv, args.timeout, "the harness turn", cwd=root / "work", env=env)
     duration = time.time() - started
     events = []
     for line in proc.stdout.splitlines():
@@ -671,8 +708,6 @@ def main() -> int:
         (cap / f"{stem}.stdout.jsonl").write_text(redact(proc.stdout, secrets))
         (cap / f"{stem}.report.json").write_text(redact(json.dumps(report, indent=2), secrets) + "\n")
     print(redact(json.dumps(report, indent=2), secrets))
-    if not args.keep_root:
-        shutil.rmtree(root, ignore_errors=True)
     return 0
 
 

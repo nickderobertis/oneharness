@@ -1,0 +1,428 @@
+{
+  "harness": "codex",
+  "credential": "api-key",
+  "tool_call": false,
+  "argv": [
+    "codex",
+    "exec",
+    "--json",
+    "--skip-git-repo-check",
+    "-C",
+    "/tmp/oh-sealed-root-846ik3e9/work",
+    "-m",
+    "gpt-5-nano",
+    "<prompt>"
+  ],
+  "prompt": "Reply with the single word ok. Do not use any tools.",
+  "prompt_bytes": 52,
+  "routed_root": "/tmp/oh-sealed-root-846ik3e9",
+  "routed_env": {
+    "CODEX_HOME": "/tmp/oh-sealed-root-846ik3e9/config",
+    "TMPDIR": "/tmp/oh-sealed-root-846ik3e9/tmp",
+    "XDG_CONFIG_HOME": "/tmp/oh-sealed-root-846ik3e9/xdg/config",
+    "XDG_DATA_HOME": "/tmp/oh-sealed-root-846ik3e9/xdg/data",
+    "XDG_STATE_HOME": "/tmp/oh-sealed-root-846ik3e9/xdg/state",
+    "XDG_CACHE_HOME": "/tmp/oh-sealed-root-846ik3e9/xdg/cache"
+  },
+  "codex_delivery": {
+    "delivery": "env",
+    "codex_home_written": [],
+    "key": "OPENAI_API_KEY from --env-file"
+  },
+  "invalid_key": false,
+  "pre_spawn_predicate": {
+    "clauses": {
+      "auth_json_present": false,
+      "auth_mode": null,
+      "auth_tokens_present": [],
+      "stored_key_present": false,
+      "env_CODEX_API_KEY_present": true,
+      "forced_login_method": null,
+      "cli_auth_credentials_store": null,
+      "no_provider_or_base_url_override": true
+    },
+    "static_login_delivery": false,
+    "static_env_delivery": true,
+    "key_check": {
+      "status": 200,
+      "ms": 924
+    },
+    "predicate_login_delivery": false,
+    "predicate_env_delivery": true
+  },
+  "env_passed": [
+    "CODEX_API_KEY",
+    "CODEX_HOME",
+    "HOME",
+    "LANG",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "USER",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME"
+  ],
+  "extra_env": [],
+  "seeded": {
+    "seeded": null
+  },
+  "exit_code": 0,
+  "duration_s": 33.08,
+  "stdout_line_count": 5,
+  "stdout_head_nonjson": [],
+  "stderr_tail": "Reading additional input from stdin...\n",
+  "credential_report": {
+    "event_types": [
+      "thread.started",
+      "item.completed",
+      "turn.started",
+      "item.completed",
+      "turn.completed"
+    ],
+    "auth_mentions": [
+      {
+        "type": "turn.completed",
+        "usage": {
+          "input_tokens": 11596,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 132,
+          "reasoning_output_tokens": 64
+        }
+      }
+    ],
+    "login_status": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Not logged in"
+    },
+    "turn_completed_usage": [
+      {
+        "input_tokens": 11596,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 132,
+        "reasoning_output_tokens": 64
+      }
+    ],
+    "all_event_keys": [
+      "item.completed:item",
+      "item.completed:type",
+      "thread.started:thread_id",
+      "thread.started:type",
+      "turn.completed:type",
+      "turn.completed:usage",
+      "turn.started:type"
+    ],
+    "item_types": [
+      "agent_message",
+      "error"
+    ],
+    "agent_text": [
+      "ok"
+    ],
+    "error_events": []
+  },
+  "ordering": {
+    "init_event_written_ts": 1796479039.958295,
+    "first_stdout_write_ts": 1796479039.958295,
+    "first_model_api_connect": {
+      "ts": 1796479039.937521,
+      "pid": 1387512,
+      "ip": "172.64.155.209",
+      "port": 443,
+      "host": "chatgpt.com",
+      "model_api": true,
+      "ret": "-1",
+      "ms_after_init": -20.8
+    },
+    "first_model_api_request_sized_send": {
+      "ts": 1796479040.525244,
+      "ip": "172.66.0.243",
+      "host": "api.openai.com",
+      "ms_after_init": 566.9
+    },
+    "first_outbound_connect_any_host": {
+      "ts": 1796479039.900963,
+      "pid": 1387576,
+      "ip": "140.82.114.3",
+      "port": 443,
+      "host": null,
+      "model_api": false,
+      "ret": "-1"
+    },
+    "init_before_first_model_connect": false,
+    "init_before_first_model_request": true,
+    "outbound_connects": [
+      {
+        "ts": 1796479039.900963,
+        "pid": 1387576,
+        "ip": "140.82.114.3",
+        "port": 443,
+        "host": null,
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": -57.3
+      },
+      {
+        "ts": 1796479039.937521,
+        "pid": 1387512,
+        "ip": "172.64.155.209",
+        "port": 443,
+        "host": "chatgpt.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -20.8
+      },
+      {
+        "ts": 1796479040.067493,
+        "pid": 1387513,
+        "ip": "172.66.0.243",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 109.2
+      },
+      {
+        "ts": 1796479040.88209,
+        "pid": 1387670,
+        "ip": "140.82.114.3",
+        "port": 443,
+        "host": null,
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": 923.8
+      },
+      {
+        "ts": 1796479042.592672,
+        "pid": 1387507,
+        "ip": "172.64.155.209",
+        "port": 443,
+        "host": "chatgpt.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 2634.4
+      }
+    ],
+    "socket_send_totals": [
+      {
+        "ip": "172.64.155.209",
+        "host": "chatgpt.com",
+        "sent": 612241,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 2667.7,
+        "request_ms_after_init": 2702.0
+      },
+      {
+        "ip": "172.66.0.243",
+        "host": "api.openai.com",
+        "sent": 28270,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 134.1,
+        "request_ms_after_init": 566.9
+      },
+      {
+        "ip": "172.64.155.209",
+        "host": "chatgpt.com",
+        "sent": 1869,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 6.5,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "140.82.114.3",
+        "host": null,
+        "sent": 1215,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 1096.7,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "140.82.114.3",
+        "host": null,
+        "sent": 997,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 161.1,
+        "request_ms_after_init": null
+      }
+    ],
+    "max_bytes_any_socket_sent_before_init": 0,
+    "model_api_bytes_before_init": 0,
+    "model_api_bytes_after_init": 642380,
+    "dns_sends": 4
+  },
+  "writes_outside_root": [],
+  "reads_outside_root_home": [
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796479039.310569
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/bin/codex.js",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796479039.312236
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796479039.316666
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex-package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex",
+      "first_ts": 1796479039.32607
+    },
+    {
+      "path": "/home/nick.guest/.gitconfig",
+      "open": "read",
+      "exe": "/usr/bin/git",
+      "first_ts": 1796479039.795835
+    },
+    {
+      "path": "/home/nick.guest/.netrc",
+      "open": "read",
+      "exe": "/usr/lib/git-core/git-remote-https",
+      "first_ts": 1796479039.855158
+    },
+    {
+      "path": "/home/nick.guest/.profile",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479039.954013
+    },
+    {
+      "path": "/home/nick.guest/.bashrc",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479039.954314
+    },
+    {
+      "path": "/home/nick.guest/.asdf/bash_env.sh",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479039.954912
+    },
+    {
+      "path": "/home/nick.guest/.asdf/asdf.sh",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479039.95525
+    }
+  ],
+  "io_uring_setup_calls": 3,
+  "transcript_marks": null,
+  "files_under_root": [
+    "config/.sandbox_migration",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/FETCH_HEAD",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/HEAD",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/config",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/description",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/applypatch-msg.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/commit-msg.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/fsmonitor-watchman.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/post-update.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/pre-applypatch.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/pre-commit.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/pre-merge-commit.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/pre-push.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/pre-rebase.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/pre-receive.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/prepare-commit-msg.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/push-to-checkout.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/sendemail-validate.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/hooks/update.sample",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/info/exclude",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.idx",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.pack",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.rev",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/refs/codex/curated-sync",
+    "config/.tmp/plugins-clone-5vjZ5y/.git/shallow",
+    "config/.tmp/plugins.sync.lock",
+    "config/goals_1.sqlite",
+    "config/goals_1.sqlite-shm",
+    "config/goals_1.sqlite-wal",
+    "config/installation_id",
+    "config/logs_2.sqlite",
+    "config/logs_2.sqlite-shm",
+    "config/logs_2.sqlite-wal",
+    "config/memories_1.sqlite",
+    "config/memories_1.sqlite-shm",
+    "config/memories_1.sqlite-wal",
+    "config/queue_1.sqlite",
+    "config/queue_1.sqlite-shm",
+    "config/queue_1.sqlite-wal",
+    "config/sessions/2026/12/05/rollout-2026-12-05T07-57-19-01a2467e-b976-7bf0-8fed-62cd8a47df38.jsonl",
+    "config/skills/.system/.codex-system-skills.marker",
+    "config/skills/.system/imagegen/LICENSE.txt",
+    "config/skills/.system/imagegen/SKILL.md",
+    "config/skills/.system/imagegen/agents/openai.yaml",
+    "config/skills/.system/imagegen/assets/imagegen-small.svg",
+    "config/skills/.system/imagegen/assets/imagegen.png",
+    "config/skills/.system/imagegen/references/cli.md",
+    "config/skills/.system/imagegen/references/codex-network.md",
+    "config/skills/.system/imagegen/references/image-api.md",
+    "config/skills/.system/imagegen/references/prompting.md",
+    "config/skills/.system/imagegen/references/sample-prompts.md",
+    "config/skills/.system/imagegen/scripts/image_gen.py",
+    "config/skills/.system/imagegen/scripts/remove_chroma_key.py",
+    "config/skills/.system/openai-docs/LICENSE.txt",
+    "config/skills/.system/openai-docs/SKILL.md",
+    "config/skills/.system/openai-docs/agents/openai.yaml",
+    "config/skills/.system/openai-docs/assets/openai-small.svg",
+    "config/skills/.system/openai-docs/assets/openai.png",
+    "config/skills/.system/openai-docs/references/codex-self-knowledge.md",
+    "config/skills/.system/openai-docs/references/latest-model.md",
+    "config/skills/.system/openai-docs/references/mcp-diagnostics.md",
+    "config/skills/.system/openai-docs/references/model-migration.md",
+    "config/skills/.system/openai-docs/references/model-selection.md",
+    "config/skills/.system/openai-docs/references/official-docs.md",
+    "config/skills/.system/openai-docs/references/prompting-guide.md",
+    "config/skills/.system/openai-docs/references/upgrade-guide.md",
+    "config/skills/.system/openai-docs/references/upgrading-to-gpt-6-astra.md",
+    "config/skills/.system/openai-docs/scripts/fetch-codex-manual.mjs",
+    "config/skills/.system/openai-docs/scripts/resolve-latest-model-info",
+    "config/skills/.system/openai-docs/scripts/resolve-latest-model-info.cjs",
+    "config/skills/.system/review-agent/SKILL.md",
+    "config/skills/.system/review-agent/agents/openai.yaml",
+    "config/skills/.system/skill-creator/SKILL.md",
+    "config/skills/.system/skill-creator/agents/openai.yaml",
+    "config/skills/.system/skill-creator/assets/skill-creator-small.svg",
+    "config/skills/.system/skill-creator/assets/skill-creator.png",
+    "config/skills/.system/skill-creator/license.txt",
+    "config/skills/.system/skill-creator/references/openai_yaml.md",
+    "config/skills/.system/skill-creator/scripts/generate_openai_yaml.py",
+    "config/skills/.system/skill-creator/scripts/init_skill.py",
+    "config/skills/.system/skill-creator/scripts/quick_validate.py",
+    "config/skills/.system/skill-installer/LICENSE.txt",
+    "config/skills/.system/skill-installer/SKILL.md",
+    "config/skills/.system/skill-installer/agents/openai.yaml",
+    "config/skills/.system/skill-installer/assets/skill-installer-small.svg",
+    "config/skills/.system/skill-installer/assets/skill-installer.png",
+    "config/skills/.system/skill-installer/scripts/github_utils.py",
+    "config/skills/.system/skill-installer/scripts/install-skill-from-github.py",
+    "config/skills/.system/skill-installer/scripts/list-skills.py",
+    "config/state_5.sqlite",
+    "config/state_5.sqlite-shm",
+    "config/state_5.sqlite-wal",
+    "config/thread-writer-locks/.coordination.lock",
+    "config/thread_history_1.sqlite",
+    "config/thread_history_1.sqlite-shm",
+    "config/thread_history_1.sqlite-wal",
+    "config/tmp/arg0/codex-arg0VoaEnq/.lock",
+    "config/tmp/arg0/codex-arg0VoaEnq/apply_patch",
+    "config/tmp/arg0/codex-arg0VoaEnq/applypatch",
+    "config/tmp/arg0/codex-arg0VoaEnq/codex-execve-wrapper",
+    "config/tmp/arg0/codex-arg0VoaEnq/codex-linux-sandbox"
+  ],
+  "raw_dir": "/home/nick.guest/ai-orchestrator/runs/Confidentiality-domains-that-hide-node-history-from-other-agents-spikes-9/scratch/1356400-0/oh-probe-raw-_h9d1qmj"
+}

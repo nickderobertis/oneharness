@@ -27,6 +27,25 @@ Credential modes:
   none          empty routed dir, no key
   both          subscription login AND the API key, to see which one wins
 
+Codex API-key deliveries (spike-codex-api-key):
+  python3 -I explore/auth-writes/probe.py --harness codex --codex-delivery env   [--invalid-key]
+  python3 -I explore/auth-writes/probe.py --harness codex --codex-delivery login [--invalid-key]
+
+  env    CODEX_API_KEY in the child environment, nothing written to CODEX_HOME
+  login  `codex login --with-api-key` (key on stdin, itself under strace) into
+         the fresh CODEX_HOME, with the config.toml overlay
+         forced_login_method = "api" / cli_auth_credentials_store = "file"
+
+  The key is OPENAI_API_KEY from --env-file, handed only to the child; with
+  --invalid-key a fabricated key of the same shape is used instead. Both
+  deliveries route CODEX_HOME, TMPDIR and XDG_{CONFIG,DATA,STATE,CACHE}_HOME
+  into the root, and the report gains `pre_spawn_predicate` (evaluated on the
+  routed state just before `codex exec` is spawned), the login step's own
+  output and writes, and the turn's token usage.
+
+  --predicate-only evaluates the predicate on a routed state (any --credential
+  or --codex-delivery) and spawns no turn, so it costs nothing.
+
 Spike code: not part of any gate. Raw strace output stays in --work-dir.
 """
 
@@ -102,6 +121,8 @@ def build_env(args: argparse.Namespace, root: Path) -> dict[str, str]:
             env["ANTHROPIC_API_KEY"] = read_env_file(args.env_file, "ANTHROPIC_API_KEY")
     else:
         env["CODEX_HOME"] = str(root / "config")
+        if args.codex_delivery:
+            return env  # the key is delivered by deliver_codex_key()
         if args.credential in ("api-key", "both"):
             key = args.openai_key_value or os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY")
             if not key:
@@ -113,6 +134,101 @@ def build_env(args: argparse.Namespace, root: Path) -> dict[str, str]:
             else:
                 env[args.openai_key_env] = key
     return env
+
+
+def route_xdg(env: dict[str, str], root: Path) -> None:
+    for var, sub in (("XDG_CONFIG_HOME", "xdg/config"), ("XDG_DATA_HOME", "xdg/data"),
+                     ("XDG_STATE_HOME", "xdg/state"), ("XDG_CACHE_HOME", "xdg/cache")):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+        env[var] = str(root / sub)
+
+
+def fabricated_invalid_key(real: str) -> str:
+    """A key of the real one's shape (prefix family and length) that no account holds."""
+    import secrets as _secrets
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    body = "".join(_secrets.choice(alphabet) for _ in range(max(len(real) - 8, 40)))
+    return "sk-proj-" + body
+
+
+CODEX_API_OVERLAY = 'forced_login_method = "api"\ncli_auth_credentials_store = "file"\n'
+
+
+def deliver_codex_key(args, env: dict, root: Path, rawdir: Path, ipmap: dict, key: str) -> dict:
+    """Put the key where the chosen delivery puts it; for `login`, run the login
+    itself under strace so its writes and connections are measured too."""
+    cfg = root / "config"
+    if args.codex_delivery == "env":
+        env["CODEX_API_KEY"] = key
+        return {"delivery": "env", "codex_home_written": sorted(str(p.relative_to(cfg)) for p in cfg.rglob("*"))}
+    (cfg / "config.toml").write_text(CODEX_API_OVERLAY)
+    tdir = rawdir / "login"
+    tdir.mkdir(exist_ok=True)
+    strace = ["strace", "-f", "-ff", "-ttt", "-yy", "-s", "160", "-o", str(tdir / "trace"),
+              "-e", "trace=%file,%network,write,writev,pwrite64,pwritev,pwritev2,io_uring_setup,chdir"]
+    started = time.time()
+    p = subprocess.run(strace + ["codex", "login", "--with-api-key"], input=key, text=True, capture_output=True,
+                       env=env, cwd=root / "work", timeout=120)
+    parsed = parse_strace(tdir, root, ipmap, "codex")
+    return {"delivery": "login", "config_overlay": CODEX_API_OVERLAY,
+            "login_argv": ["codex", "login", "--with-api-key"], "login_exit": p.returncode,
+            "login_duration_s": round(time.time() - started, 2),
+            "login_stdout": p.stdout.strip()[-800:], "login_stderr": p.stderr.strip()[-800:],
+            "login_writes_outside_root": parsed["writes_outside_root"],
+            "login_outbound_connects": parsed["ordering"]["outbound_connects"],
+            "codex_home_written": sorted(str(p_.relative_to(cfg)) for p_ in cfg.rglob("*") if p_.is_file())}
+
+
+def key_accepted(key: str) -> dict:
+    """A prompt-less authenticated call: GET /v1/models with the key."""
+    import urllib.error
+    import urllib.request
+    started = time.time()
+    req = urllib.request.Request("https://api.openai.com/v1/models", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            status = r.status
+    except urllib.error.HTTPError as e:
+        status = e.code
+    except OSError as e:  # network failure is not acceptance
+        return {"status": None, "error": type(e).__name__, "ms": round((time.time() - started) * 1000)}
+    return {"status": status, "ms": round((time.time() - started) * 1000)}
+
+
+def codex_predicate(cfg: Path, env: dict, check_key: bool) -> dict:
+    """The candidate pre-spawn billing predicate, evaluated on routed state only
+    (plus, as a separate clause, one prompt-less key check)."""
+    import tomllib
+    auth_path, conf_path = cfg / "auth.json", cfg / "config.toml"
+    auth = json.loads(auth_path.read_text()) if auth_path.exists() else None
+    conf = tomllib.loads(conf_path.read_text()) if conf_path.exists() else {}
+    tokens = sorted(k for k, v in ((auth or {}).get("tokens") or {}).items() if v)
+    stored_key = (auth or {}).get("OPENAI_API_KEY") or ""
+    env_key = env.get("CODEX_API_KEY", "")
+    no_provider_override = not any(k in env for k in ("OPENAI_BASE_URL", "CODEX_ACCESS_TOKEN")) and not any(
+        k in conf for k in ("model_provider", "model_providers", "chatgpt_base_url", "openai_base_url"))
+    clauses = {
+        "auth_json_present": auth is not None,
+        "auth_mode": (auth or {}).get("auth_mode"),
+        "auth_tokens_present": tokens,
+        "stored_key_present": bool(stored_key),
+        "env_CODEX_API_KEY_present": bool(env_key),
+        "forced_login_method": conf.get("forced_login_method"),
+        "cli_auth_credentials_store": conf.get("cli_auth_credentials_store"),
+        "no_provider_or_base_url_override": no_provider_override,
+    }
+    login_static = (auth is not None and clauses["auth_mode"] == "apikey" and bool(stored_key) and not tokens
+                    and clauses["forced_login_method"] == "api" and clauses["cli_auth_credentials_store"] == "file"
+                    and not env_key and no_provider_override)
+    env_static = (bool(env_key) and auth is None and no_provider_override)
+    out = {"clauses": clauses, "static_login_delivery": login_static, "static_env_delivery": env_static}
+    key = stored_key if login_static else env_key if env_static else ""
+    if check_key:
+        out["key_check"] = key_accepted(key) if key else {"status": None, "skipped": "no key the static predicate admits"}
+        accepted = out["key_check"].get("status") == 200
+        out["predicate_login_delivery"] = login_static and accepted
+        out["predicate_env_delivery"] = env_static and accepted
+    return out
 
 
 def read_env_file(path: str, name: str) -> str:
@@ -162,6 +278,8 @@ def harness_argv(args: argparse.Namespace, work: Path) -> tuple[list[str], str]:
     argv = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(work)]
     if args.model:
         argv += ["-m", args.model]
+    for kv in args.codex_config:
+        argv += ["-c", kv]
     if args.tool_call:
         argv.append("--dangerously-bypass-approvals-and-sandbox")
     argv.append(prompt)
@@ -369,8 +487,21 @@ def credential_report(args, events: list[dict], env: dict, cfg: Path) -> dict:
             rep["auth_file_after_turn"] = {"auth_mode": d.get("auth_mode"),
                                            "OPENAI_API_KEY_set": bool(d.get("OPENAI_API_KEY")),
                                            "tokens_present": sorted(k for k, v in (d.get("tokens") or {}).items() if v)}
+            rep["auth_file_after_turn"]["shape"] = {
+                k: ("<redacted key, len %d>" % len(v) if k == "OPENAI_API_KEY" and isinstance(v, str) and v
+                    else v if not isinstance(v, (dict, str)) or k == "auth_mode"
+                    else "<%s>" % type(v).__name__) for k, v in d.items()}
+            rep["auth_file_mode_bits"] = oct(af.stat().st_mode & 0o777)
         else:
             rep["auth_file_after_turn"] = None
+        if args.codex_delivery:
+            usage = [e.get("usage") for e in events if e.get("type") == "turn.completed"]
+            rep["turn_completed_usage"] = usage
+            rep["all_event_keys"] = sorted({f"{e.get('type')}:{k}" for e in events for k in e})
+            items = [e.get("item") or {} for e in events]
+            rep["item_types"] = sorted({i.get("type") for i in items if i.get("type")})
+            rep["agent_text"] = [i.get("text") for i in items if i.get("type") == "agent_message"][:3]
+            rep["error_events"] = [e for e in events if e.get("type") in ("error", "turn.failed")][:12]
     return rep
 
 
@@ -393,6 +524,7 @@ def claude_transcript_marks(root: Path, init_ts: float | None) -> dict:
     return marks
 
 
+MASKED_KEY_RE = re.compile(r"(sk-[A-Za-z0-9_-]{0,12}\*{3,})[A-Za-z0-9_-]+")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
@@ -400,6 +532,7 @@ def redact(text: str, secrets: list[str]) -> str:
     for s in secrets:
         if s:
             text = text.replace(s, "<redacted>")
+    text = MASKED_KEY_RE.sub("sk-***<redacted>", text)  # codex prints <key prefix>***<last chars>
     return EMAIL_RE.sub("<email>", text)  # the subscription account's email/org name
 
 
@@ -414,6 +547,13 @@ def main() -> int:
                     help="which variable carries the codex key")
     ap.add_argument("--codex-store-key", action="store_true", help="store the key with `codex login --with-api-key`")
     ap.add_argument("--openai-key-value", help="explicit (e.g. deliberately invalid) OpenAI key")
+    ap.add_argument("--codex-delivery", choices=["env", "login"],
+                    help="deliver OPENAI_API_KEY from --env-file as CODEX_API_KEY (env) or via codex login (login)")
+    ap.add_argument("--invalid-key", action="store_true", help="with --codex-delivery: a fabricated invalid key")
+    ap.add_argument("--codex-config", action="append", default=[], metavar="K=V",
+                    help="codex: pass `-c K=V` to codex exec (e.g. analytics.enabled=false)")
+    ap.add_argument("--predicate-only", action="store_true",
+                    help="codex: evaluate the pre-spawn predicate on the routed state and spawn no turn")
     ap.add_argument("--work-dir", help="where raw strace/stdout land (default: a fresh dir beside the root)")
     ap.add_argument("--capture-dir", help="save the raw stdout events (secrets redacted) here")
     ap.add_argument("--extra-env", action="append", default=[], metavar="K=V",
@@ -433,10 +573,45 @@ def main() -> int:
     rawdir.mkdir(parents=True, exist_ok=True)
     seeded = seed_subscription(args, root / "config") if args.credential in ("subscription", "both") else {"seeded": None}
     env = build_env(args, root)
+    if args.harness == "codex" and (args.codex_delivery or args.predicate_only):
+        route_xdg(env, root)
     env.update(kv.replace("{root}", str(root)).split("=", 1) for kv in args.extra_env)
-    secrets = [env.get("ANTHROPIC_API_KEY", ""), env.get("OPENAI_API_KEY", ""), env.get("CODEX_API_KEY", ""),
-               args.openai_key_value or ""]
     ipmap = resolve(MODEL_HOSTS[args.harness] + OTHER_HOSTS)
+    delivery = None
+    key = ""
+    if args.codex_delivery:
+        if args.harness != "codex":
+            sys.exit("--codex-delivery needs --harness codex")
+        real = read_env_file(args.env_file, "OPENAI_API_KEY")
+        key = fabricated_invalid_key(real) if args.invalid_key else real
+        secrets_early = [real, key]
+        try:
+            delivery = deliver_codex_key(args, env, root, rawdir, ipmap, key)
+        except Exception:
+            shutil.rmtree(root, ignore_errors=True)
+            raise
+        delivery = json.loads(redact(json.dumps(delivery), secrets_early))
+        delivery["key"] = "invalid (fabricated, same shape)" if args.invalid_key else "OPENAI_API_KEY from --env-file"
+    secrets = [env.get("ANTHROPIC_API_KEY", ""), env.get("OPENAI_API_KEY", ""), env.get("CODEX_API_KEY", ""),
+               args.openai_key_value or "", key, read_env_file(args.env_file, "OPENAI_API_KEY") if args.codex_delivery else ""]
+    predicate = None
+    if args.harness == "codex":
+        predicate = codex_predicate(root / "config", env, check_key=True)
+    if args.predicate_only:
+        status = subprocess.run(["codex", "login", "status"], env=env, capture_output=True, text=True, timeout=60)
+        out = {"predicate_only": True, "credential": args.credential, "codex_delivery": args.codex_delivery,
+               "invalid_key": args.invalid_key, "seeded": seeded, "delivery": delivery,
+               "login_status": {"exit": status.returncode, "stdout": status.stdout.strip(),
+                                "stderr": status.stderr.strip()[-600:]},
+               "pre_spawn_predicate": predicate}
+        text = redact(json.dumps(out, indent=2), secrets)
+        if args.capture_dir:
+            cap = Path(args.capture_dir)
+            cap.mkdir(parents=True, exist_ok=True)
+            (cap / f"predicate-{args.label or args.credential}.report.json").write_text(text + "\n")
+        print(text)
+        shutil.rmtree(root, ignore_errors=True)
+        return 0
     argv, prompt = harness_argv(args, root / "work")
     trace_prefix = rawdir / "trace"
     strace = ["strace", "-f", "-ff", "-ttt", "-yy", "-s", "160", "-o", str(trace_prefix),
@@ -462,7 +637,11 @@ def main() -> int:
         "prompt": prompt[:200],
         "prompt_bytes": len(prompt),
         "routed_root": str(root),
-        "routed_env": {k: env[k] for k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "TMPDIR") if k in env},
+        "routed_env": {k: env[k] for k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "TMPDIR", "XDG_CONFIG_HOME",
+                                           "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME") if k in env},
+        "codex_delivery": delivery,
+        "invalid_key": args.invalid_key,
+        "pre_spawn_predicate": predicate,
         "env_passed": sorted(env),
         "extra_env": args.extra_env,
         "seeded": seeded,
@@ -481,7 +660,8 @@ def main() -> int:
     if args.capture_dir:
         cap = Path(args.capture_dir)
         cap.mkdir(parents=True, exist_ok=True)
-        stem = f"{args.harness}-{args.credential}{'-tool' if args.tool_call else ''}{'-' + args.label if args.label else ''}"
+        cred = f"delivery-{args.codex_delivery}{'-invalid' if args.invalid_key else ''}" if args.codex_delivery else args.credential
+        stem = f"{args.harness}-{cred}{'-tool' if args.tool_call else ''}{'-' + args.label if args.label else ''}"
         (cap / f"{stem}.stdout.jsonl").write_text(redact(proc.stdout, secrets))
         (cap / f"{stem}.report.json").write_text(redact(json.dumps(report, indent=2), secrets) + "\n")
     print(redact(json.dumps(report, indent=2), secrets))

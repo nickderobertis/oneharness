@@ -1,0 +1,41 @@
+{
+  "predicate_only": true,
+  "credential": "subscription",
+  "codex_delivery": null,
+  "invalid_key": false,
+  "seeded": {
+    "seeded": "auth.json",
+    "auth_mode": "chatgpt",
+    "refresh_token": "stripped"
+  },
+  "delivery": null,
+  "login_status": {
+    "exit": 0,
+    "stdout": "",
+    "stderr": "Logged in using ChatGPT"
+  },
+  "pre_spawn_predicate": {
+    "clauses": {
+      "auth_json_present": true,
+      "auth_mode": "chatgpt",
+      "auth_tokens_present": [
+        "access_token",
+        "account_id",
+        "id_token"
+      ],
+      "stored_key_present": false,
+      "env_CODEX_API_KEY_present": false,
+      "forced_login_method": null,
+      "cli_auth_credentials_store": null,
+      "no_provider_or_base_url_override": true
+    },
+    "static_login_delivery": false,
+    "static_env_delivery": false,
+    "key_check": {
+      "status": null,
+      "skipped": "no key the static predicate admits"
+    },
+    "predicate_login_delivery": false,
+    "predicate_env_delivery": false
+  }
+}

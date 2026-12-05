@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a24680-8829-7e91-9901-dc712ef9c352"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-5-nano` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"ok"}}
+{"type":"turn.completed","usage":{"input_tokens":79786,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":173,"reasoning_output_tokens":128}}

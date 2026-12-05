@@ -1,0 +1,60 @@
+{
+  "predicate_only": true,
+  "credential": "api-key",
+  "codex_delivery": "login",
+  "invalid_key": true,
+  "seeded": {
+    "seeded": null
+  },
+  "delivery": {
+    "delivery": "login",
+    "config_overlay": "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n",
+    "login_argv": [
+      "codex",
+      "login",
+      "--with-api-key"
+    ],
+    "login_exit": 0,
+    "login_duration_s": 0.09,
+    "login_stdout": "",
+    "login_stderr": "Reading API key from stdin...\nSuccessfully logged in",
+    "login_writes_outside_root": [],
+    "login_outbound_connects": [],
+    "codex_home_written": [
+      "auth.json",
+      "config.toml",
+      "log/codex-login.log",
+      "tmp/arg0/codex-arg067mSBr/.lock",
+      "tmp/arg0/codex-arg067mSBr/apply_patch",
+      "tmp/arg0/codex-arg067mSBr/applypatch",
+      "tmp/arg0/codex-arg067mSBr/codex-execve-wrapper",
+      "tmp/arg0/codex-arg067mSBr/codex-linux-sandbox"
+    ],
+    "key": "invalid (fabricated, same shape)"
+  },
+  "login_status": {
+    "exit": 0,
+    "stdout": "",
+    "stderr": "Logged in using an API key - sk-***<redacted>"
+  },
+  "pre_spawn_predicate": {
+    "clauses": {
+      "auth_json_present": true,
+      "auth_mode": "apikey",
+      "auth_tokens_present": [],
+      "stored_key_present": true,
+      "env_CODEX_API_KEY_present": false,
+      "forced_login_method": "api",
+      "cli_auth_credentials_store": "file",
+      "no_provider_or_base_url_override": true
+    },
+    "static_login_delivery": true,
+    "static_env_delivery": false,
+    "key_check": {
+      "status": 401,
+      "ms": 170
+    },
+    "predicate_login_delivery": false,
+    "predicate_env_delivery": false
+  }
+}

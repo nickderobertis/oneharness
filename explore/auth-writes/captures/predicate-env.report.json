@@ -1,0 +1,39 @@
+{
+  "predicate_only": true,
+  "credential": "api-key",
+  "codex_delivery": "env",
+  "invalid_key": false,
+  "seeded": {
+    "seeded": null
+  },
+  "delivery": {
+    "delivery": "env",
+    "codex_home_written": [],
+    "key": "OPENAI_API_KEY from --env-file"
+  },
+  "login_status": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "Not logged in"
+  },
+  "pre_spawn_predicate": {
+    "clauses": {
+      "auth_json_present": false,
+      "auth_mode": null,
+      "auth_tokens_present": [],
+      "stored_key_present": false,
+      "env_CODEX_API_KEY_present": true,
+      "forced_login_method": null,
+      "cli_auth_credentials_store": null,
+      "no_provider_or_base_url_override": true
+    },
+    "static_login_delivery": false,
+    "static_env_delivery": true,
+    "key_check": {
+      "status": 200,
+      "ms": 695
+    },
+    "predicate_login_delivery": false,
+    "predicate_env_delivery": true
+  }
+}

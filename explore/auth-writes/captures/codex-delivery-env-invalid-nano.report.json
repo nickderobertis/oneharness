@@ -1,0 +1,693 @@
+{
+  "harness": "codex",
+  "credential": "api-key",
+  "tool_call": false,
+  "argv": [
+    "codex",
+    "exec",
+    "--json",
+    "--skip-git-repo-check",
+    "-C",
+    "/tmp/oh-sealed-root-oznc5x61/work",
+    "-m",
+    "gpt-5-nano",
+    "<prompt>"
+  ],
+  "prompt": "Reply with the single word ok. Do not use any tools.",
+  "prompt_bytes": 52,
+  "routed_root": "/tmp/oh-sealed-root-oznc5x61",
+  "routed_env": {
+    "CODEX_HOME": "/tmp/oh-sealed-root-oznc5x61/config",
+    "TMPDIR": "/tmp/oh-sealed-root-oznc5x61/tmp",
+    "XDG_CONFIG_HOME": "/tmp/oh-sealed-root-oznc5x61/xdg/config",
+    "XDG_DATA_HOME": "/tmp/oh-sealed-root-oznc5x61/xdg/data",
+    "XDG_STATE_HOME": "/tmp/oh-sealed-root-oznc5x61/xdg/state",
+    "XDG_CACHE_HOME": "/tmp/oh-sealed-root-oznc5x61/xdg/cache"
+  },
+  "codex_delivery": {
+    "delivery": "env",
+    "codex_home_written": [],
+    "key": "invalid (fabricated, same shape)"
+  },
+  "invalid_key": true,
+  "pre_spawn_predicate": {
+    "clauses": {
+      "auth_json_present": false,
+      "auth_mode": null,
+      "auth_tokens_present": [],
+      "stored_key_present": false,
+      "env_CODEX_API_KEY_present": true,
+      "forced_login_method": null,
+      "cli_auth_credentials_store": null,
+      "no_provider_or_base_url_override": true
+    },
+    "static_login_delivery": false,
+    "static_env_delivery": true,
+    "key_check": {
+      "status": 401,
+      "ms": 186
+    },
+    "predicate_login_delivery": false,
+    "predicate_env_delivery": false
+  },
+  "env_passed": [
+    "CODEX_API_KEY",
+    "CODEX_HOME",
+    "HOME",
+    "LANG",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "USER",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME"
+  ],
+  "extra_env": [],
+  "seeded": {
+    "seeded": null
+  },
+  "exit_code": 1,
+  "duration_s": 29.88,
+  "stdout_line_count": 15,
+  "stdout_head_nonjson": [],
+  "stderr_tail": "Reading additional input from stdin...\n2026-12-05T14:00:26.063766Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T14:00:26.506595Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T14:00:27.029967Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T14:00:27.837575Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T14:00:29.049448Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T14:00:30.948375Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T14:00:34.345141Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n",
+  "credential_report": {
+    "event_types": [
+      "thread.started",
+      "item.completed",
+      "turn.started",
+      "error",
+      "error",
+      "error",
+      "error",
+      "item.completed",
+      "error",
+      "error",
+      "error",
+      "error",
+      "error",
+      "error",
+      "turn.failed"
+    ],
+    "auth_mentions": [
+      {
+        "type": "error",
+        "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393c02ab64f6b-QRO, request id: req_005c39bfff9648e4a8f261321e747188, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393c4dd271fc3-QRO, request id: req_fe524d43245642ca8e19087155b8b57b, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393cbed30c0e8-QRO, request id: req_9bc224bae17248d1a8fe293de2ef4984, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393d889dab9e1-QRO, request id: req_cacd6a409eb248838659a9c1818ba89e, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "id": "item_1",
+          "type": "error",
+          "message": "Falling back from WebSockets to HTTPS transport. unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393ed68c7fdf5-QRO, request id: req_2b5c00109d7642459334c9868127b443, auth error: 401, auth error code: invalid_api_key"
+        }
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393f03d496866-QRO, request id: req_1c6d78b37bdf498e822f056ad19295af, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393f34b368483-QRO, request id: req_60cd143e9f944d608cf2fdaf17f63837, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393f789093da3-QRO, request id: req_c873c7a34883418384e0421266acf754, auth error: 401, auth error code: invalid_api_key)"
+      }
+    ],
+    "login_status": {
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Not logged in"
+    },
+    "auth_file_after_turn": null,
+    "turn_completed_usage": [],
+    "all_event_keys": [
+      "error:message",
+      "error:type",
+      "item.completed:item",
+      "item.completed:type",
+      "thread.started:thread_id",
+      "thread.started:type",
+      "turn.failed:error",
+      "turn.failed:type",
+      "turn.started:type"
+    ],
+    "item_types": [
+      "error"
+    ],
+    "agent_text": [],
+    "error_events": [
+      {
+        "type": "error",
+        "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393c02ab64f6b-QRO, request id: req_005c39bfff9648e4a8f261321e747188, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393c4dd271fc3-QRO, request id: req_fe524d43245642ca8e19087155b8b57b, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393cbed30c0e8-QRO, request id: req_9bc224bae17248d1a8fe293de2ef4984, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a65393d889dab9e1-QRO, request id: req_cacd6a409eb248838659a9c1818ba89e, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393f03d496866-QRO, request id: req_1c6d78b37bdf498e822f056ad19295af, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393f34b368483-QRO, request id: req_60cd143e9f944d608cf2fdaf17f63837, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393f789093da3-QRO, request id: req_c873c7a34883418384e0421266acf754, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a65393feadd7d89f-QRO, request id: req_921b1898d88a49d8904ff4733dc257c9, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a6539409edc5dbd6-QRO, request id: req_350b0af5b7dd47be9eec11c9a7e54ad3, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a653941e0dcabd6a-QRO, request id: req_136325adf5a949379ce4cc990823caf7, auth error: 401, auth error code: invalid_api_key"
+      },
+      {
+        "type": "turn.failed",
+        "error": {
+          "message": "unexpected status 401 Unauthorized: Incorrect API key provided: sk-***<redacted>. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a653941e0dcabd6a-QRO, request id: req_136325adf5a949379ce4cc990823caf7, auth error: 401, auth error code: invalid_api_key"
+        }
+      }
+    ]
+  },
+  "ordering": {
+    "init_event_written_ts": 1796479225.078336,
+    "first_stdout_write_ts": 1796479225.078336,
+    "first_model_api_connect": {
+      "ts": 1796479225.06049,
+      "pid": 1396779,
+      "ip": "172.64.155.209",
+      "port": 443,
+      "host": "chatgpt.com",
+      "model_api": true,
+      "ret": "-1",
+      "ms_after_init": -17.8
+    },
+    "first_model_api_request_sized_send": {
+      "ts": 1796479234.495595,
+      "ip": "162.159.140.245",
+      "host": "api.openai.com",
+      "ms_after_init": 9417.3
+    },
+    "first_outbound_connect_any_host": {
+      "ts": 1796479224.990222,
+      "pid": 1396837,
+      "ip": "140.82.112.4",
+      "port": 443,
+      "host": null,
+      "model_api": false,
+      "ret": "-1"
+    },
+    "init_before_first_model_connect": false,
+    "init_before_first_model_request": true,
+    "outbound_connects": [
+      {
+        "ts": 1796479224.990222,
+        "pid": 1396837,
+        "ip": "140.82.112.4",
+        "port": 443,
+        "host": null,
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": -88.1
+      },
+      {
+        "ts": 1796479225.06049,
+        "pid": 1396779,
+        "ip": "172.64.155.209",
+        "port": 443,
+        "host": "chatgpt.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -17.8
+      },
+      {
+        "ts": 1796479225.167954,
+        "pid": 1396779,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 89.6
+      },
+      {
+        "ts": 1796479226.236538,
+        "pid": 1396777,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 1158.2
+      },
+      {
+        "ts": 1796479226.714549,
+        "pid": 1396892,
+        "ip": "140.82.112.4",
+        "port": 443,
+        "host": null,
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": 1636.2
+      },
+      {
+        "ts": 1796479226.800669,
+        "pid": 1396778,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 1722.3
+      },
+      {
+        "ts": 1796479227.547554,
+        "pid": 1396778,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 2469.2
+      },
+      {
+        "ts": 1796479228.686108,
+        "pid": 1396778,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 3607.8
+      },
+      {
+        "ts": 1796479230.699485,
+        "pid": 1396779,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 5621.1
+      },
+      {
+        "ts": 1796479234.006573,
+        "pid": 1396779,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 8928.2
+      },
+      {
+        "ts": 1796479234.425365,
+        "pid": 1396778,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 9347.0
+      },
+      {
+        "ts": 1796479234.944001,
+        "pid": 1396779,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 9865.7
+      },
+      {
+        "ts": 1796479235.592114,
+        "pid": 1396780,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 10513.8
+      },
+      {
+        "ts": 1796479236.765954,
+        "pid": 1396779,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 11687.6
+      },
+      {
+        "ts": 1796479238.56833,
+        "pid": 1396778,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 13490.0
+      },
+      {
+        "ts": 1796479241.780375,
+        "pid": 1396778,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 16702.0
+      }
+    ],
+    "socket_send_totals": [
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 42965,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 9377.6,
+        "request_ms_after_init": 9417.3
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 42965,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 9902.2,
+        "request_ms_after_init": 9938.3
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 42965,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 10540.5,
+        "request_ms_after_init": 10584.7
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 42965,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 11716.8,
+        "request_ms_after_init": 11759.6
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 42965,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 13516.5,
+        "request_ms_after_init": 13558.6
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 42965,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 16736.3,
+        "request_ms_after_init": 16780.7
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3069,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 1181.7,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3069,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 1753.3,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3069,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 2496.7,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3069,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 3635.6,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3069,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 5651.9,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3069,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 8955.2,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 2920,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 118.4,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "172.64.155.209",
+        "host": "chatgpt.com",
+        "sent": 1869,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 8.5,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "140.82.112.4",
+        "host": null,
+        "sent": 1215,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 1821.3,
+        "request_ms_after_init": null
+      }
+    ],
+    "max_bytes_any_socket_sent_before_init": 0,
+    "model_api_bytes_before_init": 0,
+    "model_api_bytes_after_init": 280993,
+    "dns_sends": 4
+  },
+  "writes_outside_root": [],
+  "reads_outside_root_home": [
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796479224.464229
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/bin/codex.js",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796479224.465907
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796479224.470141
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex-package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex",
+      "first_ts": 1796479224.479438
+    },
+    {
+      "path": "/home/nick.guest/.gitconfig",
+      "open": "read",
+      "exe": "/usr/bin/git",
+      "first_ts": 1796479224.923734
+    },
+    {
+      "path": "/home/nick.guest/.netrc",
+      "open": "read",
+      "exe": "/usr/lib/git-core/git-remote-https",
+      "first_ts": 1796479224.975952
+    },
+    {
+      "path": "/home/nick.guest/.profile",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479225.074049
+    },
+    {
+      "path": "/home/nick.guest/.bashrc",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479225.074376
+    },
+    {
+      "path": "/home/nick.guest/.asdf/bash_env.sh",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479225.074892
+    },
+    {
+      "path": "/home/nick.guest/.asdf/asdf.sh",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796479225.075216
+    }
+  ],
+  "io_uring_setup_calls": 3,
+  "transcript_marks": null,
+  "files_under_root": [
+    "config/.sandbox_migration",
+    "config/.tmp/plugins-clone-mHlt1T/.git/FETCH_HEAD",
+    "config/.tmp/plugins-clone-mHlt1T/.git/HEAD",
+    "config/.tmp/plugins-clone-mHlt1T/.git/config",
+    "config/.tmp/plugins-clone-mHlt1T/.git/description",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/applypatch-msg.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/commit-msg.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/fsmonitor-watchman.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/post-update.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/pre-applypatch.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/pre-commit.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/pre-merge-commit.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/pre-push.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/pre-rebase.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/pre-receive.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/prepare-commit-msg.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/push-to-checkout.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/sendemail-validate.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/hooks/update.sample",
+    "config/.tmp/plugins-clone-mHlt1T/.git/info/exclude",
+    "config/.tmp/plugins-clone-mHlt1T/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.idx",
+    "config/.tmp/plugins-clone-mHlt1T/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.pack",
+    "config/.tmp/plugins-clone-mHlt1T/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.rev",
+    "config/.tmp/plugins-clone-mHlt1T/.git/refs/codex/curated-sync",
+    "config/.tmp/plugins-clone-mHlt1T/.git/shallow",
+    "config/.tmp/plugins.sync.lock",
+    "config/goals_1.sqlite",
+    "config/goals_1.sqlite-shm",
+    "config/goals_1.sqlite-wal",
+    "config/installation_id",
+    "config/logs_2.sqlite",
+    "config/logs_2.sqlite-shm",
+    "config/logs_2.sqlite-wal",
+    "config/memories_1.sqlite",
+    "config/memories_1.sqlite-shm",
+    "config/memories_1.sqlite-wal",
+    "config/queue_1.sqlite",
+    "config/queue_1.sqlite-shm",
+    "config/queue_1.sqlite-wal",
+    "config/sessions/2026/12/05/rollout-2026-12-05T08-00-25-01a24681-8ca3-7bb3-890d-c4e3f5742a96.jsonl",
+    "config/skills/.system/.codex-system-skills.marker",
+    "config/skills/.system/imagegen/LICENSE.txt",
+    "config/skills/.system/imagegen/SKILL.md",
+    "config/skills/.system/imagegen/agents/openai.yaml",
+    "config/skills/.system/imagegen/assets/imagegen-small.svg",
+    "config/skills/.system/imagegen/assets/imagegen.png",
+    "config/skills/.system/imagegen/references/cli.md",
+    "config/skills/.system/imagegen/references/codex-network.md",
+    "config/skills/.system/imagegen/references/image-api.md",
+    "config/skills/.system/imagegen/references/prompting.md",
+    "config/skills/.system/imagegen/references/sample-prompts.md",
+    "config/skills/.system/imagegen/scripts/image_gen.py",
+    "config/skills/.system/imagegen/scripts/remove_chroma_key.py",
+    "config/skills/.system/openai-docs/LICENSE.txt",
+    "config/skills/.system/openai-docs/SKILL.md",
+    "config/skills/.system/openai-docs/agents/openai.yaml",
+    "config/skills/.system/openai-docs/assets/openai-small.svg",
+    "config/skills/.system/openai-docs/assets/openai.png",
+    "config/skills/.system/openai-docs/references/codex-self-knowledge.md",
+    "config/skills/.system/openai-docs/references/latest-model.md",
+    "config/skills/.system/openai-docs/references/mcp-diagnostics.md",
+    "config/skills/.system/openai-docs/references/model-migration.md",
+    "config/skills/.system/openai-docs/references/model-selection.md",
+    "config/skills/.system/openai-docs/references/official-docs.md",
+    "config/skills/.system/openai-docs/references/prompting-guide.md",
+    "config/skills/.system/openai-docs/references/upgrade-guide.md",
+    "config/skills/.system/openai-docs/references/upgrading-to-gpt-6-astra.md",
+    "config/skills/.system/openai-docs/scripts/fetch-codex-manual.mjs",
+    "config/skills/.system/openai-docs/scripts/resolve-latest-model-info",
+    "config/skills/.system/openai-docs/scripts/resolve-latest-model-info.cjs",
+    "config/skills/.system/review-agent/SKILL.md",
+    "config/skills/.system/review-agent/agents/openai.yaml",
+    "config/skills/.system/skill-creator/SKILL.md",
+    "config/skills/.system/skill-creator/agents/openai.yaml",
+    "config/skills/.system/skill-creator/assets/skill-creator-small.svg",
+    "config/skills/.system/skill-creator/assets/skill-creator.png",
+    "config/skills/.system/skill-creator/license.txt",
+    "config/skills/.system/skill-creator/references/openai_yaml.md",
+    "config/skills/.system/skill-creator/scripts/generate_openai_yaml.py",
+    "config/skills/.system/skill-creator/scripts/init_skill.py",
+    "config/skills/.system/skill-creator/scripts/quick_validate.py",
+    "config/skills/.system/skill-installer/LICENSE.txt",
+    "config/skills/.system/skill-installer/SKILL.md",
+    "config/skills/.system/skill-installer/agents/openai.yaml",
+    "config/skills/.system/skill-installer/assets/skill-installer-small.svg",
+    "config/skills/.system/skill-installer/assets/skill-installer.png",
+    "config/skills/.system/skill-installer/scripts/github_utils.py",
+    "config/skills/.system/skill-installer/scripts/install-skill-from-github.py",
+    "config/skills/.system/skill-installer/scripts/list-skills.py",
+    "config/state_5.sqlite",
+    "config/state_5.sqlite-shm",
+    "config/state_5.sqlite-wal",
+    "config/thread-writer-locks/.coordination.lock",
+    "config/thread_history_1.sqlite",
+    "config/thread_history_1.sqlite-shm",
+    "config/thread_history_1.sqlite-wal",
+    "config/tmp/arg0/codex-arg0gn39Ys/.lock",
+    "config/tmp/arg0/codex-arg0gn39Ys/apply_patch",
+    "config/tmp/arg0/codex-arg0gn39Ys/applypatch",
+    "config/tmp/arg0/codex-arg0gn39Ys/codex-execve-wrapper",
+    "config/tmp/arg0/codex-arg0gn39Ys/codex-linux-sandbox"
+  ],
+  "raw_dir": "/home/nick.guest/ai-orchestrator/runs/Confidentiality-domains-that-hide-node-history-from-other-agents-spikes-9/scratch/1356400-0/oh-probe-raw-zbev6mpw"
+}

@@ -569,7 +569,12 @@ def main() -> int:
     root = Path(tempfile.mkdtemp(prefix="oh-sealed-root-")).resolve()
     for d in ("config", "tmp", "work"):
         (root / d).mkdir()
-    rawdir = Path(args.work_dir or tempfile.mkdtemp(prefix="oh-probe-raw-", dir=os.environ.get("ONEPIPELINE_NODE_SCRATCH_DIR")))
+    if args.codex_delivery and not args.work_dir:
+        # strace records the key (the login's auth.json write, children's argv/env
+        # reads), so a key delivery keeps its raw traces inside the root it deletes
+        rawdir = root / "raw"
+    else:
+        rawdir = Path(args.work_dir or tempfile.mkdtemp(prefix="oh-probe-raw-", dir=os.environ.get("ONEPIPELINE_NODE_SCRATCH_DIR")))
     rawdir.mkdir(parents=True, exist_ok=True)
     seeded = seed_subscription(args, root / "config") if args.credential in ("subscription", "both") else {"seeded": None}
     env = build_env(args, root)
@@ -654,7 +659,8 @@ def main() -> int:
         **parsed,
         "transcript_marks": claude_transcript_marks(root, parsed["ordering"]["init_event_written_ts"])
         if args.harness == "claude" else None,
-        "files_under_root": sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())[:200],
+        "files_under_root": sorted(str(p.relative_to(root)) for p in root.rglob("*")
+                                   if p.is_file() and not p.is_relative_to(rawdir))[:200],
         "raw_dir": str(rawdir),
     }
     if args.capture_dir:

@@ -1,0 +1,701 @@
+{
+  "harness": "codex",
+  "credential": "both",
+  "tool_call": false,
+  "argv": [
+    "codex",
+    "exec",
+    "--json",
+    "--skip-git-repo-check",
+    "-C",
+    "/tmp/oh-sealed-root-kxwxurkl/work",
+    "<prompt>"
+  ],
+  "prompt": "Reply with the single word ok. Do not use any tools.",
+  "prompt_bytes": 52,
+  "routed_root": "/tmp/oh-sealed-root-kxwxurkl",
+  "routed_env": {
+    "CODEX_HOME": "/tmp/oh-sealed-root-kxwxurkl/config",
+    "TMPDIR": "/tmp/oh-sealed-root-kxwxurkl/tmp"
+  },
+  "env_passed": [
+    "CODEX_API_KEY",
+    "CODEX_HOME",
+    "HOME",
+    "LANG",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "USER"
+  ],
+  "extra_env": [],
+  "seeded": {
+    "seeded": "auth.json",
+    "auth_mode": "chatgpt",
+    "refresh_token": "stripped"
+  },
+  "exit_code": 1,
+  "duration_s": 18.35,
+  "stdout_line_count": 14,
+  "stdout_head_nonjson": [],
+  "stderr_tail": "Reading additional input from stdin...\n2026-12-05T00:37:21.536619Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T00:37:22.221892Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T00:37:22.828987Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T00:37:23.528432Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T00:37:24.663207Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T00:37:26.528569Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n2026-12-05T00:37:30.451823Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 401 Unauthorized, url: wss://api.openai.com/v1/responses\n",
+  "credential_report": {
+    "event_types": [
+      "thread.started",
+      "turn.started",
+      "error",
+      "error",
+      "error",
+      "error",
+      "item.completed",
+      "error",
+      "error",
+      "error",
+      "error",
+      "error",
+      "error",
+      "turn.failed"
+    ],
+    "auth_mentions": [
+      {
+        "type": "error",
+        "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a64efb609848a5ad-QRO, request id: req_913d98ef2d9c41b4b55d9696d3364579, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a64efb6568341fc3-QRO, request id: req_18693dcd35ca40bdb0b6278752a85069, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a64efb6c7d5fdcdc-QRO, request id: req_19757ae2d23d4c39bdd79e378b7a92d8, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a64efb784e5e2f86-QRO, request id: req_548c08d016b54c70bd4d1ae33d4cc7ca, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "id": "item_0",
+          "type": "error",
+          "message": "Falling back from WebSockets to HTTPS transport. unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, cf-ray: a64efb8f3d24de87-QRO, request id: req_0a3d17c0cca5474e9772c9ab8d0a7cd3, auth error: 401, auth error code: invalid_api_key"
+        }
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a64efb927ff6efc4-QRO, request id: req_2ea03d3acf764d38a69e329b343d3686, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a64efb959f1cc7f7-QRO, request id: req_9a7d83f64fdc4130a4e20ccb52b542c6, auth error: 401, auth error code: invalid_api_key)"
+      },
+      {
+        "type": "error",
+        "message": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-******************************0000. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: a64efb99adb5a634-QRO, request id: req_8457229dda094323857f56c9f36128ad, auth error: 401, auth error code: invalid_api_key)"
+      }
+    ],
+    "login_status": {
+      "exit": 0,
+      "stdout": "",
+      "stderr": "Logged in using ChatGPT"
+    },
+    "auth_file_after_turn": {
+      "auth_mode": "chatgpt",
+      "OPENAI_API_KEY_set": false,
+      "tokens_present": [
+        "access_token",
+        "account_id",
+        "id_token"
+      ]
+    }
+  },
+  "ordering": {
+    "init_event_written_ts": 1796431041.111536,
+    "first_stdout_write_ts": 1796431041.111536,
+    "first_model_api_connect": {
+      "ts": 1796431041.029013,
+      "pid": 145537,
+      "ip": "172.64.155.209",
+      "port": 443,
+      "host": "chatgpt.com",
+      "model_api": true,
+      "ret": "-1",
+      "ms_after_init": -82.5
+    },
+    "first_model_api_request_sized_send": {
+      "ts": 1796431050.573436,
+      "ip": "162.159.140.245",
+      "host": "api.openai.com",
+      "ms_after_init": 9461.9
+    },
+    "first_outbound_connect_any_host": {
+      "ts": 1796431041.029013,
+      "pid": 145537,
+      "ip": "172.64.155.209",
+      "port": 443,
+      "host": "chatgpt.com",
+      "model_api": true,
+      "ret": "-1"
+    },
+    "init_before_first_model_connect": false,
+    "init_before_first_model_request": true,
+    "outbound_connects": [
+      {
+        "ts": 1796431041.029013,
+        "pid": 145537,
+        "ip": "172.64.155.209",
+        "port": 443,
+        "host": "chatgpt.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -82.5
+      },
+      {
+        "ts": 1796431041.066525,
+        "pid": 145970,
+        "ip": "140.82.114.3",
+        "port": 443,
+        "host": null,
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": -45.0
+      },
+      {
+        "ts": 1796431041.22826,
+        "pid": 145542,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 116.7
+      },
+      {
+        "ts": 1796431041.696211,
+        "pid": 145542,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 584.7
+      },
+      {
+        "ts": 1796431041.943674,
+        "pid": 146567,
+        "ip": "140.82.114.3",
+        "port": 443,
+        "host": null,
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": 832.1
+      },
+      {
+        "ts": 1796431042.522969,
+        "pid": 145537,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 1411.4
+      },
+      {
+        "ts": 1796431043.300836,
+        "pid": 145538,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 2189.3
+      },
+      {
+        "ts": 1796431044.401,
+        "pid": 145537,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 3289.5
+      },
+      {
+        "ts": 1796431046.333205,
+        "pid": 145538,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 5221.7
+      },
+      {
+        "ts": 1796431049.993689,
+        "pid": 145538,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 8882.2
+      },
+      {
+        "ts": 1796431050.507588,
+        "pid": 145538,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 9396.1
+      },
+      {
+        "ts": 1796431050.984341,
+        "pid": 145542,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 9872.8
+      },
+      {
+        "ts": 1796431051.674077,
+        "pid": 145542,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 10562.5
+      },
+      {
+        "ts": 1796431052.762514,
+        "pid": 145543,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 11651.0
+      },
+      {
+        "ts": 1796431054.813663,
+        "pid": 145538,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 13702.1
+      },
+      {
+        "ts": 1796431058.202235,
+        "pid": 145542,
+        "ip": "162.159.140.245",
+        "port": 443,
+        "host": "api.openai.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": 17090.7
+      }
+    ],
+    "socket_send_totals": [
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 67247,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 9428.0,
+        "request_ms_after_init": 9461.9
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 67247,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 9909.1,
+        "request_ms_after_init": 9958.6
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 67247,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 10595.9,
+        "request_ms_after_init": 10625.5
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 67247,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 11690.0,
+        "request_ms_after_init": 11752.8
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 67247,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 13746.2,
+        "request_ms_after_init": 13795.4
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 67247,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 17122.6,
+        "request_ms_after_init": 17166.2
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3067,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 611.7,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3067,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 1434.3,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3067,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 2217.5,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3067,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 3317.8,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3067,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 5244.8,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 3067,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 8912.5,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "162.159.140.245",
+        "host": "api.openai.com",
+        "sent": 2918,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 148.9,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "172.64.155.209",
+        "host": "chatgpt.com",
+        "sent": 1847,
+        "sent_before_init": 1823,
+        "first_send_ms_after_init": -56.0,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "140.82.114.3",
+        "host": null,
+        "sent": 1215,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 996.8,
+        "request_ms_after_init": null
+      }
+    ],
+    "max_bytes_any_socket_sent_before_init": 1823,
+    "model_api_bytes_before_init": 1823,
+    "model_api_bytes_after_init": 424826,
+    "dns_sends": 8
+  },
+  "writes_outside_root": [],
+  "reads_outside_root_home": [
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796431040.399888
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/bin/codex.js",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796431040.401626
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/bin/node",
+      "first_ts": 1796431040.407139
+    },
+    {
+      "path": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex-package.json",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex",
+      "first_ts": 1796431040.416999
+    },
+    {
+      "path": "/home/nick.guest/.gitconfig",
+      "open": "read",
+      "exe": "/usr/bin/git",
+      "first_ts": 1796431040.957268
+    },
+    {
+      "path": "/home/nick.guest/.netrc",
+      "open": "read",
+      "exe": "/usr/lib/git-core/git-remote-https",
+      "first_ts": 1796431041.030905
+    },
+    {
+      "path": "/home/nick.guest/.profile",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796431041.112124
+    },
+    {
+      "path": "/home/nick.guest/.bashrc",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796431041.112441
+    },
+    {
+      "path": "/home/nick.guest/.asdf/bash_env.sh",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796431041.112995
+    },
+    {
+      "path": "/home/nick.guest/.asdf/asdf.sh",
+      "open": "read",
+      "exe": "/bin/bash",
+      "first_ts": 1796431041.113361
+    }
+  ],
+  "io_uring_setup_calls": 3,
+  "transcript_marks": null,
+  "files_under_root": [
+    "config/.sandbox_migration",
+    "config/.tmp/plugins.sha",
+    "config/.tmp/plugins.sync.lock",
+    "config/.tmp/plugins/.agents/plugins/api_marketplace.json",
+    "config/.tmp/plugins/.agents/plugins/marketplace.json",
+    "config/.tmp/plugins/.agents/skills/plugin-creator/SKILL.md",
+    "config/.tmp/plugins/.agents/skills/plugin-creator/agents/openai.yaml",
+    "config/.tmp/plugins/.agents/skills/plugin-creator/references/plugin-json-spec.md",
+    "config/.tmp/plugins/.agents/skills/plugin-creator/scripts/create_basic_plugin.py",
+    "config/.tmp/plugins/.git/FETCH_HEAD",
+    "config/.tmp/plugins/.git/HEAD",
+    "config/.tmp/plugins/.git/config",
+    "config/.tmp/plugins/.git/description",
+    "config/.tmp/plugins/.git/hooks/applypatch-msg.sample",
+    "config/.tmp/plugins/.git/hooks/commit-msg.sample",
+    "config/.tmp/plugins/.git/hooks/fsmonitor-watchman.sample",
+    "config/.tmp/plugins/.git/hooks/post-update.sample",
+    "config/.tmp/plugins/.git/hooks/pre-applypatch.sample",
+    "config/.tmp/plugins/.git/hooks/pre-commit.sample",
+    "config/.tmp/plugins/.git/hooks/pre-merge-commit.sample",
+    "config/.tmp/plugins/.git/hooks/pre-push.sample",
+    "config/.tmp/plugins/.git/hooks/pre-rebase.sample",
+    "config/.tmp/plugins/.git/hooks/pre-receive.sample",
+    "config/.tmp/plugins/.git/hooks/prepare-commit-msg.sample",
+    "config/.tmp/plugins/.git/hooks/push-to-checkout.sample",
+    "config/.tmp/plugins/.git/hooks/sendemail-validate.sample",
+    "config/.tmp/plugins/.git/hooks/update.sample",
+    "config/.tmp/plugins/.git/index",
+    "config/.tmp/plugins/.git/info/exclude",
+    "config/.tmp/plugins/.git/logs/HEAD",
+    "config/.tmp/plugins/.git/logs/refs/heads/master",
+    "config/.tmp/plugins/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.idx",
+    "config/.tmp/plugins/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.pack",
+    "config/.tmp/plugins/.git/objects/pack/pack-9920c2a167dfcd7fc080ef0705d9dd46e9c3eece.rev",
+    "config/.tmp/plugins/.git/refs/codex/curated-sync",
+    "config/.tmp/plugins/.git/refs/heads/master",
+    "config/.tmp/plugins/.git/shallow",
+    "config/.tmp/plugins/.github/CODEOWNERS",
+    "config/.tmp/plugins/.gitignore",
+    "config/.tmp/plugins/README.md",
+    "config/.tmp/plugins/plugins/adobe/.app.json",
+    "config/.tmp/plugins/plugins/adobe/.codex-plugin/plugin.json",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-batch-edit-photos/SKILL.md",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-batch-edit-photos/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-batch-edit-photos/assets/icon-large.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-batch-edit-photos/assets/icon-small.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-mockups/SKILL.md",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-mockups/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-mockups/assets/icon-large.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-mockups/assets/icon-small.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-social-variations/SKILL.md",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-social-variations/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-social-variations/assets/icon-large.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-create-social-variations/assets/icon-small.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-design-from-template/SKILL.md",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-design-from-template/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-design-from-template/assets/icon-large.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-design-from-template/assets/icon-small.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-edit-quick-cut/SKILL.md",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-edit-quick-cut/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-edit-quick-cut/assets/icon-large.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-edit-quick-cut/assets/icon-small.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-retouch-portraits/SKILL.md",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-retouch-portraits/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-retouch-portraits/assets/icon-large.svg",
+    "config/.tmp/plugins/plugins/adobe/skills/adobe-retouch-portraits/assets/icon-small.svg",
+    "config/.tmp/plugins/plugins/airtable/.app.json",
+    "config/.tmp/plugins/plugins/airtable/.codex-plugin/plugin.json",
+    "config/.tmp/plugins/plugins/airtable/.mcp.json",
+    "config/.tmp/plugins/plugins/airtable/assets/composer-icon.svg",
+    "config/.tmp/plugins/plugins/airtable/assets/logo.png",
+    "config/.tmp/plugins/plugins/airtable/skills/airtable-cli/SKILL.md",
+    "config/.tmp/plugins/plugins/airtable/skills/airtable-cli/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/airtable/skills/airtable-filters/SKILL.md",
+    "config/.tmp/plugins/plugins/airtable/skills/airtable-filters/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/airtable/skills/airtable-overview/SKILL.md",
+    "config/.tmp/plugins/plugins/airtable/skills/airtable-overview/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/atlassian-rovo/.app.json",
+    "config/.tmp/plugins/plugins/atlassian-rovo/.codex-plugin/plugin.json",
+    "config/.tmp/plugins/plugins/atlassian-rovo/.mcp.json",
+    "config/.tmp/plugins/plugins/atlassian-rovo/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/atlassian-rovo/assets/app-icon.png",
+    "config/.tmp/plugins/plugins/atlassian-rovo/assets/logo-dark.png",
+    "config/.tmp/plugins/plugins/atlassian-rovo/assets/logo.png",
+    "config/.tmp/plugins/plugins/boltz-api-cli/.codex-plugin/plugin.json",
+    "config/.tmp/plugins/plugins/boltz-api-cli/LICENSE",
+    "config/.tmp/plugins/plugins/boltz-api-cli/assets/app-icon.png",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-check-status/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-check-status/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-check-status/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-check-status/references/resume.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-cli-setup/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-cli-setup/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-cli-setup/references/sandbox.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/references/results.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/references/target-exploration.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/_common.py",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/analyze_results.py",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/crop_radius.py",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/detect_disorder.py",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/requirements.txt",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/scan_sites.py",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-design/scripts/terminus.py",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-screen/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-screen/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-screen/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-protein-screen/references/results.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-adme/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-adme/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-adme/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-adme/references/results.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-design/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-design/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-design/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-design/references/results.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-screen/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-screen/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-screen/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-small-molecule-screen/references/results.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-structure-and-binding/SKILL.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-structure-and-binding/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-structure-and-binding/references/api.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/skills/boltz-structure-and-binding/references/results.md",
+    "config/.tmp/plugins/plugins/boltz-api-cli/tests/test_scan_sites.py",
+    "config/.tmp/plugins/plugins/build-ios-apps/.codex-plugin/plugin.json",
+    "config/.tmp/plugins/plugins/build-ios-apps/.mcp.json",
+    "config/.tmp/plugins/plugins/build-ios-apps/README.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/assets/app-icon.png",
+    "config/.tmp/plugins/plugins/build-ios-apps/assets/build-ios-apps-small.svg",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-app-intents/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-app-intents/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-app-intents/references/code-templates.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-app-intents/references/example-patterns.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-app-intents/references/first-pass-checklist.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-app-intents/references/system-surfaces.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-debugger-agent/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-debugger-agent/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-ettrace-performance/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-ettrace-performance/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-ettrace-performance/scripts/analyze_flamegraph_json.py",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-ettrace-performance/scripts/collect_ios_dsyms.sh",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-memgraph-leaks/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-memgraph-leaks/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-memgraph-leaks/scripts/capture_sim_memgraph.sh",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-memgraph-leaks/scripts/summarize_memgraph_leaks.py",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/scripts/lib/xcode-project.mjs",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/scripts/swiftui-preview-browser.mjs",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/scripts/templates/FocusedPreviewApp.swift",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/scripts/templates/FocusedPreviewHotReloadRuntime.swift",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/ios-simulator-browser/scripts/templates/PreviewBrowserEntries.swift",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-liquid-glass/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-liquid-glass/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-liquid-glass/references/liquid-glass.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/code-smells.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/demystify-swiftui-performance-wwdc23.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/optimizing-swiftui-performance-instruments.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/profiling-intake.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/report-template.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/understanding-hangs-in-your-app.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-performance-audit/references/understanding-improving-swiftui-performance.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/SKILL.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/agents/openai.yaml",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/app-wiring.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/async-state.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/components-index.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/controls.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/deeplinks.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/focus.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/form.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/grids.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/haptics.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/input-toolbar.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/lightweight-clients.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/list.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/loading-placeholders.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/macos-settings.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/matched-transitions.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/media.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/menu-bar.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/navigationstack.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/overlay.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/performance.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/previews.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/scroll-reveal.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/scrollview.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/searchable.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/sheets.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/split-views.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/tabview.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/theming.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/title-menus.md",
+    "config/.tmp/plugins/plugins/build-ios-apps/skills/swiftui-ui-patterns/references/top-bar.md"
+  ],
+  "raw_dir": "/home/nick.guest/ai-orchestrator/runs/Confidentiality-domains-that-hide-node-history-from-other-agents-spikes/scratch/62536-1/final2/r17"
+}

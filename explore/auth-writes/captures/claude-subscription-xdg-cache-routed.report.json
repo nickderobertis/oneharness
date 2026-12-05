@@ -1,0 +1,942 @@
+{
+  "harness": "claude",
+  "credential": "subscription",
+  "tool_call": false,
+  "argv": [
+    "claude",
+    "-p",
+    "<prompt>",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    "haiku",
+    "--max-budget-usd",
+    "0.25",
+    "--tools",
+    ""
+  ],
+  "prompt": "Reply with the single word ok. Do not use any tools.",
+  "prompt_bytes": 52,
+  "routed_root": "/tmp/oh-sealed-root-kua6iq6g",
+  "routed_env": {
+    "CLAUDE_CONFIG_DIR": "/tmp/oh-sealed-root-kua6iq6g/config",
+    "TMPDIR": "/tmp/oh-sealed-root-kua6iq6g/tmp"
+  },
+  "env_passed": [
+    "CLAUDE_CONFIG_DIR",
+    "HOME",
+    "LANG",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "TMPDIR",
+    "USER",
+    "XDG_CACHE_HOME"
+  ],
+  "extra_env": [
+    "XDG_CACHE_HOME={root}/cache"
+  ],
+  "seeded": {
+    "seeded": ".credentials.json",
+    "subscriptionType": "max",
+    "expiresAt": 1796457824548,
+    "refreshToken": "stripped"
+  },
+  "exit_code": 0,
+  "duration_s": 2.37,
+  "stdout_line_count": 4,
+  "stdout_head_nonjson": [],
+  "stderr_tail": "",
+  "credential_report": {
+    "initialize_handshake": {
+      "ms": 366,
+      "subtype": "success",
+      "account": {
+        "email": "<email>",
+        "organization": "<email>'s Organization",
+        "subscriptionType": "Claude Ultra",
+        "apiProvider": "firstParty"
+      },
+      "full_response": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "probe-init",
+          "response": {
+            "commands": [
+              {
+                "name": "deep-research",
+                "description": "Deep research harness \u2014 fan-out web searches, fetch sources, adversarially verify claims, synthesize a cited report. (dynamic workflow)",
+                "argumentHint": "",
+                "builtin": true,
+                "descriptionEnding": " (dynamic workflow)"
+              },
+              {
+                "name": "design",
+                "description": "Grant or revoke Claude agent access to your Design projects",
+                "argumentHint": "consent | revoke",
+                "builtin": true
+              },
+              {
+                "name": "design-sync",
+                "description": "Sync a React design system to Claude Design. Bundles the real component code (from Storybook or a bare package) and uploads it. Use when the user runs /design-sync or says \"sync my design system to Claude Design.\"",
+                "argumentHint": "[<project hint, e.g. \"Acme DS\">]",
+                "builtin": true,
+                "menuDescription": "Sync your design system to Claude Design"
+              },
+              {
+                "name": "dataviz",
+                "description": "Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium \u2014 an HTML or React artifact, inline SVG, plotting code in any library (matplotlib, plotly, d3, Recharts, \u2026), an image/PNG you will render and upload, or a chart shared into Slack. Read it BEFORE writing the first line of chart code, choosing chart colors, building a stat tile / meter / KPI row, or laying out a dashboard. When the destination is a first-party document connector (host-designated, never self-described) that renders live charts, hand it the rows (inline, or as an uploaded data file the chart cites) rather than a rendered PNG/SVG \u2014 a picture of a chart loses hover, data inspection and per-value comments. Produces visualizations that read as one system \u2014 elegant, accessible, consistent in light and dark \u2014 using a brand-neutral placeholder palette you swap for your own. Teaches a design-system-agnostic method: a form heuristic, a color formula with a runnable validator, mark specs, and interaction rules. A validated default palette is documented in `references/palette.md` \u2014 swap that file's values for your brand's. Triggers on: \"chart\", \"graph\", \"plot\", \"data viz\", \"visualization\", \"dashboard\", \"analytics\", \"visualize data\", \"categorical colors\", \"sequential / diverging palette\", \"stat tile\", \"sparkline\", \"heatmap\", \"legend\", \"axis\", \"tooltip\", \"chart colors\", \"color by series\".",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Chart and dashboard design guidance"
+              },
+              {
+                "name": "update-config",
+                "description": "Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (\"from now on when X\", \"each time X\", \"whenever X\", \"before/after X\") require hooks configured in settings.json - the harness executes these, not Claude, so memory/preferences cannot fulfill them. Also use for: permissions (\"allow X\", \"add permission\", \"move permission to\"), env vars (\"set X=Y\"), hook troubleshooting, or any changes to settings.json/settings.local.json files. Examples: \"allow npm commands\", \"add bq permission to global settings\", \"move permission to user settings\", \"set DEBUG=true\", \"when claude stops show X\". For simple settings like theme/model, suggest the /config command.",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Change settings: hooks, permissions, environment variables"
+              },
+              {
+                "name": "verify",
+                "description": "Verify that a code change actually does what it's supposed to by exercising it end-to-end and observing behavior \u2014 drive the affected flow, not just tests or typecheck. Run before committing nontrivial changes; bootstraps this repo's project verify skill if none exists yet. Don't invoke it on a diff that only touches tests, docs, or other code with no runtime surface to drive (a change to product source always has one) \u2014 there's nothing to observe.",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Try your change and report if it works"
+              },
+              {
+                "name": "debug",
+                "description": "Enable debug logging for this session and help diagnose issues",
+                "argumentHint": "[issue description]",
+                "builtin": true,
+                "menuDescription": "Turn on debug logging and investigate problems"
+              },
+              {
+                "name": "code-review",
+                "description": "Review the current diff, or a PR number/branch/path target, for correctness bugs (plus broken CLAUDE.md rules and cleanups where the model's recipe covers them; see /simplify) at the effort level given first, before any target (low|medium|high|xhigh|max: from few high-confidence findings to many, some uncertain; ultra: deep multi-agent review in the cloud); with no level given, it reuses the level you typed last. Pass --comment to post findings as inline PR comments, or --fix to apply them to the working tree after the review. Pass --max-findings <n> to report up to n findings, or --max-findings all for every finding. The choice stays until you pass --max-findings default. For ultra on a GitHub.com PR target, --post asks to post the finished review\u2019s findings to the PR as a single comment from the user\u2019s GitHub account (not a review; the launch dialog still confirms in interactive sessions, while non-interactive mode posts on the flag alone) and --no-post hides that option.",
+                "argumentHint": "[low|medium|high|xhigh|max|ultra] [--fix] [--comment] [<pr#>|<branch>|<path>] [--max-findings <n>|all]",
+                "aliases": [
+                  "review"
+                ],
+                "builtin": true,
+                "menuDescription": "Review the current diff or a PR for bugs"
+              },
+              {
+                "name": "simplify",
+                "description": "Review the changed code for reuse, simplification, efficiency, and altitude cleanups, then apply the fixes. Quality only \u2014 it does not hunt for bugs; use /code-review for that.",
+                "argumentHint": "[<target>]",
+                "builtin": true,
+                "menuDescription": "Clean up the changed code without changing behavior"
+              },
+              {
+                "name": "batch",
+                "description": "Research and plan a large-scale change, then execute it in parallel across 5\u201330 isolated worktree agents that each open a PR.",
+                "argumentHint": "<instruction>",
+                "builtin": true,
+                "menuDescription": "Plan a large change; background agents each open a PR"
+              },
+              {
+                "name": "fewer-permission-prompts",
+                "description": "Scan your transcripts for common read-only Bash and MCP tool calls, then add a prioritized allowlist to project .claude/settings.json to reduce permission prompts.",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Pre-approve safe read-only commands based on your usage"
+              },
+              {
+                "name": "doctor",
+                "description": "Health-check the user's Claude Code setup and fix issues: diagnose installation health \u2014 what the `claude doctor` terminal diagnostics cover \u2014 from local data (duplicate or leftover installs, PATH, unparseable settings files, broken or colliding agent definitions, skills whose frontmatter fails to parse); find unused skills, MCP servers, and plugins versus their context cost and disable dead weight; deduplicate local CLAUDE.md files against checked-in ones; trim checked-in CLAUDE.md files by cutting content a session could derive from the codebase (directory layouts, tech-stack lists, architecture overviews) while keeping gotchas, rationale, and non-standard conventions; migrate always-loaded CLAUDE.md guidance into lazy skills and nested CLAUDE.md files; flag slow hooks and context-heavy extensions; check the installed version is current; make auto mode the default permission mode; and pre-approve frequently denied read-only commands. Use when the user asks for a doctor run, checkup, audit, tune-up, or cleanup of their Claude Code setup or configuration.",
+                "argumentHint": "[prompt-audit [<path>]]",
+                "aliases": [
+                  "checkup"
+                ],
+                "builtin": true,
+                "menuDescription": "Health-check your setup and fix issues: installation, unused extensions, duplicated or bloated memory files, slow hooks, updates, permissions"
+              },
+              {
+                "name": "claude-approvals",
+                "description": "Use BEFORE creating, changing, cleaning up or explaining a Claude Approvals policy file (.claude/approvals.yml) or custom classifier (.claude/classifiers/), or answering a question about its check, cost or speed. Edits that look harmless can let changes merge unreviewed. Also before or after anybody uninstalls or suspends the Claude GitHub App. Not for CODEOWNERS, branch protection, GitHub Actions or Claude Code's own permission settings.",
+                "argumentHint": "[what to change or explain]",
+                "builtin": true,
+                "menuDescription": "Edit, explain, or tune a Claude Approvals policy file or classifier"
+              },
+              {
+                "name": "loop",
+                "description": "Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo). Omit the interval to let the model self-pace.",
+                "argumentHint": "[interval] [prompt]",
+                "aliases": [
+                  "proactive"
+                ],
+                "builtin": true,
+                "menuDescription": "Repeat a prompt or command on an interval (e.g. /loop 5m /foo)"
+              },
+              {
+                "name": "schedule",
+                "description": "Create, update, list, or run cloud scheduled tasks (formerly \"routines\"): each starts a cloud agent on a cron schedule or once at a set time.",
+                "argumentHint": "",
+                "aliases": [
+                  "routines"
+                ],
+                "builtin": true,
+                "menuDescription": "Create and manage scheduled tasks that run in the cloud"
+              },
+              {
+                "name": "claude-api",
+                "description": "Reference for the Claude API / Anthropic SDK \u2014 model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration.\nTRIGGER \u2014 read FIRST, before you answer, run a command or open a file (already started? read it now); don't skip because it \"looks like a one-liner\" \u2014 whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, `anthropic`, `@anthropic-ai`, `claude-*`, `us.anthropic.*`, `[1m]`, `agent_01\u2026`); the user asks about an LLM (pricing/model choice/limits/caching) \u2014 never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).\nSKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR `grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'` over the project hits (run this grep FIRST if no provider named \u2014 don't Read the file; if nothing hits, load this skill).",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Build and debug apps that use the Claude API"
+              },
+              {
+                "name": "workflow-authoring",
+                "description": "Reference for writing a Workflow tool script (script API and gotchas, resume, quality patterns, worked examples). Load before authoring a script for a workflow the user already opted into; it does not itself authorize running one.",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Load the reference for writing Workflow tool scripts"
+              },
+              {
+                "name": "run",
+                "description": "Launch and drive this project's app to see a change working. Use when asked to run, start, or screenshot the app, or to confirm a change works in the real app (not just tests). First looks for a project skill that already covers launching the app; otherwise falls back to built-in patterns per project type (CLI, server, TUI, Electron, browser-driven, library).",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Launch this project\u2019s app to see your change working"
+              },
+              {
+                "name": "run-skill-generator",
+                "description": "Author or improve the run-<unit> skill - a per-project skill that tells agents how to build, launch, and drive this project's app. Use when the user asks to set up the project, get it running, write run instructions, or verify build/run steps work from a clean environment.",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Create a skill that knows how to run this project\u2019s app"
+              },
+              {
+                "name": "plugin-authoring",
+                "description": "Make a mod: a change to Claude's own interface or behaviour, such as a theme, a panel or pane that stays beside the chat and updates, a band, status line, toast, slash command, or hook on tool calls. Use to make, change or debug a mod or its hooks module.",
+                "argumentHint": "",
+                "builtin": true,
+                "menuDescription": "Write a mod: a live pane, view or behaviour change in Claude Code"
+              },
+              {
+                "name": "advisor",
+                "description": "Let Claude consult a stronger model at key moments",
+                "argumentHint": "[fable|opus|sonnet|off]",
+                "builtin": true
+              },
+              {
+                "name": "agents",
+                "description": "(removed) Ask Claude to create/manage subagents, or edit .claude/agents/",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "auto-mode-setup",
+                "description": "Teach auto mode about your environment, plus optional rule tweaks",
+                "argumentHint": "[--request-id <uuid>] (--wizard posture=\u2026 scope=\u2026 depth=\u2026 --propose | --expect-sha256 <64-hex> --apply-file <path>)",
+                "builtin": true,
+                "hostLineRunsOwn": true
+              },
+              {
+                "name": "autocompact",
+                "description": "Set how full the context gets before auto-summarizing",
+                "argumentHint": "[auto|<tokens>]",
+                "builtin": true,
+                "hostLineRunsOwn": true
+              },
+              {
+                "name": "clear",
+                "description": "Start a new session with empty context; loops carry over, and the old one stays in /resume",
+                "argumentHint": "[name]",
+                "aliases": [
+                  "reset",
+                  "new"
+                ],
+                "builtin": true
+              },
+              {
+                "name": "color",
+                "description": "Set the prompt bar color for this session",
+                "argumentHint": "[red|blue|green|yellow|purple|orange|pink|cyan|default]",
+                "builtin": true
+              },
+              {
+                "name": "compact",
+                "description": "Free up context by summarizing the conversation so far",
+                "argumentHint": "<optional custom summarization instructions>",
+                "builtin": true,
+                "hostLineRunsOwn": true
+              },
+              {
+                "name": "config",
+                "description": "Set a setting by key",
+                "argumentHint": "key=value",
+                "aliases": [
+                  "settings"
+                ],
+                "builtin": true
+              },
+              {
+                "name": "output-style",
+                "description": "List output styles or switch to one",
+                "argumentHint": "[style]",
+                "builtin": true
+              },
+              {
+                "name": "context",
+                "description": "Show current context usage",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "effort",
+                "description": "Set the model's effort level",
+                "argumentHint": "<low|medium|high|xhigh|max|auto|ultracode [on|off]>",
+                "builtin": true
+              },
+              {
+                "name": "fast",
+                "description": "Toggle fast mode (Opus 5.5)",
+                "argumentHint": "[on|off]",
+                "builtin": true
+              },
+              {
+                "name": "focus",
+                "description": "Toggle focus view: just your prompt, summary, and response",
+                "argumentHint": "[on|off]",
+                "builtin": true
+              },
+              {
+                "name": "heapdump",
+                "description": "Dump the JS heap to the Desktop; on Linux with no Desktop folder, the home directory",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "init",
+                "description": "Initialize a new CLAUDE.md file with codebase documentation",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "mcp",
+                "description": "Manage MCP servers",
+                "argumentHint": "[reconnect|enable|disable [<server>|all]]",
+                "builtin": true
+              },
+              {
+                "name": "import",
+                "description": "Import config from another AI coding agent",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "model",
+                "description": "Set the AI model for Claude Code",
+                "argumentHint": "<model>",
+                "builtin": true
+              },
+              {
+                "name": "__remote-workflow",
+                "description": "Run the workflow script delivered in this session environment (server-launched sessions only)",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "workflow-launch-exec",
+                "description": "Execute a server-launched workflow handoff (workflow_launch event sessions only)",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "reload-plugins",
+                "description": "Activate pending plugin changes in the current session",
+                "argumentHint": "[--force]",
+                "builtin": true
+              },
+              {
+                "name": "reload-skills",
+                "description": "Pick up skills added or changed on disk during this session",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "rename",
+                "description": "Rename the current conversation",
+                "argumentHint": "[name]",
+                "aliases": [
+                  "name"
+                ],
+                "builtin": true
+              },
+              {
+                "name": "ultrareview",
+                "description": "Start a cloud agent that finds and verifies bugs in your branch (~5-15 min, $5-$25 USD) \u00b7 Runs in a cloud session. See https://code.claude.com/docs/en/claude-code-on-the-web",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "security-review",
+                "description": "Complete a security review of the pending changes on the current branch",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "usage-credits",
+                "description": "Configure usage credits or request them from your admin when you hit a limit",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "extra-usage",
+                "description": "Renamed to /usage-credits",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "usage",
+                "description": "Show session cost, plan usage, and what's contributing to your limits",
+                "argumentHint": "",
+                "aliases": [
+                  "cost",
+                  "stats"
+                ],
+                "builtin": true
+              },
+              {
+                "name": "insights",
+                "description": "Generate a report analyzing your Claude Code sessions",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "recap",
+                "description": "Generate a one-line session recap now",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "skill-doctor",
+                "description": "Show which loaded skills are unused and costing context",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "goal",
+                "description": "Set a goal \u2014 keep working until the condition is met",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "design-consent",
+                "description": "Grant Claude agent access to your Design projects",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "design-revoke",
+                "description": "Revoke Claude agent access to your Design projects",
+                "argumentHint": "",
+                "builtin": true
+              },
+              {
+                "name": "list-agents",
+                "description": "List subagents, teammates, and other Claude sessions you can message",
+                "argumentHint": "",
+                "aliases": [
+                  "peers"
+                ],
+                "builtin": true
+              },
+              {
+                "name": "team-onboarding",
+                "description": "Help teammates ramp on Claude Code with a guide from your usage",
+                "argumentHint": "",
+                "builtin": true
+              }
+            ],
+            "agents": [
+              {
+                "name": "claude",
+                "description": "Catch-all for any task that doesn't fit a more specific agent. FleetView's default when no agent name is typed."
+              },
+              {
+                "name": "Explore",
+                "description": "Fast read-only search agent for locating code. Use it to find files by pattern (eg. \"src/components/**/*.tsx\"), grep for symbols or keywords (eg. \"API endpoints\"), or answer \"where is X defined / which files reference Y.\" Do NOT use it for code review, design-doc auditing, cross-file consistency checks, or open-ended analysis \u2014 it reads excerpts rather than whole files and will miss content past its read window. When calling, specify search breadth: \"quick\" for a single targeted lookup, \"medium\" for moderate exploration, or \"very thorough\" to search across multiple locations and naming conventions.",
+                "model": "inherit"
+              },
+              {
+                "name": "general-purpose",
+                "description": "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks. When you are searching for a keyword or file and are not confident that you will find the right match in the first few tries use this agent to perform the search for you."
+              },
+              {
+                "name": "Plan",
+                "description": "Software architect agent for designing implementation plans. Use this when you need to plan the implementation strategy for a task. Returns step-by-step plans, identifies critical files, and considers architectural trade-offs.",
+                "model": "inherit"
+              },
+              {
+                "name": "statusline-setup",
+                "description": "Use this agent to configure the user's Claude Code status line setting.",
+                "model": "sonnet"
+              }
+            ],
+            "output_style": "default",
+            "available_output_styles": [
+              "default",
+              "Proactive",
+              "Concise",
+              "Explanatory",
+              "Learning"
+            ],
+            "user_output_styles_dir": "/tmp/oh-sealed-root-kua6iq6g/config/output-styles",
+            "models": [
+              {
+                "value": "default",
+                "resolvedModel": "claude-opus-5-5",
+                "displayName": "Default (recommended)",
+                "description": "Opus 5.5 \u00b7 Best for everyday, complex tasks",
+                "supportsEffort": true,
+                "supportedEffortLevels": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsAdaptiveThinking": true,
+                "supportsFastMode": true,
+                "supportsAutoMode": true,
+                "supportsThinkingOff": false
+              },
+              {
+                "value": "opus",
+                "resolvedModel": "claude-opus-5-5",
+                "displayName": "Opus",
+                "description": "Opus 5.5 \u00b7 Best for everyday, complex tasks",
+                "supportsEffort": true,
+                "supportedEffortLevels": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsAdaptiveThinking": true,
+                "supportsFastMode": true,
+                "supportsAutoMode": true,
+                "supportsThinkingOff": false
+              },
+              {
+                "value": "claude-fable-5-2[1m]",
+                "resolvedModel": "claude-fable-5-2",
+                "displayName": "Fable",
+                "description": "Fable 5.2 \u00b7 Most capable for your hardest and longest-running tasks",
+                "supportsEffort": true,
+                "supportedEffortLevels": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsAdaptiveThinking": true,
+                "supportsFastMode": true,
+                "supportsAutoMode": true,
+                "supportsThinkingOff": false
+              },
+              {
+                "value": "sonnet",
+                "resolvedModel": "claude-sonnet-5-5",
+                "displayName": "Sonnet",
+                "description": "Sonnet 5.5 \u00b7 Efficient for routine tasks",
+                "supportsEffort": true,
+                "supportedEffortLevels": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsAdaptiveThinking": true,
+                "supportsAutoMode": true,
+                "supportsThinkingOff": false
+              },
+              {
+                "value": "haiku",
+                "resolvedModel": "claude-haiku-5-5",
+                "displayName": "Haiku",
+                "description": "Haiku 5.5 \u00b7 Fastest for quick answers",
+                "supportsEffort": true,
+                "supportedEffortLevels": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "supportsAdaptiveThinking": true,
+                "supportsAutoMode": true,
+                "supportsThinkingOff": false
+              }
+            ],
+            "account": {
+              "email": "<email>",
+              "organization": "<email>'s Organization",
+              "subscriptionType": "Claude Ultra",
+              "apiProvider": "firstParty"
+            },
+            "pid": 140859,
+            "claude_code_version": "2.1.337",
+            "current_permission_mode": "default",
+            "hook_on_failure_supported": true,
+            "hooks_when_unanswered_kept": 0,
+            "other_hook_ask_outranks_host": true,
+            "feedback_mode": {
+              "kind": "post"
+            },
+            "analytics_disabled": false,
+            "sandbox_enabled": false,
+            "remote_control_auto_enable": false,
+            "remote_control_auto_connect_default": false,
+            "remote_control_available": true,
+            "remote_control_auto_on_by_default": false,
+            "ide_rc_auto_enable_gate": true,
+            "fast_mode_state": "off",
+            "fast_mode_disabled_reason": "sdk_opt_in_required",
+            "session_state": "idle",
+            "capabilities": [
+              "ui_surface_v1",
+              "mcp_call_result_not_for_model_v1",
+              "mcp_call_soft_error_result_v1",
+              "mcp_call_check_permissions_v1",
+              "voice_call_talk_line_v1",
+              "ui_pane_widget_v1",
+              "reload_plugins_refuse_if_busy_v1",
+              "get_usage_detached_v1"
+            ]
+          },
+          "pending_permission_requests": [],
+          "pending_user_dialog_requests": []
+        }
+      }
+    },
+    "init_event_present": true,
+    "init_auth_fields": {
+      "apiKeySource": "none"
+    },
+    "init_keys": [
+      "additional_directories",
+      "agents",
+      "analytics_disabled",
+      "apiKeySource",
+      "capabilities",
+      "claude_code_version",
+      "cwd",
+      "fast_mode_disabled_reason",
+      "fast_mode_state",
+      "mcp_servers",
+      "memory_paths",
+      "messaging_socket_path",
+      "model",
+      "original_cwd",
+      "output_style",
+      "per_turn_effort_active",
+      "permissionMode",
+      "plugins",
+      "product_feedback_disabled",
+      "sandbox_enabled",
+      "served_by_anthropic",
+      "session_id",
+      "skills",
+      "slash_commands",
+      "subtype",
+      "terminal_slash_commands",
+      "tools",
+      "type",
+      "ultrathink_available",
+      "ultrathink_typed_raises",
+      "uuid",
+      "view_mode",
+      "written_at"
+    ],
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "ok",
+      "total_cost_usd": 0.0006312900000000001,
+      "num_turns": 1,
+      "api_error_status": null,
+      "terminal_reason": "completed",
+      "modelUsage_models": [
+        "claude-haiku-5-5"
+      ]
+    },
+    "other_auth_mentions": []
+  },
+  "ordering": {
+    "init_event_written_ts": 1796430931.997405,
+    "first_stdout_write_ts": 1796430931.997405,
+    "first_model_api_connect": {
+      "ts": 1796430931.351306,
+      "pid": 140805,
+      "ip": "160.79.104.10",
+      "port": 443,
+      "host": "api.anthropic.com",
+      "model_api": true,
+      "ret": "-1",
+      "ms_after_init": -646.1
+    },
+    "first_model_api_request_sized_send": {
+      "ts": 1796430932.027115,
+      "ip": "160.79.104.10",
+      "host": "api.anthropic.com",
+      "ms_after_init": 29.7
+    },
+    "first_outbound_connect_any_host": {
+      "ts": 1796430931.351306,
+      "pid": 140805,
+      "ip": "160.79.104.10",
+      "port": 443,
+      "host": "api.anthropic.com",
+      "model_api": true,
+      "ret": "-1"
+    },
+    "init_before_first_model_connect": false,
+    "init_before_first_model_request": true,
+    "outbound_connects": [
+      {
+        "ts": 1796430931.351306,
+        "pid": 140805,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -646.1
+      },
+      {
+        "ts": 1796430931.367048,
+        "pid": 140805,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -630.4
+      },
+      {
+        "ts": 1796430931.384152,
+        "pid": 140794,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -613.3
+      },
+      {
+        "ts": 1796430931.636836,
+        "pid": 140805,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -360.6
+      },
+      {
+        "ts": 1796430931.718458,
+        "pid": 140794,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -278.9
+      },
+      {
+        "ts": 1796430931.723576,
+        "pid": 140794,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -273.8
+      },
+      {
+        "ts": 1796430931.728834,
+        "pid": 140794,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -268.6
+      },
+      {
+        "ts": 1796430931.733945,
+        "pid": 140794,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -263.5
+      },
+      {
+        "ts": 1796430931.879609,
+        "pid": 140805,
+        "ip": "160.79.104.10",
+        "port": 443,
+        "host": "api.anthropic.com",
+        "model_api": true,
+        "ret": "-1",
+        "ms_after_init": -117.8
+      },
+      {
+        "ts": 1796430932.851724,
+        "pid": 140794,
+        "ip": "34.149.66.165",
+        "port": 443,
+        "host": "http-intake.logs.us5.datadoghq.com",
+        "model_api": false,
+        "ret": "-1",
+        "ms_after_init": 854.3
+      }
+    ],
+    "socket_send_totals": [
+      {
+        "ip": "34.149.66.165",
+        "host": "http-intake.logs.us5.datadoghq.com",
+        "sent": 65278,
+        "sent_before_init": 0,
+        "first_send_ms_after_init": 879.8,
+        "request_ms_after_init": 964.5
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 32396,
+        "sent_before_init": 4724,
+        "first_send_ms_after_init": -339.6,
+        "request_ms_after_init": 847.5
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 9382,
+        "sent_before_init": 1749,
+        "first_send_ms_after_init": -618.2,
+        "request_ms_after_init": 29.7
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 6600,
+        "sent_before_init": 2419,
+        "first_send_ms_after_init": -600.4,
+        "request_ms_after_init": 726.6
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 3808,
+        "sent_before_init": 2710,
+        "first_send_ms_after_init": -91.3,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 2670,
+        "sent_before_init": 2670,
+        "first_send_ms_after_init": -584.9,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 2244,
+        "sent_before_init": 2244,
+        "first_send_ms_after_init": -220.2,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 2186,
+        "sent_before_init": 2186,
+        "first_send_ms_after_init": -218.5,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 2174,
+        "sent_before_init": 2174,
+        "first_send_ms_after_init": -219.6,
+        "request_ms_after_init": null
+      },
+      {
+        "ip": "160.79.104.10",
+        "host": "api.anthropic.com",
+        "sent": 2024,
+        "sent_before_init": 2024,
+        "first_send_ms_after_init": -219.0,
+        "request_ms_after_init": null
+      }
+    ],
+    "max_bytes_any_socket_sent_before_init": 4724,
+    "model_api_bytes_before_init": 22900,
+    "model_api_bytes_after_init": 40584,
+    "dns_sends": 5
+  },
+  "writes_outside_root": [],
+  "reads_outside_root_home": [
+    {
+      "path": "/home/nick.guest/.local/bin/claude",
+      "open": "read",
+      "exe": "/home/nick.guest/.local/bin/claude",
+      "first_ts": 1796430930.958195
+    },
+    {
+      "path": "/home/nick.guest",
+      "open": "O_PATH",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+      "first_ts": 1796430931.643364
+    },
+    {
+      "path": "/home/nick.guest/.gitconfig",
+      "open": "read",
+      "exe": "/home/nick.guest/.asdf/installs/nodejs/26.5.0/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+      "first_ts": 1796430932.041619
+    }
+  ],
+  "io_uring_setup_calls": 0,
+  "transcript_marks": {
+    "api_requests_ms_after_init": [
+      30.6
+    ],
+    "api_request_routes": [
+      {
+        "provider": "anthropic",
+        "credential": "login"
+      },
+      {
+        "provider": "anthropic",
+        "credential": "login"
+      }
+    ]
+  },
+  "files_under_root": [
+    "cache/claude-cli-nodejs/-tmp-oh-sealed-root-kua6iq6g-work/mcp-logs-claude-ai-Claude-Docs/2026-12-05T00-35-31-821Z.jsonl",
+    "cache/claude-cli-nodejs/-tmp-oh-sealed-root-kua6iq6g-work/mcp-logs-claude-ai-Claude-Docs/2026-12-05T00-35-33-903Z.jsonl",
+    "config/.claude.json",
+    "config/.credentials.json",
+    "config/backups/.claude.json.backup.1796430931393",
+    "config/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json",
+    "config/plugins/synced/.bucket-74e42225-d486-484b-a569-22d5081c14d5_6a7de693-0092-4ba3-973e-32a37c4bc93b",
+    "config/projects/-tmp-oh-sealed-root-kua6iq6g-work/3e9c65e0-478d-42ac-a351-c4fcdef0bf01.jsonl"
+  ],
+  "raw_dir": "/home/nick.guest/ai-orchestrator/runs/Confidentiality-domains-that-hide-node-history-from-other-agents-spikes/scratch/62536-1/final2/r9"
+}

@@ -44,6 +44,7 @@ class _RunOptionsOptional(TypedDict, total=False):
     reasoning: str
     replace_system: bool
     require_available: bool
+    require_skills: Sequence[str]
     resume: str
     run_mode: str
     schema: str

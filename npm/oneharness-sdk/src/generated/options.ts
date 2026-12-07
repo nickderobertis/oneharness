@@ -167,6 +167,13 @@ export interface RunOptions {
    * Treat a not-installed harness as a failure.
    */
   requireAvailable?: boolean | undefined;
+  /**
+   * Repository skills, by name, delivered into every candidate's context
+   * in this order and recorded in each result's `skills`. Each is found
+   * from `cwd` upward to the repository root (`.agents/skills/NAME/SKILL.md`,
+   * then `.claude/skills/NAME/SKILL.md`); one not found refuses the run.
+   */
+  requireSkills?: readonly string[] | undefined;
   resume?: string | undefined;
   runMode?: RunMode | undefined;
   /**

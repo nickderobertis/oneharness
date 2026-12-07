@@ -154,6 +154,10 @@ pub struct HarnessInfo {
     /// this harness (`unsupported_input`), never handed the text to append.
     /// Added in report schema `0.16`.
     pub supports_replace_system: bool,
+    /// Whether a run's `required_skills` can be delivered into this
+    /// harness's context. `false`: a run naming any is refused for this
+    /// harness (`unsupported_input`). Added in report schema `0.17`.
+    pub supports_required_skills: bool,
     /// The argv oneharness would build, with placeholders, so the adapter's
     /// shape is visible without running anything.
     pub example_command: Vec<String>,
@@ -279,6 +283,7 @@ fn describe(spec: &'static harness::HarnessSpec, cfg: &FileConfig) -> HarnessInf
         supports_run_allowed_tools: lean::supports(spec.id, Setting::AllowedTools)
             && crate::domain::grant::platform_withheld_reason().is_none(),
         supports_replace_system: lean::supports(spec.id, Setting::ReplaceSystem),
+        supports_required_skills: lean::supports(spec.id, Setting::RequiredSkills),
         example_command: (spec.build_argv)(&ctx),
         variants: cfg
             .harness

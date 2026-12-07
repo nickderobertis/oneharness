@@ -493,6 +493,7 @@ const RUN_BINDINGS: &[OptionBinding] = &[
     bind("noMcp", FlagKind::Switch("--no-mcp")),
     bind("replaceSystem", FlagKind::Switch("--replace-system")),
     bind("images", FlagKind::Repeated("--image")),
+    bind("requireSkills", FlagKind::Repeated("--require-skill")),
     bind("cwd", FlagKind::Value("--cwd")),
     bind("env", FlagKind::KeyValue("--env")),
     bind("mode", FlagKind::Value("--mode")),

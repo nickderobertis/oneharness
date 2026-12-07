@@ -27,7 +27,9 @@ use crate::domain::events::{ActionEvent, ToolCallStatus};
 use crate::domain::fallback::RunWork;
 use crate::domain::harness::HarnessIdentity;
 use crate::domain::mode::PermissionMode;
-use crate::domain::report::{attempted_failure, unclassified_failure, RunResult, Status};
+use crate::domain::report::{
+    attempted_failure, unclassified_failure, RunResult, SkillDelivery, Status,
+};
 use crate::domain::signals::{FailureKind, Usage};
 use crate::domain::usage::UtcInstant;
 
@@ -41,7 +43,10 @@ use crate::domain::usage::UtcInstant;
 /// newer reader. That is what lets an additive field ship without rewriting the
 /// shape of every record — and what makes each version constant below the exact
 /// gate for the one field it introduced.
-pub const SCHEMA_VERSION: &str = "1.12";
+pub const SCHEMA_VERSION: &str = "1.13";
+/// v1.13 introduced `skills`: the required skills a run delivered (see
+/// [`HistoryRecord::skills`]). A v1.12 reader has no such field.
+pub const FIRST_REQUIRED_SKILLS_SCHEMA_VERSION: &str = "1.13";
 /// v1.12 introduced the `unsupported_input` failure kind: a harness refused
 /// for a run whose input (an image) it cannot take. A v1.11 reader's
 /// `failure_kind` enum has no such value.
@@ -98,7 +103,7 @@ pub(crate) const FIRST_EVENT_SCHEMA_VERSION: &str = "1.0";
 /// Every event-sourced history version this build reads, oldest first. Order is
 /// the contract: a field introduced in version N is legible to N and everything
 /// after it, which is what [`version_at_least`] answers.
-pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 13] = [
+pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 14] = [
     FIRST_EVENT_SCHEMA_VERSION,
     PREVIOUS_CURRENT_SCHEMA_VERSION,
     OBSERVED_TIMING_SCHEMA_VERSION,
@@ -112,6 +117,7 @@ pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 13] = [
     FIRST_APP_SERVER_LOST_SCHEMA_VERSION,
     FIRST_RUN_STARTED_SCHEMA_VERSION,
     FIRST_UNSUPPORTED_INPUT_SCHEMA_VERSION,
+    FIRST_REQUIRED_SKILLS_SCHEMA_VERSION,
 ];
 
 fn version_rank(version: &str) -> Option<usize> {
@@ -476,6 +482,10 @@ pub struct HistoryRunRecord {
     /// [`HistoryRecord::observed_model`]). Omitted on the wire when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_model: Option<String>,
+    /// The required skills the run delivered (see [`HistoryRecord::skills`]).
+    /// Omitted on the wire when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillDelivery>,
     pub prompt: String,
     pub permission_mode: PermissionMode,
     pub status: Status,
@@ -533,6 +543,7 @@ impl HistoryRunRecord {
             )
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
+            || !skills_valid(&self.schema_version, &self.skills)
         {
             return false;
         }
@@ -588,6 +599,7 @@ impl HistoryRunRecord {
             harness_id: Some(record.harness_id.clone()),
             model: record.model.clone(),
             observed_model: record.observed_model.clone(),
+            skills: record.skills.clone(),
             prompt: record.prompt.clone(),
             permission_mode: record.permission_mode,
             status: record.status,
@@ -628,6 +640,7 @@ impl HistoryRunRecord {
             harness_id,
             model: self.model,
             observed_model: self.observed_model,
+            skills: self.skills,
             prompt: self.prompt,
             permission_mode: self.permission_mode,
             status: self.status,
@@ -1193,6 +1206,12 @@ pub struct HistoryRecord {
     /// was requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_model: Option<String>,
+    /// The required skills this run delivered, one record per skill in the
+    /// order the run named them: which `SKILL.md` and through which channel.
+    /// Copied from [`RunResult::skills`]; omitted on the wire when empty.
+    /// Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillDelivery>,
     /// The prompt this harness run received (its own, on a batch run; else the
     /// run's single prompt).
     pub prompt: String,
@@ -1431,6 +1450,7 @@ impl HistoryRecord {
             // `model_mismatch` refusal (v1.8) beside a `work` reading (v1.7)
             // must not be declared at the older of the two.
             schema_version: [
+                (!r.skills.is_empty()).then_some(FIRST_REQUIRED_SKILLS_SCHEMA_VERSION),
                 r.observed_model
                     .is_some()
                     .then_some(FIRST_MODEL_OBSERVATION_SCHEMA_VERSION),
@@ -1463,6 +1483,7 @@ impl HistoryRecord {
             harness_id: r.harness_id.clone(),
             model: model.map(str::to_string),
             observed_model: r.observed_model.clone(),
+            skills: r.skills.clone(),
             prompt: r.prompt.clone().unwrap_or_else(|| run_prompt.to_string()),
             permission_mode: mode,
             status: r.status,
@@ -1525,6 +1546,7 @@ impl HistoryRecord {
             )
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
+            || !skills_valid(&self.schema_version, &self.skills)
         {
             return false;
         }
@@ -1728,6 +1750,7 @@ impl HistoryRecord {
             harness_id: wire.harness_id.unwrap_or_else(|| wire.harness.clone()),
             model: wire.model,
             observed_model: wire.observed_model,
+            skills: wire.skills,
             prompt: wire.prompt,
             permission_mode: wire.permission_mode,
             status: wire.status,
@@ -2092,6 +2115,13 @@ fn observed_model_valid(schema_version: &str, observed_model: Option<&str>) -> b
         || version_at_least(schema_version, FIRST_MODEL_OBSERVATION_SCHEMA_VERSION)
 }
 
+/// Whether a record's skill deliveries agree with its version: the field
+/// arrived in [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`]. The generated SDK
+/// schemas gate it the same way.
+fn skills_valid(schema_version: &str, skills: &[SkillDelivery]) -> bool {
+    skills.is_empty() || version_at_least(schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
+}
+
 impl<'de> Deserialize<'de> for HistoryRecord {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -2122,6 +2152,8 @@ struct HistoryRecordWire {
     model: Option<String>,
     #[serde(default)]
     observed_model: Option<String>,
+    #[serde(default)]
+    skills: Vec<SkillDelivery>,
     prompt: String,
     permission_mode: PermissionMode,
     status: Status,
@@ -2928,6 +2960,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            skills: Vec::new(),
             session_id: Some("abc-123".to_string()),
             events: None,
             events_source: None,

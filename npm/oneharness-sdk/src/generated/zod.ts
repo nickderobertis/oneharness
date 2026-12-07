@@ -47,6 +47,7 @@ import type {
   RunWork,
   SessionReport,
   Setting,
+  SkillDelivery,
   Status,
   TimingSource,
   ToolCallStatus,
@@ -554,6 +555,7 @@ export const HarnessInfoSchema: z.ZodType<HarnessInfo> = z.looseObject({
   supports_prompt_stdin: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   supports_reasoning: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   supports_replace_system: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
+  supports_required_skills: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   supports_resume: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   supports_run_allowed_tools: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   supports_skills_off: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
@@ -649,6 +651,7 @@ export const HistoryEventLineSchema: z.ZodType<HistoryEventLine> = z.union([
         z.literal("1.10"),
         z.literal("1.11"),
         z.literal("1.12"),
+        z.literal("1.13"),
       ])
       .refine((value) => value !== undefined, { message: "Required" }),
     session_name: z
@@ -742,7 +745,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
       .refine((value) => value !== undefined, { message: "Required" }),
     prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
     schema_version: z
-      .union([z.literal("1.11"), z.literal("1.12")])
+      .union([z.literal("1.11"), z.literal("1.12"), z.literal("1.13")])
       .refine((value) => value !== undefined, { message: "Required" }),
     started: z.lazy(() => UtcInstantSchema).refine((value) => value !== undefined, { message: "Required" }),
     type: z.literal("run-started").refine((value) => value !== undefined, { message: "Required" }),
@@ -773,6 +776,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
           z.literal("1.10"),
           z.literal("1.11"),
           z.literal("1.12"),
+          z.literal("1.13"),
         ])
         .refine((value) => value !== undefined, { message: "Required" }),
       session_name: z
@@ -831,542 +835,439 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
       z.intersection(
         z.intersection(
           z.intersection(
-            z.union([
-              z.looseObject({
-                duration_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                error: z
-                  .union([
-                    z
-                      .string()
-                      .min(1)
-                      .refine((value) => [...value].length <= 2048, {
-                        message: "Too long: expected at most 2048 characters",
-                      }),
-                    z.null(),
-                  ])
-                  .optional(),
-                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                failure_kind: z
-                  .union([z.lazy(() => FailureKindSchema), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                finished_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness_id: z.union([z.string(), z.null()]).optional(),
-                history_id: z
-                  .string()
-                  .min(36)
-                  .regex(
-                    new RegExp(
-                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                      "u",
-                    ),
-                  )
-                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                labels: z.lazy(() => HistoryLabelsSchema).optional(),
-                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                model_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                observed_model: z.union([z.string(), z.null()]).optional(),
-                observed_tool_ms: z.never().optional(),
-                permission_mode: z
-                  .lazy(() => PermissionModeSchema)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                schema_version: z
-                  .union([
-                    z.literal("1.0"),
-                    z.literal("1.1"),
-                    z.literal("1.2"),
-                    z.literal("1.3"),
-                    z.literal("1.4"),
-                    z.literal("1.5"),
-                    z.literal("1.6"),
-                    z.literal("1.7"),
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                session_id: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                started_at: z
-                  .string()
-                  .min(1)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                status: z
-                  .union([z.literal("ok"), z.literal("nonzero")])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                text_source: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                tool_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
-                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-                variant: z.union([z.string(), z.null()]).optional(),
-                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-              }),
-              z.looseObject({
-                duration_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                error: z
-                  .union([
-                    z
-                      .string()
-                      .min(1)
-                      .refine((value) => [...value].length <= 2048, {
-                        message: "Too long: expected at most 2048 characters",
-                      }),
-                    z.null(),
-                  ])
-                  .optional(),
-                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                failure_kind: z
-                  .union([z.lazy(() => FailureKindSchema), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                finished_at: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness_id: z.union([z.string(), z.null()]).optional(),
-                history_id: z
-                  .string()
-                  .min(36)
-                  .regex(
-                    new RegExp(
-                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                      "u",
-                    ),
-                  )
-                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                labels: z.lazy(() => HistoryLabelsSchema).optional(),
-                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                model_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                observed_model: z.union([z.string(), z.null()]).optional(),
-                observed_tool_ms: z.never().optional(),
-                permission_mode: z
-                  .lazy(() => PermissionModeSchema)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                schema_version: z
-                  .union([
-                    z.literal("1.0"),
-                    z.literal("1.1"),
-                    z.literal("1.2"),
-                    z.literal("1.3"),
-                    z.literal("1.4"),
-                    z.literal("1.5"),
-                    z.literal("1.6"),
-                    z.literal("1.7"),
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                session_id: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                started_at: z
-                  .string()
-                  .min(1)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                status: z
-                  .union([
-                    z.literal("timeout"),
-                    z.literal("cancelled"),
-                    z.literal("spawn-error"),
-                    z.literal("skipped"),
-                    z.literal("planned"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                text_source: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                tool_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
-                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-                variant: z.union([z.string(), z.null()]).optional(),
-                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-              }),
-              z.looseObject({
-                duration_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                error: z
-                  .union([
-                    z
-                      .string()
-                      .min(1)
-                      .refine((value) => [...value].length <= 2048, {
-                        message: "Too long: expected at most 2048 characters",
-                      }),
-                    z.null(),
-                  ])
-                  .optional(),
-                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                failure_kind: z
-                  .union([z.lazy(() => FailureKindSchema), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness_id: z.union([z.string(), z.null()]).optional(),
-                history_id: z
-                  .string()
-                  .min(36)
-                  .regex(
-                    new RegExp(
-                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                      "u",
-                    ),
-                  )
-                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                labels: z.lazy(() => HistoryLabelsSchema).optional(),
-                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                model_ms: z.never().optional(),
-                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                observed_model: z.union([z.string(), z.null()]).optional(),
-                observed_tool_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                permission_mode: z
-                  .lazy(() => PermissionModeSchema)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                schema_version: z
-                  .union([
-                    z.literal("1.2"),
-                    z.literal("1.3"),
-                    z.literal("1.4"),
-                    z.literal("1.5"),
-                    z.literal("1.6"),
-                    z.literal("1.7"),
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                session_id: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                started_at: z.never().optional(),
-                status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
-                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                text_source: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                time_to_first_token_ms: z.never().optional(),
-                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                tool_ms: z.never().optional(),
-                type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
-                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-                variant: z.union([z.string(), z.null()]).optional(),
-                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-              }),
-              z.looseObject({
-                duration_ms: z
-                  .union([z.int().gte(0), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                error: z
-                  .union([
-                    z
-                      .string()
-                      .min(1)
-                      .refine((value) => [...value].length <= 2048, {
-                        message: "Too long: expected at most 2048 characters",
-                      }),
-                    z.null(),
-                  ])
-                  .optional(),
-                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                failure_kind: z
-                  .union([z.lazy(() => FailureKindSchema), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness_id: z.union([z.string(), z.null()]).optional(),
-                history_id: z
-                  .string()
-                  .min(36)
-                  .regex(
-                    new RegExp(
-                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                      "u",
-                    ),
-                  )
-                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                labels: z.lazy(() => HistoryLabelsSchema).optional(),
-                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                model_ms: z.never().optional(),
-                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                observed_model: z.union([z.string(), z.null()]).optional(),
-                observed_tool_ms: z.never().optional(),
-                permission_mode: z
-                  .lazy(() => PermissionModeSchema)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                schema_version: z
-                  .union([
-                    z.literal("1.0"),
-                    z.literal("1.1"),
-                    z.literal("1.2"),
-                    z.literal("1.3"),
-                    z.literal("1.4"),
-                    z.literal("1.5"),
-                    z.literal("1.6"),
-                    z.literal("1.7"),
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                session_id: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                started_at: z.never().optional(),
-                status: z
-                  .union([
-                    z.literal("nonzero"),
-                    z.literal("timeout"),
-                    z.literal("cancelled"),
-                    z.literal("spawn-error"),
-                    z.literal("skipped"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                text_source: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                time_to_first_token_ms: z.never().optional(),
-                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                tool_ms: z.never().optional(),
-                type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
-                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-                variant: z.union([z.string(), z.null()]).optional(),
-                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-              }),
-              z.looseObject({
-                duration_ms: z
-                  .int()
-                  .gte(0)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                error: z
-                  .union([
-                    z
-                      .string()
-                      .min(1)
-                      .refine((value) => [...value].length <= 2048, {
-                        message: "Too long: expected at most 2048 characters",
-                      }),
-                    z.null(),
-                  ])
-                  .optional(),
-                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                failure_kind: z
-                  .union([z.lazy(() => FailureKindSchema), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness_id: z.union([z.string(), z.null()]).optional(),
-                history_id: z
-                  .string()
-                  .min(36)
-                  .regex(
-                    new RegExp(
-                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                      "u",
-                    ),
-                  )
-                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                labels: z.lazy(() => HistoryLabelsSchema).optional(),
-                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                model_ms: z.never().optional(),
-                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                observed_model: z.union([z.string(), z.null()]).optional(),
-                observed_tool_ms: z.never().optional(),
-                permission_mode: z
-                  .lazy(() => PermissionModeSchema)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                schema_version: z
-                  .union([
-                    z.literal("1.3"),
-                    z.literal("1.4"),
-                    z.literal("1.5"),
-                    z.literal("1.6"),
-                    z.literal("1.7"),
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                session_id: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                started_at: z
-                  .string()
-                  .min(1)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                status: z
-                  .union([
-                    z.literal("nonzero"),
-                    z.literal("timeout"),
-                    z.literal("cancelled"),
-                    z.literal("spawn-error"),
-                    z.literal("skipped"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                text_source: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                tool_ms: z.never().optional(),
-                type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
-                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-                variant: z.union([z.string(), z.null()]).optional(),
-                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-              }),
-              z.looseObject({
-                duration_ms: z
-                  .union([z.int().gte(0), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                error: z
-                  .union([
-                    z
-                      .string()
-                      .min(1)
-                      .refine((value) => [...value].length <= 2048, {
-                        message: "Too long: expected at most 2048 characters",
-                      }),
-                    z.null(),
-                  ])
-                  .optional(),
-                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                failure_kind: z
-                  .union([z.lazy(() => FailureKindSchema), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                harness_id: z.union([z.string(), z.null()]).optional(),
-                history_id: z
-                  .string()
-                  .min(36)
-                  .regex(
-                    new RegExp(
-                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                      "u",
-                    ),
-                  )
-                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                labels: z.lazy(() => HistoryLabelsSchema).optional(),
-                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                model_ms: z.never().optional(),
-                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                observed_model: z.union([z.string(), z.null()]).optional(),
-                observed_tool_ms: z.never().optional(),
-                permission_mode: z
-                  .lazy(() => PermissionModeSchema)
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                schema_version: z
-                  .union([
-                    z.literal("1.0"),
-                    z.literal("1.1"),
-                    z.literal("1.2"),
-                    z.literal("1.3"),
-                    z.literal("1.4"),
-                    z.literal("1.5"),
-                    z.literal("1.6"),
-                    z.literal("1.7"),
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                  ])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                session_id: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                started_at: z.never().optional(),
-                status: z
-                  .union([z.literal("ok"), z.literal("planned")])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-                text_source: z
-                  .union([z.string(), z.null()])
-                  .refine((value) => value !== undefined, { message: "Required" }),
-                time_to_first_token_ms: z.never().optional(),
-                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                tool_ms: z.never().optional(),
-                type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
-                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-                variant: z.union([z.string(), z.null()]).optional(),
-                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-              }),
-            ]),
-            z.union([
-              z.looseObject({
-                error: z.null().optional(),
-              }),
-              z.intersection(
+            z.intersection(
+              z.union([
                 z.looseObject({
-                  error: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  duration_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  error: z
+                    .union([
+                      z
+                        .string()
+                        .min(1)
+                        .refine((value) => [...value].length <= 2048, {
+                          message: "Too long: expected at most 2048 characters",
+                        }),
+                      z.null(),
+                    ])
+                    .optional(),
+                  exit_code: z
+                    .union([z.int(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  failure_kind: z
+                    .union([z.lazy(() => FailureKindSchema), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  finished_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness_id: z.union([z.string(), z.null()]).optional(),
+                  history_id: z
+                    .string()
+                    .min(36)
+                    .regex(
+                      new RegExp(
+                        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "u",
+                      ),
+                    )
+                    .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                  model: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  model_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  observed_model: z.union([z.string(), z.null()]).optional(),
+                  observed_tool_ms: z.never().optional(),
+                  permission_mode: z
+                    .lazy(() => PermissionModeSchema)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  schema_version: z
+                    .union([
+                      z.literal("1.0"),
+                      z.literal("1.1"),
+                      z.literal("1.2"),
+                      z.literal("1.3"),
+                      z.literal("1.4"),
+                      z.literal("1.5"),
+                      z.literal("1.6"),
+                      z.literal("1.7"),
+                      z.literal("1.8"),
+                      z.literal("1.9"),
+                      z.literal("1.10"),
+                      z.literal("1.11"),
+                      z.literal("1.12"),
+                      z.literal("1.13"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  session_id: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                  started_at: z
+                    .string()
+                    .min(1)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  status: z
+                    .union([z.literal("ok"), z.literal("nonzero")])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                  text_source: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                  timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  tool_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
+                  usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  variant: z.union([z.string(), z.null()]).optional(),
+                  work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+                }),
+                z.looseObject({
+                  duration_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  error: z
+                    .union([
+                      z
+                        .string()
+                        .min(1)
+                        .refine((value) => [...value].length <= 2048, {
+                          message: "Too long: expected at most 2048 characters",
+                        }),
+                      z.null(),
+                    ])
+                    .optional(),
+                  exit_code: z
+                    .union([z.int(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  failure_kind: z
+                    .union([z.lazy(() => FailureKindSchema), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  finished_at: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness_id: z.union([z.string(), z.null()]).optional(),
+                  history_id: z
+                    .string()
+                    .min(36)
+                    .regex(
+                      new RegExp(
+                        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "u",
+                      ),
+                    )
+                    .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                  model: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  model_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  observed_model: z.union([z.string(), z.null()]).optional(),
+                  observed_tool_ms: z.never().optional(),
+                  permission_mode: z
+                    .lazy(() => PermissionModeSchema)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  schema_version: z
+                    .union([
+                      z.literal("1.0"),
+                      z.literal("1.1"),
+                      z.literal("1.2"),
+                      z.literal("1.3"),
+                      z.literal("1.4"),
+                      z.literal("1.5"),
+                      z.literal("1.6"),
+                      z.literal("1.7"),
+                      z.literal("1.8"),
+                      z.literal("1.9"),
+                      z.literal("1.10"),
+                      z.literal("1.11"),
+                      z.literal("1.12"),
+                      z.literal("1.13"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  session_id: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                  started_at: z
+                    .string()
+                    .min(1)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  status: z
+                    .union([
+                      z.literal("timeout"),
+                      z.literal("cancelled"),
+                      z.literal("spawn-error"),
+                      z.literal("skipped"),
+                      z.literal("planned"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                  text_source: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                  timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  tool_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
+                  usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  variant: z.union([z.string(), z.null()]).optional(),
+                  work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+                }),
+                z.looseObject({
+                  duration_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  error: z
+                    .union([
+                      z
+                        .string()
+                        .min(1)
+                        .refine((value) => [...value].length <= 2048, {
+                          message: "Too long: expected at most 2048 characters",
+                        }),
+                      z.null(),
+                    ])
+                    .optional(),
+                  exit_code: z
+                    .union([z.int(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  failure_kind: z
+                    .union([z.lazy(() => FailureKindSchema), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness_id: z.union([z.string(), z.null()]).optional(),
+                  history_id: z
+                    .string()
+                    .min(36)
+                    .regex(
+                      new RegExp(
+                        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "u",
+                      ),
+                    )
+                    .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                  model: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  model_ms: z.never().optional(),
+                  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  observed_model: z.union([z.string(), z.null()]).optional(),
+                  observed_tool_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  permission_mode: z
+                    .lazy(() => PermissionModeSchema)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  schema_version: z
+                    .union([
+                      z.literal("1.2"),
+                      z.literal("1.3"),
+                      z.literal("1.4"),
+                      z.literal("1.5"),
+                      z.literal("1.6"),
+                      z.literal("1.7"),
+                      z.literal("1.8"),
+                      z.literal("1.9"),
+                      z.literal("1.10"),
+                      z.literal("1.11"),
+                      z.literal("1.12"),
+                      z.literal("1.13"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  session_id: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                  started_at: z.never().optional(),
+                  status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                  text_source: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  time_to_first_token_ms: z.never().optional(),
+                  timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  tool_ms: z.never().optional(),
+                  type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
+                  usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  variant: z.union([z.string(), z.null()]).optional(),
+                  work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+                }),
+                z.looseObject({
+                  duration_ms: z
+                    .union([z.int().gte(0), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  error: z
+                    .union([
+                      z
+                        .string()
+                        .min(1)
+                        .refine((value) => [...value].length <= 2048, {
+                          message: "Too long: expected at most 2048 characters",
+                        }),
+                      z.null(),
+                    ])
+                    .optional(),
+                  exit_code: z
+                    .union([z.int(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  failure_kind: z
+                    .union([z.lazy(() => FailureKindSchema), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness_id: z.union([z.string(), z.null()]).optional(),
+                  history_id: z
+                    .string()
+                    .min(36)
+                    .regex(
+                      new RegExp(
+                        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "u",
+                      ),
+                    )
+                    .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                  model: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  model_ms: z.never().optional(),
+                  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  observed_model: z.union([z.string(), z.null()]).optional(),
+                  observed_tool_ms: z.never().optional(),
+                  permission_mode: z
+                    .lazy(() => PermissionModeSchema)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  schema_version: z
+                    .union([
+                      z.literal("1.0"),
+                      z.literal("1.1"),
+                      z.literal("1.2"),
+                      z.literal("1.3"),
+                      z.literal("1.4"),
+                      z.literal("1.5"),
+                      z.literal("1.6"),
+                      z.literal("1.7"),
+                      z.literal("1.8"),
+                      z.literal("1.9"),
+                      z.literal("1.10"),
+                      z.literal("1.11"),
+                      z.literal("1.12"),
+                      z.literal("1.13"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  session_id: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                  started_at: z.never().optional(),
+                  status: z
+                    .union([
+                      z.literal("nonzero"),
+                      z.literal("timeout"),
+                      z.literal("cancelled"),
+                      z.literal("spawn-error"),
+                      z.literal("skipped"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                  text_source: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  time_to_first_token_ms: z.never().optional(),
+                  timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  tool_ms: z.never().optional(),
+                  type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
+                  usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  variant: z.union([z.string(), z.null()]).optional(),
+                  work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+                }),
+                z.looseObject({
+                  duration_ms: z
+                    .int()
+                    .gte(0)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  error: z
+                    .union([
+                      z
+                        .string()
+                        .min(1)
+                        .refine((value) => [...value].length <= 2048, {
+                          message: "Too long: expected at most 2048 characters",
+                        }),
+                      z.null(),
+                    ])
+                    .optional(),
+                  exit_code: z
+                    .union([z.int(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  failure_kind: z
+                    .union([z.lazy(() => FailureKindSchema), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness_id: z.union([z.string(), z.null()]).optional(),
+                  history_id: z
+                    .string()
+                    .min(36)
+                    .regex(
+                      new RegExp(
+                        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "u",
+                      ),
+                    )
+                    .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                  model: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  model_ms: z.never().optional(),
+                  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  observed_model: z.union([z.string(), z.null()]).optional(),
+                  observed_tool_ms: z.never().optional(),
+                  permission_mode: z
+                    .lazy(() => PermissionModeSchema)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
                   schema_version: z
                     .union([
                       z.literal("1.3"),
@@ -1379,61 +1280,223 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                       z.literal("1.10"),
                       z.literal("1.11"),
                       z.literal("1.12"),
+                      z.literal("1.13"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  session_id: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                  started_at: z
+                    .string()
+                    .min(1)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  status: z
+                    .union([
+                      z.literal("nonzero"),
+                      z.literal("timeout"),
+                      z.literal("cancelled"),
+                      z.literal("spawn-error"),
+                      z.literal("skipped"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                  text_source: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                  timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  tool_ms: z.never().optional(),
+                  type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
+                  usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  variant: z.union([z.string(), z.null()]).optional(),
+                  work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+                }),
+                z.looseObject({
+                  duration_ms: z
+                    .union([z.int().gte(0), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  error: z
+                    .union([
+                      z
+                        .string()
+                        .min(1)
+                        .refine((value) => [...value].length <= 2048, {
+                          message: "Too long: expected at most 2048 characters",
+                        }),
+                      z.null(),
                     ])
                     .optional(),
+                  exit_code: z
+                    .union([z.int(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  failure_kind: z
+                    .union([z.lazy(() => FailureKindSchema), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  harness_id: z.union([z.string(), z.null()]).optional(),
+                  history_id: z
+                    .string()
+                    .min(36)
+                    .regex(
+                      new RegExp(
+                        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "u",
+                      ),
+                    )
+                    .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                  model: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  model_ms: z.never().optional(),
+                  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  observed_model: z.union([z.string(), z.null()]).optional(),
+                  observed_tool_ms: z.never().optional(),
+                  permission_mode: z
+                    .lazy(() => PermissionModeSchema)
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  schema_version: z
+                    .union([
+                      z.literal("1.0"),
+                      z.literal("1.1"),
+                      z.literal("1.2"),
+                      z.literal("1.3"),
+                      z.literal("1.4"),
+                      z.literal("1.5"),
+                      z.literal("1.6"),
+                      z.literal("1.7"),
+                      z.literal("1.8"),
+                      z.literal("1.9"),
+                      z.literal("1.10"),
+                      z.literal("1.11"),
+                      z.literal("1.12"),
+                      z.literal("1.13"),
+                    ])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  session_id: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                  started_at: z.never().optional(),
+                  status: z
+                    .union([z.literal("ok"), z.literal("planned")])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                  text_source: z
+                    .union([z.string(), z.null()])
+                    .refine((value) => value !== undefined, { message: "Required" }),
+                  time_to_first_token_ms: z.never().optional(),
+                  timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  tool_ms: z.never().optional(),
+                  type: z.literal("run").refine((value) => value !== undefined, { message: "Required" }),
+                  usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                  variant: z.union([z.string(), z.null()]).optional(),
+                  work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
                 }),
-                z.union([
+              ]),
+              z.union([
+                z.looseObject({
+                  error: z.null().optional(),
+                }),
+                z.intersection(
                   z.looseObject({
-                    status: z
+                    error: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                    schema_version: z
                       .union([
-                        z.literal("nonzero"),
-                        z.literal("timeout"),
-                        z.literal("cancelled"),
-                        z.literal("spawn-error"),
-                        z.literal("skipped"),
+                        z.literal("1.3"),
+                        z.literal("1.4"),
+                        z.literal("1.5"),
+                        z.literal("1.6"),
+                        z.literal("1.7"),
+                        z.literal("1.8"),
+                        z.literal("1.9"),
+                        z.literal("1.10"),
+                        z.literal("1.11"),
+                        z.literal("1.12"),
+                        z.literal("1.13"),
                       ])
                       .optional(),
                   }),
-                  z.looseObject({
-                    failure_kind: z
-                      .literal("tool_deferred")
-                      .refine((value) => value !== undefined, { message: "Required" }),
-                  }),
-                ]),
-              ),
+                  z.union([
+                    z.looseObject({
+                      status: z
+                        .union([
+                          z.literal("nonzero"),
+                          z.literal("timeout"),
+                          z.literal("cancelled"),
+                          z.literal("spawn-error"),
+                          z.literal("skipped"),
+                        ])
+                        .optional(),
+                    }),
+                    z.looseObject({
+                      failure_kind: z
+                        .literal("tool_deferred")
+                        .refine((value) => value !== undefined, { message: "Required" }),
+                    }),
+                  ]),
+                ),
+              ]),
+            ),
+            z.union([
+              z.looseObject({
+                work: z.null().optional(),
+              }),
+              z.looseObject({
+                schema_version: z
+                  .union([
+                    z.literal("1.7"),
+                    z.literal("1.8"),
+                    z.literal("1.9"),
+                    z.literal("1.10"),
+                    z.literal("1.11"),
+                    z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
+                  .optional(),
+                status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
+                work: z
+                  .union([z.literal("done"), z.literal("none")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+              }),
             ]),
           ),
           z.union([
             z.looseObject({
-              work: z.null().optional(),
+              observed_model: z.null().optional(),
             }),
             z.looseObject({
+              observed_model: z.string().refine((value) => value !== undefined, { message: "Required" }),
               schema_version: z
                 .union([
-                  z.literal("1.7"),
                   z.literal("1.8"),
                   z.literal("1.9"),
                   z.literal("1.10"),
                   z.literal("1.11"),
                   z.literal("1.12"),
+                  z.literal("1.13"),
                 ])
                 .optional(),
-              status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
-              work: z
-                .union([z.literal("done"), z.literal("none")])
-                .refine((value) => value !== undefined, { message: "Required" }),
             }),
           ]),
         ),
         z.union([
           z.looseObject({
-            observed_model: z.null().optional(),
+            skills: z.array(z.looseObject({})).max(0).optional(),
           }),
           z.looseObject({
-            observed_model: z.string().refine((value) => value !== undefined, { message: "Required" }),
-            schema_version: z
-              .union([z.literal("1.8"), z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12")])
-              .optional(),
+            schema_version: z.literal("1.13").optional(),
+            skills: z
+              .array(z.looseObject({}))
+              .min(1)
+              .refine((value) => value !== undefined, { message: "Required" }),
           }),
         ]),
       ),
@@ -1462,6 +1525,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
               z.literal("1.10"),
               z.literal("1.11"),
               z.literal("1.12"),
+              z.literal("1.13"),
             ])
             .optional(),
         }),
@@ -1502,6 +1566,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                       z.literal("1.10"),
                       z.literal("1.11"),
                       z.literal("1.12"),
+                      z.literal("1.13"),
                     ])
                     .optional(),
                 }),
@@ -1534,6 +1599,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                       z.literal("1.10"),
                       z.literal("1.11"),
                       z.literal("1.12"),
+                      z.literal("1.13"),
                     ])
                     .optional(),
                 }),
@@ -1560,7 +1626,14 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
               }),
               z.looseObject({
                 schema_version: z
-                  .union([z.literal("1.8"), z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12")])
+                  .union([
+                    z.literal("1.8"),
+                    z.literal("1.9"),
+                    z.literal("1.10"),
+                    z.literal("1.11"),
+                    z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
                   .optional(),
               }),
             ]),
@@ -1586,7 +1659,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
             }),
             z.looseObject({
               schema_version: z
-                .union([z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12")])
+                .union([z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12"), z.literal("1.13")])
                 .optional(),
             }),
           ]),
@@ -1611,7 +1684,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
               .optional(),
           }),
           z.looseObject({
-            schema_version: z.union([z.literal("1.10"), z.literal("1.11"), z.literal("1.12")]).optional(),
+            schema_version: z
+              .union([z.literal("1.10"), z.literal("1.11"), z.literal("1.12"), z.literal("1.13")])
+              .optional(),
           }),
         ]),
       ),
@@ -1635,7 +1710,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
             .optional(),
         }),
         z.looseObject({
-          schema_version: z.literal("1.12").optional(),
+          schema_version: z.union([z.literal("1.12"), z.literal("1.13")]).optional(),
         }),
       ]),
     ),
@@ -1743,198 +1818,27 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
     z.intersection(
       z.intersection(
         z.intersection(
-          z.union([
-            z.looseObject({
-              duration_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([
-                  z.array(
-                    z.union([
-                      z.intersection(
-                        z.lazy(() => ActionEventSchema),
-                        z.looseObject({
-                          duration_ms: z
-                            .int()
-                            .gte(0)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          finished_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          kind: z.literal("tool_call").refine((value) => value !== undefined, { message: "Required" }),
-                          started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          status: z
-                            .literal("completed")
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          tool_call_id: z
-                            .string()
-                            .min(1)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                        }),
-                      ),
-                      z.intersection(
-                        z.lazy(() => ActionEventSchema),
-                        z.looseObject({
-                          duration_ms: z
-                            .int()
-                            .gte(0)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          finished_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          kind: z.literal("tool_call").refine((value) => value !== undefined, { message: "Required" }),
-                          started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          status: z.literal("failed").refine((value) => value !== undefined, { message: "Required" }),
-                          tool_call_id: z
-                            .string()
-                            .min(1)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                        }),
-                      ),
-                      z.intersection(
-                        z.lazy(() => ActionEventSchema),
-                        z.looseObject({
-                          kind: z.literal("tool_call").refine((value) => value !== undefined, { message: "Required" }),
-                          started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          status: z.literal("timeout").refine((value) => value !== undefined, { message: "Required" }),
-                          tool_call_id: z
-                            .string()
-                            .min(1)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                        }),
-                      ),
-                      z.intersection(
-                        z.lazy(() => ActionEventSchema),
-                        z.looseObject({
-                          kind: z.literal("tool_call").refine((value) => value !== undefined, { message: "Required" }),
-                          started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          status: z
-                            .literal("interrupted")
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          tool_call_id: z
-                            .string()
-                            .min(1)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                        }),
-                      ),
-                      z.intersection(
-                        z.lazy(() => ActionEventSchema),
-                        z.looseObject({
-                          kind: z.literal("tool_result").optional(),
-                        }),
-                      ),
-                      z.intersection(
-                        z.lazy(() => ActionEventSchema),
-                        z.looseObject({
-                          kind: z.union([z.literal("message"), z.literal("reasoning")]).optional(),
-                        }),
-                      ),
-                    ]),
-                  ),
-                  z.null(),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([
-                  z.literal("1.2"),
-                  z.literal("1.3"),
-                  z.literal("1.4"),
-                  z.literal("1.5"),
-                  z.literal("1.6"),
-                  z.literal("1.7"),
-                  z.literal("1.8"),
-                  z.literal("1.9"),
-                  z.literal("1.10"),
-                  z.literal("1.11"),
-                  z.literal("1.12"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z
-                .string()
-                .min(1)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([
-                  z.array(
-                    z.intersection(
+          z.intersection(
+            z.union([
+              z.looseObject({
+                duration_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([
+                    z.array(
                       z.union([
                         z.intersection(
                           z.lazy(() => ActionEventSchema),
@@ -2021,542 +1925,279 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                           }),
                         ),
                       ]),
-                      z.looseObject({
-                        timing_source: z.never().optional(),
-                      }),
                     ),
-                  ),
-                  z.null(),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().optional(),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([z.literal("1.0"), z.literal("1.1")])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z
-                .string()
-                .min(1)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .union([z.int().gte(0), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([
-                  z.array(
-                    z.looseObject({
-                      duration_ms: z.null().optional(),
-                      finished_at: z.null().optional(),
-                      index: z
-                        .int()
-                        .gte(0)
-                        .refine((value) => value !== undefined, { message: "Required" }),
-                      input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
-                      kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                      name: z
-                        .union([z.string(), z.null()])
-                        .refine((value) => value !== undefined, { message: "Required" }),
-                      output: z
-                        .union([z.string(), z.null()])
-                        .refine((value) => value !== undefined, { message: "Required" }),
-                      started_at: z.null().optional(),
-                      status: z.null().optional(),
-                      tool_call_id: z.union([z.string(), z.null()]).optional(),
-                    }),
-                  ),
-                  z.null(),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.never().optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([
-                  z.literal("1.2"),
-                  z.literal("1.3"),
-                  z.literal("1.4"),
-                  z.literal("1.5"),
-                  z.literal("1.6"),
-                  z.literal("1.7"),
-                  z.literal("1.8"),
-                  z.literal("1.9"),
-                  z.literal("1.10"),
-                  z.literal("1.11"),
-                  z.literal("1.12"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z.never().optional(),
-              status: z
-                .union([z.literal("ok"), z.literal("planned")])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.never().optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.never().optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([z.array(z.lazy(() => ActionEventSchema)), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.never().optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([
-                  z.literal("1.2"),
-                  z.literal("1.3"),
-                  z.literal("1.4"),
-                  z.literal("1.5"),
-                  z.literal("1.6"),
-                  z.literal("1.7"),
-                  z.literal("1.8"),
-                  z.literal("1.9"),
-                  z.literal("1.10"),
-                  z.literal("1.11"),
-                  z.literal("1.12"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z.never().optional(),
-              status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.never().optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.never().optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .union([z.int().gte(0), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([z.array(z.lazy(() => ActionEventSchema)), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.never().optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([
-                  z.literal("1.2"),
-                  z.literal("1.3"),
-                  z.literal("1.4"),
-                  z.literal("1.5"),
-                  z.literal("1.6"),
-                  z.literal("1.7"),
-                  z.literal("1.8"),
-                  z.literal("1.9"),
-                  z.literal("1.10"),
-                  z.literal("1.11"),
-                  z.literal("1.12"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z.never().optional(),
-              status: z
-                .union([
-                  z.literal("nonzero"),
-                  z.literal("timeout"),
-                  z.literal("cancelled"),
-                  z.literal("spawn-error"),
-                  z.literal("skipped"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.never().optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.never().optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .int()
-                .gte(0)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([z.array(z.lazy(() => ActionEventSchema)), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.never().optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([
-                  z.literal("1.3"),
-                  z.literal("1.4"),
-                  z.literal("1.5"),
-                  z.literal("1.6"),
-                  z.literal("1.7"),
-                  z.literal("1.8"),
-                  z.literal("1.9"),
-                  z.literal("1.10"),
-                  z.literal("1.11"),
-                  z.literal("1.12"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z
-                .string()
-                .min(1)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              status: z
-                .union([
-                  z.literal("nonzero"),
-                  z.literal("timeout"),
-                  z.literal("cancelled"),
-                  z.literal("spawn-error"),
-                  z.literal("skipped"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.never().optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .union([z.int().gte(0), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([
-                  z.array(
-                    z.intersection(
-                      z.lazy(() => ActionEventSchema),
-                      z.looseObject({
-                        timing_source: z.never().optional(),
-                      }),
+                    z.null(),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
                     ),
-                  ),
-                  z.null(),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().optional(),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.never().optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([z.literal("1.0"), z.literal("1.1")])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z.never().optional(),
-              status: z
-                .union([
-                  z.literal("nonzero"),
-                  z.literal("timeout"),
-                  z.literal("cancelled"),
-                  z.literal("spawn-error"),
-                  z.literal("skipped"),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.never().optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.never().optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .union([z.int().gte(0), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([
-                  z.array(
-                    z.intersection(
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([
+                    z.literal("1.2"),
+                    z.literal("1.3"),
+                    z.literal("1.4"),
+                    z.literal("1.5"),
+                    z.literal("1.6"),
+                    z.literal("1.7"),
+                    z.literal("1.8"),
+                    z.literal("1.9"),
+                    z.literal("1.10"),
+                    z.literal("1.11"),
+                    z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z
+                  .string()
+                  .min(1)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+              z.looseObject({
+                duration_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([
+                    z.array(
+                      z.intersection(
+                        z.union([
+                          z.intersection(
+                            z.lazy(() => ActionEventSchema),
+                            z.looseObject({
+                              duration_ms: z
+                                .int()
+                                .gte(0)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              finished_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              kind: z
+                                .literal("tool_call")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              status: z
+                                .literal("completed")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              tool_call_id: z
+                                .string()
+                                .min(1)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                            }),
+                          ),
+                          z.intersection(
+                            z.lazy(() => ActionEventSchema),
+                            z.looseObject({
+                              duration_ms: z
+                                .int()
+                                .gte(0)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              finished_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              kind: z
+                                .literal("tool_call")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              status: z
+                                .literal("failed")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              tool_call_id: z
+                                .string()
+                                .min(1)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                            }),
+                          ),
+                          z.intersection(
+                            z.lazy(() => ActionEventSchema),
+                            z.looseObject({
+                              kind: z
+                                .literal("tool_call")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              status: z
+                                .literal("timeout")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              tool_call_id: z
+                                .string()
+                                .min(1)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                            }),
+                          ),
+                          z.intersection(
+                            z.lazy(() => ActionEventSchema),
+                            z.looseObject({
+                              kind: z
+                                .literal("tool_call")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              started_at: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              status: z
+                                .literal("interrupted")
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              tool_call_id: z
+                                .string()
+                                .min(1)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                            }),
+                          ),
+                          z.intersection(
+                            z.lazy(() => ActionEventSchema),
+                            z.looseObject({
+                              kind: z.literal("tool_result").optional(),
+                            }),
+                          ),
+                          z.intersection(
+                            z.lazy(() => ActionEventSchema),
+                            z.looseObject({
+                              kind: z.union([z.literal("message"), z.literal("reasoning")]).optional(),
+                            }),
+                          ),
+                        ]),
+                        z.looseObject({
+                          timing_source: z.never().optional(),
+                        }),
+                      ),
+                    ),
+                    z.null(),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().optional(),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([z.literal("1.0"), z.literal("1.1")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z
+                  .string()
+                  .min(1)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+              z.looseObject({
+                duration_ms: z
+                  .union([z.int().gte(0), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([
+                    z.array(
                       z.looseObject({
                         duration_ms: z.null().optional(),
                         finished_at: z.null().optional(),
@@ -2576,158 +2217,297 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                         status: z.null().optional(),
                         tool_call_id: z.union([z.string(), z.null()]).optional(),
                       }),
-                      z.looseObject({
-                        timing_source: z.never().optional(),
-                      }),
                     ),
-                  ),
-                  z.null(),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().optional(),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.never().optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.never().optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([z.literal("1.0"), z.literal("1.1")])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z.never().optional(),
-              status: z
-                .union([z.literal("ok"), z.literal("planned")])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.never().optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.never().optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-            z.looseObject({
-              duration_ms: z
-                .union([z.int().gte(0), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              error: z
-                .union([
-                  z
-                    .string()
-                    .min(1)
-                    .refine((value) => [...value].length <= 2048, {
-                      message: "Too long: expected at most 2048 characters",
-                    }),
-                  z.null(),
-                ])
-                .optional(),
-              events: z
-                .union([
-                  z.array(
-                    z.looseObject({
-                      index: z
-                        .int()
-                        .gte(0)
-                        .refine((value) => value !== undefined, { message: "Required" }),
-                      input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
-                      kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                      name: z
-                        .union([z.string(), z.null()])
-                        .refine((value) => value !== undefined, { message: "Required" }),
-                      output: z
-                        .union([z.string(), z.null()])
-                        .refine((value) => value !== undefined, { message: "Required" }),
-                    }),
-                  ),
-                  z.null(),
-                ])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              failure_kind: z
-                .union([z.lazy(() => FailureKindSchema), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              finished_at: z.union([z.string(), z.null()]).optional(),
-              harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              history_id: z
-                .string()
-                .min(36)
-                .regex(
-                  new RegExp(
-                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "u",
-                  ),
-                )
-                .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
-                .refine((value) => value !== undefined, { message: "Required" }),
-              labels: z.lazy(() => HistoryLabelsSchema).optional(),
-              model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              model_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              observed_model: z.union([z.string(), z.null()]).optional(),
-              observed_tool_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              permission_mode: z
-                .lazy(() => PermissionModeSchema)
-                .refine((value) => value !== undefined, { message: "Required" }),
-              project: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              schema_version: z
-                .union([z.literal("0.1"), z.literal("0.2")])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              session: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              session_id: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              started_at: z.union([z.string(), z.null()]).optional(),
-              status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
-              text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
-              text_source: z
-                .union([z.string(), z.null()])
-                .refine((value) => value !== undefined, { message: "Required" }),
-              time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
-              tool_ms: z.union([z.int().gte(0), z.null()]).optional(),
-              usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
-              variant: z.union([z.string(), z.null()]).optional(),
-              work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
-            }),
-          ]),
-          z.union([
-            z.looseObject({
-              error: z.null().optional(),
-            }),
-            z.intersection(
+                    z.null(),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.never().optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([
+                    z.literal("1.2"),
+                    z.literal("1.3"),
+                    z.literal("1.4"),
+                    z.literal("1.5"),
+                    z.literal("1.6"),
+                    z.literal("1.7"),
+                    z.literal("1.8"),
+                    z.literal("1.9"),
+                    z.literal("1.10"),
+                    z.literal("1.11"),
+                    z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z.never().optional(),
+                status: z
+                  .union([z.literal("ok"), z.literal("planned")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.never().optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.never().optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
               z.looseObject({
-                error: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                duration_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([z.array(z.lazy(() => ActionEventSchema)), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.never().optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([
+                    z.literal("1.2"),
+                    z.literal("1.3"),
+                    z.literal("1.4"),
+                    z.literal("1.5"),
+                    z.literal("1.6"),
+                    z.literal("1.7"),
+                    z.literal("1.8"),
+                    z.literal("1.9"),
+                    z.literal("1.10"),
+                    z.literal("1.11"),
+                    z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z.never().optional(),
+                status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.never().optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.never().optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+              z.looseObject({
+                duration_ms: z
+                  .union([z.int().gte(0), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([z.array(z.lazy(() => ActionEventSchema)), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.never().optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([
+                    z.literal("1.2"),
+                    z.literal("1.3"),
+                    z.literal("1.4"),
+                    z.literal("1.5"),
+                    z.literal("1.6"),
+                    z.literal("1.7"),
+                    z.literal("1.8"),
+                    z.literal("1.9"),
+                    z.literal("1.10"),
+                    z.literal("1.11"),
+                    z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z.never().optional(),
+                status: z
+                  .union([
+                    z.literal("nonzero"),
+                    z.literal("timeout"),
+                    z.literal("cancelled"),
+                    z.literal("spawn-error"),
+                    z.literal("skipped"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.never().optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.never().optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+              z.looseObject({
+                duration_ms: z
+                  .int()
+                  .gte(0)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([z.array(z.lazy(() => ActionEventSchema)), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.never().optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
                 schema_version: z
                   .union([
                     z.literal("1.3"),
@@ -2740,61 +2520,405 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                     z.literal("1.10"),
                     z.literal("1.11"),
                     z.literal("1.12"),
+                    z.literal("1.13"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z
+                  .string()
+                  .min(1)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                status: z
+                  .union([
+                    z.literal("nonzero"),
+                    z.literal("timeout"),
+                    z.literal("cancelled"),
+                    z.literal("spawn-error"),
+                    z.literal("skipped"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.never().optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+              z.looseObject({
+                duration_ms: z
+                  .union([z.int().gte(0), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
                   ])
                   .optional(),
+                events: z
+                  .union([
+                    z.array(
+                      z.intersection(
+                        z.lazy(() => ActionEventSchema),
+                        z.looseObject({
+                          timing_source: z.never().optional(),
+                        }),
+                      ),
+                    ),
+                    z.null(),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().optional(),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.never().optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([z.literal("1.0"), z.literal("1.1")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z.never().optional(),
+                status: z
+                  .union([
+                    z.literal("nonzero"),
+                    z.literal("timeout"),
+                    z.literal("cancelled"),
+                    z.literal("spawn-error"),
+                    z.literal("skipped"),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.never().optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.never().optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
               }),
-              z.union([
+              z.looseObject({
+                duration_ms: z
+                  .union([z.int().gte(0), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([
+                    z.array(
+                      z.intersection(
+                        z.looseObject({
+                          duration_ms: z.null().optional(),
+                          finished_at: z.null().optional(),
+                          index: z
+                            .int()
+                            .gte(0)
+                            .refine((value) => value !== undefined, { message: "Required" }),
+                          input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
+                          kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                          name: z
+                            .union([z.string(), z.null()])
+                            .refine((value) => value !== undefined, { message: "Required" }),
+                          output: z
+                            .union([z.string(), z.null()])
+                            .refine((value) => value !== undefined, { message: "Required" }),
+                          started_at: z.null().optional(),
+                          status: z.null().optional(),
+                          tool_call_id: z.union([z.string(), z.null()]).optional(),
+                        }),
+                        z.looseObject({
+                          timing_source: z.never().optional(),
+                        }),
+                      ),
+                    ),
+                    z.null(),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.null().refine((value) => value !== undefined, { message: "Required" }),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().optional(),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.never().optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.never().optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([z.literal("1.0"), z.literal("1.1")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z.never().optional(),
+                status: z
+                  .union([z.literal("ok"), z.literal("planned")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.never().optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.never().optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+              z.looseObject({
+                duration_ms: z
+                  .union([z.int().gte(0), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                error: z
+                  .union([
+                    z
+                      .string()
+                      .min(1)
+                      .refine((value) => [...value].length <= 2048, {
+                        message: "Too long: expected at most 2048 characters",
+                      }),
+                    z.null(),
+                  ])
+                  .optional(),
+                events: z
+                  .union([
+                    z.array(
+                      z.looseObject({
+                        index: z
+                          .int()
+                          .gte(0)
+                          .refine((value) => value !== undefined, { message: "Required" }),
+                        input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
+                        kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                        name: z
+                          .union([z.string(), z.null()])
+                          .refine((value) => value !== undefined, { message: "Required" }),
+                        output: z
+                          .union([z.string(), z.null()])
+                          .refine((value) => value !== undefined, { message: "Required" }),
+                      }),
+                    ),
+                    z.null(),
+                  ])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                exit_code: z.union([z.int(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                failure_kind: z
+                  .union([z.lazy(() => FailureKindSchema), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                finished_at: z.union([z.string(), z.null()]).optional(),
+                harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                history_id: z
+                  .string()
+                  .min(36)
+                  .regex(
+                    new RegExp(
+                      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                      "u",
+                    ),
+                  )
+                  .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                labels: z.lazy(() => HistoryLabelsSchema).optional(),
+                model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                model_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                observed_model: z.union([z.string(), z.null()]).optional(),
+                observed_tool_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                permission_mode: z
+                  .lazy(() => PermissionModeSchema)
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                project: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                schema_version: z
+                  .union([z.literal("0.1"), z.literal("0.2")])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                session: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                session_id: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+                started_at: z.union([z.string(), z.null()]).optional(),
+                status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
+                text: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+                text_source: z
+                  .union([z.string(), z.null()])
+                  .refine((value) => value !== undefined, { message: "Required" }),
+                time_to_first_token_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                timestamp: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                tool_ms: z.union([z.int().gte(0), z.null()]).optional(),
+                usage: z.lazy(() => UsageSchema).refine((value) => value !== undefined, { message: "Required" }),
+                variant: z.union([z.string(), z.null()]).optional(),
+                work: z.union([z.lazy(() => RunWorkSchema), z.null()]).optional(),
+              }),
+            ]),
+            z.union([
+              z.looseObject({
+                error: z.null().optional(),
+              }),
+              z.intersection(
                 z.looseObject({
-                  status: z
+                  error: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                  schema_version: z
                     .union([
-                      z.literal("nonzero"),
-                      z.literal("timeout"),
-                      z.literal("cancelled"),
-                      z.literal("spawn-error"),
-                      z.literal("skipped"),
+                      z.literal("1.3"),
+                      z.literal("1.4"),
+                      z.literal("1.5"),
+                      z.literal("1.6"),
+                      z.literal("1.7"),
+                      z.literal("1.8"),
+                      z.literal("1.9"),
+                      z.literal("1.10"),
+                      z.literal("1.11"),
+                      z.literal("1.12"),
+                      z.literal("1.13"),
                     ])
                     .optional(),
                 }),
-                z.looseObject({
-                  failure_kind: z
-                    .literal("tool_deferred")
-                    .refine((value) => value !== undefined, { message: "Required" }),
-                }),
-              ]),
-            ),
+                z.union([
+                  z.looseObject({
+                    status: z
+                      .union([
+                        z.literal("nonzero"),
+                        z.literal("timeout"),
+                        z.literal("cancelled"),
+                        z.literal("spawn-error"),
+                        z.literal("skipped"),
+                      ])
+                      .optional(),
+                  }),
+                  z.looseObject({
+                    failure_kind: z
+                      .literal("tool_deferred")
+                      .refine((value) => value !== undefined, { message: "Required" }),
+                  }),
+                ]),
+              ),
+            ]),
+          ),
+          z.union([
+            z.looseObject({
+              work: z.null().optional(),
+            }),
+            z.looseObject({
+              schema_version: z
+                .union([
+                  z.literal("1.7"),
+                  z.literal("1.8"),
+                  z.literal("1.9"),
+                  z.literal("1.10"),
+                  z.literal("1.11"),
+                  z.literal("1.12"),
+                  z.literal("1.13"),
+                ])
+                .optional(),
+              status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
+              work: z
+                .union([z.literal("done"), z.literal("none")])
+                .refine((value) => value !== undefined, { message: "Required" }),
+            }),
           ]),
         ),
         z.union([
           z.looseObject({
-            work: z.null().optional(),
+            observed_model: z.null().optional(),
           }),
           z.looseObject({
+            observed_model: z.string().refine((value) => value !== undefined, { message: "Required" }),
             schema_version: z
               .union([
-                z.literal("1.7"),
                 z.literal("1.8"),
                 z.literal("1.9"),
                 z.literal("1.10"),
                 z.literal("1.11"),
                 z.literal("1.12"),
+                z.literal("1.13"),
               ])
               .optional(),
-            status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
-            work: z
-              .union([z.literal("done"), z.literal("none")])
-              .refine((value) => value !== undefined, { message: "Required" }),
           }),
         ]),
       ),
       z.union([
         z.looseObject({
-          observed_model: z.null().optional(),
+          skills: z.array(z.looseObject({})).max(0).optional(),
         }),
         z.looseObject({
-          observed_model: z.string().refine((value) => value !== undefined, { message: "Required" }),
-          schema_version: z
-            .union([z.literal("1.8"), z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12")])
-            .optional(),
+          schema_version: z.literal("1.13").optional(),
+          skills: z
+            .array(z.looseObject({}))
+            .min(1)
+            .refine((value) => value !== undefined, { message: "Required" }),
         }),
       ]),
     ),
@@ -2823,6 +2947,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
             z.literal("1.10"),
             z.literal("1.11"),
             z.literal("1.12"),
+            z.literal("1.13"),
           ])
           .optional(),
       }),
@@ -2863,6 +2988,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                     z.literal("1.10"),
                     z.literal("1.11"),
                     z.literal("1.12"),
+                    z.literal("1.13"),
                   ])
                   .optional(),
               }),
@@ -2895,6 +3021,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                     z.literal("1.10"),
                     z.literal("1.11"),
                     z.literal("1.12"),
+                    z.literal("1.13"),
                   ])
                   .optional(),
               }),
@@ -2921,7 +3048,14 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
             }),
             z.looseObject({
               schema_version: z
-                .union([z.literal("1.8"), z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12")])
+                .union([
+                  z.literal("1.8"),
+                  z.literal("1.9"),
+                  z.literal("1.10"),
+                  z.literal("1.11"),
+                  z.literal("1.12"),
+                  z.literal("1.13"),
+                ])
                 .optional(),
             }),
           ]),
@@ -2947,7 +3081,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
           }),
           z.looseObject({
             schema_version: z
-              .union([z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12")])
+              .union([z.literal("1.9"), z.literal("1.10"), z.literal("1.11"), z.literal("1.12"), z.literal("1.13")])
               .optional(),
           }),
         ]),
@@ -2972,7 +3106,9 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
             .optional(),
         }),
         z.looseObject({
-          schema_version: z.union([z.literal("1.10"), z.literal("1.11"), z.literal("1.12")]).optional(),
+          schema_version: z
+            .union([z.literal("1.10"), z.literal("1.11"), z.literal("1.12"), z.literal("1.13")])
+            .optional(),
         }),
       ]),
     ),
@@ -2996,7 +3132,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
           .optional(),
       }),
       z.looseObject({
-        schema_version: z.literal("1.12").optional(),
+        schema_version: z.union([z.literal("1.12"), z.literal("1.13")]).optional(),
       }),
     ]),
   ),
@@ -3381,6 +3517,7 @@ export const RunOptionsSchema: z.ZodType<RunOptions> = z.strictObject({
   reasoning: z.string().optional(),
   replaceSystem: z.boolean().optional(),
   requireAvailable: z.boolean().optional(),
+  requireSkills: z.array(z.string()).optional(),
   resume: z.string().optional(),
   runMode: z.lazy(() => RunModeSchema).optional(),
   schema: z.string().optional(),
@@ -3461,6 +3598,7 @@ export const RunResultSchema: z.ZodType<RunResult> = z.looseObject({
   schema_error: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   schema_valid: z.union([z.boolean(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   session_id: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
   status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
   stderr: z.string().refine((value) => value !== undefined, { message: "Required" }),
   stdout: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -3585,7 +3723,15 @@ export const SettingSchema: z.ZodType<Setting> = z.union([
   z.literal("allowed_tools"),
   z.literal("replace_system"),
   z.literal("schema"),
+  z.literal("required_skills"),
 ]);
+
+export const SkillDeliverySchema: z.ZodType<SkillDelivery> = z.looseObject({
+  delivery: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  sha256: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  skill_md: z.string().refine((value) => value !== undefined, { message: "Required" }),
+});
 
 export const StatusSchema: z.ZodType<Status> = z.union([
   z.literal("ok"),

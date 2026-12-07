@@ -1682,6 +1682,34 @@
           }
         ]
       },
+      "SkillDelivery": {
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "properties": {
+          "delivery": {
+            "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill's name, as the run required it.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "type": "string"
+          },
+          "skill_md": {
+            "description": "The absolute path of the `SKILL.md` delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "skill_md",
+          "sha256",
+          "delivery"
+        ],
+        "type": "object"
+      },
       "Status": {
         "description": "The outcome of attempting to run one harness.",
         "oneOf": [
@@ -1835,7 +1863,8 @@
               "schema_version": {
                 "enum": [
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -1898,7 +1927,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -2044,7 +2074,8 @@
                               "1.9",
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2109,7 +2140,8 @@
                               "1.9",
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           },
@@ -2159,13 +2191,51 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
                     },
                     "required": [
                       "observed_model"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "skills": {
+                        "items": {
+                          "type": "object"
+                        },
+                        "maxItems": 0,
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "schema_version": {
+                        "enum": [
+                          "1.13"
+                        ],
+                        "type": "string"
+                      },
+                      "skills": {
+                        "items": {
+                          "type": "object"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "skills"
                     ],
                     "type": "object"
                   }
@@ -2201,7 +2271,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -2246,7 +2317,8 @@
                               "1.9",
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2287,7 +2359,8 @@
                               "1.9",
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2327,7 +2400,8 @@
                               "1.9",
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2366,7 +2440,8 @@
                               "1.9",
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2404,7 +2479,8 @@
                             "enum": [
                               "1.10",
                               "1.11",
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2440,7 +2516,8 @@
                         "properties": {
                           "schema_version": {
                             "enum": [
-                              "1.12"
+                              "1.12",
+                              "1.13"
                             ],
                             "type": "string"
                           }
@@ -2553,7 +2630,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -2565,6 +2643,13 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "skills": {
+                        "description": "The required skills the run delivered (see [`HistoryRecord::skills`]).\nOmitted on the wire when empty.",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
                       },
                       "started_at": {
                         "minLength": 1,
@@ -2761,7 +2846,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -2773,6 +2859,13 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "skills": {
+                        "description": "The required skills the run delivered (see [`HistoryRecord::skills`]).\nOmitted on the wire when empty.",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
                       },
                       "started_at": {
                         "minLength": 1,
@@ -2967,7 +3060,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -2979,6 +3073,13 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "skills": {
+                        "description": "The required skills the run delivered (see [`HistoryRecord::skills`]).\nOmitted on the wire when empty.",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
                       },
                       "started_at": false,
                       "status": {
@@ -3154,7 +3255,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -3166,6 +3268,13 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "skills": {
+                        "description": "The required skills the run delivered (see [`HistoryRecord::skills`]).\nOmitted on the wire when empty.",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
                       },
                       "started_at": false,
                       "status": {
@@ -3340,7 +3449,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -3352,6 +3462,13 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "skills": {
+                        "description": "The required skills the run delivered (see [`HistoryRecord::skills`]).\nOmitted on the wire when empty.",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
                       },
                       "started_at": {
                         "minLength": 1,
@@ -3543,7 +3660,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -3555,6 +3673,13 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "skills": {
+                        "description": "The required skills the run delivered (see [`HistoryRecord::skills`]).\nOmitted on the wire when empty.",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
                       },
                       "started_at": false,
                       "status": {
@@ -4453,6 +4578,34 @@
           }
         ]
       },
+      "SkillDelivery": {
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "properties": {
+          "delivery": {
+            "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill's name, as the run required it.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "type": "string"
+          },
+          "skill_md": {
+            "description": "The absolute path of the `SKILL.md` delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "skill_md",
+          "sha256",
+          "delivery"
+        ],
+        "type": "object"
+      },
       "Status": {
         "description": "The outcome of attempting to run one harness.",
         "oneOf": [
@@ -4605,7 +4758,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -4670,7 +4824,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   },
@@ -4720,13 +4875,51 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               }
             },
             "required": [
               "observed_model"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      {
+        "oneOf": [
+          {
+            "properties": {
+              "skills": {
+                "items": {
+                  "type": "object"
+                },
+                "maxItems": 0,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "schema_version": {
+                "enum": [
+                  "1.13"
+                ],
+                "type": "string"
+              },
+              "skills": {
+                "items": {
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "skills"
             ],
             "type": "object"
           }
@@ -4762,7 +4955,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               }
@@ -4807,7 +5001,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -4848,7 +5043,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -4888,7 +5084,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -4927,7 +5124,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -4965,7 +5163,8 @@
                     "enum": [
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -5001,7 +5200,8 @@
                 "properties": {
                   "schema_version": {
                     "enum": [
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -5315,7 +5515,8 @@
               "1.9",
               "1.10",
               "1.11",
-              "1.12"
+              "1.12",
+              "1.13"
             ],
             "type": "string"
           },
@@ -5329,6 +5530,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": {
             "minLength": 1,
@@ -5733,6 +5941,13 @@
               "null"
             ]
           },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
+          },
           "started_at": {
             "minLength": 1,
             "type": "string"
@@ -5978,7 +6193,8 @@
               "1.9",
               "1.10",
               "1.11",
-              "1.12"
+              "1.12",
+              "1.13"
             ],
             "type": "string"
           },
@@ -5992,6 +6208,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": false,
           "status": {
@@ -6179,7 +6402,8 @@
               "1.9",
               "1.10",
               "1.11",
-              "1.12"
+              "1.12",
+              "1.13"
             ],
             "type": "string"
           },
@@ -6193,6 +6417,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": false,
           "status": {
@@ -6378,7 +6609,8 @@
               "1.9",
               "1.10",
               "1.11",
-              "1.12"
+              "1.12",
+              "1.13"
             ],
             "type": "string"
           },
@@ -6392,6 +6624,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": false,
           "status": {
@@ -6578,7 +6817,8 @@
               "1.9",
               "1.10",
               "1.11",
-              "1.12"
+              "1.12",
+              "1.13"
             ],
             "type": "string"
           },
@@ -6592,6 +6832,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": {
             "minLength": 1,
@@ -6808,6 +7055,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": false,
           "status": {
@@ -7061,6 +7315,13 @@
               "null"
             ]
           },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
+          },
           "started_at": false,
           "status": {
             "enum": [
@@ -7298,6 +7559,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
           },
           "started_at": {
             "description": "UTC invocation bounds and monotonic time attribution. The provider/tool\nsplit is conservative when a transcript has tool calls but lacks native\nboundaries: the observed invocation interval is attributed to the union\nof those calls, never double-counted.",
@@ -7711,7 +7979,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -7776,7 +8045,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -7826,13 +8096,51 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
                 },
                 "required": [
                   "observed_model"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "properties": {
+                  "skills": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "maxItems": 0,
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "schema_version": {
+                    "enum": [
+                      "1.13"
+                    ],
+                    "type": "string"
+                  },
+                  "skills": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "skills"
                 ],
                 "type": "object"
               }
@@ -7868,7 +8176,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -7913,7 +8222,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -7954,7 +8264,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -7994,7 +8305,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -8033,7 +8345,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -8071,7 +8384,8 @@
                         "enum": [
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -8107,7 +8421,8 @@
                     "properties": {
                       "schema_version": {
                         "enum": [
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -8421,7 +8736,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -8435,6 +8751,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": {
                 "minLength": 1,
@@ -8839,6 +9162,13 @@
                   "null"
                 ]
               },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
+              },
               "started_at": {
                 "minLength": 1,
                 "type": "string"
@@ -9084,7 +9414,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -9098,6 +9429,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -9285,7 +9623,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -9299,6 +9638,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -9484,7 +9830,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -9498,6 +9845,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -9684,7 +10038,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -9698,6 +10053,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": {
                 "minLength": 1,
@@ -9914,6 +10276,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -10167,6 +10536,13 @@
                   "null"
                 ]
               },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
+              },
               "started_at": false,
               "status": {
                 "enum": [
@@ -10405,6 +10781,13 @@
                   "null"
                 ]
               },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
+              },
               "started_at": {
                 "description": "UTC invocation bounds and monotonic time attribution. The provider/tool\nsplit is conservative when a transcript has tool calls but lacks native\nboundaries: the observed invocation interval is attributed to the union\nof those calls, never double-counted.",
                 "type": [
@@ -10601,6 +10984,34 @@
             "type": "string"
           }
         ]
+      },
+      "SkillDelivery": {
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "properties": {
+          "delivery": {
+            "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill's name, as the run required it.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "type": "string"
+          },
+          "skill_md": {
+            "description": "The absolute path of the `SKILL.md` delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "skill_md",
+          "sha256",
+          "delivery"
+        ],
+        "type": "object"
       },
       "Status": {
         "description": "The outcome of attempting to run one harness.",
@@ -10931,7 +11342,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   },
@@ -11082,7 +11494,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11147,7 +11560,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       },
@@ -11197,13 +11611,51 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
                 },
                 "required": [
                   "observed_model"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "properties": {
+                  "skills": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "maxItems": 0,
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "schema_version": {
+                    "enum": [
+                      "1.13"
+                    ],
+                    "type": "string"
+                  },
+                  "skills": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "skills"
                 ],
                 "type": "object"
               }
@@ -11239,7 +11691,8 @@
                       "1.9",
                       "1.10",
                       "1.11",
-                      "1.12"
+                      "1.12",
+                      "1.13"
                     ],
                     "type": "string"
                   }
@@ -11284,7 +11737,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11325,7 +11779,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11365,7 +11820,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11404,7 +11860,8 @@
                           "1.9",
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11442,7 +11899,8 @@
                         "enum": [
                           "1.10",
                           "1.11",
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11478,7 +11936,8 @@
                     "properties": {
                       "schema_version": {
                         "enum": [
-                          "1.12"
+                          "1.12",
+                          "1.13"
                         ],
                         "type": "string"
                       }
@@ -11792,7 +12251,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -11806,6 +12266,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": {
                 "minLength": 1,
@@ -12210,6 +12677,13 @@
                   "null"
                 ]
               },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
+              },
               "started_at": {
                 "minLength": 1,
                 "type": "string"
@@ -12455,7 +12929,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -12469,6 +12944,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -12656,7 +13138,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -12670,6 +13153,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -12855,7 +13345,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -12869,6 +13360,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -13055,7 +13553,8 @@
                   "1.9",
                   "1.10",
                   "1.11",
-                  "1.12"
+                  "1.12",
+                  "1.13"
                 ],
                 "type": "string"
               },
@@ -13069,6 +13568,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": {
                 "minLength": 1,
@@ -13285,6 +13791,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
               },
               "started_at": false,
               "status": {
@@ -13538,6 +14051,13 @@
                   "null"
                 ]
               },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
+              },
               "started_at": false,
               "status": {
                 "enum": [
@@ -13776,6 +14296,13 @@
                   "null"
                 ]
               },
+              "skills": {
+                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                "items": {
+                  "$ref": "#/$defs/SkillDelivery"
+                },
+                "type": "array"
+              },
               "started_at": {
                 "description": "UTC invocation bounds and monotonic time attribution. The provider/tool\nsplit is conservative when a transcript has tool calls but lacks native\nboundaries: the observed invocation interval is attributed to the union\nof those calls, never double-counted.",
                 "type": [
@@ -13917,6 +14444,34 @@
             "type": "string"
           }
         ]
+      },
+      "SkillDelivery": {
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "properties": {
+          "delivery": {
+            "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill's name, as the run required it.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "type": "string"
+          },
+          "skill_md": {
+            "description": "The absolute path of the `SKILL.md` delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "skill_md",
+          "sha256",
+          "delivery"
+        ],
+        "type": "object"
       },
       "Status": {
         "description": "The outcome of attempting to run one harness.",
@@ -14521,6 +15076,10 @@
             "description": "Whether `replace_system` replaces this harness's own system prompt\nwith the run's system text. `false`: a run asking for it is refused for\nthis harness (`unsupported_input`), never handed the text to append.\nAdded in report schema `0.16`.",
             "type": "boolean"
           },
+          "supports_required_skills": {
+            "description": "Whether a run's `required_skills` can be delivered into this\nharness's context. `false`: a run naming any is refused for this\nharness (`unsupported_input`). Added in report schema `0.17`.",
+            "type": "boolean"
+          },
           "supports_resume": {
             "description": "Whether `run --resume <session>` is supported for this harness.",
             "type": "boolean"
@@ -14586,6 +15145,7 @@
           "supports_call_usage",
           "supports_run_allowed_tools",
           "supports_replace_system",
+          "supports_required_skills",
           "example_command",
           "variants"
         ],
@@ -15092,6 +15652,13 @@
       "require_available": {
         "description": "Treat a not-installed harness as a failure.",
         "type": "boolean"
+      },
+      "require_skills": {
+        "description": "Repository skills, by name, delivered into every candidate's context\nin this order and recorded in each result's `skills`. Each is found\nfrom `cwd` upward to the repository root (`.agents/skills/NAME/SKILL.md`,\nthen `.claude/skills/NAME/SKILL.md`); one not found refuses the run.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "resume": {
         "type": "string"
@@ -16031,6 +16598,13 @@
               "null"
             ]
           },
+          "skills": {
+            "description": "One record per skill the run named in `required_skills`, in that\norder, on a result whose harness ran: which `SKILL.md` it was given\nand through which channel. Absent when empty \u2014 a run naming no\nskills, or a candidate that never ran. Added in report schema `0.17`.",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
+          },
           "status": {
             "$ref": "#/$defs/Status"
           },
@@ -16253,8 +16827,41 @@
             "const": "schema",
             "description": "The schema of a structured-output run, delivered through the\nharness's own structured-output knob (native) rather than as an\ninstruction appended to the prompt. Added in report schema `0.16`.",
             "type": "string"
+          },
+          {
+            "const": "required_skills",
+            "description": "The run's required skills, each delivered into the agent's context.\nAdded in report schema `0.17`.",
+            "type": "string"
           }
         ]
+      },
+      "SkillDelivery": {
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "properties": {
+          "delivery": {
+            "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill's name, as the run required it.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "type": "string"
+          },
+          "skill_md": {
+            "description": "The absolute path of the `SKILL.md` delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "skill_md",
+          "sha256",
+          "delivery"
+        ],
+        "type": "object"
       },
       "Status": {
         "description": "The outcome of attempting to run one harness.",
@@ -17589,6 +18196,13 @@
               "null"
             ]
           },
+          "skills": {
+            "description": "One record per skill the run named in `required_skills`, in that\norder, on a result whose harness ran: which `SKILL.md` it was given\nand through which channel. Absent when empty \u2014 a run naming no\nskills, or a candidate that never ran. Added in report schema `0.17`.",
+            "items": {
+              "$ref": "#/$defs/SkillDelivery"
+            },
+            "type": "array"
+          },
           "status": {
             "$ref": "#/$defs/Status"
           },
@@ -17811,8 +18425,41 @@
             "const": "schema",
             "description": "The schema of a structured-output run, delivered through the\nharness's own structured-output knob (native) rather than as an\ninstruction appended to the prompt. Added in report schema `0.16`.",
             "type": "string"
+          },
+          {
+            "const": "required_skills",
+            "description": "The run's required skills, each delivered into the agent's context.\nAdded in report schema `0.17`.",
+            "type": "string"
           }
         ]
+      },
+      "SkillDelivery": {
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "properties": {
+          "delivery": {
+            "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill's name, as the run required it.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "type": "string"
+          },
+          "skill_md": {
+            "description": "The absolute path of the `SKILL.md` delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "skill_md",
+          "sha256",
+          "delivery"
+        ],
+        "type": "object"
       },
       "Status": {
         "description": "The outcome of attempting to run one harness.",

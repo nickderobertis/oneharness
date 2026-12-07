@@ -25,9 +25,13 @@
 //!   harness's native shape (a shared config file, a dedicated hooks file, or a
 //!   plugin). It is generic — the command and plugin identity are
 //!   caller-supplied, never hardcoded.
+//! - **Find a skill.** [`skills::locate`] finds a repository's skill by name
+//!   with the same lookup a run's `required_skills` uses, so no consumer
+//!   restates where skills live.
 
 pub mod domain;
 pub mod errors;
 pub mod io;
 #[cfg(feature = "sdk-schema")]
 pub mod sdk_schema;
+pub mod skills;

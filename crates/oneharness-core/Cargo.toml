@@ -53,6 +53,9 @@ uuid = { workspace = true, features = ["serde", "v5", "v7"] }
 # the locking primitive portable across Unix and Windows without leaking I/O
 # into the pure domain layer.
 fs2 = { workspace = true }
+# The digest a located skill's `SKILL.md` is recorded under, so a consumer can
+# tell which revision of the skill a run was given.
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

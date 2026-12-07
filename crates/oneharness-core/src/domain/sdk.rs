@@ -290,6 +290,13 @@ pub struct RunOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<String>")]
     pub images: Option<Vec<String>>,
+    /// Repository skills, by name, delivered into every candidate's context
+    /// in this order and recorded in each result's `skills`. Each is found
+    /// from `cwd` upward to the repository root (`.agents/skills/NAME/SKILL.md`,
+    /// then `.claude/skills/NAME/SKILL.md`); one not found refuses the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub require_skills: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
     pub events: Option<bool>,
@@ -1184,6 +1191,7 @@ mod tests {
             replace_system: None,
             no_mcp: None,
             images: None,
+            require_skills: None,
             events: Some(true),
             history: None,
             history_name: None,

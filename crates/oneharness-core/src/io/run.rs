@@ -51,7 +51,7 @@ use crate::domain::mock::{self, MockDelivery};
 use crate::domain::mode::{ApprovalPosture, ModeHeadless, PermissionMode};
 use crate::domain::report::{
     BatchReport, Capture, FallThrough, FallbackReport, OutputFormat, RunReport, RunResult,
-    SessionReport, Status, SCHEMA_VERSION,
+    SessionReport, SkillChannel, SkillDelivery, Status, SCHEMA_VERSION,
 };
 use crate::domain::select::select_specs;
 use crate::domain::session::{self, SessionPlan, SessionRecord};
@@ -77,6 +77,8 @@ use crate::io::run_overlay::{self, HelperLaunch, RunOverlay};
 use crate::io::runner::{self, Job, NextRun, Outcome, ProcessSupervisor, SpawnControls};
 use crate::io::server_pool;
 use crate::io::session as session_io;
+use crate::io::skill_ledger::{HeldSkill, SkillLedger};
+use crate::skills::{self, LoadedSkill};
 use std::path::PathBuf;
 
 /// Every harness the run drove succeeded (or was tolerably absent).
@@ -321,6 +323,13 @@ pub struct RunRequest {
     /// without image input is refused for this run as
     /// [`crate::domain::signals::FailureKind::UnsupportedInput`].
     pub images: Vec<PathBuf>,
+    /// Repository skills, by name, each delivered into every candidate's
+    /// context in this order. Each is found from [`RunRequest::cwd`] with
+    /// [`crate::skills::locate`] before anything spawns; one that is not
+    /// found refuses the run ([`OneharnessError::RequiredSkill`]). Each
+    /// result records what it was given in
+    /// [`crate::domain::report::RunResult::skills`]. Empty changes nothing.
+    pub required_skills: Vec<String>,
     /// Working directory each harness process runs in; also where project
     /// config discovery starts.
     pub cwd: Option<PathBuf>,
@@ -932,6 +941,16 @@ pub fn run_supervised(
     };
     let images = lean_io::read_images(&args.images)?;
     validate_images(&images, &specs, explicit_format)?;
+    let required_skills = load_required_skills(&args.required_skills, &project_start)?;
+    // Only a run that requires skills reads or writes the ledger of which
+    // skills each resumed session already holds.
+    let skill_ledger = (!required_skills.is_empty()).then(|| {
+        SkillLedger::at(session_io::resolve_dir(
+            args.session_dir
+                .as_deref()
+                .and_then(std::path::Path::to_str),
+        ))
+    });
     if !args.permit_prompts {
         for id in hang_prone_ids {
             let protection = if requested_timeout == Some(0) {
@@ -1138,6 +1157,9 @@ pub fn run_supervised(
     let mut unit_overlays: Vec<Option<UnitOverlay>> = Vec::with_capacity(units.len());
     let mut unit_overlay_env: Vec<std::collections::BTreeMap<String, String>> =
         Vec::with_capacity(units.len());
+    // Per unit beside it: the skill records its result carries if it runs, and
+    // what its resumed session held before, for the ledger written after.
+    let mut unit_skills: Vec<UnitSkills> = Vec::with_capacity(units.len());
 
     for (spec, selected_id, unit_model, unit_prompt) in &units {
         let spec = *spec;
@@ -1386,6 +1408,26 @@ pub fn run_supervised(
         #[cfg(target_os = "linux")]
         let mut unit_overlay: Option<UnitOverlay> = None;
 
+        // Required skills join the unit's system text, so they ride the
+        // harness's own system mapping: its system file where it has one (or
+        // the replacing file), else folded into the user turn.
+        let mut skill_plan = UnitSkills::default();
+        if let Some(ledger) = &skill_ledger {
+            let channel = if spec.large_input.system_file_flag.is_some() || unit_replace_system {
+                SkillChannel::System
+            } else {
+                SkillChannel::Prompt
+            };
+            skill_plan.held_before = harness_plan
+                .resume
+                .as_deref()
+                .map(|session| ledger.held(selected_id, session))
+                .unwrap_or_default();
+            let (text, records) =
+                skills::plan_delivery(&required_skills, channel, &skill_plan.held_before);
+            skill_plan.records = records;
+            harness_plan.system = join_system(harness_plan.system.take(), text);
+        }
         // The unit's own system text: the run's, plus the grant's statement
         // where a rule is applied, so a materialized system file carries both.
         let unit_system = harness_plan.system.clone();
@@ -1442,7 +1484,12 @@ pub fn run_supervised(
                 result_prompt,
                 unit_model.clone(),
             ))));
-        } else if let Some(setting) = unsupported_input(&images, replace_system, spec.id) {
+        } else if let Some(setting) = unsupported_input(
+            &images,
+            replace_system,
+            !required_skills.is_empty(),
+            spec.id,
+        ) {
             plan.push(Plan::Ready(Box::new(unsupported_input_result(
                 spec,
                 setting,
@@ -1604,6 +1651,7 @@ pub fn run_supervised(
         #[cfg(target_os = "linux")]
         unit_overlays.push(unit_overlay);
         unit_overlay_env.push(overlay_env);
+        unit_skills.push(skill_plan);
     }
     debug_assert_eq!(control_prompts.len(), plan.len());
 
@@ -1881,7 +1929,10 @@ pub fn run_supervised(
         // failure dialect, while only Claude Code declares `fork_reuses_cache`.
         // Codex batches therefore use `run_in_waves` below, including its
         // same-candidate overload retry policy.
+        // A forked fan-out drops the warm-up's system delivery, and with it
+        // any required skill, so a run requiring skills fans out unforked.
         let fork_batch = batch_run
+            && required_skills.is_empty()
             && batch_strategy == BatchStrategy::MinTokens
             && specs[0].fork_reuses_cache
             && !args.print_command
@@ -2011,6 +2062,11 @@ pub fn run_supervised(
     // and remove the overlay.
     for (result, env) in results.iter_mut().zip(unit_overlay_env) {
         result.overlay_env = env;
+    }
+    if let Some(ledger) = &skill_ledger {
+        for (result, unit) in results.iter_mut().zip(unit_skills) {
+            record_skill_delivery(ledger, result, unit, args.print_command);
+        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -4849,6 +4905,7 @@ fn planned_result(
         diagnostics: Vec::new(),
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
+        skills: Vec::new(),
         session_id: None,
         events: None,
         events_source: None,
@@ -4897,6 +4954,7 @@ fn skipped_result(
         diagnostics: Vec::new(),
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
+        skills: Vec::new(),
         session_id: None,
         events: None,
         events_source: None,
@@ -4955,17 +5013,88 @@ fn unprovisioned_result(
     .with_work_evidence()
 }
 
+/// One unit's required-skill delivery: the records its result carries if it
+/// runs, and the skills its resumed session held before this turn.
+#[derive(Debug, Default)]
+struct UnitSkills {
+    records: Vec<SkillDelivery>,
+    held_before: BTreeSet<HeldSkill>,
+}
+
+/// Find every required skill from the run's working directory, in order and
+/// once each, before anything spawns.
+fn load_required_skills(
+    names: &[String],
+    start: &std::path::Path,
+) -> Result<Vec<LoadedSkill>, OneharnessError> {
+    let mut seen = BTreeSet::new();
+    names
+        .iter()
+        .filter(|name| seen.insert(name.as_str()))
+        .map(|name| {
+            skills::load(start, name).map_err(|source| OneharnessError::RequiredSkill { source })
+        })
+        .collect()
+}
+
+/// The unit's system text with the skills' text after it.
+fn join_system(system: Option<String>, skills: Option<String>) -> Option<String> {
+    match (system, skills) {
+        (Some(system), Some(skills)) => Some(format!("{system}\n\n{skills}")),
+        (system, skills) => system.or(skills),
+    }
+}
+
+/// Put a unit's skill records on its result when its harness ran, and record
+/// what the resulting session now holds. A candidate that never ran (skipped,
+/// planned, unspawnable or cancelled before its turn) was given nothing, so
+/// it carries no record; a cancelled turn is left out with them, since
+/// whether its input was read is not known.
+fn record_skill_delivery(
+    ledger: &SkillLedger,
+    result: &mut RunResult,
+    unit: UnitSkills,
+    dry_run: bool,
+) {
+    if dry_run
+        || !matches!(
+            result.status,
+            Status::Ok | Status::Nonzero | Status::Timeout
+        )
+    {
+        return;
+    }
+    if let Some(session) = result.session_id.as_deref() {
+        let mut held = unit.held_before;
+        held.extend(
+            unit.records
+                .iter()
+                .map(|record| (record.name.clone(), record.sha256.clone())),
+        );
+        if let Err(err) = ledger.record(&result.harness_id, session, &held) {
+            eprintln!(
+                "oneharness: warning: could not record which skills session `{session}` holds \
+                 (`{}`): {err}; a later resume will deliver them again",
+                ledger.location(&result.harness_id, session)
+            );
+        }
+    }
+    result.skills = unit.records;
+}
+
 /// The request input harness `id` cannot take, when there is one: images on a
 /// harness with no image input, or a `replace_system` run on one with no
 /// replacing knob (`replace` is already false without system text).
 fn unsupported_input(
     images: &[lean::ImageInput],
     replace: bool,
+    required_skills: bool,
     id: &str,
 ) -> Option<lean::Setting> {
     [
         (!images.is_empty(), lean::Setting::Images),
         (replace, lean::Setting::ReplaceSystem),
+        (required_skills, lean::Setting::RequiredSkills),
     ]
     .into_iter()
     .find(|(asked, setting)| *asked && !lean::supports(id, *setting))
@@ -4992,6 +5121,11 @@ fn unsupported_input_result(
              `replace_system` was not sent to it ({}); harness not run.",
             spec.id, t.version, t.source
         ),
+        lean::Setting::RequiredSkills => format!(
+            "`{}` {} has no channel that carries a required skill into the agent's context, so \
+             a run with `required_skills` was not sent to it ({}); harness not run.",
+            spec.id, t.version, t.source
+        ),
         _ => format!(
             "`{}` {} has no image input, so a run with `images` was not sent to it ({}); \
              harness not run.",
@@ -5002,7 +5136,7 @@ fn unsupported_input_result(
         available: true,
         status: Status::Skipped,
         failure_kind: Some(signals::FailureKind::UnsupportedInput),
-        // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); this is the unsupported-input refusal's one producer (`request:images` or `request:replace_system`), pinned by the e2e journeys that read it.
+        // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); this is the unsupported-input refusal's one producer (`request:images`, `request:replace_system` or `request:required_skills`), pinned by the tests that read it.
         failure_kind_source: Some(format!("request:{}", setting.as_str())),
         error: Some(error),
         ..skipped_result(spec, bin, command, output_format, prompt, model)
@@ -5322,6 +5456,7 @@ fn executed_result(
         diagnostics: Vec::new(),
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
+        skills: Vec::new(),
         session_id,
         events: normalized_events,
         events_source,
@@ -6497,6 +6632,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            skills: Vec::new(),
             session_id: None,
             events: None,
             events_source: None,
@@ -7062,6 +7198,57 @@ mod tests {
             server: None,
             build_argv: noop_argv,
         }
+    }
+
+    /// Every registered harness carries required skills today, so the refusal
+    /// has no real-harness witness; the synthetic spec, which the translation
+    /// table does not register, stands in for one that cannot carry them.
+    #[test]
+    fn a_harness_that_cannot_carry_required_skills_is_refused_so_a_chain_moves_on() {
+        for spec in harness::all() {
+            assert_eq!(
+                unsupported_input(&[], false, true, spec.id),
+                None,
+                "{}",
+                spec.id
+            );
+        }
+        let spec = unsupported_spec();
+        assert_eq!(unsupported_input(&[], false, false, spec.id), None);
+        assert_eq!(
+            unsupported_input(&[], false, true, spec.id),
+            Some(lean::Setting::RequiredSkills)
+        );
+        let result = unsupported_input_result(
+            spec,
+            lean::Setting::RequiredSkills,
+            spec.default_bin,
+            vec![spec.default_bin.to_string()],
+            OutputFormat::Text,
+            None,
+            None,
+        );
+        assert_eq!(result.status, Status::Skipped);
+        assert_eq!(
+            result.failure_kind,
+            Some(signals::FailureKind::UnsupportedInput)
+        );
+        assert_eq!(
+            result.failure_kind_source.as_deref(),
+            Some("request:required_skills")
+        );
+        assert!(result.skills.is_empty());
+        let error = result.error.as_deref().unwrap();
+        assert!(error.contains("required_skills"), "{error}");
+        assert_eq!(
+            fallback::startup_failure_reason(
+                result.status,
+                result.failure_kind,
+                false,
+                fallback::RunWork::from_result(&result)
+            ),
+            Some(fallback::FallThroughReason::UnsupportedInput)
+        );
     }
 
     #[test]

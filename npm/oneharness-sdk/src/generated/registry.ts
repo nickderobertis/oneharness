@@ -151,6 +151,12 @@ export interface HarnessInfo {
    */
   supports_replace_system: boolean;
   /**
+   * Whether a run's `required_skills` can be delivered into this
+   * harness's context. `false`: a run naming any is refused for this
+   * harness (`unsupported_input`). Added in report schema `0.17`.
+   */
+  supports_required_skills: boolean;
+  /**
    * Whether `run --resume <session>` is supported for this harness.
    */
   supports_resume: boolean;

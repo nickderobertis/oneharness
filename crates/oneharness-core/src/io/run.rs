@@ -329,6 +329,7 @@ pub struct RunRequest {
     /// found refuses the run ([`OneharnessError::RequiredSkill`]). Each
     /// result records what it was given in
     /// [`crate::domain::report::RunResult::skills`]. Empty changes nothing.
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract the next consumers build against fixes required skill names as plain strings; each is validated by `skills::validate_name` (inside `skills::locate`) before anything spawns, and an invalid one refuses the run with exit 2.
     pub required_skills: Vec<String>,
     /// Working directory each harness process runs in; also where project
     /// config discovery starts.

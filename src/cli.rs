@@ -1267,6 +1267,7 @@ pub struct RunArgs {
     /// in `.agents/skills/NAME/SKILL.md` then `.claude/skills/NAME/SKILL.md`; a
     /// skill that is not found refuses the run (exit 2) before anything spawns.
     #[arg(long = "require-skill", value_name = "NAME")]
+    // llmlint: ignore[invalid_states_unrepresentable] These feed `RunRequest.required_skills`, whose shared contract fixes required skill names as plain strings; each is validated by `skills::validate_name` (inside `skills::locate`) before anything spawns, and an invalid one refuses the run with exit 2.
     pub require_skill: Vec<String>,
 
     /// Working directory each harness process runs in.

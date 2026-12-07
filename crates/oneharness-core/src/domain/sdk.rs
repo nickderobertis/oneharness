@@ -296,6 +296,7 @@ pub struct RunOptions {
     /// then `.claude/skills/NAME/SKILL.md`); one not found refuses the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<String>")]
+    // llmlint: ignore[invalid_states_unrepresentable] The SDK option mirrors the shared contract, which fixes required skill names as plain strings; each is validated by `skills::validate_name` (inside `skills::locate`) before anything spawns, and an invalid one refuses the run with exit 2.
     pub require_skills: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]

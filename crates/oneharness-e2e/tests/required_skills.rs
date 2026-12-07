@@ -791,6 +791,50 @@ fn required_skills_follow_supplied_system_text_in_the_system_channel() {
         );
     }
 
+    // Qwen replaces its base prompt with the file `QWEN_SYSTEM_MD` names:
+    // the skill rides that file, after the supplied text, not the user turn.
+    let log = repo.dir.join("system-qwen.jsonl");
+    let out = single(
+        &repo,
+        "qwen",
+        &log,
+        &[
+            "--system",
+            SYSTEM,
+            "--replace-system",
+            "--require-skill",
+            "alpha",
+            "--env",
+            "MOCK_RECORD_ENV=QWEN_SYSTEM_MD",
+        ],
+    );
+    assert!(out.status.success(), "qwen: {out:?}");
+    let report = json(&out);
+    assert_eq!(
+        records(&report["results"][0]),
+        pairs(&[("alpha", "system")]),
+        "qwen: {report}"
+    );
+    let calls = invocations(&log);
+    let text = calls[0]["files"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(Value::as_str)
+        .find(|t| t.contains(body))
+        .unwrap_or_else(|| panic!("qwen: no file named carries the skill: {}", calls[0]));
+    assert!(
+        text.find(SYSTEM)
+            .is_some_and(|s| s < text.find(body).unwrap()),
+        "qwen: the system text must come first, then the skill: {text}"
+    );
+    assert!(
+        !calls[0]["stdin"].as_str().unwrap_or("").contains(body)
+            && !argv(&calls[0]).iter().any(|a| a.contains(body)),
+        "qwen: the skill must not also ride the user turn: {}",
+        calls[0]
+    );
+
     let replacing = [
         "--system",
         SYSTEM,
@@ -885,6 +929,7 @@ fn an_unreadable_skill_ledger_redelivers_on_resume() {
     let files = files_under(&ledger);
     assert!(!files.is_empty(), "no ledger under {}", ledger.display());
 
+    // llmlint: ignore-block[tests_mirror_real_usage] The recovery path's only trigger is a session-store file damaged or written by another oneharness version, which no public command produces; writing that file on disk is how a real store reaches this state.
     for file in &files {
         std::fs::write(file, "not json").unwrap();
     }
@@ -900,6 +945,7 @@ fn an_unreadable_skill_ledger_redelivers_on_resume() {
         record["schema_version"] = Value::String("999".to_string());
         std::fs::write(file, record.to_string()).unwrap();
     }
+    // llmlint: ignore-end[tests_mirror_real_usage]
     let fourth = ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
     assert_eq!(
         fourth["results"][0]["skills"][0]["delivery"], "prompt",
@@ -924,6 +970,7 @@ fn an_unreadable_skill_ledger_redelivers_on_resume() {
 fn a_ledger_that_cannot_be_written_warns_and_the_next_resume_redelivers() {
     let repo = Repo::new("unwritable");
     // A file where the ledger's directory belongs.
+    // llmlint: ignore[tests_mirror_real_usage] A store the ledger cannot write into (read-only, full, or obstructed) has no public command that produces it; obstructing the path on disk is the portable way to reach that real failure.
     std::fs::write(repo.dir.join("store").join("skills"), "in the way").unwrap();
     let first = session_turn(&repo, "codex", &[]);
     assert!(first.status.success(), "{first:?}");
@@ -1139,5 +1186,83 @@ fn an_unreadable_skill_file_refuses_the_run_before_anything_spawns() {
         }
         std::fs::set_permissions(&beta, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
+}
+
+/// A controlled turn (`--control`, Codex's app-server) carries the skill in
+/// its `turn/start` input the first time the session requires it, and a
+/// further controlled turn on that thread adds no second copy.
+#[test]
+fn a_controlled_session_is_handed_a_required_skill_once() {
+    let repo = Repo::new("control");
+    let frames_log = repo.dir.join("app-server.jsonl");
+    let (b, cwd, store) = (bin("codex"), repo.cwd(), repo.path("store"));
+    let log_env = format!("MOCK_CODEX_APP_SERVER_LOG={}", frames_log.display());
+    let home_env = format!("CODEX_HOME={}", repo.path("home"));
+    let turn = || {
+        let out = repo.oh(&[
+            "run",
+            "--harness",
+            "codex",
+            "--prompt",
+            "next step?",
+            "--control",
+            "--session",
+            "work",
+            "--session-dir",
+            &store,
+            "--require-skill",
+            "alpha",
+            "--cwd",
+            &cwd,
+            "--bin",
+            &b,
+            "--mode",
+            "bypass",
+            "--env",
+            &log_env,
+            "--env",
+            &home_env,
+            "--env",
+            "MOCK_CODEX_COMPLETE_TURN=1",
+        ]);
+        assert!(out.status.success(), "{out:?}");
+        json(&out)
+    };
+    let starts = || -> Vec<String> {
+        std::fs::read_to_string(&frames_log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|f| f["method"] == "turn/start")
+            .map(|f| f["params"].to_string())
+            .collect()
+    };
+    let marker = ALPHA_MARKER;
+
+    let first = turn();
+    assert_eq!(
+        records(&first["results"][0]),
+        pairs(&[("alpha", "prompt")]),
+        "{first}"
+    );
+    let sent = starts();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        sent[0].contains(marker),
+        "the turn carries the skill: {sent:?}"
+    );
+
+    let second = turn();
+    assert_eq!(
+        records(&second["results"][0]),
+        pairs(&[("alpha", "session")]),
+        "{second}"
+    );
+    let sent = starts();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        !sent[1].contains(marker),
+        "the thread already holds it, so no second copy: {sent:?}"
+    );
 }
 // llmlint: ignore-end[e2e_not_mocked]

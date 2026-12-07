@@ -2942,6 +2942,12 @@ releases:
   run with no image under `--output-format stream-json`, its `result` event
   carrying `structured_output` beside one `assistant` usage per model call. The codex rule is
   stated under [Structured output](#structured-output).
+- **`required_skills`**: a real `oneharness run --require-skill` on Claude Code
+  2.1.337 (`delivery: "system"`) and on Codex 0.159.2 (`delivery: "prompt"`),
+  each in a scratch repository whose `SKILL.md` alone told the agent to end
+  every answer with a marker line the prompt never mentioned; both answers
+  ended with it, and on Claude Code the same prompt without the flag did not. The other
+  harnesses' rows rest on the same user-turn path as their prompt.
 - **The Claude Code and Codex rows are drift-alarmed live** by
   `oh_lean_session_enforce` (`just live-claude`, `just live-codex`). On one
   real session it checks that a lean turn's own `system/init` line loads

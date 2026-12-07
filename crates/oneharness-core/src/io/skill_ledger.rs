@@ -62,6 +62,11 @@ impl SkillLedger {
     // the unit test `a_recorded_session_reads_back_and_others_hold_nothing`
     // (`sess/1` against `sess-1`, `claude-code` against `codex`).
     fn path(&self, identity: &str, session: &str) -> Option<PathBuf> {
+        // No store (no state directory resolves) reads as holding nothing, so
+        // every turn delivers in full. No journey: a hermetic run cannot unset
+        // every platform's state directory without also breaking the session
+        // store the resume itself needs; the unit test
+        // `an_unreadable_or_absent_store_holds_nothing` is the proof.
         let dir = self.dir.as_ref()?;
         // Sanitizing can make two distinct ids collide; a hash suffix keeps
         // them apart.
@@ -120,6 +125,13 @@ impl SkillLedger {
     }
 }
 
+// The failure arms here (the temp write, the rename, and the cleanup after a
+// failed rename) have no journey of their own: every one returns the error to
+// `record`, whose caller warns and redelivers next time, and that whole path
+// is driven end to end by the `required_skills` journey
+// `a_ledger_that_cannot_be_written_warns_and_the_next_resume_redelivers`
+// through the first failure point. Forcing each later point separately would
+// take a filesystem fault injector, costing far more than this cleanup.
 fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

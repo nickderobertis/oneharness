@@ -55,7 +55,7 @@ uuid = { workspace = true, features = ["serde", "v5", "v7"] }
 fs2 = { workspace = true }
 # The digest a located skill's `SKILL.md` is recorded under, so a consumer can
 # tell which revision of the skill a run was given.
-sha2 = "0.10"
+sha2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

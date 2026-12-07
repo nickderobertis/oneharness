@@ -1193,7 +1193,16 @@ fn an_unreadable_skill_file_refuses_the_run_before_anything_spawns() {
 fn a_controlled_session_is_handed_a_required_skill_once() {
     let repo = Repo::new("control");
     let frames_log = repo.dir.join("app-server.jsonl");
-    let (b, cwd, store) = (bin("codex"), repo.cwd(), repo.path("store"));
+    // On unix the store's control socket is an address, and macOS's `$TMPDIR`
+    // overruns its 104-byte `sun_path` before a name, so the store sits under
+    // `/tmp` with a short tag; elsewhere there is no address to budget.
+    #[cfg(unix)]
+    let short = ScratchDir::under(Path::new("/tmp"), "rsk").unwrap();
+    #[cfg(unix)]
+    let store = short.join("s").display().to_string();
+    #[cfg(not(unix))]
+    let store = repo.path("store");
+    let (b, cwd) = (bin("codex"), repo.cwd());
     let log_env = format!("MOCK_CODEX_APP_SERVER_LOG={}", frames_log.display());
     let home_env = format!("CODEX_HOME={}", repo.path("home"));
     let turn = || {

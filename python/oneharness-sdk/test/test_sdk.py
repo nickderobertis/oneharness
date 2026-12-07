@@ -244,7 +244,9 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
         record = report["results"][0]["skills"][0]
         self.assertEqual(record["name"], "deploy")
         self.assertEqual(record["delivery"], "prompt")
-        self.assertEqual(Path(record["skill_md"]), (skill / "SKILL.md").resolve())
+        # Resolved on both sides: macOS's temp dir is a link (`/var` to
+        # `/private/var`) the CLI may report either side of.
+        self.assertEqual(Path(record["skill_md"]).resolve(), (skill / "SKILL.md").resolve())
         self.assertIn("DEPLOY-INSTRUCTION", log.read_text(encoding="utf-8"))
         with self.assertRaisesRegex(OneHarnessProcessError, "skill `absent` was not found"):
             await self.client().run(

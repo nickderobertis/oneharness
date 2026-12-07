@@ -593,8 +593,7 @@ Dry runs show these routes without spawning or writing prompt files;
 `requireSkills` (Node) / `require_skills` (Python) is `--require-skill NAME`,
 once per element, and `RunRequest::required_skills` in Rust. It has no
 `oneharness.toml` key and no `ONEHARNESS_*` variable, so it reaches a run only
-through the request. The full rule is in the README's
-[Required skills](../README.md#required-skills) section.
+through the request.
 
 - **Lookup.** Each name follows the Agent Skills rule (1 to 64 characters of
   `a-z` and `0-9`, single hyphens only between them). From the run's `cwd` up

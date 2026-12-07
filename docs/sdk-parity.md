@@ -587,3 +587,35 @@ therefore loses native system-slot priority. Mode, schema and retry additions
 retain their assembly. Control uses its first protocol frame or HTTP payload.
 Dry runs show these routes without spawning or writing prompt files;
 `<private-system-prompt-file>` is symbolic. The report shape is unchanged.
+
+## Required skills
+
+`requireSkills` (Node) / `require_skills` (Python) is `--require-skill NAME`,
+once per element, and `RunRequest::required_skills` in Rust. It has no
+`oneharness.toml` key and no `ONEHARNESS_*` variable, so it reaches a run only
+through the request. The full rule is in the README's
+[Required skills](../README.md#required-skills) section.
+
+- **Lookup.** Each name follows the Agent Skills rule (1 to 64 characters of
+  `a-z` and `0-9`, single hyphens only between them). From the run's `cwd` up
+  to the repository root (the nearest ancestor with a `.git` entry, or `cwd`
+  alone without one), each directory is checked for
+  `.agents/skills/NAME/SKILL.md`, then `.claude/skills/NAME/SKILL.md`; the
+  first regular file wins. Rust exposes the lookup itself as
+  `oneharness_core::skills::locate`, returning a `LocatedSkill` or a
+  `SkillLookupError`.
+- **Refusal.** An invalid name, a skill found nowhere, or an unreadable or
+  non-UTF-8 `SKILL.md` is a usage error (exit 2) before anything spawns; its
+  stderr names the skill and, when not found, every path searched. The SDKs
+  raise it as `OneHarnessProcessError` with that stderr; Rust returns
+  `OneharnessError::RequiredSkill` carrying the `SkillLookupError`. A harness
+  with no channel for a skill is a `skipped` result with `failure_kind:
+  "unsupported_input"` and `failure_kind_source: "request:required_skills"`;
+  every registered harness has one (`supports_required_skills` in `list`).
+- **Delivery record.** Each result that ran carries `skills` (`RunResult.skills`,
+  omitted when empty): per skill, in request order, its `name`, the absolute
+  `skill_md` path, the lowercase hex `sha256` of that file, and `delivery` —
+  `system` (Claude Code's system text, or a replacing system file under
+  `replaceSystem`), `prompt` (folded into the user turn), or `session` (a
+  resumed session already held that skill). Report schema 0.17 adds the field;
+  the history record carries it from history schema 1.13.

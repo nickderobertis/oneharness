@@ -943,8 +943,8 @@ pub fn run_supervised(
     let images = lean_io::read_images(&args.images)?;
     validate_images(&images, &specs, explicit_format)?;
     let required_skills = load_required_skills(&args.required_skills, &project_start)?;
-    // Only a run that requires skills reads or writes the ledger of which
-    // skills each resumed session already holds.
+    // A run naming no skills must leave the session store exactly as before,
+    // so it never touches the ledger.
     let skill_ledger = (!required_skills.is_empty()).then(|| {
         SkillLedger::at(session_io::resolve_dir(
             args.session_dir

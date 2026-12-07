@@ -1933,3 +1933,64 @@ fn buffered_candidates_announce_live_history_before_the_held_harness_finishes() 
         );
     }
 }
+
+// capability: run
+#[test]
+fn required_skills_are_found_and_refused_the_same_way_through_an_in_process_request() {
+    use oneharness_core::errors::OneharnessError;
+    use oneharness_core::io::scratch::ScratchDir;
+    use oneharness_core::skills::{locate, SkillLookupError};
+
+    let profiles = ProfileScratch::new();
+    let scratch = ScratchDir::new("library-required-skills").unwrap();
+    let skill = |at: &std::path::Path, root: &str, name: &str| {
+        let dir = at.join(root).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("{root} {name}\n")).unwrap();
+        dir.join("SKILL.md")
+    };
+    // A skill above the repository root is outside it.
+    skill(&scratch, ".agents/skills", "outside");
+    let repo = scratch.join("repo");
+    let cwd = repo.join("pkg");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+    let preferred = skill(&repo, ".agents/skills", "deploy");
+    skill(&repo, ".claude/skills", "deploy");
+
+    let mut request = request(&profiles, "codex", &[]);
+    request.cwd = Some(cwd.clone());
+    request.session_dir = Some(scratch.join("store"));
+    request.required_skills = vec!["deploy".to_string()];
+    let outcome = run(&request, RunControls::default()).expect("a valid hermetic run");
+    let delivered = &outcome.report.results[0].skills;
+    assert_eq!(delivered.len(), 1, "{delivered:?}");
+    assert_eq!(delivered[0].name, "deploy");
+    assert_eq!(delivered[0].skill_md, preferred.display().to_string());
+    assert_eq!(delivered[0].delivery, "prompt");
+    assert_eq!(delivered[0].sha256, locate(&cwd, "deploy").unwrap().sha256);
+
+    request.required_skills = vec!["outside".to_string()];
+    match run(&request, RunControls::default()) {
+        Err(OneharnessError::RequiredSkill {
+            source: SkillLookupError::NotFound { name, searched },
+        }) => {
+            assert_eq!(name, "outside");
+            assert_eq!(searched.len(), 4, "{searched:?}");
+            assert!(
+                searched.iter().all(|p| p.starts_with(&repo)),
+                "{searched:?}"
+            );
+        }
+        Err(other) => panic!("expected the skill to be refused as not found: {other}"),
+        Ok(_) => panic!("a skill outside the repository root was delivered"),
+    }
+
+    request.required_skills = vec!["Deploy".to_string()];
+    assert!(matches!(
+        run(&request, RunControls::default()),
+        Err(OneharnessError::RequiredSkill {
+            source: SkillLookupError::InvalidName { .. }
+        })
+    ));
+}

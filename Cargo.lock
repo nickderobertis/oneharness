@@ -759,6 +759,7 @@ dependencies = [
  "oneharness-core 0.34.0",
  "oneharness-core 0.36.0",
  "serde_json",
+ "sha2",
  "toml",
  "uuid",
 ]

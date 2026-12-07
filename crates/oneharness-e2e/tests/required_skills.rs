@@ -1311,4 +1311,73 @@ fn a_resume_mixing_held_and_new_skills_hands_over_only_the_new_one() {
     let calls = invocations(&repo.dir.join("turns.jsonl"));
     assert!(!calls[4]["stdin"].as_str().unwrap().contains(alpha));
 }
+
+/// A parallel run hands every candidate it runs each required skill through
+/// that candidate's own channel, and each result records its own deliveries.
+#[test]
+fn a_parallel_run_hands_every_candidate_the_skills_through_its_own_channel() {
+    let repo = Repo::new("parallel");
+    let log = repo.dir.join("parallel.jsonl");
+    let log_env = format!("MOCK_INVOCATION_LOG={}", log.display());
+    let (claude, codex, cwd) = (bin("claude-code"), bin("codex"), repo.cwd());
+    let out = repo.oh(&[
+        "run",
+        "--run-mode",
+        "parallel",
+        "--harness",
+        "claude-code",
+        "--harness",
+        "codex",
+        "--prompt",
+        "status?",
+        "--require-skill",
+        "alpha",
+        "--require-skill",
+        "beta",
+        "--cwd",
+        &cwd,
+        "--bin",
+        &claude,
+        "--bin",
+        &codex,
+        "--mode",
+        "bypass",
+        "--env",
+        &log_env,
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let report = json(&out);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{report}");
+    for result in results {
+        let id = result["harness"].as_str().unwrap();
+        let channel = channel(id);
+        assert_eq!(
+            records(result),
+            pairs(&[("alpha", channel), ("beta", channel)]),
+            "{id}: {report}"
+        );
+    }
+    let calls = invocations(&log);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for call in &calls {
+        let id = if argv(call)
+            .iter()
+            .any(|a| a == "--append-system-prompt-file")
+        {
+            "claude-code"
+        } else {
+            "codex"
+        };
+        let text = delivered(id, call);
+        let (a, b) = (
+            text.find(ALPHA_BODY.trim_end()),
+            text.find(BETA_BODY.trim_end()),
+        );
+        assert!(
+            matches!((a, b), (Some(a), Some(b)) if a < b),
+            "{id}: both skills, in order: {text}"
+        );
+    }
+}
 // llmlint: ignore-end[e2e_not_mocked]

@@ -55,6 +55,12 @@ impl SkillLedger {
         }
     }
 
+    // Isolation between identities and between ids that sanitize alike has
+    // no end-to-end journey: the harness mints native session ids, so two
+    // that collide after sanitizing cannot be produced through the CLI
+    // without a mock knob that would exist only for this test. The proof is
+    // the unit test `a_recorded_session_reads_back_and_others_hold_nothing`
+    // (`sess/1` against `sess-1`, `claude-code` against `codex`).
     fn path(&self, identity: &str, session: &str) -> Option<PathBuf> {
         let dir = self.dir.as_ref()?;
         // Sanitizing can make two distinct ids collide; a hash suffix keeps

@@ -3721,10 +3721,23 @@ export const SettingSchema: z.ZodType<Setting> = z.union([
 ]);
 
 export const SkillDeliverySchema: z.ZodType<SkillDelivery> = z.looseObject({
-  delivery: z.string().refine((value) => value !== undefined, { message: "Required" }),
-  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
-  sha256: z.string().refine((value) => value !== undefined, { message: "Required" }),
-  skill_md: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  delivery: z
+    .union([z.literal("system"), z.literal("prompt"), z.literal("session")])
+    .refine((value) => value !== undefined, { message: "Required" }),
+  name: z
+    .string()
+    .min(1)
+    .regex(new RegExp("^[a-z0-9]+(-[a-z0-9]+)*$", "u"))
+    .refine((value) => [...value].length <= 64, { message: "Too long: expected at most 64 characters" })
+    .refine((value) => value !== undefined, { message: "Required" }),
+  sha256: z
+    .string()
+    .regex(new RegExp("^[0-9a-f]{64}$", "u"))
+    .refine((value) => value !== undefined, { message: "Required" }),
+  skill_md: z
+    .string()
+    .regex(new RegExp("^(/|\\\\\\\\|[A-Za-z]:[\\\\/])", "u"))
+    .refine((value) => value !== undefined, { message: "Required" }),
 });
 
 export const StatusSchema: z.ZodType<Status> = z.union([

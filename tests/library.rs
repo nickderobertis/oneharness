@@ -1994,3 +1994,91 @@ fn required_skills_are_found_and_refused_the_same_way_through_an_in_process_requ
         })
     ));
 }
+
+// capability: run
+#[test]
+fn locate_takes_the_nearest_skill_and_bounds_its_climb_at_the_repository_root() {
+    use oneharness_core::io::scratch::ScratchDir;
+    use oneharness_core::skills::{locate, SkillLookupError};
+
+    let scratch = ScratchDir::new("library-locate").unwrap();
+    let skill = |at: &std::path::Path, root: &str, name: &str| {
+        let dir = at.join(root).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("{} {name}\n", at.display())).unwrap();
+        dir
+    };
+
+    // A worktree's `.git` is a file, and it bounds the climb like a directory.
+    let worktree = scratch.join("worktree");
+    let inner = worktree.join("pkg/inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: /elsewhere\n").unwrap();
+    skill(&scratch, ".agents/skills", "above");
+    skill(&worktree, ".agents/skills", "deploy");
+    // The nearest directory wins, even over the preferred root further up.
+    let nearest = skill(&worktree.join("pkg"), ".claude/skills", "deploy");
+    let found = locate(&inner, "deploy").unwrap();
+    assert_eq!(found.dir, nearest);
+    assert_eq!(found.skill_md, nearest.join("SKILL.md"));
+    assert!(matches!(
+        locate(&inner, "above"),
+        Err(SkillLookupError::NotFound { .. })
+    ));
+
+    // A `SKILL.md` that is not a regular file is passed over, and the search
+    // goes on to the next candidate.
+    let odd = worktree.join("pkg/inner/.agents/skills/deploy/SKILL.md");
+    std::fs::create_dir_all(&odd).unwrap();
+    assert_eq!(locate(&inner, "deploy").unwrap().dir, nearest);
+
+    // With no `.git` anywhere above, only the start directory is searched.
+    let loose = scratch.join("loose/sub");
+    std::fs::create_dir_all(&loose).unwrap();
+    skill(&scratch.join("loose"), ".agents/skills", "parent");
+    match locate(&loose, "parent") {
+        Err(SkillLookupError::NotFound { searched, .. }) => assert_eq!(
+            searched,
+            vec![
+                loose.join(".agents/skills/parent/SKILL.md"),
+                loose.join(".claude/skills/parent/SKILL.md"),
+            ]
+        ),
+        other => panic!("expected only the start directory searched: {other:?}"),
+    }
+
+    // A skill directory that is a symlink is followed, and reported at the
+    // path it was found under.
+    #[cfg(unix)]
+    {
+        let linked = scratch.join("linked");
+        std::fs::create_dir_all(linked.join(".git")).unwrap();
+        std::fs::create_dir_all(linked.join(".agents/skills")).unwrap();
+        let real = linked.join("real-skills/shared");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("SKILL.md"), "real\n").unwrap();
+        std::os::unix::fs::symlink(&real, linked.join(".agents/skills/shared")).unwrap();
+        let found = locate(&linked, "shared").unwrap();
+        assert_eq!(
+            found.skill_md,
+            linked.join(".agents/skills/shared/SKILL.md")
+        );
+        assert_eq!(found.sha256.len(), 64, "{found:?}");
+    }
+
+    // A relative start is resolved against the current directory, and what
+    // comes back is absolute.
+    #[cfg(unix)]
+    {
+        let here = std::env::current_dir().unwrap();
+        let up = "../".repeat(here.components().count() - 1);
+        let relative = std::path::PathBuf::from(format!(
+            "{up}{}",
+            inner.strip_prefix("/").unwrap().display()
+        ));
+        assert!(relative.is_relative());
+        let found = locate(&relative, "deploy").unwrap();
+        assert!(found.skill_md.is_absolute(), "{found:?}");
+        assert!(found.dir.is_absolute(), "{found:?}");
+    }
+}

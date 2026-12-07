@@ -2890,24 +2890,34 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
         "type": "object",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "system",
+              "prompt",
+              "session"
+            ]
           },
           "name": {
             "description": "The skill's name, as the run required it.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
             "description": "The absolute path of the `SKILL.md` delivered.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^(/|\\\\\\\\|[A-Za-z]:[\\\\/])"
           }
         },
         "required": [
@@ -4415,24 +4425,34 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
         "type": "object",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "system",
+              "prompt",
+              "session"
+            ]
           },
           "name": {
             "description": "The skill's name, as the run required it.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
             "description": "The absolute path of the `SKILL.md` delivered.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^(/|\\\\\\\\|[A-Za-z]:[\\\\/])"
           }
         },
         "required": [
@@ -7504,24 +7524,34 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
         "type": "object",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "system",
+              "prompt",
+              "session"
+            ]
           },
           "name": {
             "description": "The skill's name, as the run required it.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
             "description": "The absolute path of the `SKILL.md` delivered.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^(/|\\\\\\\\|[A-Za-z]:[\\\\/])"
           }
         },
         "required": [
@@ -10815,24 +10845,34 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
         "type": "object",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "system",
+              "prompt",
+              "session"
+            ]
           },
           "name": {
             "description": "The skill's name, as the run required it.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
             "description": "The absolute path of the `SKILL.md` delivered.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^(/|\\\\\\\\|[A-Za-z]:[\\\\/])"
           }
         },
         "required": [
@@ -14301,24 +14341,34 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
         "type": "object",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "system",
+              "prompt",
+              "session"
+            ]
           },
           "name": {
             "description": "The skill's name, as the run required it.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
             "description": "The absolute path of the `SKILL.md` delivered.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^(/|\\\\\\\\|[A-Za-z]:[\\\\/])"
           }
         },
         "required": [
@@ -17669,24 +17719,34 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
         "type": "object",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "system",
+              "prompt",
+              "session"
+            ]
           },
           "name": {
             "description": "The skill's name, as the run required it.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
             "description": "The absolute path of the `SKILL.md` delivered.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^(/|\\\\\\\\|[A-Za-z]:[\\\\/])"
           }
         },
         "required": [

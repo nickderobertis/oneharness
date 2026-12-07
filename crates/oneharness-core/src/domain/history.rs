@@ -1379,6 +1379,11 @@ impl HistoryRecord {
                 )))
             }
         };
+        if wire.skills.is_some() {
+            return Err(invalid_history(
+                "legacy history record carries `skills`, which arrived in v1.13",
+            ));
+        }
         let version = wire.schema_version.clone();
         let mut record = Self::from_wire(wire, history_id, SCHEMA_VERSION.to_string());
         if version == LEGACY_SCHEMA_VERSION {
@@ -1726,6 +1731,13 @@ impl HistoryRecord {
                 "history record is missing `history_id`",
             ))
         })?;
+        if wire.skills.is_some()
+            && !version_at_least(&wire.schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
+        {
+            return Err(invalid_history(
+                "history record carries `skills`, which arrived in v1.13",
+            ));
+        }
         let schema_version = wire.schema_version.clone();
         let record = Self::from_wire(wire, history_id, schema_version);
         if !record.complete() {
@@ -1750,7 +1762,7 @@ impl HistoryRecord {
             harness_id: wire.harness_id.unwrap_or_else(|| wire.harness.clone()),
             model: wire.model,
             observed_model: wire.observed_model,
-            skills: wire.skills,
+            skills: wire.skills.unwrap_or_default(),
             prompt: wire.prompt,
             permission_mode: wire.permission_mode,
             status: wire.status,
@@ -2115,11 +2127,13 @@ fn observed_model_valid(schema_version: &str, observed_model: Option<&str>) -> b
         || version_at_least(schema_version, FIRST_MODEL_OBSERVATION_SCHEMA_VERSION)
 }
 
-/// Whether a record's skill deliveries agree with its version: the field
-/// arrived in [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`]. The generated SDK
-/// schemas gate it the same way.
+/// Whether a record's skill deliveries agree with its version — the field
+/// arrived in [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`] — and each holds what a
+/// run writes ([`SkillDelivery::well_formed`]). The generated SDK schemas gate
+/// it the same way.
 fn skills_valid(schema_version: &str, skills: &[SkillDelivery]) -> bool {
-    skills.is_empty() || version_at_least(schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
+    (skills.is_empty() || version_at_least(schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION))
+        && skills.iter().all(SkillDelivery::well_formed)
 }
 
 impl<'de> Deserialize<'de> for HistoryRecord {
@@ -2152,8 +2166,10 @@ struct HistoryRecordWire {
     model: Option<String>,
     #[serde(default)]
     observed_model: Option<String>,
+    /// `None` when the key is absent: a reader before v1.13 never had it, so
+    /// even an empty `skills` there is refused, as the SDK schemas refuse it.
     #[serde(default)]
-    skills: Vec<SkillDelivery>,
+    skills: Option<Vec<SkillDelivery>>,
     prompt: String,
     permission_mode: PermissionMode,
     status: Status,

@@ -2,9 +2,11 @@
 //! that resumes it adds no second copy.
 //!
 //! One small JSON file per (identity, native session id) under the session
-//! store's directory: `<dir>/skills/<identity>/<session id>.json`. Native
-//! session ids are unique within an identity, so the file is not partitioned by
-//! project. The ledger is best-effort: a file that is absent, unreadable or
+//! store's directory: `<dir>/skills/<identity>/<session>-<hash>.json`, where
+//! `<identity>` and `<session>` are the sanitized names and `<hash>` is the
+//! session id's 16-hex-digit FNV-1a, which keeps two ids that sanitize alike
+//! apart. Native session ids are unique within an identity, so the file is not
+//! partitioned by project. The ledger is best-effort: a file that is absent, unreadable or
 //! foreign reads as holding nothing, so the skills are delivered again — a
 //! second copy is safe where a missing skill is not.
 
@@ -21,6 +23,7 @@ const LEDGER_VERSION: &str = "1";
 
 /// A skill a session holds: its name and the digest of the `SKILL.md` it was
 /// given, so a skill whose file changed since is delivered again.
+// llmlint: ignore[invalid_states_unrepresentable] A held pair is only ever compared against a located skill's validated (name, digest) pair; a malformed one read from this best-effort ledger matches nothing, so the skill is delivered again, which is the safe outcome (module doc).
 pub(crate) type HeldSkill = (String, String);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -29,11 +32,13 @@ struct LedgerFile {
     skills: Vec<LedgerEntry>,
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] The ledger is a best-effort cache read only to compare against located skills; an entry with a malformed name or digest matches no located skill, so it is delivered again rather than trusted (module doc).
 #[derive(Debug, Serialize, Deserialize)]
 struct LedgerEntry {
     name: String,
     sha256: String,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 /// The ledger under one session store directory; `None` when no directory
 /// resolves, which reads as holding nothing and records nothing.

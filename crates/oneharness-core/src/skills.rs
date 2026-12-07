@@ -38,12 +38,14 @@ pub const SKILL_FILE: &str = "SKILL.md";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocatedSkill {
     /// The name it was looked up by.
+    // llmlint: ignore[invalid_states_unrepresentable] The shared `oneharness_core::skills` contract the next consumers restate fixes this as a String; `locate` fills it only after `validate_name` accepted it.
     pub name: String,
     /// The skill's directory, absolute: files the skill bundles live here.
     pub dir: PathBuf,
     /// Its `SKILL.md`, absolute.
     pub skill_md: PathBuf,
     /// Lowercase hex SHA-256 of the `SKILL.md` bytes.
+    // llmlint: ignore[invalid_states_unrepresentable] The shared `oneharness_core::skills` contract the next consumers restate fixes this as a String; `locate` fills it only from `hex_sha256`.
     pub sha256: String,
 }
 
@@ -222,9 +224,27 @@ fn delivery_text(skills: &[&LoadedSkill]) -> String {
         .join("\n\n")
 }
 
+/// The channel a turn carries skill text through: one a harness reads, so
+/// never [`SkillChannel::Session`], which only a record can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnChannel {
+    /// The harness's system channel.
+    System,
+    /// The user turn.
+    Prompt,
+}
+
+impl From<TurnChannel> for SkillChannel {
+    fn from(channel: TurnChannel) -> Self {
+        match channel {
+            TurnChannel::System => SkillChannel::System,
+            TurnChannel::Prompt => SkillChannel::Prompt,
+        }
+    }
+}
+
 /// Plan one harness turn's delivery of `skills`, in order, through `channel`
-/// ([`SkillChannel::System`] or [`SkillChannel::Prompt`]) given the skills the
-/// resumed session already `held` (name and digest).
+/// given the skills the resumed session already `held` (name and digest).
 ///
 /// A held skill is recorded `session`. On the system channel its text is
 /// still part of the returned text: that channel is read again on every
@@ -237,7 +257,8 @@ fn delivery_text(skills: &[&LoadedSkill]) -> String {
 #[must_use]
 pub(crate) fn plan_delivery(
     skills: &[LoadedSkill],
-    channel: SkillChannel,
+    channel: TurnChannel,
+    // llmlint: ignore[invalid_states_unrepresentable] A held pair is only ever compared against a located skill's validated (name, digest); a malformed pair read from the best-effort ledger matches nothing, so the skill is delivered again, which is the safe outcome.
     held: &BTreeSet<(String, String)>,
 ) -> (Option<String>, Vec<SkillDelivery>) {
     let mut carried = Vec::new();
@@ -246,7 +267,7 @@ pub(crate) fn plan_delivery(
         .map(|skill| {
             let located = &skill.located;
             let in_session = held.contains(&(located.name.clone(), located.sha256.clone()));
-            if !in_session || channel == SkillChannel::System {
+            if !in_session || channel == TurnChannel::System {
                 carried.push(skill);
             }
             SkillDelivery {
@@ -256,7 +277,7 @@ pub(crate) fn plan_delivery(
                 delivery: if in_session {
                     SkillChannel::Session
                 } else {
-                    channel
+                    channel.into()
                 }
                 .as_str()
                 .to_string(),
@@ -434,7 +455,7 @@ mod tests {
         };
         let skills = [skill("a"), skill("b")];
         let held: BTreeSet<_> = [("a".to_string(), "a-sha".to_string())].into();
-        let (text, records) = plan_delivery(&skills, SkillChannel::Prompt, &held);
+        let (text, records) = plan_delivery(&skills, TurnChannel::Prompt, &held);
         let text = text.unwrap();
         assert!(
             !text.contains("BODY-a") && text.contains("BODY-b"),
@@ -442,18 +463,18 @@ mod tests {
         );
         let channels: Vec<_> = records.iter().map(|r| r.delivery.as_str()).collect();
         assert_eq!(channels, ["session", "prompt"]);
-        let (text, records) = plan_delivery(&skills, SkillChannel::System, &held);
+        let (text, records) = plan_delivery(&skills, TurnChannel::System, &held);
         let text = text.unwrap();
         assert!(text.contains("BODY-a") && text.contains("BODY-b"), "{text}");
         let channels: Vec<_> = records.iter().map(|r| r.delivery.as_str()).collect();
         assert_eq!(channels, ["session", "system"]);
         // A skill whose file changed since is a different skill to the session.
         let stale: BTreeSet<_> = [("b".to_string(), "old".to_string())].into();
-        let (_, records) = plan_delivery(&skills[1..], SkillChannel::Prompt, &stale);
+        let (_, records) = plan_delivery(&skills[1..], TurnChannel::Prompt, &stale);
         assert_eq!(records[0].delivery, "prompt");
         let all: BTreeSet<_> = [("b".to_string(), "b-sha".to_string())].into();
         assert_eq!(
-            plan_delivery(&skills[1..], SkillChannel::Prompt, &all).0,
+            plan_delivery(&skills[1..], TurnChannel::Prompt, &all).0,
             None
         );
     }

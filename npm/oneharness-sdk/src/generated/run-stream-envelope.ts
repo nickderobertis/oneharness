@@ -833,6 +833,10 @@ export interface OverlayTimings {
 }
 /**
  * One required skill as a run delivered it ([`RunResult::skills`]).
+ *
+ * Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
+ * applies when a record is read back (history), so a generated SDK validator
+ * and the runtime refuse the same record.
  */
 export interface SkillDelivery {
   /**
@@ -840,7 +844,7 @@ export interface SkillDelivery {
    * system channel), `prompt` (the user turn), or `session` (the resumed
    * session already held it, so this turn added no copy).
    */
-  delivery: string;
+  delivery: "system" | "prompt" | "session";
   /**
    * The skill's name, as the run required it.
    */

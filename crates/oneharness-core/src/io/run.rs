@@ -51,7 +51,7 @@ use crate::domain::mock::{self, MockDelivery};
 use crate::domain::mode::{ApprovalPosture, ModeHeadless, PermissionMode};
 use crate::domain::report::{
     BatchReport, Capture, FallThrough, FallbackReport, OutputFormat, RunReport, RunResult,
-    SessionReport, SkillChannel, SkillDelivery, Status, SCHEMA_VERSION,
+    SessionReport, SkillDelivery, Status, SCHEMA_VERSION,
 };
 use crate::domain::select::select_specs;
 use crate::domain::session::{self, SessionPlan, SessionRecord};
@@ -1414,9 +1414,9 @@ pub fn run_supervised(
         let mut skill_plan = UnitSkills::default();
         if let Some(ledger) = &skill_ledger {
             let channel = if spec.large_input.system_file_flag.is_some() || unit_replace_system {
-                SkillChannel::System
+                skills::TurnChannel::System
             } else {
-                SkillChannel::Prompt
+                skills::TurnChannel::Prompt
             };
             skill_plan.held_before = harness_plan
                 .resume
@@ -5037,7 +5037,8 @@ fn load_required_skills(
         .collect()
 }
 
-/// The unit's system text with the skills' text after it.
+/// The skills follow the unit's own system text, so an instruction the caller
+/// gave reads before the skills that serve it.
 fn join_system(system: Option<String>, skills: Option<String>) -> Option<String> {
     match (system, skills) {
         (Some(system), Some(skills)) => Some(format!("{system}\n\n{skills}")),
@@ -5056,6 +5057,11 @@ fn record_skill_delivery(
     unit: UnitSkills,
     dry_run: bool,
 ) {
+    // The cancelled case has no end-to-end test: cancelling mid-turn from the
+    // CLI races a signal against the harness reading its input, a flaky test
+    // costing more than this one-arm regression. The proof is this status
+    // match itself, whose other arms the `required_skills` e2e journey
+    // `only_a_result_whose_harness_ran_carries_skill_records` pins.
     if dry_run
         || !matches!(
             result.status,

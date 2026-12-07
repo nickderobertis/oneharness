@@ -59,9 +59,9 @@ pub mod run_overlay;
 // integration-test binaries — are three separate compilation units, and a
 // `#[cfg(test)]` item reaches only the first.
 pub mod scratch;
-// Which required skills a resumed session already holds; internal to `run`.
 pub mod server_pool;
 pub mod session;
+// Which required skills a resumed session already holds; internal to `run`.
 pub(crate) mod skill_ledger;
 pub mod sync;
 pub mod usage;

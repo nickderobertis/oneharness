@@ -389,9 +389,13 @@ mod tests {
         let expected: Vec<PathBuf> = [&start, &repo]
             .iter()
             .flat_map(|dir| {
-                SKILL_ROOTS
-                    .iter()
-                    .map(move |root| dir.join(root).join("outside").join(SKILL_FILE))
+                SKILL_ROOTS.iter().map(move |root| {
+                    // Joined a component at a time, as `load` spells it.
+                    root.split('/')
+                        .fold(dir.to_path_buf(), |path, part| path.join(part))
+                        .join("outside")
+                        .join(SKILL_FILE)
+                })
             })
             .collect();
         assert_eq!(

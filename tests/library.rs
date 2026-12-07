@@ -1966,7 +1966,9 @@ fn required_skills_are_found_and_refused_the_same_way_through_an_in_process_requ
     let delivered = &outcome.report.results[0].skills;
     assert_eq!(delivered.len(), 1, "{delivered:?}");
     assert_eq!(delivered[0].name, "deploy");
-    assert_eq!(delivered[0].skill_md, preferred.display().to_string());
+    // Compared as paths: on Windows the fixture's `.agents/skills` keeps its
+    // `/` while the reported path is spelled with `\` throughout.
+    assert_eq!(std::path::Path::new(&delivered[0].skill_md), preferred);
     assert_eq!(delivered[0].delivery, "prompt");
     assert_eq!(delivered[0].sha256, locate(&cwd, "deploy").unwrap().sha256);
 

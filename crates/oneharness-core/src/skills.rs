@@ -147,7 +147,13 @@ pub(crate) fn load(start: &Path, name: &str) -> Result<LoadedSkill, SkillLookupE
     let mut searched = Vec::new();
     for dir in search_dirs(&start) {
         for root in SKILL_ROOTS {
-            let skill_dir = dir.join(root).join(name);
+            // Joined a component at a time, so every separator in the path is
+            // the platform's own (`.agents\skills` on Windows, not
+            // `.agents/skills`).
+            let skill_dir = root
+                .split('/')
+                .fold(dir.to_path_buf(), |path, part| path.join(part))
+                .join(name);
             let skill_md = skill_dir.join(SKILL_FILE);
             // `metadata` follows a symlink, so a skills directory linked from
             // another (`.claude/skills -> ../.agents/skills`) is found.

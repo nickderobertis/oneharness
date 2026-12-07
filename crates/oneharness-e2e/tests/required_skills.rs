@@ -34,6 +34,13 @@ const ALPHA_BODY: &str = "---\nname: alpha\ndescription: first skill\n---\n\
 const BETA_BODY: &str = "---\nname: beta\ndescription: second skill\n---\n\
                          BETA-INSTRUCTION: run `scripts/check.sh` before answering.\n";
 
+/// `rel`'s `/`-separated components joined under `base` one at a time, so the
+/// path is spelled with the platform's separator, as oneharness reports it.
+fn under(base: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(base.to_path_buf(), |path, part| path.join(part))
+}
+
 fn workspace_bin(name: &str) -> PathBuf {
     let test_exe = std::env::current_exe().expect("test executable path");
     let profile_dir = test_exe
@@ -90,7 +97,7 @@ impl Repo {
     }
 
     fn cwd(&self) -> String {
-        self.root().join("pkg/inner").display().to_string()
+        under(&self.root(), "pkg/inner").display().to_string()
     }
 
     fn path(&self, sub: &str) -> String {
@@ -103,7 +110,7 @@ impl Repo {
         } else {
             ".claude/skills"
         };
-        self.root().join(root).join(name)
+        under(&self.root(), root).join(name)
     }
 
     /// One `oneharness` invocation, hermetic: no config, no ambient
@@ -321,9 +328,9 @@ fn a_missing_or_invalid_skill_refuses_the_run_before_anything_spawns() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("skill `gamma` was not found"), "{stderr}");
     let root = repo.root();
-    for dir in [root.join("pkg/inner"), root.join("pkg"), root.clone()] {
+    for dir in [under(&root, "pkg/inner"), root.join("pkg"), root.clone()] {
         for skills in [".agents/skills", ".claude/skills"] {
-            let path = dir.join(skills).join("gamma").join("SKILL.md");
+            let path = under(&dir, skills).join("gamma").join("SKILL.md");
             assert!(
                 stderr.contains(&path.display().to_string()),
                 "{} not named: {stderr}",
@@ -331,7 +338,7 @@ fn a_missing_or_invalid_skill_refuses_the_run_before_anything_spawns() {
             );
         }
     }
-    let above = root.parent().unwrap().join(".agents/skills/gamma/SKILL.md");
+    let above = under(root.parent().unwrap(), ".agents/skills/gamma/SKILL.md");
     assert!(
         !stderr.contains(&above.display().to_string()),
         "searched above the repository root: {stderr}"

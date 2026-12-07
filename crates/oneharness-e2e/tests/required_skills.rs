@@ -1263,4 +1263,52 @@ fn a_controlled_session_is_handed_a_required_skill_once() {
         "the thread already holds it, so no second copy: {sent:?}"
     );
 }
+
+/// A resume naming a held skill beside a new one hands over only the new
+/// one, records each by its own channel in the order named, and the session
+/// goes on holding the earlier skill through turns that do not name it.
+#[test]
+fn a_resume_mixing_held_and_new_skills_hands_over_only_the_new_one() {
+    let repo = Repo::new("mixed");
+    let turn = |skills: &[&str]| {
+        let mut extra = Vec::new();
+        for skill in skills {
+            extra.extend(["--require-skill", *skill]);
+        }
+        let out = session_turn(&repo, "codex", &extra);
+        assert!(out.status.success(), "{out:?}");
+        json(&out)
+    };
+    let (alpha, beta) = (ALPHA_BODY.trim_end(), BETA_BODY.trim_end());
+    turn(&[]);
+    let first = turn(&["alpha"]);
+    assert_eq!(records(&first["results"][0]), pairs(&[("alpha", "prompt")]));
+
+    let mixed = turn(&["beta", "alpha"]);
+    assert_eq!(
+        records(&mixed["results"][0]),
+        pairs(&[("beta", "prompt"), ("alpha", "session")]),
+        "{mixed}"
+    );
+    let calls = invocations(&repo.dir.join("turns.jsonl"));
+    let stdin = calls[2]["stdin"].as_str().unwrap();
+    assert!(
+        stdin.contains(beta),
+        "beta is new, so it is handed over: {stdin}"
+    );
+    assert!(
+        !stdin.contains(alpha),
+        "alpha is held, so it is not: {stdin}"
+    );
+
+    turn(&["beta"]);
+    let later = turn(&["alpha"]);
+    assert_eq!(
+        records(&later["results"][0]),
+        pairs(&[("alpha", "session")]),
+        "a turn naming only beta must not drop alpha from the session: {later}"
+    );
+    let calls = invocations(&repo.dir.join("turns.jsonl"));
+    assert!(!calls[4]["stdin"].as_str().unwrap().contains(alpha));
+}
 // llmlint: ignore-end[e2e_not_mocked]

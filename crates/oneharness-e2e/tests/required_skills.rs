@@ -122,6 +122,19 @@ impl Repo {
             .args(["--env", profiles.as_str(), "--format", "json"]);
         cmd.output().expect("run oneharness")
     }
+
+    /// A verb that takes no `--env` (`list`, `history`), as hermetic as
+    /// [`Repo::oh`].
+    fn oh_bare(&self, args: &[&str]) -> Output {
+        let mut cmd = Command::new(workspace_bin("oneharness"));
+        for (var, _) in std::env::vars().filter(|(var, _)| var.starts_with("ONEHARNESS_")) {
+            cmd.env_remove(var);
+        }
+        cmd.env("ONEHARNESS_NO_CONFIG", "1")
+            .env("XDG_STATE_HOME", self.path("state"))
+            .env("LOCALAPPDATA", self.path("state"));
+        cmd.args(args).output().expect("run oneharness")
+    }
 }
 
 fn json(output: &Output) -> Value {
@@ -537,5 +550,594 @@ fn a_fallback_chain_moves_past_an_unsupported_candidate_with_the_skills_delivere
     let calls = invocations(&log);
     assert_eq!(calls.len(), 1, "only claude-code was spawned: {calls:?}");
     assert!(delivered("claude-code", &calls[0]).contains(ALPHA_BODY.trim_end()));
+}
+
+/// Everything one invocation was handed: its argv, its stdin and the text of
+/// every file it named while it ran.
+fn everything(invocation: &Value) -> String {
+    let mut text = argv(invocation).join("\n");
+    text.push('\n');
+    text.push_str(invocation["stdin"].as_str().unwrap_or_default());
+    if let Some(files) = invocation["files"].as_object() {
+        for body in files.values() {
+            text.push('\n');
+            text.push_str(body.as_str().unwrap_or_default());
+        }
+    }
+    text
+}
+
+/// A result's skill records as (name, delivery) pairs, in order.
+fn records(result: &Value) -> Vec<(String, String)> {
+    result["skills"]
+        .as_array()
+        .map(|skills| {
+            skills
+                .iter()
+                .map(|s| {
+                    (
+                        s["name"].as_str().unwrap().to_string(),
+                        s["delivery"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(name, delivery)| ((*name).to_string(), (*delivery).to_string()))
+        .collect()
+}
+
+/// One single-turn run of `id` from the repository's subdirectory, its
+/// invocations logged to `log`, with `extra` arguments after the rest.
+fn single(repo: &Repo, id: &str, log: &Path, extra: &[&str]) -> Output {
+    let log_env = format!("MOCK_INVOCATION_LOG={}", log.display());
+    let (b, cwd) = (bin(id), repo.cwd());
+    let mut args = vec![
+        "run",
+        "--harness",
+        id,
+        "--prompt",
+        "status?",
+        "--cwd",
+        &cwd,
+        "--bin",
+        &b,
+        "--mode",
+        "bypass",
+        "--env",
+        &log_env,
+    ];
+    args.extend_from_slice(extra);
+    repo.oh(&args)
+}
+
+/// One turn of the named session `work` on `id`, whose session double keeps
+/// its store under the scratch `home`; every turn's invocation is appended to
+/// `turns.jsonl`.
+fn session_turn(repo: &Repo, id: &str, extra: &[&str]) -> Output {
+    let log = repo.dir.join("turns.jsonl");
+    let log_env = format!("MOCK_INVOCATION_LOG={}", log.display());
+    let home = repo.path("home");
+    let (home_env, sessions_env) = if id == "claude-code" {
+        (
+            format!("CLAUDE_CONFIG_DIR={home}"),
+            "MOCK_CLAUDE_SESSIONS=1",
+        )
+    } else {
+        (format!("CODEX_HOME={home}"), "MOCK_CODEX_SESSIONS=1")
+    };
+    let (b, cwd, store) = (bin(id), repo.cwd(), repo.path("store"));
+    let mut args = vec![
+        "run",
+        "--harness",
+        id,
+        "--session",
+        "work",
+        "--session-dir",
+        &store,
+        "--prompt",
+        "next step?",
+        "--cwd",
+        &cwd,
+        "--bin",
+        &b,
+        "--mode",
+        "bypass",
+        "--env",
+        &log_env,
+        "--env",
+        &home_env,
+        "--env",
+        sessions_env,
+    ];
+    args.extend_from_slice(extra);
+    repo.oh(&args)
+}
+
+/// Every file under `dir`, recursively.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Every registered harness (as `list` reports it) declares it carries
+/// required skills, and a run on each hands the skill's body to the harness
+/// process and records the channel it went through: `system` exactly where
+/// the harness takes a system file, `prompt` everywhere else.
+#[test]
+fn every_registered_harness_is_handed_a_required_skill_through_its_channel() {
+    let repo = Repo::new("every");
+    let list = repo.oh_bare(&["list", "--format", "json"]);
+    assert!(list.status.success(), "{list:?}");
+    let list = json(&list);
+    let harnesses = list["harnesses"].as_array().unwrap();
+    assert!(harnesses.len() >= 8, "{list}");
+    let body = ALPHA_BODY.trim_end();
+    for harness in harnesses {
+        let id = harness["id"].as_str().unwrap();
+        assert_eq!(harness["supports_required_skills"], true, "{id}: {harness}");
+        let channel = if harness["supports_system_file"] == true {
+            "system"
+        } else {
+            "prompt"
+        };
+        let log = repo.dir.join(format!("every-{id}.jsonl"));
+        let out = single(&repo, id, &log, &["--require-skill", "alpha"]);
+        let report = json(&out);
+        assert_eq!(
+            records(&report["results"][0]),
+            pairs(&[("alpha", channel)]),
+            "{id}: {report}"
+        );
+        let calls = invocations(&log);
+        assert!(
+            calls.iter().any(|call| everything(call).contains(body)),
+            "{id}: the skill's body never reached the harness: {calls:?}"
+        );
+    }
+}
+
+/// A skill named twice is found, delivered and recorded once, at its first
+/// place in the list.
+#[test]
+fn a_skill_named_twice_is_delivered_and_recorded_once() {
+    let repo = Repo::new("dedupe");
+    let log = repo.dir.join("dedupe.jsonl");
+    let out = single(
+        &repo,
+        "codex",
+        &log,
+        &[
+            "--require-skill",
+            "alpha",
+            "--require-skill",
+            "beta",
+            "--require-skill",
+            "alpha",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report = json(&out);
+    assert_eq!(
+        records(&report["results"][0]),
+        pairs(&[("alpha", "prompt"), ("beta", "prompt")]),
+        "{report}"
+    );
+    let calls = invocations(&log);
+    assert_eq!(
+        delivered("codex", &calls[0]).matches(ALPHA_MARKER).count(),
+        1,
+        "{}",
+        calls[0]
+    );
+}
+
+/// Supplied system text and required skills share the system channel: the
+/// run's own text first, then each skill, in the appended file or (with
+/// `--replace-system`) the replacing one. Codex has no system file but does
+/// have a replacing knob, so a replacing run delivers there through `system`;
+/// that channel is passed again on every invocation, so a resume of the same
+/// session re-supplies the skill and records `session`.
+#[test]
+fn required_skills_follow_supplied_system_text_in_the_system_channel() {
+    const SYSTEM: &str = "SYSTEM-TEXT-FIRST";
+    let body = ALPHA_BODY.trim_end();
+    let repo = Repo::new("system");
+    for (flag, replace) in [
+        ("--append-system-prompt-file", false),
+        ("--system-prompt-file", true),
+    ] {
+        let log = repo.dir.join(format!("system-{replace}.jsonl"));
+        let mut extra = vec!["--system", SYSTEM, "--require-skill", "alpha"];
+        if replace {
+            extra.push("--replace-system");
+        }
+        let out = single(&repo, "claude-code", &log, &extra);
+        assert!(out.status.success(), "{flag}: {out:?}");
+        let report = json(&out);
+        assert_eq!(
+            records(&report["results"][0]),
+            pairs(&[("alpha", "system")]),
+            "{flag}: {report}"
+        );
+        let calls = invocations(&log);
+        let args = argv(&calls[0]);
+        let file = args
+            .windows(2)
+            .find(|w| w[0] == flag)
+            .map(|w| w[1].clone())
+            .unwrap_or_else(|| panic!("{flag} absent: {args:?}"));
+        let text = calls[0]["files"][&file].as_str().unwrap();
+        let (system, skill) = (text.find(SYSTEM), text.find(body));
+        assert!(
+            matches!((system, skill), (Some(s), Some(k)) if s < k),
+            "{flag}: the system text must come first, then the skill: {text}"
+        );
+    }
+
+    let replacing = [
+        "--system",
+        SYSTEM,
+        "--replace-system",
+        "--require-skill",
+        "alpha",
+    ];
+    let first = session_turn(&repo, "codex", &replacing);
+    assert!(first.status.success(), "{first:?}");
+    let first = json(&first);
+    assert_eq!(first["session"]["phase"], "create", "{first}");
+    assert_eq!(
+        records(&first["results"][0]),
+        pairs(&[("alpha", "system")]),
+        "{first}"
+    );
+    let second = session_turn(&repo, "codex", &replacing);
+    assert!(second.status.success(), "{second:?}");
+    let second = json(&second);
+    assert_eq!(second["session"]["phase"], "continue", "{second}");
+    assert_eq!(
+        records(&second["results"][0]),
+        pairs(&[("alpha", "session")]),
+        "{second}"
+    );
+    let calls = invocations(&repo.dir.join("turns.jsonl"));
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for call in &calls {
+        let files = call["files"].as_object().unwrap();
+        assert!(
+            files
+                .values()
+                .any(|text| text.as_str().is_some_and(|t| t.contains(body))),
+            "the replacing instructions must carry the skill on every turn: {call}"
+        );
+        assert!(
+            !call["stdin"].as_str().unwrap().contains(body),
+            "the skill must not also ride the user turn: {call}"
+        );
+    }
+}
+
+/// A skill whose `SKILL.md` changed since the session was handed it is
+/// delivered again, with the new digest, rather than read as already held.
+#[test]
+fn a_changed_skill_is_delivered_again_on_resume_with_its_new_digest() {
+    let repo = Repo::new("changed");
+    let ok = |out: Output| {
+        assert!(out.status.success(), "{out:?}");
+        json(&out)
+    };
+    ok(session_turn(&repo, "codex", &[]));
+    let second = ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
+    assert_eq!(second["results"][0]["skills"][0]["delivery"], "prompt");
+
+    let updated = format!("{ALPHA_BODY}ALPHA-UPDATED: also cite the file you changed.\n");
+    std::fs::write(repo.skill_dir("alpha").join("SKILL.md"), &updated).unwrap();
+    let third = ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
+    let record = &third["results"][0]["skills"][0];
+    assert_eq!(record["delivery"], "prompt", "{third}");
+    assert_eq!(record["sha256"], sha256(&updated), "{third}");
+    let calls = invocations(&repo.dir.join("turns.jsonl"));
+    assert!(
+        calls[2]["stdin"]
+            .as_str()
+            .unwrap()
+            .contains("ALPHA-UPDATED"),
+        "{}",
+        calls[2]
+    );
+
+    let fourth = ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
+    assert_eq!(
+        fourth["results"][0]["skills"][0]["delivery"], "session",
+        "{fourth}"
+    );
+}
+
+/// The record of which skills a session holds is best-effort: when it is
+/// unreadable, or written by a ledger version this one does not know, the
+/// resume delivers the skill again rather than leave the session without it.
+#[test]
+fn an_unreadable_skill_ledger_redelivers_on_resume() {
+    let repo = Repo::new("corrupt");
+    let ok = |out: Output| {
+        assert!(out.status.success(), "{out:?}");
+        json(&out)
+    };
+    ok(session_turn(&repo, "codex", &[]));
+    ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
+    let ledger = repo.dir.join("store").join("skills");
+    let files = files_under(&ledger);
+    assert!(!files.is_empty(), "no ledger under {}", ledger.display());
+
+    for file in &files {
+        std::fs::write(file, "not json").unwrap();
+    }
+    let third = ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
+    assert_eq!(
+        third["results"][0]["skills"][0]["delivery"], "prompt",
+        "{third}"
+    );
+
+    for file in &files_under(&ledger) {
+        let mut record: Value =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        record["schema_version"] = Value::String("999".to_string());
+        std::fs::write(file, record.to_string()).unwrap();
+    }
+    let fourth = ok(session_turn(&repo, "codex", &["--require-skill", "alpha"]));
+    assert_eq!(
+        fourth["results"][0]["skills"][0]["delivery"], "prompt",
+        "{fourth}"
+    );
+    let calls = invocations(&repo.dir.join("turns.jsonl"));
+    for call in &calls[2..] {
+        assert!(
+            call["stdin"]
+                .as_str()
+                .unwrap()
+                .contains(ALPHA_BODY.trim_end()),
+            "{call}"
+        );
+    }
+}
+
+/// A session whose ledger cannot be written still runs and reports its
+/// skills; stderr warns that a later resume will deliver them again, and it
+/// does.
+#[test]
+fn a_ledger_that_cannot_be_written_warns_and_the_next_resume_redelivers() {
+    let repo = Repo::new("unwritable");
+    // A file where the ledger's directory belongs.
+    std::fs::write(repo.dir.join("store").join("skills"), "in the way").unwrap();
+    let first = session_turn(&repo, "codex", &[]);
+    assert!(first.status.success(), "{first:?}");
+    for turn in ["second", "third"] {
+        let out = session_turn(&repo, "codex", &["--require-skill", "alpha"]);
+        assert!(out.status.success(), "{turn}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("could not record which skills session"),
+            "{turn}: {stderr}"
+        );
+        let report = json(&out);
+        assert_eq!(
+            records(&report["results"][0]),
+            pairs(&[("alpha", "prompt")]),
+            "{turn}: {report}"
+        );
+    }
+    let calls = invocations(&repo.dir.join("turns.jsonl"));
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[2]["stdin"]
+        .as_str()
+        .unwrap()
+        .contains(ALPHA_BODY.trim_end()));
+}
+
+/// A run recording history writes each delivery into its history record,
+/// which needs a reader of history schema 1.13, and `history show` reads it
+/// back.
+#[test]
+fn a_recorded_run_keeps_its_skill_deliveries_in_history() {
+    let repo = Repo::new("history");
+    let history = repo.path("history");
+    let log = repo.dir.join("history.jsonl");
+    let out = single(
+        &repo,
+        "claude-code",
+        &log,
+        &[
+            "--require-skill",
+            "alpha",
+            "--history",
+            "--history-dir",
+            &history,
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let shown = repo.oh_bare(&[
+        "history",
+        "show",
+        "--last",
+        "--all-projects",
+        "--history-dir",
+        &history,
+        "--compact",
+    ]);
+    assert!(shown.status.success(), "{shown:?}");
+    let shown = json(&shown);
+    let record = &shown[0];
+    assert_eq!(record["schema_version"], "1.13", "{record}");
+    assert_eq!(records(record), pairs(&[("alpha", "system")]), "{record}");
+    assert_eq!(
+        record["skills"][0]["sha256"],
+        sha256(ALPHA_BODY),
+        "{record}"
+    );
+    assert_eq!(
+        record["skills"][0]["skill_md"],
+        repo.skill_dir("alpha")
+            .join("SKILL.md")
+            .display()
+            .to_string(),
+        "{record}"
+    );
+}
+
+/// A result carries skill records only when its harness was handed them: a
+/// turn that exits non-zero or times out was; a dry run and a harness whose
+/// binary is missing were not.
+#[test]
+fn only_a_result_whose_harness_ran_carries_skill_records() {
+    let repo = Repo::new("inclusion");
+    let skill = ["--require-skill", "alpha"];
+    let ran = |tag: &str, extra: &[&str], status: &str| {
+        let log = repo.dir.join(format!("{tag}.jsonl"));
+        let mut args = skill.to_vec();
+        args.extend_from_slice(extra);
+        let report = json(&single(&repo, "codex", &log, &args));
+        let result = &report["results"][0];
+        assert_eq!(result["status"], status, "{tag}: {report}");
+        (result.clone(), invocations(&log))
+    };
+
+    let (result, calls) = ran("nonzero", &["--env", "MOCK_EXIT=3"], "nonzero");
+    assert_eq!(records(&result), pairs(&[("alpha", "prompt")]), "{result}");
+    assert_eq!(calls.len(), 1);
+
+    let (result, _) = ran(
+        "timeout",
+        &["--timeout", "1", "--env", "MOCK_SLEEP_MS=20000"],
+        "timeout",
+    );
+    assert_eq!(records(&result), pairs(&[("alpha", "prompt")]), "{result}");
+
+    let log = repo.dir.join("planned.jsonl");
+    let mut args = skill.to_vec();
+    args.push("--print-command");
+    let report = json(&single(&repo, "codex", &log, &args));
+    assert!(report["results"][0].get("skills").is_none(), "{report}");
+    assert!(!log.exists(), "a dry run spawned the harness");
+
+    let missing = format!("codex={}", repo.dir.join("no-such-codex").display());
+    let cwd = repo.cwd();
+    let out = repo.oh(&[
+        "run",
+        "--harness",
+        "codex",
+        "--prompt",
+        "status?",
+        "--require-skill",
+        "alpha",
+        "--cwd",
+        &cwd,
+        "--bin",
+        &missing,
+    ]);
+    let report = json(&out);
+    assert_eq!(report["results"][0]["status"], "skipped", "{report}");
+    assert!(report["results"][0].get("skills").is_none(), "{report}");
+}
+
+/// A batch requiring a skill hands it to every process the batch starts and
+/// records it on every result: under `min-tokens` the forked fan-out would
+/// drop the warm-up's system delivery, so such a batch runs unforked.
+#[test]
+fn every_process_of_a_batch_is_handed_the_required_skills() {
+    let repo = Repo::new("batch");
+    let log = repo.dir.join("batch.jsonl");
+    let home = format!("CLAUDE_CONFIG_DIR={}", repo.path("home"));
+    let out = single(
+        &repo,
+        "claude-code",
+        &log,
+        &[
+            "--prompt",
+            "second?",
+            "--prompt",
+            "third?",
+            "--batch-strategy",
+            "min-tokens",
+            "--require-skill",
+            "alpha",
+            "--env",
+            &home,
+            "--env",
+            "MOCK_CLAUDE_SESSIONS=1",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report = json(&out);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3, "{report}");
+    for result in results {
+        assert_eq!(records(result), pairs(&[("alpha", "system")]), "{report}");
+    }
+    let calls = invocations(&log);
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    for call in &calls {
+        assert!(
+            !argv(call).iter().any(|a| a == "--fork-session"),
+            "a batch requiring skills was forked: {call}"
+        );
+        assert!(
+            delivered("claude-code", call).contains(ALPHA_BODY.trim_end()),
+            "{call}"
+        );
+    }
+}
+
+/// A `SKILL.md` that cannot be read as text refuses the run before anything
+/// spawns, naming the file: one that is not UTF-8 and, where permissions are
+/// enforced, one the user cannot read.
+#[test]
+fn an_unreadable_skill_file_refuses_the_run_before_anything_spawns() {
+    let repo = Repo::new("unreadable");
+    let log = repo.dir.join("never.jsonl");
+    let alpha = repo.skill_dir("alpha").join("SKILL.md");
+    std::fs::write(&alpha, [0xff, 0xfe, 0x00, b'\n']).unwrap();
+    let out = single(&repo, "codex", &log, &["--require-skill", "alpha"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(!log.exists(), "the harness was spawned");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&alpha.display().to_string()) && stderr.contains("not UTF-8"),
+        "{stderr}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let beta = repo.skill_dir("beta").join("SKILL.md");
+        std::fs::set_permissions(&beta, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A superuser reads it anyway, so there is no refusal to observe.
+        if std::fs::read(&beta).is_err() {
+            let out = single(&repo, "codex", &log, &["--require-skill", "beta"]);
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert!(!log.exists(), "the harness was spawned");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains(&format!("skill file `{}` cannot be read", beta.display())),
+                "{stderr}"
+            );
+        }
+        std::fs::set_permissions(&beta, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
 }
 // llmlint: ignore-end[e2e_not_mocked]

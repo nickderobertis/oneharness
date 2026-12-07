@@ -28,6 +28,7 @@ pub(crate) type HeldSkill = (String, String);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct LedgerFile {
+    // llmlint: ignore[invalid_states_unrepresentable] Read as an open string on purpose: a ledger another oneharness version wrote must still parse, then compare unequal to `LEDGER_VERSION` and read as holding nothing, so its skills are delivered again rather than the read failing.
     schema_version: String,
     skills: Vec<LedgerEntry>,
 }

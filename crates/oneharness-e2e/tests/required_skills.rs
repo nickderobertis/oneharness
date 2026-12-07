@@ -659,7 +659,6 @@ fn session_turn(repo: &Repo, id: &str, extra: &[&str]) -> Output {
     repo.oh(&args)
 }
 
-/// Every file under `dir`, recursively.
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -969,7 +968,6 @@ fn an_unreadable_skill_ledger_redelivers_on_resume() {
 #[test]
 fn a_ledger_that_cannot_be_written_warns_and_the_next_resume_redelivers() {
     let repo = Repo::new("unwritable");
-    // A file where the ledger's directory belongs.
     // llmlint: ignore[tests_mirror_real_usage] A store the ledger cannot write into (read-only, full, or obstructed) has no public command that produces it; obstructing the path on disk is the portable way to reach that real failure.
     std::fs::write(repo.dir.join("store").join("skills"), "in the way").unwrap();
     let first = session_turn(&repo, "codex", &[]);

@@ -149,25 +149,25 @@ pub const SCHEMA_VERSION: &str = "0.17";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkillDelivery {
     /// The skill's name, as the run required it.
-    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from a name `skills::validate_name` accepted, and `well_formed` refuses any other when a record is read back.
     #[schemars(
         regex(pattern = r"^[a-z0-9]+(-[a-z0-9]+)*$"),
         length(min = 1, max = 64)
     )]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from a name `skills::validate_name` accepted, and `well_formed` refuses any other when a record is read back.
     pub name: String,
     /// The absolute path of the `SKILL.md` delivered.
-    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from an absolute path `skills::locate` returned.
     #[schemars(regex(pattern = r"^(/|\\\\|[A-Za-z]:[\\/])"))]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from an absolute path `skills::locate` returned.
     pub skill_md: String,
     /// Lowercase hex SHA-256 of that `SKILL.md`'s bytes.
-    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from `skills::locate`'s digest, and `well_formed` refuses any other shape when a record is read back.
     #[schemars(regex(pattern = r"^[0-9a-f]{64}$"))]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from `skills::locate`'s digest, and `well_formed` refuses any other shape when a record is read back.
     pub sha256: String,
     /// How the agent's context came to hold it: `system` (the harness's
     /// system channel), `prompt` (the user turn), or `session` (the resumed
     /// session already held it, so this turn added no copy).
-    // llmlint: ignore[invalid_states_unrepresentable] The shared contract the next consumers build against fixes this as a String; its only producer is `SkillChannel::as_str`, so it holds one of the three documented values, which the schema enumerates and `well_formed` checks on read.
     #[schemars(extend("enum" = ["system", "prompt", "session"]))]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract the next consumers build against fixes this as a String; its only producer is `SkillChannel::as_str`, so it holds one of the three documented values, which the schema enumerates and `well_formed` checks on read.
     pub delivery: String,
 }
 

@@ -2890,7 +2890,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "type": "object",
         "properties": {
           "delivery": {
@@ -2907,11 +2907,13 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
             "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
@@ -4425,7 +4427,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "type": "object",
         "properties": {
           "delivery": {
@@ -4442,11 +4444,13 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
             "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
@@ -7524,7 +7528,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "type": "object",
         "properties": {
           "delivery": {
@@ -7541,11 +7545,13 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
             "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
@@ -10845,7 +10851,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "type": "object",
         "properties": {
           "delivery": {
@@ -10862,11 +10868,13 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
             "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
@@ -14341,7 +14349,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "type": "object",
         "properties": {
           "delivery": {
@@ -14358,11 +14366,13 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
             "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {
@@ -17719,7 +17729,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "type": "object",
         "properties": {
           "delivery": {
@@ -17736,11 +17746,13 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
             "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$"
           },
           "skill_md": {

@@ -1683,7 +1683,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
@@ -1698,11 +1698,13 @@
             "description": "The skill's name, as the run required it.",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])",
             "type": "string"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
@@ -4582,7 +4584,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
@@ -4597,11 +4599,13 @@
             "description": "The skill's name, as the run required it.",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])",
             "type": "string"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
@@ -10985,7 +10989,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
@@ -11000,11 +11004,13 @@
             "description": "The skill's name, as the run required it.",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])",
             "type": "string"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
@@ -14448,7 +14454,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
@@ -14463,11 +14469,13 @@
             "description": "The skill's name, as the run required it.",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])",
             "type": "string"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
@@ -16848,7 +16856,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
@@ -16863,11 +16871,13 @@
             "description": "The skill's name, as the run required it.",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])",
             "type": "string"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
@@ -18456,7 +18466,7 @@
         ]
       },
       "SkillDelivery": {
-        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record.",
+        "description": "One required skill as a run delivered it ([`RunResult::skills`]).\n\nEach field's schema constraint states the rule [`SkillDelivery::well_formed`]\napplies when a record is read back (history), so a generated SDK validator\nand the runtime refuse the same record. No pattern ends in a bare `$`:\nPython's `re` lets that match before a final newline, so the name ends in a\nlookahead for the true end and the digest's length is fixed.",
         "properties": {
           "delivery": {
             "description": "How the agent's context came to hold it: `system` (the harness's\nsystem channel), `prompt` (the user turn), or `session` (the resumed\nsession already held it, so this turn added no copy).",
@@ -18471,11 +18481,13 @@
             "description": "The skill's name, as the run required it.",
             "maxLength": 64,
             "minLength": 1,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])",
             "type": "string"
           },
           "sha256": {
             "description": "Lowercase hex SHA-256 of that `SKILL.md`'s bytes.",
+            "maxLength": 64,
+            "minLength": 64,
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },

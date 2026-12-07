@@ -761,7 +761,9 @@ export interface HistoryLabels {
  *
  * Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
  * applies when a record is read back (history), so a generated SDK validator
- * and the runtime refuse the same record.
+ * and the runtime refuse the same record. No pattern ends in a bare `$`:
+ * Python's `re` lets that match before a final newline, so the name ends in a
+ * lookahead for the true end and the digest's length is fixed.
  */
 export interface SkillDelivery {
   /**

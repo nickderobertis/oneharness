@@ -145,12 +145,14 @@ pub const SCHEMA_VERSION: &str = "0.17";
 ///
 /// Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
 /// applies when a record is read back (history), so a generated SDK validator
-/// and the runtime refuse the same record.
+/// and the runtime refuse the same record. No pattern ends in a bare `$`:
+/// Python's `re` lets that match before a final newline, so the name ends in a
+/// lookahead for the true end and the digest's length is fixed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkillDelivery {
     /// The skill's name, as the run required it.
     #[schemars(
-        regex(pattern = r"^[a-z0-9]+(-[a-z0-9]+)*$"),
+        regex(pattern = r"^[a-z0-9]+(-[a-z0-9]+)*(?![\s\S])"),
         length(min = 1, max = 64)
     )]
     // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from a name `skills::validate_name` accepted, and `well_formed` refuses any other when a record is read back.
@@ -160,7 +162,7 @@ pub struct SkillDelivery {
     // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from an absolute path `skills::locate` returned.
     pub skill_md: String,
     /// Lowercase hex SHA-256 of that `SKILL.md`'s bytes.
-    #[schemars(regex(pattern = r"^[0-9a-f]{64}$"))]
+    #[schemars(regex(pattern = r"^[0-9a-f]{64}$"), length(min = 64, max = 64))]
     // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from `skills::locate`'s digest, and `well_formed` refuses any other shape when a record is read back.
     pub sha256: String,
     /// How the agent's context came to hold it: `system` (the harness's

@@ -3727,12 +3727,14 @@ export const SkillDeliverySchema: z.ZodType<SkillDelivery> = z.looseObject({
   name: z
     .string()
     .min(1)
-    .regex(new RegExp("^[a-z0-9]+(-[a-z0-9]+)*$", "u"))
+    .regex(new RegExp("^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])", "u"))
     .refine((value) => [...value].length <= 64, { message: "Too long: expected at most 64 characters" })
     .refine((value) => value !== undefined, { message: "Required" }),
   sha256: z
     .string()
+    .min(64)
     .regex(new RegExp("^[0-9a-f]{64}$", "u"))
+    .refine((value) => [...value].length <= 64, { message: "Too long: expected at most 64 characters" })
     .refine((value) => value !== undefined, { message: "Required" }),
   skill_md: z
     .string()

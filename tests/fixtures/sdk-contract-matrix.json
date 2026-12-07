@@ -652,6 +652,73 @@
       }
     },
     {
+      "name": "history line run v1.12 accepts a line with no skills key",
+      "root": "history_line",
+      "accepted": true,
+      "value": {
+        "type": "run", "schema_version": "1.12", "history_id": "0198f0d0-7b31-7000-8000-0000000001a1",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-07-19T00:00:01Z", "harness": "codex", "model": null, "prompt": "test",
+        "permission_mode": "default", "status": "ok", "exit_code": 0, "duration_ms": 1000,
+        "started_at": "2026-07-19T00:00:00Z", "finished_at": "2026-07-19T00:00:01Z",
+        "model_ms": 500, "tool_ms": 400, "time_to_first_token_ms": 100,
+        "text": "done", "text_source": "json",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history line run v1.12 rejects even an empty skills, which arrived in v1.13",
+      "root": "history_line",
+      "accepted": false,
+      "value": {
+        "type": "run", "schema_version": "1.12", "history_id": "0198f0d0-7b31-7000-8000-0000000001a2",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-07-19T00:00:01Z", "harness": "codex", "model": null, "prompt": "test",
+        "skills": [],
+        "permission_mode": "default", "status": "ok", "exit_code": 0, "duration_ms": 1000,
+        "started_at": "2026-07-19T00:00:00Z", "finished_at": "2026-07-19T00:00:01Z",
+        "model_ms": 500, "tool_ms": 400, "time_to_first_token_ms": 100,
+        "text": "done", "text_source": "json",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history line run v1.13 accepts the required skills a run delivered",
+      "root": "history_line",
+      "accepted": true,
+      "value": {
+        "type": "run", "schema_version": "1.13", "history_id": "0198f0d0-7b31-7000-8000-0000000001a3",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-07-19T00:00:01Z", "harness": "codex", "model": null, "prompt": "test",
+        "skills": [{"name": "deploy", "skill_md": "/repo/.agents/skills/deploy/SKILL.md", "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6", "delivery": "prompt"}],
+        "permission_mode": "default", "status": "ok", "exit_code": 0, "duration_ms": 1000,
+        "started_at": "2026-07-19T00:00:00Z", "finished_at": "2026-07-19T00:00:01Z",
+        "model_ms": 500, "tool_ms": 400, "time_to_first_token_ms": 100,
+        "text": "done", "text_source": "json",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history line run v1.13 rejects a skill record with a delivery channel outside system, prompt and session",
+      "root": "history_line",
+      "accepted": false,
+      "value": {
+        "type": "run", "schema_version": "1.13", "history_id": "0198f0d0-7b31-7000-8000-0000000001a4",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-07-19T00:00:01Z", "harness": "codex", "model": null, "prompt": "test",
+        "skills": [{"name": "deploy", "skill_md": "/repo/.agents/skills/deploy/SKILL.md", "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6", "delivery": "carrier-pigeon"}],
+        "permission_mode": "default", "status": "ok", "exit_code": 0, "duration_ms": 1000,
+        "started_at": "2026-07-19T00:00:00Z", "finished_at": "2026-07-19T00:00:01Z",
+        "model_ms": 500, "tool_ms": 400, "time_to_first_token_ms": 100,
+        "text": "done", "text_source": "json",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
       "name": "history record v1.0 defaults absent variant identity fields",
       "root": "history_record",
       "accepted": true,

@@ -203,8 +203,20 @@ impl<'de> Deserialize<'de> for HistoryLine {
                 }
             }
             Some("run") => {
+                // Presence, not emptiness: a line before v1.13 carrying even
+                // `skills: []` holds a field its version never had, and the
+                // SDK schemas refuse it the same way. `HistoryRunRecord`'s
+                // defaulted vector cannot tell the two apart once decoded.
+                let carries_skills = value.get("skills").is_some();
                 let run = serde_json::from_value::<HistoryRunRecord>(value)
                     .map_err(serde::de::Error::custom)?;
+                if carries_skills
+                    && !version_at_least(&run.schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
+                {
+                    return Err(serde::de::Error::custom(
+                        "history run line carries `skills`, which arrived in v1.13",
+                    ));
+                }
                 if run.valid() {
                     Ok(Self::Run(run))
                 } else {

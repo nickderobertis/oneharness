@@ -2208,13 +2208,7 @@
                 "oneOf": [
                   {
                     "properties": {
-                      "skills": {
-                        "items": {
-                          "type": "object"
-                        },
-                        "maxItems": 0,
-                        "type": "array"
-                      }
+                      "skills": false
                     },
                     "type": "object"
                   },
@@ -2230,7 +2224,6 @@
                         "items": {
                           "type": "object"
                         },
-                        "minItems": 1,
                         "type": "array"
                       }
                     },
@@ -4892,13 +4885,7 @@
         "oneOf": [
           {
             "properties": {
-              "skills": {
-                "items": {
-                  "type": "object"
-                },
-                "maxItems": 0,
-                "type": "array"
-              }
+              "skills": false
             },
             "type": "object"
           },
@@ -4914,7 +4901,6 @@
                 "items": {
                   "type": "object"
                 },
-                "minItems": 1,
                 "type": "array"
               }
             },
@@ -8113,13 +8099,7 @@
             "oneOf": [
               {
                 "properties": {
-                  "skills": {
-                    "items": {
-                      "type": "object"
-                    },
-                    "maxItems": 0,
-                    "type": "array"
-                  }
+                  "skills": false
                 },
                 "type": "object"
               },
@@ -8135,7 +8115,6 @@
                     "items": {
                       "type": "object"
                     },
-                    "minItems": 1,
                     "type": "array"
                   }
                 },
@@ -11628,13 +11607,7 @@
             "oneOf": [
               {
                 "properties": {
-                  "skills": {
-                    "items": {
-                      "type": "object"
-                    },
-                    "maxItems": 0,
-                    "type": "array"
-                  }
+                  "skills": false
                 },
                 "type": "object"
               },
@@ -11650,7 +11623,6 @@
                     "items": {
                       "type": "object"
                     },
-                    "minItems": 1,
                     "type": "array"
                   }
                 },

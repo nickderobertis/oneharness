@@ -139,6 +139,7 @@ POPULATED: dict[str, Any] = {
     "noMcp": True,
     "noSkills": True,
     "replaceSystem": True,
+    "requireSkills": ["deploy", "lint"],
     "outputDir": "/nowhere/out",
     "outputFormat": "json",
     "passthrough": ["--verbose"],

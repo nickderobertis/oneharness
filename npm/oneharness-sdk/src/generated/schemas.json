@@ -5726,13 +5726,7 @@
                   {
                     "type": "object",
                     "properties": {
-                      "skills": {
-                        "type": "array",
-                        "items": {
-                          "type": "object"
-                        },
-                        "maxItems": 0
-                      }
+                      "skills": false
                     }
                   },
                   {
@@ -5748,8 +5742,7 @@
                         "type": "array",
                         "items": {
                           "type": "object"
-                        },
-                        "minItems": 1
+                        }
                       }
                     },
                     "required": [
@@ -7833,13 +7826,7 @@
           {
             "type": "object",
             "properties": {
-              "skills": {
-                "type": "array",
-                "items": {
-                  "type": "object"
-                },
-                "maxItems": 0
-              }
+              "skills": false
             }
           },
           {
@@ -7855,8 +7842,7 @@
                 "type": "array",
                 "items": {
                   "type": "object"
-                },
-                "minItems": 1
+                }
               }
             },
             "required": [
@@ -11506,13 +11492,7 @@
               {
                 "type": "object",
                 "properties": {
-                  "skills": {
-                    "type": "array",
-                    "items": {
-                      "type": "object"
-                    },
-                    "maxItems": 0
-                  }
+                  "skills": false
                 }
               },
               {
@@ -11528,8 +11508,7 @@
                     "type": "array",
                     "items": {
                       "type": "object"
-                    },
-                    "minItems": 1
+                    }
                   }
                 },
                 "required": [
@@ -14826,13 +14805,7 @@
               {
                 "type": "object",
                 "properties": {
-                  "skills": {
-                    "type": "array",
-                    "items": {
-                      "type": "object"
-                    },
-                    "maxItems": 0
-                  }
+                  "skills": false
                 }
               },
               {
@@ -14848,8 +14821,7 @@
                     "type": "array",
                     "items": {
                       "type": "object"
-                    },
-                    "minItems": 1
+                    }
                   }
                 },
                 "required": [

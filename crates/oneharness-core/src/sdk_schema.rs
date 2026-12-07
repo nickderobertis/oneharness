@@ -689,14 +689,14 @@ fn work_values() -> Vec<serde_json::Value> {
 fn skills_version_gate() -> serde_json::Value {
     serde_json::json!({
         "oneOf": [
-            {"type": "object", "properties": {"skills": {"type": "array", "items": {"type": "object"}, "maxItems": 0}}},
+            {"type": "object", "properties": {"skills": false}},
             {
                 "type": "object",
                 "properties": {
                     "schema_version": versions_schema(
                         &versions_from(FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
                     ),
-                    "skills": {"type": "array", "items": {"type": "object"}, "minItems": 1}
+                    "skills": {"type": "array", "items": {"type": "object"}}
                 },
                 "required": ["skills"]
             }

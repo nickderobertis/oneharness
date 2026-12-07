@@ -57,19 +57,11 @@ export type HistoryStreamEnvelope =
         ) &
         (
           | {
-              /**
-               * @maxItems 0
-               */
-              skills?: {
-                [k: string]: unknown;
-              }[] | undefined;
+              skills?: never | undefined;
               [k: string]: unknown;
             }
           | {
               schema_version?: "1.13" | undefined;
-              /**
-               * @minItems 1
-               */
               skills: {
                 [k: string]: unknown;
               }[];

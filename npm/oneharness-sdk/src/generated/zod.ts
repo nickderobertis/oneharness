@@ -1489,14 +1489,11 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
         ),
         z.union([
           z.looseObject({
-            skills: z.array(z.looseObject({})).max(0).optional(),
+            skills: z.never().optional(),
           }),
           z.looseObject({
             schema_version: z.literal("1.13").optional(),
-            skills: z
-              .array(z.looseObject({}))
-              .min(1)
-              .refine((value) => value !== undefined, { message: "Required" }),
+            skills: z.array(z.looseObject({})).refine((value) => value !== undefined, { message: "Required" }),
           }),
         ]),
       ),
@@ -2911,14 +2908,11 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
       ),
       z.union([
         z.looseObject({
-          skills: z.array(z.looseObject({})).max(0).optional(),
+          skills: z.never().optional(),
         }),
         z.looseObject({
           schema_version: z.literal("1.13").optional(),
-          skills: z
-            .array(z.looseObject({}))
-            .min(1)
-            .refine((value) => value !== undefined, { message: "Required" }),
+          skills: z.array(z.looseObject({})).refine((value) => value !== undefined, { message: "Required" }),
         }),
       ]),
     ),

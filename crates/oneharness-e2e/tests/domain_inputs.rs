@@ -195,6 +195,135 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
     assert!(full.contains("prompt-canary"), "{full}");
 }
 
+/// A sealed run handed required skills, a session to resume, a mock ruleset
+/// and a spy log reports none of them outward: which skills it was given (name,
+/// path, hash), which conversation it continued, what its tools were answered
+/// with, and where that was logged are all content.
+#[test]
+fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() {
+    let scratch = ScratchDir::new("domain-run-inputs").unwrap();
+    let sealed = sealed(&scratch);
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let skill = repo.join(".claude/skills/skill-name-canary");
+    std::fs::create_dir_all(&skill).unwrap();
+    let skill_file = skill.join("SKILL.md");
+    std::fs::write(
+        &skill_file,
+        "---\nname: skill-name-canary\ndescription: synthetic\n---\nskill-body-canary\n",
+    )
+    .unwrap();
+    let rules = scratch.join("rules.json");
+    std::fs::write(
+        &rules,
+        r#"{"rules":[{"match":{"tool":"Bash","event_contains":"mock-match-canary"},"action":{"deny":{"message":"mock-message-canary"}}}]}"#,
+    )
+    .unwrap();
+    let spy = scratch.join("spy-path-canary.jsonl");
+    let run = |extra: &[&str]| {
+        let output = cli()
+            .args(["run", "--config"])
+            .arg(&sealed.config)
+            .arg("--cwd")
+            .arg(&repo)
+            .args(["--prompt", "prompt-canary", "--format", "json"])
+            .args(["--compact", "--timeout", "5"])
+            .args(extra)
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+            .env(
+                "MOCK_STDOUT",
+                r#"{"type":"result","result":"reply-canary"}"#,
+            )
+            .output()
+            .unwrap();
+        let outward = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{outward}");
+        let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
+        (report, outward)
+    };
+    let canaries = [
+        "skill-name-canary",
+        "skill-body-canary",
+        "resume-canary",
+        "mock-match-canary",
+        "mock-message-canary",
+        "spy-path-canary",
+        "prompt-canary",
+        "reply-canary",
+        "root-path-canary",
+    ];
+
+    // The same inputs unsealed are echoed on the report, so their absence
+    // below is the seal's doing and not a run that was never handed them.
+    let open = scratch.join("open.toml");
+    std::fs::write(
+        &open,
+        format!(
+            "harnesses = [\"claude-code\"]\nhistory = false\n[harness.claude-code]\nbin = '{}'\n",
+            binary("oneharness-mock-harness").display()
+        ),
+    )
+    .unwrap();
+    let inputs = [
+        "--require-skill",
+        "skill-name-canary",
+        "--resume",
+        "resume-canary",
+        "--mock-rules",
+        rules.to_str().unwrap(),
+        "--spy-file",
+        spy.to_str().unwrap(),
+    ];
+    let unsealed = cli()
+        .args(["run", "--config"])
+        .arg(&open)
+        .arg("--cwd")
+        .arg(&repo)
+        .args(["--prompt", "p", "--format", "json", "--compact"])
+        .args(inputs)
+        .env("MOCK_STDOUT", r#"{"type":"result","result":"r"}"#)
+        .output()
+        .unwrap();
+    let unsealed: Value = serde_json::from_slice(&unsealed.stdout).expect("a JSON report");
+    assert_eq!(unsealed["resume"], "resume-canary");
+    assert!(unsealed["mock_rules"].is_object(), "{unsealed}");
+    assert!(unsealed["spy_file"].is_string(), "{unsealed}");
+    assert_eq!(
+        unsealed["results"][0]["skills"][0]["name"],
+        "skill-name-canary"
+    );
+
+    let (report, outward) = run(&inputs);
+    for canary in canaries {
+        assert!(!outward.contains(canary), "CLI leaked {canary}: {outward}");
+    }
+    assert_eq!(report["resume"], Value::Null);
+    assert_eq!(report["mock_rules"], Value::Null);
+    assert_eq!(report["spy_file"], Value::Null);
+    let result = &report["results"][0];
+    assert_eq!(result["status"], "ok", "{report}");
+    assert_eq!(result["domain"], "hidden", "{report}");
+    assert_eq!(result.get("skills"), None, "{report}");
+    assert_eq!(result["command"], serde_json::json!([]), "{report}");
+    sealed.assert_nothing_shared_holds(&scratch, &canaries, &[&skill_file, &rules, &spy]);
+
+    // Only the domain record, read with the key, says what the run was handed.
+    let pointers = std::fs::read_to_string(&sealed.pointer).unwrap();
+    let pointer: Value = serde_json::from_str(pointers.lines().last().unwrap()).unwrap();
+    let full = sealed.decrypt(pointer["history_id"].as_str().unwrap());
+    for held in ["skill-name-canary", "resume-canary", "prompt-canary"] {
+        assert!(
+            full.contains(held),
+            "the domain record lacks {held}: {full}"
+        );
+    }
+}
+
 /// Wait for `condition`, as a supervisor would wait for a turn to be in flight.
 #[cfg(unix)]
 fn wait_until(label: &str, mut condition: impl FnMut() -> bool) {

@@ -56,7 +56,11 @@ Plaintext lives in `<root>/live/<id>`. `Domain::open_live` creates a live area;
 `Domain::inherited_live` accepts only areas under that domain's live directory.
 Inherited areas remain owned by their caller; a run removes its own area.
 TMPDIR, harness configuration, the four XDG home directories, and the Codex
-overlay are inside it. Routing does not contain an agent's arbitrary tool
+overlay are inside it, as is a `--control` run's socket, owner-only, whatever
+the root's depth: where its address would pass the platform's unix-socket
+limit (104 bytes on macOS, 108 on Linux) the run binds it, and `oneharness
+interrupt` dials it, through a private alias under `/tmp` (a `0700` directory
+holding one symlink) that is removed at once. Routing does not contain an agent's arbitrary tool
 writes: the boundary guard and safety instructions do that. **macOS sealed
 writes were not measured.** Concurrent adversarial symlink swaps by
 another process running as the same user are out of scope: guard rules,

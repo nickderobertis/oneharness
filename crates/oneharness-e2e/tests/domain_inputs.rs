@@ -210,11 +210,13 @@ fn wait_until(label: &str, mut condition: impl FnMut() -> bool) {
 fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
     use oneharness_core::io::confidentiality::Domain;
     use std::process::Stdio;
-    // The control socket is bound inside the live area, so every directory
-    // above it spends `sun_path`'s budget (104 bytes on macOS): a short store
-    // under the canonical `/tmp`, a one-letter area and a one-letter session.
-    let scratch = ScratchDir::under(&std::fs::canonicalize("/tmp").unwrap(), "si").unwrap();
-    let sealed = sealed(&scratch);
+    // The control socket is bound inside the live area, under a domain root
+    // deeper than any unix-socket address (104 bytes on macOS, 108 on Linux):
+    // the run binds it there and the interrupt reaches it there.
+    let scratch = ScratchDir::new("si").unwrap();
+    let deep = scratch.join("d".repeat(120));
+    std::fs::create_dir(&deep).unwrap();
+    let sealed = sealed(&deep);
     let config =
         oneharness_core::domain::config::parse(&std::fs::read_to_string(&sealed.config).unwrap())
             .unwrap();

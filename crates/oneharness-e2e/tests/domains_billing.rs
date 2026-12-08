@@ -598,15 +598,16 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
 #[cfg(unix)]
 #[test]
 fn sealed_interrupt_cli_encrypts_socket_frames() {
-    use oneharness_core::domain::control::{socket_path, ControlReason, ControlResponse};
+    use oneharness_core::domain::control::{sealed_socket_path, ControlReason, ControlResponse};
     use oneharness_core::io::confidentiality::Domain;
     use std::io::{BufRead, Write};
     for (passes, blocked) in [(false, false), (true, false), (true, true)] {
-        // The socket is bound inside the live area, so every directory above it
-        // spends `sun_path`'s budget (104 bytes on macOS, whose `$TMPDIR` alone
-        // is half of it): a short store under the canonical `/tmp`.
-        let scratch = ScratchDir::under(&std::fs::canonicalize("/tmp").unwrap(), "int").unwrap();
-        let config_path = config(&scratch, "claude-code");
+        // A domain root deeper than any unix-socket address: the socket is
+        // inside the live area all the same, and the CLI has to reach it there.
+        let scratch = ScratchDir::new("int").unwrap();
+        let deep = scratch.join("d".repeat(120));
+        std::fs::create_dir(&deep).unwrap();
+        let config_path = config(&deep, "claude-code");
         let config =
             oneharness_core::domain::config::parse(&std::fs::read_to_string(&config_path).unwrap())
                 .unwrap();
@@ -616,9 +617,18 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
         if blocked {
             std::fs::create_dir_all(domain.root().join("history/history/cli-interrupt")).unwrap();
         }
-        let path = socket_path(&live.path().join("session"), "s").unwrap();
+        let path = sealed_socket_path(&live.path().join("session"), "s");
+        assert!(path.as_os_str().len() + 1 > 108, "{}", path.display());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // This stand-in for the run speaks raw frames, so it binds by hand, and
+        // by hand an address this long is only bindable through a link to its
+        // directory. The CLI under test is told nothing of the link.
+        let link = ScratchDir::under(&std::fs::canonicalize("/tmp").unwrap(), "int-link").unwrap();
+        std::os::unix::fs::symlink(path.parent().unwrap(), link.join("d")).unwrap();
+        let listener =
+            std::os::unix::net::UnixListener::bind(link.join("d").join(path.file_name().unwrap()))
+                .unwrap();
+        assert!(path.exists());
         listener.set_nonblocking(true).unwrap();
         let server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

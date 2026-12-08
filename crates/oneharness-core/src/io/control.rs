@@ -2325,6 +2325,104 @@ mod imp {
     /// listening on it, so two concurrent runs of the same session name cannot
     /// silently steal each other's address.
     pub fn bind(path: &Path, starts_on: ControlShape) -> io::Result<ControlListener> {
+        bind_at(path, starts_on, false)
+    }
+
+    /// [`bind`] for a sealed run, whose socket sits inside its domain's live
+    /// area: an address past `sun_path` is bound through a [`ShortAlias`]
+    /// rather than refused, because the root's depth is the domain's and no
+    /// session name can buy it back.
+    pub fn bind_sealed(path: &Path, starts_on: ControlShape) -> io::Result<ControlListener> {
+        bind_at(path, starts_on, true)
+    }
+
+    /// A short, private name for a directory whose own path is too long to
+    /// address a unix socket in: a fresh `0700` directory holding one symlink
+    /// to it. `bind` and `connect` resolve the link, so the socket itself stays
+    /// where it was asked for and only the address handed to the kernel is
+    /// short. Nothing outlives the call that needed it: the kernel keeps no
+    /// path once a socket is bound or a connection made, and the drop removes
+    /// both entries.
+    pub(super) struct ShortAlias {
+        dir: PathBuf,
+    }
+
+    impl ShortAlias {
+        /// The one entry inside the alias directory.
+        const LINK: &'static str = "d";
+
+        pub(super) fn of(target: &Path) -> io::Result<Self> {
+            use std::os::unix::fs::DirBuilderExt;
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            // `/tmp` before the process's own temporary directory: a sealed
+            // child's `TMPDIR` is inside its live area, which is the very depth
+            // being escaped.
+            let mut last = io::Error::new(io::ErrorKind::NotFound, "no temporary directory");
+            for root in [PathBuf::from("/tmp"), std::env::temp_dir()] {
+                for _ in 0..16 {
+                    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let dir = root.join(format!("oh-{}-{serial}", std::process::id()));
+                    // Created, never adopted: a directory already there under
+                    // this name is somebody else's, and a symlink placed in it
+                    // would be theirs to redirect.
+                    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                        Ok(()) => {
+                            let alias = ShortAlias { dir };
+                            std::os::unix::fs::symlink(target, alias.dir.join(Self::LINK))?;
+                            return Ok(alias);
+                        }
+                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => last = err,
+                        Err(err) => {
+                            last = err;
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(last)
+        }
+
+        /// The short address of `file` in the aliased directory.
+        pub(super) fn address(&self, file: &std::ffi::OsStr) -> PathBuf {
+            self.dir.join(Self::LINK).join(file)
+        }
+    }
+
+    impl Drop for ShortAlias {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.dir.join(Self::LINK));
+            let _ = std::fs::remove_dir(&self.dir);
+        }
+    }
+
+    /// The address to hand the kernel for the socket at `path`: `path` itself
+    /// when it fits `sun_path`, else its spelling through a [`ShortAlias`] of
+    /// its directory (returned so it lives until the caller has used it).
+    fn short_address(path: &Path) -> io::Result<(PathBuf, Option<ShortAlias>)> {
+        if crate::domain::control::socket_address_within_limit(path).is_ok() {
+            return Ok((path.to_path_buf(), None));
+        }
+        let (Some(parent), Some(file)) = (path.parent(), path.file_name()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the control socket path names no file",
+            ));
+        };
+        let alias = ShortAlias::of(parent)?;
+        let address = alias.address(file);
+        crate::domain::control::socket_address_within_limit(&address).map_err(|too_long| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "no address of at most {} bytes reaches the control socket",
+                    too_long.limit()
+                ),
+            )
+        })?;
+        Ok((address, Some(alias)))
+    }
+
+    fn bind_at(path: &Path, starts_on: ControlShape, sealed: bool) -> io::Result<ControlListener> {
         // Canonicalize the directory before binding: the socket path is an
         // address handed to a *different* process, and a relative one resolves
         // differently depending on where that process runs.
@@ -2345,27 +2443,34 @@ mod imp {
         // re-checked on what will actually be bound. Said in the same words as
         // the pre-spawn refusal rather than as the kernel's bare
         // `ENAMETOOLONG`, which names no limit and suggests no remedy.
-        crate::domain::control::socket_address_within_limit(path).map_err(|too_long| {
-            // The caller's diagnostic already names the path, so this states only
-            // what resolving it changed: the budget, and the length that broke it.
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "resolving it produced an address of {} bytes, past this platform's {}-byte \
-                     unix-socket address limit (`sun_path`, terminating NUL included)",
-                    too_long.bytes(),
-                    too_long.limit()
-                ),
-            )
-        })?;
+        if !sealed {
+            crate::domain::control::socket_address_within_limit(path).map_err(|too_long| {
+                // The caller's diagnostic already names the path, so this states only
+                // what resolving it changed: the budget, and the length that broke it.
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "resolving it produced an address of {} bytes, past this platform's \
+                         {}-byte unix-socket address limit (`sun_path`, terminating NUL included)",
+                        too_long.bytes(),
+                        too_long.limit()
+                    ),
+                )
+            })?;
+        }
         if let Some(parent) = path.parent() {
             // The directory holds addressable levers over running agents, so
             // owner-only is a requirement, not a preference: failing to narrow it
             // must abort the run rather than leave a wider default in place.
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
+        // What the kernel is handed, which for a sealed socket deep in its
+        // domain is a short alias of `path`. The liveness probe goes through it
+        // too: dialled at the long spelling it would fail for the length alone
+        // and a listening run's socket would be removed as stale.
+        let (address, alias) = short_address(path)?;
         if path.exists() {
-            if UnixStream::connect(path).is_ok() {
+            if UnixStream::connect(&address).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
                     "another run is already listening on this session's control socket",
@@ -2373,7 +2478,8 @@ mod imp {
             }
             std::fs::remove_file(path)?;
         }
-        let listener = UnixListener::bind(path)?;
+        let listener = UnixListener::bind(&address)?;
+        drop(alias);
         // 0600: the socket is a lever over a running agent, so only its owner
         // may address it.
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -2485,8 +2591,32 @@ mod imp {
         request: &ControlRequest,
         observe: impl FnOnce(&str),
     ) -> ControlResponse {
+        send_at(path, false, request, observe)
+    }
+
+    /// [`send_observed`] to a socket [`bind_sealed`] bound: dialled through a
+    /// [`ShortAlias`] when its own address is past `sun_path`.
+    pub fn send_sealed_observed(
+        path: &Path,
+        request: &ControlRequest,
+        observe: impl FnOnce(&str),
+    ) -> ControlResponse {
+        send_at(path, true, request, observe)
+    }
+
+    fn send_at(
+        path: &Path,
+        sealed: bool,
+        request: &ControlRequest,
+        observe: impl FnOnce(&str),
+    ) -> ControlResponse {
         use std::io::{BufRead, BufReader, Read, Write};
-        let mut stream = match UnixStream::connect(path) {
+        let connected = if sealed {
+            short_address(path).and_then(|(address, _alias)| UnixStream::connect(address))
+        } else {
+            UnixStream::connect(path)
+        };
+        let mut stream = match connected {
             Ok(stream) => stream,
             Err(err) => {
                 return ControlResponse::refused(
@@ -2588,6 +2718,18 @@ mod imp {
         ))
     }
 
+    pub fn bind_sealed(path: &Path, starts_on: ControlShape) -> io::Result<ControlListener> {
+        bind(path, starts_on)
+    }
+
+    pub fn send_sealed_observed(
+        path: &Path,
+        request: &ControlRequest,
+        observe: impl FnOnce(&str),
+    ) -> ControlResponse {
+        send_observed(path, request, observe)
+    }
+
     pub fn send_observed(
         path: &Path,
         request: &ControlRequest,
@@ -2639,6 +2781,26 @@ pub fn send_observed(
     observe: impl FnOnce(&str),
 ) -> ControlResponse {
     imp::send_observed(path, request, observe)
+}
+
+/// Bind a sealed run's control socket at `path`, which is inside its domain's
+/// live area ([`crate::domain::control::sealed_socket_path`]).
+///
+/// Unlike [`bind`], an address past this platform's `sun_path` budget still
+/// binds: the socket is created where `path` says, owner-only, through a short
+/// private alias of its directory that is removed before this returns. A domain
+/// root may be any depth, so the limit is not the domain owner's to fix.
+pub fn bind_sealed(path: &Path, starts_on: ControlShape) -> io::Result<ControlListener> {
+    imp::bind_sealed(path, starts_on)
+}
+
+/// [`send_observed`] to a socket [`bind_sealed`] bound, whatever its length.
+pub fn send_sealed_observed(
+    path: &Path,
+    request: &ControlRequest,
+    observe: impl FnOnce(&str),
+) -> ControlResponse {
+    imp::send_sealed_observed(path, request, observe)
 }
 
 /// Whether this platform can open a control socket at all.
@@ -4649,16 +4811,109 @@ mod sealed_interrupt_tests {
     use crate::io::scratch::ScratchDir;
     use std::io::{Read, Write};
 
+    /// A domain root may be any depth, and the socket stays under it: here the
+    /// in-root address is far past macOS's 104-byte `sun_path` (and Linux's
+    /// 108), which a plain bind refuses.
+    #[test]
+    fn a_sealed_control_socket_binds_owner_only_under_a_root_too_deep_to_address() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = ScratchDir::new("sealed-deep").unwrap();
+        let root = scratch.join("r".repeat(120)).join("domain");
+        let config = crate::domain::config::parse(&format!(
+            "[domains.synthetic]\nroot = '{}'\nkey = {{file = '{}'}}\n",
+            root.display(),
+            scratch.join("key").display()
+        ))
+        .unwrap();
+        let domain = Domain::new("synthetic".into(), config.domains["synthetic"].clone()).unwrap();
+        let live = domain.open_live("turn").unwrap();
+        let session = "node-scope-1786808430370-3422037-worker-skill";
+        let path =
+            crate::domain::control::sealed_socket_path(&live.path().join("session"), session);
+        assert!(path.starts_with(live.path()), "{}", path.display());
+        assert!(
+            path.as_os_str().len() + 1 > 104
+                && crate::domain::control::socket_address_within_limit(&path).is_err(),
+            "{} must be past every platform's limit to prove anything",
+            path.display()
+        );
+        // The unsealed rule is unchanged: this address is refused, not aliased.
+        assert_eq!(
+            bind(&path, ControlShape::ClaudeControlRequest)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
+
+        let mut listener = bind_sealed(&path, ControlShape::ClaudeControlRequest).unwrap();
+        // Bound where it was asked for, inside the domain, and private to its
+        // owner: the socket itself and the directory that lists it.
+        let bound = listener.path().to_path_buf();
+        assert_eq!(bound, std::fs::canonicalize(&path).unwrap());
+        assert!(bound.starts_with(std::fs::canonicalize(live.path()).unwrap()));
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&bound), 0o600);
+        assert_eq!(mode(bound.parent().unwrap()), 0o700);
+
+        // Reachable from the other side, by the path that side derives: the run
+        // answers (no turn is open), which `not_running` would not be.
+        let answer = send_sealed_observed(&path, &ControlRequest::interrupt(), |_| {});
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap()["reason"],
+            "no_active_turn",
+            "{answer:?}"
+        );
+        // A second run of the session sees the first listening rather than
+        // removing its socket as stale.
+        assert_eq!(
+            bind_sealed(&path, ControlShape::ClaudeControlRequest)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::AddrInUse)
+        );
+        // The plain dial cannot reach it, which is why the sealed one exists.
+        assert!(!send(&path, &ControlRequest::interrupt()).is_ok());
+
+        listener.finish();
+        drop(listener);
+        assert!(!bound.exists(), "the socket goes with the run");
+        // …and a socket nobody listens on is `not_running`, not an error.
+        let gone = send_sealed_observed(&path, &ControlRequest::interrupt(), |_| {});
+        assert_eq!(
+            serde_json::to_value(&gone).unwrap()["reason"],
+            "not_running"
+        );
+        live.close().unwrap();
+    }
+
+    /// The alias a deep socket is reached through is the caller's alone and
+    /// gone when it is dropped: nothing of a sealed run is left outside its root.
+    #[test]
+    fn a_short_alias_is_private_and_leaves_nothing_behind() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = ScratchDir::new("sealed-alias").unwrap();
+        let alias = imp::ShortAlias::of(&scratch).unwrap();
+        let address = alias.address(std::ffi::OsStr::new("x.sock"));
+        let dir = address.parent().unwrap().parent().unwrap().to_path_buf();
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        std::fs::write(scratch.join("x.sock"), "through the link").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&address).unwrap(),
+            "through the link"
+        );
+        crate::domain::control::socket_address_within_limit(&address).unwrap();
+        drop(alias);
+        assert!(!dir.exists());
+        assert!(scratch.join("x.sock").exists(), "only the alias is removed");
+    }
+
     #[test]
     fn socket_interrupts_seal_http_bodies_and_shape_refusals() {
         for status in [200, 500, 0] {
-            // Under the canonical `/tmp`: this directory holds the control
-            // socket, and macOS's `$TMPDIR` overruns `sun_path` before a name.
-            let scratch = ScratchDir::under(
-                &std::fs::canonicalize("/tmp").unwrap(),
-                &format!("sealed-control-{status}"),
-            )
-            .unwrap();
+            let scratch = ScratchDir::new(&format!("sealed-control-{status}")).unwrap();
             let config = crate::domain::config::parse(&format!(
                 "[domains.synthetic]\nroot = '{}'\nkey = {{file = '{}'}}\n",
                 scratch.join("domain").display(),
@@ -4716,8 +4971,13 @@ mod sealed_interrupt_tests {
                 None,
             )
             .unwrap();
-            let path = scratch.join("control.sock");
-            let mut listener = bind(&path, ControlShape::OpencodeHttp).unwrap();
+            // Where a sealed run binds it: inside the live area, however deep
+            // the host's temporary directory puts that.
+            let path = crate::domain::control::sealed_socket_path(
+                &live.path().join("session"),
+                "synthetic-session",
+            );
+            let mut listener = bind_sealed(&path, ControlShape::OpencodeHttp).unwrap();
             listener.handle_ref().seal_with(store.clone(), live.clone());
             listener
                 .handle_ref()
@@ -4726,7 +4986,7 @@ mod sealed_interrupt_tests {
             if status == 0 {
                 std::fs::write(domain.root().join("history/history"), "blocked").unwrap();
             }
-            let response = send(&path, &ControlRequest::interrupt());
+            let response = send_sealed_observed(&path, &ControlRequest::interrupt(), |_| {});
             assert_eq!(response.is_ok(), status == 200);
             assert!(!serde_json::to_string(&response)
                 .unwrap()

@@ -1286,6 +1286,21 @@ pub fn socket_path(dir: &Path, name: &str) -> Result<PathBuf, SocketAddressTooLo
     }
 }
 
+/// The socket backing session `name` of a sealed run, whose session store `dir`
+/// is inside its domain's live area: [`socket_path`] wherever that fits, and
+/// otherwise the shortest name in the same directory.
+///
+/// Never refused. A sealed socket must stay under its domain's root, whose
+/// depth is the domain's own and can exceed [`SOCKET_ADDRESS_MAX`] before any
+/// file name is added, so the address is not held to the budget here: the run
+/// that binds it and the `oneharness interrupt` that dials it both reach it
+/// through a short alias (`io::control::bind_sealed`). Pure, and the same from
+/// both sides.
+#[must_use]
+pub fn sealed_socket_path(dir: &Path, name: &str) -> PathBuf {
+    socket_path(dir, name).unwrap_or_else(|too_long| too_long.path().to_path_buf())
+}
+
 /// Whether `path` can be bound as a unix-socket address on this platform — the
 /// same budget [`socket_path`] builds against, checked against an address that
 /// has already been resolved (canonicalized) rather than one being built.

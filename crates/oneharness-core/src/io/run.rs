@@ -1862,13 +1862,22 @@ fn run_inner(
             // `sun_path` budget is a run whose control channel could never have
             // existed, and a supervisor told the lever is there must not find out
             // by interrupting into nothing.
-            let path = control::socket_path(&wiring.dir, &wiring.name)
-                .map_err(|source| OneharnessError::ControlSocketAddress { source })?;
-            Some(control_io::bind(&path, starts_on).map_err(|source| {
-                OneharnessError::ControlSocket {
-                    path: path.display().to_string(),
-                    source,
-                }
+            //
+            // A sealed run's store is inside its domain's live area, as deep as
+            // the domain's root is: its socket binds there whatever that costs.
+            let (path, bound) = if sealed.is_some() {
+                let path = control::sealed_socket_path(&wiring.dir, &wiring.name);
+                let bound = control_io::bind_sealed(&path, starts_on);
+                (path, bound)
+            } else {
+                let path = control::socket_path(&wiring.dir, &wiring.name)
+                    .map_err(|source| OneharnessError::ControlSocketAddress { source })?;
+                let bound = control_io::bind(&path, starts_on);
+                (path, bound)
+            };
+            Some(bound.map_err(|source| OneharnessError::ControlSocket {
+                path: path.display().to_string(),
+                source,
             })?)
         }
         None => None,

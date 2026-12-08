@@ -11,7 +11,7 @@
 //! nobody is listening on (`not_running`).
 
 use oneharness_core::domain::control::{
-    socket_path, ControlReason, ControlRequest, ControlResponse, RedirectInput,
+    sealed_socket_path, socket_path, ControlReason, ControlRequest, ControlResponse, RedirectInput,
 };
 use oneharness_core::domain::harness;
 use oneharness_core::errors::OneharnessError;
@@ -81,11 +81,22 @@ fn run_inner(args: &InterruptArgs, sealed: Option<SealedContext>) -> Result<i32,
     // this platform cannot bind is a usage error here too: no run could be
     // listening on it, and reporting `not_running` would blame the run for the
     // store's depth.
-    let path = socket_path(&dir, &args.session)
-        .map_err(|source| OneharnessError::ControlSocketAddress { source })?;
+    // A sealed run's socket is inside its domain, bound whatever the root's
+    // depth, so it is dialled the same way rather than refused for its length.
+    let path = if sealed.is_some() {
+        sealed_socket_path(&dir, &args.session)
+    } else {
+        socket_path(&dir, &args.session)
+            .map_err(|source| OneharnessError::ControlSocketAddress { source })?
+    };
     let mut raw_response = String::new();
     let mut response = refuse_unsupported(&dir, &cwd, &args.session).unwrap_or_else(|| {
-        control::send_observed(&path, &request, |frame| raw_response = frame.to_string())
+        let observe = |frame: &str| raw_response = frame.to_string();
+        if sealed.is_some() {
+            control::send_sealed_observed(&path, &request, observe)
+        } else {
+            control::send_observed(&path, &request, observe)
+        }
     });
     if let Some((domain, live)) = sealed {
         let id = live

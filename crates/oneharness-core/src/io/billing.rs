@@ -59,24 +59,23 @@ pub fn prepare(
     for name in ["TMPDIR", "TMP", "TEMP"] {
         env.push((name.into(), live.tmp().to_string_lossy().into_owned()));
     }
+    let home_id = uuid::Uuid::now_v7().to_string();
     let home = live
-        .path()
-        .join("homes")
-        .join(uuid::Uuid::now_v7().to_string());
-    std::fs::create_dir_all(&home).map_err(|_| BillingFailure)?;
+        .child_directory(&["homes", &home_id])
+        .map_err(|_| BillingFailure)?;
     for name in ["HOME", "USERPROFILE"] {
         env.push((name.into(), home.to_string_lossy().into_owned()));
     }
     for (name, directory) in [("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")] {
-        let path = home.join(directory);
-        std::fs::create_dir_all(&path).map_err(|_| BillingFailure)?;
+        let path = live
+            .child_directory(&["homes", &home_id, directory])
+            .map_err(|_| BillingFailure)?;
         env.push((name.into(), path.to_string_lossy().into_owned()));
     }
     for kind in ["CACHE", "CONFIG", "DATA", "STATE"] {
         let path = live
-            .path()
-            .join(format!("xdg-{}", kind.to_ascii_lowercase()));
-        std::fs::create_dir_all(&path).map_err(|_| BillingFailure)?;
+            .child_directory(&[&format!("xdg-{}", kind.to_ascii_lowercase())])
+            .map_err(|_| BillingFailure)?;
         env.push((
             format!("XDG_{kind}_HOME"),
             path.to_string_lossy().into_owned(),

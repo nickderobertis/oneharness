@@ -339,12 +339,12 @@ cleared_domains = ["synthetic"]
 fn interactive_billing_checks_key_before_launch_and_fails_closed() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    for status in [200, 302, 401, 0, -1, -2, -3] {
+    for status in [200, 302, 401, 0, -1, -2, -3, -4] {
         let scratch = ScratchDir::new(&format!("interactive-billing-{status}")).unwrap();
         let config = config(&scratch, "claude-code");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let server = if status > 0 || status == -3 {
+        let server = if status > 0 || status == -3 || status == -4 {
             Some(std::thread::spawn(move || {
                 let status = if status == -3 { 200 } else { status };
                 listener.set_nonblocking(true).unwrap();
@@ -353,7 +353,9 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
                             stream
-                                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                                .set_read_timeout(Some(std::time::Duration::from_secs(
+                                    if status == -4 { 15 } else { 2 },
+                                )))
                                 .unwrap();
                             let mut bytes = [0; 4096];
                             let len = stream.read(&mut bytes).unwrap();
@@ -362,6 +364,12 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
                             assert!(request
                                 .to_ascii_lowercase()
                                 .contains("x-api-key: synthetic-key"));
+                            if status == -4 {
+                                // Keep the response open until the real HTTP client's deadline closes it.
+                                let mut remaining = Vec::new();
+                                stream.read_to_end(&mut remaining).unwrap();
+                                break;
+                            }
                             write!(stream, "HTTP/1.1 {status} Reply\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
                             break;
                         }
@@ -382,7 +390,7 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child
             .args(["--ignored", "--exact", "interactive_billing_child"])
-            .env("BILLING_TEST_CONFIG", config)
+            .env("BILLING_TEST_CONFIG", &config)
             .env(
                 "ONEHARNESS_ANTHROPIC_KEY_CHECK_URL",
                 format!("http://{address}/v1/models"),
@@ -406,6 +414,7 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
         if status == 200 {
             child.env("BILLING_TEST_SUCCESS", "1");
         }
+        let started = std::time::Instant::now();
         let output = child.output().unwrap();
         if let Some(server) = server {
             server.join().unwrap();
@@ -416,6 +425,34 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        if status == -4 {
+            assert!(started.elapsed() >= std::time::Duration::from_secs(9));
+            assert!(started.elapsed() < std::time::Duration::from_secs(15));
+            let parsed =
+                oneharness_core::domain::config::parse(&std::fs::read_to_string(&config).unwrap())
+                    .unwrap();
+            let domain = oneharness_core::io::confidentiality::Domain::from_config(&parsed)
+                .unwrap()
+                .unwrap();
+            assert!(!domain.root().join("live/interactive").exists());
+            let objects: Vec<_> = std::fs::read_dir(domain.root().join("history/billing"))
+                .unwrap()
+                .collect();
+            assert_eq!(objects.len(), 1);
+            let id = objects[0].as_ref().unwrap().file_name();
+            let reference = format!("synthetic:billing/{}", id.to_str().unwrap())
+                .parse()
+                .unwrap();
+            let evidence: Value = serde_json::from_slice(
+                &domain
+                    .store()
+                    .unwrap()
+                    .get(&reference, "stalled-preflight-test")
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(evidence["stdout"], "\n000", "{evidence}");
+        }
     }
 }
 
@@ -820,4 +857,134 @@ fn interactive_billing_refuses_missing_http_client_and_seals_its_spawn_error() {
         error.contains("failed to spawn") && error.contains("curl"),
         "{error}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
+    use oneharness_core::io::confidentiality::Domain;
+    let scratch = ScratchDir::new("billing-child-links").unwrap();
+    let path = config(&scratch, "opencode");
+    let parsed =
+        oneharness_core::domain::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let domain = Domain::from_config(&parsed).unwrap().unwrap();
+    let live = domain.open_live("inherited").unwrap();
+    let spawned = scratch.join("spawned");
+    let run = || {
+        Command::new(bin("oneharness"))
+            .args(["run", "--config"])
+            .arg(&path)
+            .args([
+                "--prompt",
+                "symlink-prompt-canary",
+                "--format",
+                "json",
+                "--timeout",
+                "5",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .envs(live.child_env())
+            .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
+            .env("MOCK_ARGV_FILE", &spawned)
+            .output()
+            .unwrap()
+    };
+    let outside = scratch.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    for name in ["homes", "xdg-cache", "xdg-config", "xdg-data", "xdg-state"] {
+        let path = live.path().join(name);
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        let failed = run();
+        let report: Value = serde_json::from_slice(&failed.stdout).unwrap();
+        assert_eq!(
+            report["results"][0]["failure_kind"], "billing",
+            "{name}: {failed:?}"
+        );
+        assert!(!spawned.exists());
+        let outward = format!(
+            "{}{}",
+            String::from_utf8_lossy(&failed.stdout),
+            String::from_utf8_lossy(&failed.stderr)
+        );
+        assert!(!outward.contains("canary") && !outward.contains(outside.to_str().unwrap()));
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        std::fs::remove_file(&path).unwrap();
+        let recovered = run();
+        assert!(recovered.status.success(), "{recovered:?}");
+        assert!(spawned.exists());
+        std::fs::remove_file(&spawned).unwrap();
+    }
+    live.close().unwrap();
+}
+
+#[test]
+fn native_transcript_billing_evidence_changes_the_runner_result() {
+    for credential in ["key", "subscription"] {
+        let scratch = ScratchDir::new("native-billing-evidence").unwrap();
+        let path = config(&scratch, "claude-code");
+        let output = Command::new(bin("oneharness"))
+            .args(["run", "--config"]).arg(path)
+            .args(["--prompt", "native-prompt-canary", "--format", "json", "--timeout", "5"])
+            .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
+            .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
+            .env("MOCK_BILLING_TRANSCRIPT", serde_json::json!({"type":"api-request-route", "credential":credential}).to_string())
+            .output().unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result = &report["results"][0];
+        assert_eq!(report["results"].as_array().unwrap().len(), 1);
+        assert!(!scratch.join("later-spawned").exists());
+        if credential == "key" {
+            assert_eq!(result["status"], "ok");
+        } else {
+            assert_eq!(result["failure_kind"], "billing");
+        }
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("native-prompt-canary"));
+    }
+}
+
+#[test]
+fn sealed_index_append_failure_fails_the_run_and_recovers() {
+    let scratch = ScratchDir::new("sealed-index-failure").unwrap();
+    let path = config(&scratch, "opencode");
+    let shared = scratch.join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    let blocked = shared.join(".index.d");
+    std::fs::write(&blocked, "index-fault-canary").unwrap();
+    let run = || {
+        Command::new(bin("oneharness"))
+            .args(["run", "--config"])
+            .arg(&path)
+            .args([
+                "--stream",
+                "--prompt",
+                "index-prompt-canary",
+                "--format",
+                "json",
+                "--timeout",
+                "5",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env("MOCK_STDOUT", r#"{"type":"tool_use","part":{"id":"index-tool","type":"tool","tool":"read","state":{"status":"completed","input":{},"output":"index-output-canary"}}}"#)
+            .env("ONEHARNESS_HISTORY_DIR", &shared)
+            .output()
+            .unwrap()
+    };
+    let failed = run();
+    assert!(!failed.status.success(), "{failed:?}");
+    let outward = format!(
+        "{}{}",
+        String::from_utf8_lossy(&failed.stdout),
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert!(!outward.contains("canary"));
+    assert!(!outward.contains(scratch.join("domain").to_str().unwrap()));
+    std::fs::remove_file(blocked).unwrap();
+    let recovered = run();
+    assert!(recovered.status.success(), "{recovered:?}");
 }

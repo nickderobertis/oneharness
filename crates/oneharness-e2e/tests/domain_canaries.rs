@@ -91,9 +91,14 @@ cleared_domains = ["hidden"]
         "call-canary",
         "root-path-canary",
     ];
-    for format in ["json", "text"] {
+    for (format, stream) in [
+        ("json", "--no-stream"),
+        ("text", "--no-stream"),
+        ("json", "--stream"),
+        ("text", "--stream"),
+    ] {
         let output = cli().args(["run", "--config"]).arg(&cfg)
-            .args(["--prompt", "prompt-canary", "--format", format, "--timeout", "5"])
+            .args([stream, "--prompt", "prompt-canary", "--format", format, "--timeout", "5"])
             .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
@@ -108,6 +113,16 @@ cleared_domains = ["hidden"]
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        if format == "json" && stream == "--stream" {
+            let frames: Vec<serde_json::Value> = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(
+                frames.iter().any(|frame| frame["type"] == "event"),
+                "{frames:?}"
+            );
+        }
         for canary in canaries {
             assert!(!outward.contains(canary), "CLI leaked {canary}: {outward}");
         }

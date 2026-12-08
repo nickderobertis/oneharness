@@ -379,6 +379,18 @@ impl LiveArea {
         directory(&path)?;
         Ok(path)
     }
+    pub(crate) fn child_directory(&self, components: &[&str]) -> Result<PathBuf> {
+        directory(&self.path)?;
+        let mut path = self.path.clone();
+        for component in components {
+            if !safe(component) {
+                return Err(DomainError::Invalid);
+            }
+            path.push(component);
+            directory(&path)?;
+        }
+        Ok(path)
+    }
     pub fn child_env(&self) -> Vec<(String, String)> {
         vec![
             ("ONEHARNESS_DOMAIN".into(), self.name.to_string()),

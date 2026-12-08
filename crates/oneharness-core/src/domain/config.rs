@@ -25,9 +25,16 @@ use crate::domain::report::OutputFormat;
 /// Default of two same-candidate retries after a zero-work Codex overload refusal.
 pub const SERVER_OVERLOADED_MAX_RETRIES_DEFAULT: u32 = 2;
 
+macro_rules! domain_name_pattern {
+    () => {
+        "[a-z0-9-]+"
+    };
+}
+
 /// Domain names are portable opaque-reference prefixes.
-pub const DOMAIN_NAME_PATTERN: &str = "[a-z0-9-]+";
-pub(crate) const DOMAIN_NAME_SCHEMA_PATTERN: &str = r"^[a-z0-9-]+(?![\s\S])";
+pub const DOMAIN_NAME_PATTERN: &str = domain_name_pattern!();
+pub(crate) const DOMAIN_NAME_SCHEMA_PATTERN: &str =
+    concat!("^", domain_name_pattern!(), r"(?![\s\S])");
 
 /// Where a controlled (`--control`) Codex dispatch's turn runs: the
 /// `app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.
@@ -911,10 +918,11 @@ pub(crate) fn deserialize_domain_name<'de, D: serde::Deserializer<'de>>(
 }
 
 pub(crate) fn valid_domain_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    static PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    PATTERN
+        .get_or_init(|| regex::Regex::new(&format!(r"\A(?:{DOMAIN_NAME_PATTERN})\z")).ok())
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(name))
 }
 
 pub(crate) fn validate(config: &FileConfig) -> Result<(), String> {

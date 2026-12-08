@@ -18,6 +18,8 @@
 //!                   run to its end (Unix; elsewhere it is written at once)
 //!   MOCK_OUTPUT_GATE path that must exist before output (bounded to 30s)
 //!   MOCK_SLEEP_MS   milliseconds to sleep before exiting (to force a timeout)
+//!   MOCK_BILLING_TRANSCRIPT with MOCK_BILLING_ACCOUNT, write native transcript
+//!                   bytes to CLAUDE_CONFIG_DIR/session.jsonl after the user frame.
 //!   MOCK_ARGV_FILE  if set, the received argv (one per line) is written here
 //!   MOCK_INPUT_FILE if set, `{"argv":[…],"stdin":"…"}` is written here: the
 //!                   received argv and ALL of stdin, byte-exact (an argument
@@ -3226,6 +3228,16 @@ pub fn run() -> ! {
                     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(log) {
                         let _ = writeln!(file, "{line}");
                     }
+                }
+                // Native transcript evidence is separate from the output stream.
+                if let Ok(transcript) = std::env::var("MOCK_BILLING_TRANSCRIPT") {
+                    let home =
+                        std::env::var("CLAUDE_CONFIG_DIR").expect("billing config directory");
+                    std::fs::write(
+                        std::path::Path::new(&home).join("session.jsonl"),
+                        transcript,
+                    )
+                    .expect("write mock billing transcript");
                 }
                 println!(
                     "{}",

@@ -54,12 +54,15 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
     let project = request.cwd.clone().unwrap_or_else(|| {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     });
-    let sealed = oneharness_core::io::config::load(&request.config, request.no_config, &project)?
-        .config
-        .domain
-        .is_some();
-    let mut sink = StdoutEvents::new(StreamView::of(args.stdout));
-    sink.sealed = sealed;
+    let content =
+        match oneharness_core::io::config::load(&request.config, request.no_config, &project)?
+            .config
+            .domain
+        {
+            Some(_) => ContentView::SealedShape,
+            None => ContentView::FullContent,
+        };
+    let mut sink = StdoutEvents::new(StreamView::of(args.stdout), content);
     let outcome = oneharness_core::io::run::run(
         &request,
         RunControls {
@@ -80,10 +83,9 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
         },
     )?;
 
-    let outward = if sealed {
-        oneharness_core::domain::shape::report(&outcome.report)
-    } else {
-        outcome.report.clone()
+    let outward = match content {
+        ContentView::SealedShape => oneharness_core::domain::shape::report(&outcome.report),
+        ContentView::FullContent => outcome.report.clone(),
     };
     if outcome.streamed {
         match sink.view {
@@ -131,6 +133,12 @@ impl StreamView {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ContentView {
+    FullContent,
+    SealedShape,
+}
+
 /// The CLI's event sink. Under the NDJSON view each normalized event is one
 /// `{"type":"event","event":{…}}` line on stdout, the streaming protocol a
 /// consumer reads to short-circuit mid-turn; under the text view it is the
@@ -141,7 +149,7 @@ impl StreamView {
 /// [`SinkStep::Stop`] is what turns it into the run's own teardown of the
 /// harness — the documented short-circuit, not an error to report.
 struct StdoutEvents {
-    sealed: bool,
+    content: ContentView,
     view: StreamView,
     /// Whether any event line reached stdout, so the text report that follows
     /// is set off from them by a blank line only when there is something above.
@@ -149,9 +157,9 @@ struct StdoutEvents {
 }
 
 impl StdoutEvents {
-    fn new(view: StreamView) -> Self {
+    fn new(view: StreamView, content: ContentView) -> Self {
         StdoutEvents {
-            sealed: false,
+            content,
             view,
             drew_any: false,
         }
@@ -178,11 +186,12 @@ impl EventSink for StdoutEvents {
     fn event(&mut self, _harness_id: &str, event: &ActionEvent) -> SinkStep {
         use std::io::Write;
         let shaped;
-        let event = if self.sealed {
-            shaped = oneharness_core::domain::shape::event(event);
-            &shaped
-        } else {
-            event
+        let event = match self.content {
+            ContentView::SealedShape => {
+                shaped = oneharness_core::domain::shape::event(event);
+                &shaped
+            }
+            ContentView::FullContent => event,
         };
         let line = match self.view {
             StreamView::Text => match render_event(event) {

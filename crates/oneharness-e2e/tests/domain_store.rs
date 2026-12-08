@@ -261,3 +261,80 @@ fn environment_backed_domain_root_and_key_round_trip_and_fail_closed() {
     assert_eq!(std::fs::read(&key).unwrap().len(), 32);
     assert!(!invoke(Some(&key)).status.success());
 }
+
+#[test]
+fn sealed_hook_failures_are_sanitized_and_retry_recovers() {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    use std::process::Stdio;
+    let scratch = ScratchDir::new("hook-failure-recovery").unwrap();
+    let root = scratch.join("private-root-canary");
+    let shared = scratch.join("shared");
+    let config_path = scratch.join("oneharness.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "history_dir = {:?}\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+            shared.to_string_lossy(),
+            root.to_string_lossy(),
+            root.join("key").to_string_lossy()
+        ),
+    )
+    .unwrap();
+    assert!(cli(&config_path, &["domain", "init", "hidden"])
+        .status
+        .success());
+    let record = |payload: &[u8]| {
+        let mut child = Command::new(binary())
+            .current_dir(&*scratch)
+            .args(["history", "record", "claude-code"])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_LAUNCHED_RUN")
+            .env("ONEHARNESS_CONFIG", &config_path)
+            .env("ONEHARNESS_DOMAIN", "hidden")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let assert_failure = |output: Output| {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(!error.contains("canary"), "{error}");
+        assert!(!error.contains(root.to_str().unwrap()), "{error}");
+    };
+    assert_failure(record(b"malformed-payload-canary"));
+    let payload = br#"{"session_id":"hook-session-canary","hook_event_name":"UserPromptSubmit","prompt":"hook-prompt-canary"}"#;
+    assert!(record(payload).status.success());
+    let id = format!("{:x}", Sha256::digest(b"hook-session-canary"));
+    let object = root.join("history/history").join(&id);
+    let original = std::fs::read(&object).unwrap();
+    std::fs::write(&object, "corrupt-record-canary").unwrap();
+    assert_failure(record(payload));
+    std::fs::remove_file(&object).unwrap();
+    std::fs::create_dir(&object).unwrap();
+    assert_failure(record(payload));
+    std::fs::remove_dir(&object).unwrap();
+    std::fs::write(&object, original).unwrap();
+    let backup = scratch.join("key-backup");
+    std::fs::rename(root.join("key"), &backup).unwrap();
+    assert_failure(record(payload));
+    std::fs::rename(backup, root.join("key")).unwrap();
+    let shared_backup = scratch.join("shared-backup");
+    std::fs::rename(&shared, &shared_backup).unwrap();
+    std::fs::write(&shared, "persistence-fault-canary").unwrap();
+    assert_failure(record(payload));
+    std::fs::remove_file(&shared).unwrap();
+    std::fs::rename(shared_backup, &shared).unwrap();
+    assert!(record(payload).status.success());
+    let shown = cli(
+        &config_path,
+        &["history", "show", "--domain", "hidden", &id],
+    );
+    assert!(shown.status.success(), "{shown:?}");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("hook-prompt-canary"));
+}

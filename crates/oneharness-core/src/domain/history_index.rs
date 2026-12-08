@@ -21,7 +21,7 @@ use crate::domain::usage::UtcInstant;
 
 /// The version every index entry this crate writes declares. The index is its
 /// own contract, independent of the session file's `schema_version`.
-pub const INDEX_SCHEMA_VERSION: &str = "1.0";
+pub const INDEX_SCHEMA_VERSION: &str = "1.1";
 
 /// The directory, directly under the history store, that holds the dated
 /// segments. A leading dot and an extension no released reader treats as a
@@ -482,6 +482,8 @@ impl<'de> Deserialize<'de> for LegacyEntryPath {
 /// 0.3`), and reindexing one must not drop it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunIndexEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] The index is read from disk and written by more than one release, so its version stays the wire string every other history contract uses; a reader accepts any entry that parses.
     pub schema_version: String,
     pub history_id: HistoryId,
@@ -509,6 +511,8 @@ pub struct RunIndexEntry {
 /// event's content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventIndexEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] Same wire-string version as `RunIndexEntry::schema_version`, for the same reason.
     pub schema_version: String,
     /// The id of the run the event belongs to.
@@ -870,6 +874,7 @@ mod tests {
     fn an_entry_carries_its_kind_and_omits_an_absent_span() {
         let id: HistoryId = "0192b2a0-0000-7000-8000-000000000001".parse().unwrap();
         let entry = HistoryIndexEntry::Event(EventIndexEntry {
+            domain: None,
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             run_id: id,
             event_index: 3,

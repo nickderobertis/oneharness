@@ -708,6 +708,8 @@ mod tests {
         output: Option<&str>,
     ) -> ActionEvent {
         ActionEvent {
+            category: None,
+            chars: None,
             kind: kind.to_string(),
             name: name.map(str::to_string),
             input,
@@ -1010,6 +1012,8 @@ mod tests {
 
     fn result(id: &str, status: Status) -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: id.to_string(),
             variant: None,
             harness_id: id.to_string(),

@@ -19697,6 +19697,8 @@ fn history_watch_streams_stdout_observed_event_at_the_current_version() {
         HistoryWriter::open(&dir, &project, "observed-event", HistoryLabels::default()).unwrap();
     let run_id = writer.begin_run();
     let event = ActionEvent {
+        category: None,
+        chars: None,
         kind: "tool_call".to_string(),
         name: Some("Bash".to_string()),
         input: Some(serde_json::json!({"command": "true"})),

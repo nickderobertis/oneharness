@@ -398,7 +398,7 @@ const SERVER_START_ATTEMPTS: usize = 2;
 /// Own sensitive prompt files until all attempts finish. Register each exclusively
 /// created file before writing, so even a partial write is removed on return.
 #[derive(Default)]
-struct TempPromptFiles(Vec<PathBuf>);
+struct TempPromptFiles(Vec<PathBuf>, Option<PathBuf>);
 
 impl Drop for TempPromptFiles {
     fn drop(&mut self) {
@@ -416,10 +416,14 @@ impl TempPromptFiles {
         contents: &str,
     ) -> Result<PathBuf, OneharnessError> {
         use std::io::Write;
-        let path = std::env::temp_dir().join(format!(
-            "oneharness-input-{id}-{}-{index}.txt",
-            uuid::Uuid::now_v7()
-        ));
+        let path = self
+            .1
+            .clone()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!(
+                "oneharness-input-{id}-{}-{index}.txt",
+                uuid::Uuid::now_v7()
+            ));
         let error = |source| OneharnessError::PromptFile {
             path: path.display().to_string(),
             source,
@@ -669,6 +673,106 @@ pub fn run_supervised(
     controls: RunControls<'_>,
     supervisor: Option<&dyn ProcessSupervisor>,
 ) -> Result<RunOutcome, OneharnessError> {
+    let project = args
+        .cwd
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let loaded = config_io::load(&args.config, args.no_config, &project)?;
+    let sealed = if let Some(name) = &loaded.config.domain {
+        let declaration = loaded
+            .config
+            .domains
+            .get(name)
+            .cloned()
+            .ok_or_else(sealed_error)?;
+        let variants = loaded
+            .config
+            .harness
+            .iter()
+            .flat_map(|(harness, config)| {
+                config.variant.iter().map(move |(name, variant)| {
+                    (format!("{harness}:{}", name.as_str()), variant.clone())
+                })
+            })
+            .collect();
+        let domain = crate::io::confidentiality::Domain::new(name.clone(), declaration)
+            .map_err(|_| sealed_error())?
+            .with_variants(variants);
+        domain
+            .store()
+            .and_then(|store| store.put("preflight", &uuid::Uuid::now_v7().to_string(), b""))
+            .map_err(|_| sealed_error())?;
+        let inherited = domain.inherited_live().map_err(|_| sealed_error())?;
+        let owned = inherited.is_none();
+        let live = match inherited {
+            Some(live) => live,
+            None => domain
+                .open_live(&uuid::Uuid::now_v7().to_string())
+                .map_err(|_| sealed_error())?,
+        };
+        Some(SealedRun {
+            domain,
+            live,
+            owned,
+        })
+    } else {
+        None
+    };
+    let mut routed = args.clone();
+    if let Some(sealed) = &sealed {
+        routed.session_dir = Some(sealed.live.path().join("session"));
+    }
+    let outcome = run_inner(&routed, controls, supervisor, sealed.as_ref(), loaded);
+    if let Some(sealed) = sealed {
+        for id in sealed.live.history_ids().map_err(|_| sealed_error())? {
+            let full = match &outcome {
+                Ok(outcome) => {
+                    serde_json::json!({"type":"run-outcome", "report":outcome.report, "root":sealed.domain.root(), "live":sealed.live.path(), "session":args.session})
+                }
+                Err(error) => {
+                    serde_json::json!({"type":"error", "error":format!("{error:?}"), "root":sealed.domain.root(), "live":sealed.live.path()})
+                }
+            };
+            let mut bytes = serde_json::to_vec(&full)?;
+            bytes.push(b'\n');
+            sealed
+                .domain
+                .store()
+                .and_then(|store| store.put("history", &id, &bytes))
+                .map_err(|_| sealed_error())?;
+            sealed
+                .domain
+                .seal_live(&sealed.live, &id)
+                .map_err(|_| sealed_error())?;
+        }
+        if sealed.owned {
+            sealed.live.close().map_err(|_| sealed_error())?;
+        }
+        outcome.map_err(|_| sealed_error())
+    } else {
+        outcome
+    }
+}
+
+fn sealed_error() -> OneharnessError {
+    OneharnessError::EnvConfigInvalid("sealed domain operation failed".to_string())
+}
+
+struct SealedRun {
+    domain: crate::io::confidentiality::Domain,
+    live: crate::io::confidentiality::LiveArea,
+    owned: bool,
+}
+
+fn run_inner(
+    args: &RunRequest,
+    controls: RunControls<'_>,
+    supervisor: Option<&dyn ProcessSupervisor>,
+    sealed: Option<&SealedRun>,
+    loaded: config_io::LoadedConfig,
+) -> Result<RunOutcome, OneharnessError> {
+    // Shared diagnostics may contain harness output or routed paths.
+    macro_rules! eprintln { ($($arg:tt)*) => { if sealed.is_none() { std::eprintln!($($arg)*); } } }
     let RunControls {
         events: mut event_sink,
         cancel,
@@ -689,7 +793,6 @@ pub fn run_supervised(
         Some(dir) => dir.clone(),
         None => std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     };
-    let loaded = config_io::load(&args.config, args.no_config, &project_start)?;
     let cfg = &loaded.config;
     // A granted run killed before it could remove its overlay (SIGKILL) left
     // the directory, and maybe its harness, behind with the owner lock
@@ -764,6 +867,22 @@ pub fn run_supervised(
             }
         }
     }
+    let (all, include) = if sealed.is_some() {
+        let mut selection = cfg.clone();
+        selection.harnesses = Some(if all {
+            harness::all()
+                .iter()
+                .map(|spec| spec.id.to_string())
+                .collect()
+        } else {
+            include
+        });
+        crate::domain::config::resolve_domain(&mut selection)
+            .map_err(OneharnessError::EnvConfigInvalid)?;
+        (false, selection.harnesses.unwrap_or_default())
+    } else {
+        (all, include)
+    };
     let specs = select_specs(all, &include, &exclude)?;
     let selected_ids: Vec<String> = if all {
         specs.iter().map(|spec| spec.id.to_string()).collect()
@@ -1037,7 +1156,7 @@ pub fn run_supervised(
     // history problem never takes the results down (see "never panic on a
     // harness's behavior"). The absolute path is echoed in the report as the
     // programmatic handle a consumer reads the session back with.
-    let history_writer = open_history_writer(args, cfg, &project_start, &prompts)?;
+    let history_writer = open_history_writer(args, cfg, &project_start, &prompts, sealed)?;
     let history_file = history_writer.as_ref().map(|w| {
         std::path::absolute(w.path())
             .unwrap_or_else(|_| w.path().to_path_buf())
@@ -1145,7 +1264,7 @@ pub fn run_supervised(
     let mut control_app_servers: Vec<Option<SharedAppServer>> = Vec::with_capacity(units.len());
     // Temp files backing off-argv system prompts, cleaned up on drop (covers every
     // return path below). Never populated under --print-command (nothing spawns).
-    let mut temp_files = TempPromptFiles::default();
+    let mut temp_files = TempPromptFiles(Vec::new(), sealed.map(|sealed| sealed.live.tmp()));
     let mut unit_calls: Vec<lean_io::CallsPlan> = Vec::with_capacity(units.len());
     // Per unit beside it: the store a plain `crush run` writes its turn to, read
     // back once the run ends in case crush's stdout cut the reply short.
@@ -1165,6 +1284,9 @@ pub fn run_supervised(
     for (spec, selected_id, unit_model, unit_prompt) in &units {
         let spec = *spec;
         let jobs_before = jobs.len();
+        let billing_env = sealed.map(|sealed| {
+            crate::domain::billing::prepare(&sealed.domain, selected_id, &sealed.live, false)
+        });
         // THIS candidate's control mechanism, not the run's: every one of them
         // can serve the turn, so each is planned for the delivery and output
         // format its own mechanism needs. `validate_control` already refused a
@@ -1191,26 +1313,30 @@ pub fn run_supervised(
         // expose a provider/tool boundary trace select its required format;
         // others still write history with the timing fields absent.
         let telemetry_spec = history_writer.is_some().then_some(spec.telemetry).flatten();
-        let chosen_format = unit_control
-            .and_then(ControlShape::required_format)
-            .unwrap_or_else(|| {
-                explicit_format.unwrap_or_else(|| {
-                    if let Some(telemetry) = telemetry_spec {
-                        telemetry.format
-                    } else if want_events {
-                        spec.events_format.unwrap_or(spec.output_format)
-                    } else if session_anchor.as_ref().map(HarnessIdentity::as_str)
-                        == Some(selected_id.as_str())
-                    {
-                        // A control run on a protocol-driven harness may have no
-                        // session-bearing format at all: its id comes off the
-                        // wire, not out of the harness's stdout document.
-                        spec.session_format().unwrap_or(spec.output_format)
-                    } else {
-                        spec.output_format
-                    }
+        let chosen_format = if sealed.is_some() && spec.id == "claude-code" {
+            OutputFormat::StreamJson
+        } else {
+            unit_control
+                .and_then(ControlShape::required_format)
+                .unwrap_or_else(|| {
+                    explicit_format.unwrap_or_else(|| {
+                        if let Some(telemetry) = telemetry_spec {
+                            telemetry.format
+                        } else if want_events {
+                            spec.events_format.unwrap_or(spec.output_format)
+                        } else if session_anchor.as_ref().map(HarnessIdentity::as_str)
+                            == Some(selected_id.as_str())
+                        {
+                            // A control run on a protocol-driven harness may have no
+                            // session-bearing format at all: its id comes off the
+                            // wire, not out of the harness's stdout document.
+                            spec.session_format().unwrap_or(spec.output_format)
+                        } else {
+                            spec.output_format
+                        }
+                    })
                 })
-            });
+        };
         // A schema rides the harness's native knob when it has one that takes
         // this schema (codex's only a strict-mode one); otherwise the prompt.
         let native_schema = spec
@@ -1446,6 +1572,9 @@ pub fn run_supervised(
             &mut temp_files,
             true,
         )?;
+        if sealed.is_some() && spec.id == "claude-code" {
+            harness_plan.delivery = PromptDelivery::MessageFrame;
+        }
         if args.print_command {
             // A dry run cannot ask the executable for the version the catalog
             // path is keyed by, so it names the flag with a placeholder.
@@ -1500,7 +1629,27 @@ pub fn run_supervised(
                 result_prompt,
                 unit_model.clone(),
             ))));
-        } else if let Some(identity) = variant_unprovisioned_identity(cfg, selected_id) {
+        } else if billing_env.as_ref().is_some_and(|env| env.is_err()) {
+            let mut result = skipped_result(
+                spec,
+                &resolved.bin,
+                Vec::new(),
+                output_format,
+                result_prompt,
+                unit_model.clone(),
+            );
+            result.available = true;
+            result.status = Status::Nonzero;
+            result.exit_code = Some(1);
+            result.failure_kind = Some(signals::FailureKind::Billing);
+            result.failure_kind_source = Some("billing".to_string());
+            result.error = Some("billing verification failed".to_string());
+            plan.push(Plan::Ready(Box::new(result)));
+        } else if let Some(identity) = sealed
+            .is_none()
+            .then(|| variant_unprovisioned_identity(cfg, selected_id))
+            .flatten()
+        {
             // The identity this variant selects has no home directory on disk, so
             // it holds no credentials: an `auth` failure a chain falls through,
             // exactly like the empty-directory state the harness itself reports.
@@ -1547,10 +1696,31 @@ pub fn run_supervised(
             }
             job_env.extend(variant_environment(cfg, selected_id, &project_start)?);
             job_env.extend(cli_env.iter().cloned());
-            let env_remove = cfg
+            if let Some(Ok(env)) = &billing_env {
+                job_env.extend(env.iter().cloned());
+            }
+            if sealed.is_some()
+                && spec.id == "claude-code"
+                && cfg
+                    .domains
+                    .get(cfg.domain.as_deref().unwrap_or(""))
+                    .is_some_and(|d| d.billing == Some(crate::domain::config::Billing::ApiKey))
+            {
+                job_env.push((runner::CLAUDE_BILLING_GATE.to_string(), "1".to_string()));
+            }
+            let mut env_remove = cfg
                 .variant_for(selected_id)
                 .map_or_else(Vec::new, |variant| variant.unset_env.clone());
-            if shared_model_catalog {
+            if sealed.is_some() {
+                env_remove.extend(
+                    crate::io::billing::SCRUBBED_ENV
+                        .iter()
+                        .map(|key| key.to_string()),
+                );
+                job_env
+                    .retain(|(key, _)| !crate::io::billing::SCRUBBED_ENV.contains(&key.as_str()));
+            }
+            if shared_model_catalog && sealed.is_none() {
                 let choice = model_catalog::resolve(&model_catalog::CatalogLaunch {
                     bin: &resolved.bin,
                     cwd: args.cwd.as_deref(),
@@ -1566,8 +1736,6 @@ pub fn run_supervised(
             // After the catalog: it is the real home's, shared with every
             // ungranted launch, never the overlay's.
             #[cfg(target_os = "linux")]
-            let mut env_remove = env_remove;
-            #[cfg(target_os = "linux")]
             if let Some(codex) = &codex_overlay {
                 let mut overlaid = open_codex_overlay(
                     codex.rules,
@@ -1576,6 +1744,7 @@ pub fn run_supervised(
                     &job_env,
                     &env_remove,
                     args.cwd.as_deref(),
+                    sealed.map(|sealed| sealed.live.path()),
                 )?;
                 overlaid.resumed = harness_plan.resume.clone();
                 let (marker_name, marker_value) = overlaid.overlay.marker();
@@ -1695,6 +1864,12 @@ pub fn run_supervised(
         }
         None => None,
     };
+    if let (Some(listener), Some(sealed)) = (&control_listener, sealed) {
+        listener.handle_ref().seal_with(
+            sealed.domain.store().map_err(|_| sealed_error())?,
+            sealed.live.clone(),
+        );
+    }
     // Everything the sequential driver needs to bind a candidate's mechanism as
     // it takes the turn. The per-turn values (cwd, mode) are the run's; the
     // prompt, the model and the mechanism are the candidate's — the model
@@ -2054,6 +2229,25 @@ pub fn run_supervised(
             }
         }
         apply_result_identity(result, selected_id);
+        if let Some(sealed) = sealed {
+            if spec.id == "claude-code"
+                && sealed.domain.declaration().billing
+                    == Some(crate::domain::config::Billing::ApiKey)
+                && sealed.live.claude_billing_valid().is_err()
+            {
+                result.status = Status::Nonzero;
+                result.failure_kind = Some(signals::FailureKind::Billing);
+                result.failure_kind_source = Some("billing".to_string());
+                result.error = Some("billing verification failed".to_string());
+            }
+            result.domain = Some(sealed.domain.name().to_string());
+            result.text_chars = Some(
+                result
+                    .text
+                    .as_ref()
+                    .map_or(0, |text| text.chars().count() as u64),
+            );
+        }
         calls_plan.earlier_attempts = earlier_attempts.get(index).cloned().unwrap_or_default();
         lean_io::attach(result, calls_plan);
     }
@@ -2094,6 +2288,9 @@ pub fn run_supervised(
     let mock_report = mock_wiring.map(MockWiring::finish);
 
     record_begun_history(&history_writer, mode, &prompts[0], &results, &begun_history);
+    if let Some(writer) = &history_writer {
+        writer.check_error().map_err(|_| sealed_error())?;
+    }
     // Persist the captured session token (if `--session` was in play) and build
     // its report block, binding it to the candidate that actually did the turn:
     // the one the fallback chain stopped at, or — in parallel, which `--session`
@@ -2129,8 +2326,10 @@ pub fn run_supervised(
         None => None,
     };
 
-    if let Some(dir) = &args.output_dir {
-        write_output_dir(dir, &results)?;
+    if sealed.is_none() {
+        if let Some(dir) = &args.output_dir {
+            write_output_dir(dir, &results)?;
+        }
     }
 
     // Fallback has its own success rule: a hard failure only when NO candidate
@@ -2166,7 +2365,13 @@ pub fn run_supervised(
     );
 
     Ok(RunOutcome {
-        failure_summary: (exit != EXIT_OK).then(|| failure_summary(&report, require_available)),
+        failure_summary: (exit != EXIT_OK).then(|| {
+            if sealed.is_some() {
+                "sealed run failed".to_string()
+            } else {
+                failure_summary(&report, require_available)
+            }
+        }),
         report,
         exit_code: exit,
         streamed: stream_run,
@@ -3032,6 +3237,7 @@ fn open_history_writer(
     cfg: &crate::domain::config::FileConfig,
     project_start: &std::path::Path,
     prompts: &[String],
+    sealed: Option<&SealedRun>,
 ) -> Result<Option<HistoryWriter>, OneharnessError> {
     let cli_labels =
         crate::domain::history::parse_labels(args.history_label.iter().map(String::as_str))
@@ -3041,7 +3247,7 @@ fn open_history_writer(
     if args.print_command {
         return Ok(None);
     }
-    let enabled = args.history.unwrap_or_else(|| cfg.history.unwrap_or(false));
+    let enabled = sealed.is_some() || args.history.unwrap_or_else(|| cfg.history.unwrap_or(false));
     if !enabled {
         return Ok(None);
     }
@@ -3058,9 +3264,13 @@ fn open_history_writer(
         );
         return Ok(None);
     };
-    let name = args.history_name.clone().unwrap_or_else(|| {
-        crate::domain::history::session_name(prompts.first().map(String::as_str).unwrap_or(""))
-    });
+    let name = if sealed.is_some() {
+        "sealed".to_string()
+    } else {
+        args.history_name.clone().unwrap_or_else(|| {
+            crate::domain::history::session_name(prompts.first().map(String::as_str).unwrap_or(""))
+        })
+    };
     // The pointer file layers like the directory: --history-pointer-file, else
     // config `history_pointer_file` (which `from_env` already fed from
     // ONEHARNESS_HISTORY_POINTER_FILE); an empty value is unset.
@@ -3069,8 +3279,23 @@ fn open_history_writer(
         .clone()
         .or_else(|| cfg.history_pointer_file.as_deref().map(PathBuf::from))
         .filter(|path| !path.as_os_str().is_empty());
-    match HistoryWriter::open(&dir, project_start, &name, labels) {
-        Ok(writer) => Ok(Some(writer.with_pointer_file(pointer_file))),
+    match if let Some(sealed) = sealed {
+        HistoryWriter::open_domain(&dir, sealed.domain.name())
+    } else {
+        HistoryWriter::open(&dir, project_start, &name, labels)
+    } {
+        Ok(writer) => {
+            let writer = if let Some(sealed) = sealed {
+                writer.with_domain(
+                    sealed.domain.store().map_err(|_| sealed_error())?,
+                    sealed.domain.name().to_string(),
+                    sealed.live.clone(),
+                )
+            } else {
+                writer
+            };
+            Ok(Some(writer.with_pointer_file(pointer_file)))
+        }
         Err(err) => {
             eprintln!(
                 "oneharness: warning: could not open a history file under `{}`: {err}; \
@@ -3128,7 +3353,12 @@ fn begin_candidate(
     sink: &mut Option<&mut dyn EventSink>,
     cancel: &CancelToken,
 ) -> crate::domain::history::HistoryId {
-    let run_id = writer.begin_harness_run(identity, prompt);
+    let run_id = writer
+        .try_begin_harness_run(identity, prompt)
+        .unwrap_or_else(|_| {
+            cancel.cancel();
+            writer.begin_run()
+        });
     if sink
         .as_mut()
         .is_some_and(|sink| sink.run_began(&writer.run_begun(identity, run_id)) == SinkStep::Stop)
@@ -3402,8 +3632,14 @@ fn drive_plan_sequentially(
     for (index, entry) in plan.into_iter().enumerate() {
         // Begun as the chain reaches it — an already-resolved row too, since
         // it closes as its own record (see `begin_each_plan_entry`).
-        let run_id = history_writer
-            .map(|writer| writer.begin_harness_run(&unit_ids[index], entry.prompt(default_prompt)));
+        let run_id = history_writer.map(|writer| {
+            writer
+                .try_begin_harness_run(&unit_ids[index], entry.prompt(default_prompt))
+                .unwrap_or_else(|_| {
+                    spawn.cancel.cancel();
+                    writer.begin_run()
+                })
+        });
         let mut stop_at_opening = false;
         if let Some((writer, run_id)) = history_writer.zip(run_id) {
             if sink.as_mut().is_some_and(|sink| {
@@ -4884,6 +5120,8 @@ fn planned_result(
     model: Option<String>,
 ) -> RunResult {
     RunResult {
+        domain: None,
+        text_chars: None,
         harness: spec.id.to_string(),
         variant: None,
         harness_id: spec.id.to_string(),
@@ -4933,6 +5171,8 @@ fn skipped_result(
     model: Option<String>,
 ) -> RunResult {
     RunResult {
+        domain: None,
+        text_chars: None,
         harness: spec.id.to_string(),
         variant: None,
         harness_id: spec.id.to_string(),
@@ -4996,6 +5236,8 @@ fn unprovisioned_result(
     identity: &UnprovisionedIdentity,
 ) -> RunResult {
     RunResult {
+        domain: None,
+        text_chars: None,
         available: true,
         status: Status::Skipped,
         failure_kind: Some(signals::FailureKind::Auth),
@@ -5140,6 +5382,8 @@ fn unsupported_input_result(
         ),
     };
     RunResult {
+        domain: None,
+        text_chars: None,
         available: true,
         status: Status::Skipped,
         failure_kind: Some(signals::FailureKind::UnsupportedInput),
@@ -5418,6 +5662,15 @@ fn executed_result(
         ),
         (None, None, _) => None,
     };
+    let failure = if capture.error.as_deref() == Some("billing") {
+        Some(signals::FailureReading {
+            kind: signals::FailureKind::Billing,
+            source: "billing".to_string(),
+            detail: None,
+        })
+    } else {
+        failure
+    };
     let (failure_kind, failure_kind_source, failure_detail) = match failure {
         Some(f) => (Some(f.kind), Some(f.source), f.detail),
         None => (None, None, None),
@@ -5441,6 +5694,8 @@ fn executed_result(
             .or_else(|| capture.error.clone()),
     };
     RunResult {
+        domain: None,
+        text_chars: None,
         harness: spec.id.to_string(),
         variant: None,
         harness_id: spec.id.to_string(),
@@ -6575,10 +6830,15 @@ fn open_codex_overlay(
     env: &[(String, String)],
     env_remove: &[String],
     cwd: Option<&std::path::Path>,
+    live_root: Option<&std::path::Path>,
 ) -> Result<UnitOverlay, OneharnessError> {
     let started = Instant::now();
     let failed = |source: std::io::Error| OneharnessError::RunOverlay { source };
-    let mut overlay = RunOverlay::create().map_err(failed)?;
+    let mut overlay = match live_root {
+        Some(root) => RunOverlay::create_in(root),
+        None => RunOverlay::create(),
+    }
+    .map_err(failed)?;
     // A link that cannot be made fails here through the same error, dropping
     // (and so removing) the half-built overlay. The journey
     // `an_overlay_that_cannot_be_made_stops_the_run_before_anything_spawns`
@@ -6617,6 +6877,8 @@ mod tests {
 
     fn result(status: Status, available: bool) -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: "x".into(),
             variant: None,
             harness_id: "x".into(),

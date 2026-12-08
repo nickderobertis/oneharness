@@ -710,7 +710,11 @@ impl RecordedSession {
     ) -> Result<usize, OneharnessError> {
         let started = HistoryRunStarted {
             domain: self.sealed.as_ref().map(|(_, name)| name.clone()),
-            schema_version: RunStartedSchemaVersion,
+            schema_version: if self.sealed.is_some() {
+                RunStartedSchemaVersion::Domain
+            } else {
+                RunStartedSchemaVersion::Legacy
+            },
             history_id: HistoryId::from_uuid(uuid::Uuid::now_v7()),
             harness_id: self.harness.clone(),
             prompt: text.to_string(),

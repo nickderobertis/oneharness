@@ -82,6 +82,8 @@ fn project(tag: &str, contents: &str) -> ScratchDir {
 /// it ends, which is what turns an in-flight run into a listable session.
 fn finished_result() -> report::RunResult {
     report::RunResult {
+        domain: None,
+        text_chars: None,
         harness: "claude-code".to_string(),
         variant: None,
         harness_id: "claude-code".to_string(),
@@ -809,6 +811,8 @@ fn a_consumer_lists_reads_and_clears_the_run_history_it_recorded() {
             run,
             "claude-code",
             oneharness_core::domain::events::ActionEvent {
+                category: None,
+                chars: None,
                 kind: "tool_call".to_string(),
                 name: Some("Bash".to_string()),
                 input: Some(serde_json::json!({"command": "true"})),
@@ -1053,6 +1057,8 @@ fn a_consumer_follows_the_history_store_as_records_land() {
             run,
             "opencode",
             oneharness_core::domain::events::ActionEvent {
+                category: None,
+                chars: None,
                 kind: "tool_call".to_string(),
                 name: Some("Bash".to_string()),
                 input: None,

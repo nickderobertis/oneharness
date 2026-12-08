@@ -578,6 +578,8 @@ pub fn tool_events(
     };
     next_index.checked_add(count)?;
     let event = |kind: &str, index, input: Option<Value>, output: Option<String>| ActionEvent {
+        category: None,
+        chars: None,
         kind: kind.to_string(),
         name: Some(tool.name.clone()),
         input,

@@ -49,10 +49,13 @@ use serde_json::Value;
 use crate::domain::report::{OutputFormat, OutputObservation, Status};
 
 /// One normalized action a harness took, harness-agnostic so a single consumer
-/// assertion works across harnesses. Every field is always serialized (null when
-/// absent) so the shape is stable, mirroring the `usage` contract.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// assertion works across harnesses. Sealed events omit content-bearing fields.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct ActionEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<ToolCategory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chars: Option<u64>,
     /// The kind of event: `tool_call` (the model invoked a tool),
     /// `tool_result` (the observation returned to the model), `message` (the
     /// agent's own text, in `output`) or `reasoning` (its reasoning text, in
@@ -65,12 +68,15 @@ pub struct ActionEvent {
     /// the harness did not name the tool. A `tool_result` carries the name of
     /// the `tool_call` it answers (matched by `tool_call_id`) when that call
     /// was seen earlier in the same run, else `null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Structured, tool-shaped arguments (the command string, the file path),
     /// so a consumer asserts on specific args without re-parsing; `null` when the
     /// event carries none (e.g. a `tool_result`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<Value>,
     /// The result/observation text, when the trace exposes it; `null` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     /// Position of this event within the run, so "did X before Y" is
     /// expressible from a stable ordering (also array order). It counts every
@@ -80,6 +86,7 @@ pub struct ActionEvent {
     /// Stable call identity within the session. Present on tool calls and their
     /// matching results when the provider exposes an identity; history fills a
     /// deterministic run-local identity for providers that do not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     /// UTC interval bounds for tool execution, populated on history records.
     pub started_at: Option<String>,
@@ -97,6 +104,40 @@ pub struct ActionEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // llmlint: ignore[invalid_states_unrepresentable] ActionEvent is a stable additive wire shape shared by live in-progress and terminal events; lifecycle combinations are necessarily optional and producer/history validation governs which fields are available at each phase.
     pub timing_source: Option<TimingSource>,
+}
+
+impl Serialize for ActionEvent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let shaped = self.chars.is_some()
+            && self.name.is_none()
+            && self.input.is_none()
+            && self.output.is_none()
+            && self.tool_call_id.is_none();
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("kind", &self.kind)?;
+        map.serialize_entry("index", &self.index)?;
+        map.serialize_entry("started_at", &self.started_at)?;
+        map.serialize_entry("finished_at", &self.finished_at)?;
+        map.serialize_entry("duration_ms", &self.duration_ms)?;
+        map.serialize_entry("status", &self.status)?;
+        if let Some(source) = &self.timing_source {
+            map.serialize_entry("timing_source", source)?;
+        }
+        if let Some(category) = &self.category {
+            map.serialize_entry("category", category)?;
+        }
+        if let Some(chars) = &self.chars {
+            map.serialize_entry("chars", chars)?;
+        }
+        if !shaped {
+            map.serialize_entry("name", &self.name)?;
+            map.serialize_entry("input", &self.input)?;
+            map.serialize_entry("output", &self.output)?;
+            map.serialize_entry("tool_call_id", &self.tool_call_id)?;
+        }
+        map.end()
+    }
 }
 
 impl ActionEvent {
@@ -180,6 +221,8 @@ impl PartialEvent {
 
     fn into_event(self, index: usize) -> ActionEvent {
         ActionEvent {
+            category: None,
+            chars: None,
             kind: self.kind.to_string(),
             name: self.name,
             input: self.input,
@@ -2239,4 +2282,17 @@ mod tests {
             "message": {"content": [{"type": "text", "text": "done"}]}
         })));
     }
+}
+
+/// Content-free classification of tool activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCategory {
+    Shell,
+    Read,
+    Edit,
+    Search,
+    Web,
+    Agent,
+    Other,
 }

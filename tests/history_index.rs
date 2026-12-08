@@ -172,6 +172,8 @@ fn today() -> UtcDate {
 
 fn finished_result(prompt_text: &str) -> report::RunResult {
     report::RunResult {
+        domain: None,
+        text_chars: None,
         harness: "codex".to_string(),
         variant: None,
         harness_id: "codex".to_string(),
@@ -219,6 +221,8 @@ fn finished_result(prompt_text: &str) -> report::RunResult {
 
 fn event(index: usize, output: &str) -> ActionEvent {
     ActionEvent {
+        category: None,
+        chars: None,
         kind: "message".to_string(),
         name: None,
         input: None,
@@ -391,6 +395,7 @@ fn the_contract_documents_exactly_the_fields_each_entry_serializes() {
     });
     // Fully populated, so every optional field is on the wire.
     let run = HistoryIndexEntry::Run(RunIndexEntry {
+        domain: None,
         schema_version: INDEX_SCHEMA_VERSION.to_string(),
         history_id: id,
         session_path: "p/s.jsonl".parse().unwrap(),
@@ -403,6 +408,7 @@ fn the_contract_documents_exactly_the_fields_each_entry_serializes() {
         span,
     });
     let event = HistoryIndexEntry::Event(EventIndexEntry {
+        domain: None,
         schema_version: INDEX_SCHEMA_VERSION.to_string(),
         run_id: id,
         event_index: 0,

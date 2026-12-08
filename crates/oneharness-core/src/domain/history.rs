@@ -43,7 +43,8 @@ use crate::domain::usage::UtcInstant;
 /// newer reader. That is what lets an additive field ship without rewriting the
 /// shape of every record — and what makes each version constant below the exact
 /// gate for the one field it introduced.
-pub const SCHEMA_VERSION: &str = "1.13";
+pub const SCHEMA_VERSION: &str = "1.14";
+pub const FIRST_DOMAIN_SCHEMA_VERSION: &str = "1.14";
 /// v1.13 introduced `skills`: the required skills a run delivered (see
 /// [`HistoryRecord::skills`]). A v1.12 reader has no such field.
 pub const FIRST_REQUIRED_SKILLS_SCHEMA_VERSION: &str = "1.13";
@@ -103,7 +104,7 @@ pub(crate) const FIRST_EVENT_SCHEMA_VERSION: &str = "1.0";
 /// Every event-sourced history version this build reads, oldest first. Order is
 /// the contract: a field introduced in version N is legible to N and everything
 /// after it, which is what [`version_at_least`] answers.
-pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 14] = [
+pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 15] = [
     FIRST_EVENT_SCHEMA_VERSION,
     PREVIOUS_CURRENT_SCHEMA_VERSION,
     OBSERVED_TIMING_SCHEMA_VERSION,
@@ -118,6 +119,7 @@ pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 14] = [
     FIRST_RUN_STARTED_SCHEMA_VERSION,
     FIRST_UNSUPPORTED_INPUT_SCHEMA_VERSION,
     FIRST_REQUIRED_SKILLS_SCHEMA_VERSION,
+    FIRST_DOMAIN_SCHEMA_VERSION,
 ];
 
 fn version_rank(version: &str) -> Option<usize> {
@@ -187,8 +189,18 @@ impl<'de> Deserialize<'de> for HistoryLine {
             .and_then(|value| value.as_str().map(str::to_owned));
         match line_type.as_deref() {
             Some("run-started") => {
+                if value.get("domain").is_none_or(Value::is_null) && value.get("prompt").is_none() {
+                    return Err(serde::de::Error::custom("unsealed opening lacks prompt"));
+                }
                 let started: HistoryRunStarted =
                     serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+                if started.domain.is_some()
+                    && started.schema_version != RunStartedSchemaVersion::Domain
+                {
+                    return Err(serde::de::Error::custom(
+                        "domain opening requires history schema 1.14",
+                    ));
+                }
                 Ok(Self::RunStarted(started))
             }
             Some("event") => {
@@ -232,19 +244,43 @@ impl<'de> Deserialize<'de> for HistoryLine {
 
 /// The complete prompt persisted before a candidate starts, including runs that
 /// never reach their closing record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct HistoryRunStarted {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     pub schema_version: RunStartedSchemaVersion,
     pub history_id: HistoryId,
     #[schemars(schema_with = "opening_harness_schema")]
     pub harness_id: HarnessIdentity,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prompt: String,
     pub started: UtcInstant,
 }
 
-/// The schema version of an opening line; its only constructible value is 1.11.
+impl Serialize for HistoryRunStarted {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("schema_version", &self.schema_version)?;
+        map.serialize_entry("history_id", &self.history_id)?;
+        map.serialize_entry("harness_id", &self.harness_id)?;
+        map.serialize_entry("started", &self.started)?;
+        if let Some(domain) = &self.domain {
+            map.serialize_entry("domain", domain)?;
+        } else {
+            map.serialize_entry("prompt", &self.prompt)?;
+        }
+        map.end()
+    }
+}
+
+/// Opening versions distinguish ordinary prompts from domain shape sessions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RunStartedSchemaVersion;
+pub enum RunStartedSchemaVersion {
+    #[default]
+    Legacy,
+    Domain,
+}
 
 /// An invalid opening schema version or history address component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -260,16 +296,19 @@ pub enum HistoryAddressError {
 impl TryFrom<String> for RunStartedSchemaVersion {
     type Error = HistoryAddressError;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value == FIRST_RUN_STARTED_SCHEMA_VERSION {
-            Ok(Self)
-        } else {
-            Err(HistoryAddressError::SchemaVersion)
+        match value.as_str() {
+            FIRST_RUN_STARTED_SCHEMA_VERSION => Ok(Self::Legacy),
+            FIRST_DOMAIN_SCHEMA_VERSION => Ok(Self::Domain),
+            _ => Err(HistoryAddressError::SchemaVersion),
         }
     }
 }
 impl RunStartedSchemaVersion {
     pub fn as_str(&self) -> &'static str {
-        FIRST_RUN_STARTED_SCHEMA_VERSION
+        match self {
+            Self::Legacy => FIRST_RUN_STARTED_SCHEMA_VERSION,
+            Self::Domain => FIRST_DOMAIN_SCHEMA_VERSION,
+        }
     }
 }
 impl fmt::Display for RunStartedSchemaVersion {
@@ -295,7 +334,7 @@ impl JsonSchema for RunStartedSchemaVersion {
         Cow::Borrowed("RunStartedSchemaVersion")
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        schemars::json_schema!({"type": "string", "const": FIRST_RUN_STARTED_SCHEMA_VERSION})
+        schemars::json_schema!({"type": "string", "enum": [FIRST_RUN_STARTED_SCHEMA_VERSION, FIRST_DOMAIN_SCHEMA_VERSION]})
     }
 }
 
@@ -425,6 +464,8 @@ fn opening_harness_schema(_: &mut SchemaGenerator) -> Schema {
 /// A candidate's address in the history store, delivered before its events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RunBegun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     #[schemars(schema_with = "opening_harness_schema")]
     pub harness_id: HarnessIdentity,
     pub history_id: HistoryId,
@@ -459,6 +500,8 @@ pub struct HistoryEventLine {
 impl HistoryEventLine {
     pub(crate) fn valid(&self) -> bool {
         version_rank(&self.schema_version).is_some()
+            && ((self.event.category.is_none() && self.event.chars.is_none())
+                || version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION))
             && (self.event.timing_source.is_none()
                 || version_at_least(&self.schema_version, OBSERVED_TIMING_SCHEMA_VERSION))
             && identity_fields_valid(
@@ -472,6 +515,10 @@ impl HistoryEventLine {
 /// The terminal summary for one harness run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HistoryRunRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_chars: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] Keep the established string version representation used by every serialized contract and required by legacy history migration; deserialization validates it before exposing a current record.
     pub schema_version: String,
     pub history_id: HistoryId,
@@ -556,6 +603,8 @@ impl HistoryRunRecord {
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
             || !skills_valid(&self.schema_version, &self.skills)
+            || ((self.domain.is_some() || self.text_chars.is_some())
+                && !version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION))
         {
             return false;
         }
@@ -599,6 +648,8 @@ impl HistoryRunRecord {
     /// Split the terminal portion from the familiar materialized record.
     pub fn from_record(record: &HistoryRecord) -> Self {
         Self {
+            domain: record.domain.clone(),
+            text_chars: record.text_chars,
             schema_version: record.schema_version.clone(),
             history_id: record.history_id,
             session: record.session.clone(),
@@ -640,6 +691,8 @@ impl HistoryRunRecord {
             .clone()
             .unwrap_or_else(|| self.harness.clone());
         HistoryRecord {
+            domain: self.domain,
+            text_chars: self.text_chars,
             schema_version: self.schema_version,
             history_id: self.history_id,
             session: self.session,
@@ -1173,6 +1226,10 @@ fn validate_label(key: &str, value: &str) -> Result<(), String> {
 /// normalized cross-harness signals — no raw stdout/stderr.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct HistoryRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_chars: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     pub schema_version: String,
     /// Globally unique, time-ordered record id. This is also the cursor accepted
     /// by `history watch --after` and the exact id accepted by history lookup.
@@ -1465,12 +1522,16 @@ impl HistoryRecord {
             .then_some(r.work)
             .flatten();
         HistoryRecord {
+            domain: r.domain.clone(),
+            text_chars: r.text_chars,
             // The oldest reader that can understand this record: only the shape a
             // record actually carries forces its version forward, and where it
             // carries several gated shapes the newest of their gates wins — a
             // `model_mismatch` refusal (v1.8) beside a `work` reading (v1.7)
             // must not be declared at the older of the two.
             schema_version: [
+                (r.domain.is_some() || r.text_chars.is_some())
+                    .then_some(FIRST_DOMAIN_SCHEMA_VERSION),
                 (!r.skills.is_empty()).then_some(FIRST_REQUIRED_SKILLS_SCHEMA_VERSION),
                 r.observed_model
                     .is_some()
@@ -1556,6 +1617,14 @@ impl HistoryRecord {
     }
 
     pub(crate) fn complete(&self) -> bool {
+        if self.events.as_ref().is_some_and(|events| {
+            events
+                .iter()
+                .any(|event| event.category.is_some() || event.chars.is_some())
+        }) && !version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION)
+        {
+            return false;
+        }
         if !self.versioned_timing_valid()
             || !status_version_valid(&self.schema_version, self.status)
             || !failure_kind_version_valid(&self.schema_version, self.failure_kind)
@@ -1568,6 +1637,8 @@ impl HistoryRecord {
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
             || !skills_valid(&self.schema_version, &self.skills)
+            || ((self.domain.is_some() || self.text_chars.is_some())
+                && !version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION))
         {
             return false;
         }
@@ -1635,10 +1706,11 @@ impl HistoryRecord {
                 .iter()
                 .filter(|event| event.kind == "tool_call")
                 .all(|event| {
-                    let base = event
+                    let base = (event
                         .tool_call_id
                         .as_deref()
                         .is_some_and(|id| !id.is_empty())
+                        || (self.domain.is_some() && event.chars.is_some()))
                         && event.started_at.is_some()
                         && event.status.is_some();
                     base && match event.status {
@@ -1766,6 +1838,8 @@ impl HistoryRecord {
 
     fn from_wire(wire: HistoryRecordWire, history_id: HistoryId, schema_version: String) -> Self {
         Self {
+            domain: wire.domain,
+            text_chars: wire.text_chars,
             schema_version,
             history_id,
             session: wire.session,
@@ -2082,6 +2156,7 @@ pub(crate) fn gated_failure_kind_version(
     failure_kind: Option<FailureKind>,
 ) -> Option<&'static str> {
     match failure_kind? {
+        FailureKind::Billing => Some("1.14"),
         FailureKind::SessionNotFound => Some(FIRST_SESSION_NOT_FOUND_SCHEMA_VERSION),
         FailureKind::UntrustedDirectory | FailureKind::InputTooLarge => {
             Some(FIRST_PRECONDITION_SCHEMA_VERSION)
@@ -2173,6 +2248,10 @@ impl<'de> Deserialize<'de> for HistoryRecord {
 
 #[derive(Deserialize)]
 struct HistoryRecordWire {
+    #[serde(default)]
+    domain: Option<String>,
+    #[serde(default)]
+    text_chars: Option<u64>,
     schema_version: String,
     history_id: Option<HistoryId>,
     session: String,
@@ -2228,6 +2307,10 @@ struct HistoryRecordWire {
 /// and 0.2 ended at `index`; 0.3 added the remaining lifecycle fields.
 #[derive(Deserialize)]
 struct LegacyActionEvent {
+    #[serde(default)]
+    category: Option<crate::domain::events::ToolCategory>,
+    #[serde(default)]
+    chars: Option<u64>,
     kind: String,
     name: Option<String>,
     input: Option<Value>,
@@ -2250,6 +2333,8 @@ struct LegacyActionEvent {
 impl LegacyActionEvent {
     fn into_current(self) -> ActionEvent {
         ActionEvent {
+            category: self.category,
+            chars: self.chars,
             kind: self.kind,
             name: self.name,
             input: self.input,
@@ -2281,7 +2366,7 @@ pub enum HistoryStreamEnvelope {
 /// cadence: the pointer names a session, and says nothing about the record
 /// shape inside it, so a record bump never moves this. A reader accepts any
 /// `1.<minor>` line, since a minor only ever adds a field.
-pub const POINTER_SCHEMA_VERSION: &str = "1.0";
+pub const POINTER_SCHEMA_VERSION: &str = "1.1";
 
 /// The file extension of every session log, which a pointer's `history_file`
 /// ends in. The I/O layer names the file with it; the pointer checks it.
@@ -2321,6 +2406,8 @@ pub struct HistoryPointerError(String);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(remote = "Self")]
 pub struct HistoryPointer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     /// [`POINTER_SCHEMA_VERSION`]; a reader accepts any `1.<minor>`.
     schema_version: String,
     /// The history id of the record this harness run will close with — the
@@ -2523,6 +2610,7 @@ impl HistoryPointer {
         started: UtcInstant,
     ) -> Result<Self, HistoryPointerError> {
         HistoryPointer {
+            domain: None,
             schema_version: POINTER_SCHEMA_VERSION.to_string(),
             history_id,
             history_dir: session.history_dir.clone(),
@@ -3015,6 +3103,8 @@ mod tests {
 
     fn result() -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: "claude-code".to_string(),
             variant: None,
             harness_id: "claude-code".to_string(),
@@ -3364,6 +3454,8 @@ mod tests {
     /// normally mandatory — killed before it produced any answer.
     fn failed_traced_result() -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: "codex".to_string(),
             harness_id: "codex".to_string(),
             bin: "codex".to_string(),
@@ -3404,6 +3496,8 @@ mod tests {
         let with_work = |r: &RunResult| record_of(r).work;
         // Failed, and nothing said why: the record says what it did instead.
         let nothing_done = RunResult {
+            domain: None,
+            text_chars: None,
             status: Status::Nonzero,
             exit_code: Some(2),
             stderr: "No claude executable found for nodejs 26.5.0".to_string(),
@@ -3420,6 +3514,8 @@ mod tests {
         // The same failure from a candidate that had already done the work reads
         // the other way — which is the whole distinction the field exists for.
         let worked = RunResult {
+            domain: None,
+            text_chars: None,
             usage: Usage {
                 input_tokens: Some(1200),
                 ..Usage::default()
@@ -3441,6 +3537,8 @@ mod tests {
     fn a_work_reading_is_refused_where_no_reader_or_no_run_could_carry_it() {
         let unexplained = record_of(
             &RunResult {
+                domain: None,
+                text_chars: None,
                 status: Status::Nonzero,
                 exit_code: Some(2),
                 stderr: "shim failure".to_string(),
@@ -3493,6 +3591,8 @@ mod tests {
         // older reader can still read.
         let skipped = record_of(
             &RunResult {
+                domain: None,
+                text_chars: None,
                 status: Status::Skipped,
                 available: false,
                 exit_code: None,
@@ -3515,6 +3615,8 @@ mod tests {
     #[test]
     fn an_observed_model_is_recorded_beside_the_requested_one_at_its_own_version() {
         let completed = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             model: Some("gpt-5.6-sol".to_string()),
             observed_model: Some("gpt-5.6-sol".to_string()),
             ..result()
@@ -3532,6 +3634,8 @@ mod tests {
         // failure text — the newest gate among them decides the version.
         let refused = record_of(
             &RunResult {
+                domain: None,
+                text_chars: None,
                 model: Some("gpt-5.6-sol".to_string()),
                 observed_model: Some("gpt-6-astra".to_string()),
                 status: Status::Nonzero,
@@ -3557,6 +3661,8 @@ mod tests {
         // reader that has the value.
         let kind_only = record_of(
             &RunResult {
+                domain: None,
+                text_chars: None,
                 status: Status::Nonzero,
                 exit_code: None,
                 failure_kind: Some(FailureKind::ModelMismatch),
@@ -3573,6 +3679,8 @@ mod tests {
         // A path that reports no model records none, and is not derived from
         // the requested one — the field is the harness's own claim or nothing.
         let unreported = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             model: Some("gpt-5.6-sol".to_string()),
             ..result()
         });
@@ -3616,6 +3724,8 @@ mod tests {
         // it must declare v1.4 — otherwise an older consumer would read the
         // version as a promise it can parse the record, and then choke on it.
         let cancelled = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             status: Status::Cancelled,
             exit_code: None,
             error: Some("`codex` was cancelled".to_string()),
@@ -3640,6 +3750,8 @@ mod tests {
         // record carrying it must declare v1.5 — the same promise the `cancelled`
         // status makes, on the other gated enum.
         let refused = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             failure_kind: Some(FailureKind::SessionNotFound),
             work: None,
             failure_kind_source: Some("stderr".to_string()),
@@ -3706,6 +3818,8 @@ mod tests {
     #[test]
     fn a_failure_that_left_partial_text_is_still_recordable() {
         let partial_answer = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             text: Some("I was still thinking when".to_string()),
             text_source: Some("json:codex-agent-message".to_string()),
             ..failed_traced_result()
@@ -3722,6 +3836,8 @@ mod tests {
         // A clean exit is the run's own claim that it worked, so a trace-capable
         // harness that reported no timing for it is drift, not an honest failure.
         let worked = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             status: Status::Ok,
             exit_code: Some(0),
             stderr: String::new(),
@@ -3733,6 +3849,8 @@ mod tests {
         assert!(worked.error.is_none());
         // ... and one whose answer was never extracted is no different.
         let silent = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             status: Status::Ok,
             exit_code: Some(0),
             stderr: String::new(),
@@ -3932,6 +4050,8 @@ mod tests {
         assert!(serde_json::from_value::<HistoryRecord>(unreported).is_err());
 
         let deferred = record_of(&RunResult {
+            domain: None,
+            text_chars: None,
             status: Status::Ok,
             exit_code: Some(0),
             stderr: String::new(),

@@ -51,7 +51,15 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
         }
     };
     request.stream = Some(stream);
+    let project = request.cwd.clone().unwrap_or_else(|| {
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    });
+    let sealed = oneharness_core::io::config::load(&request.config, request.no_config, &project)?
+        .config
+        .domain
+        .is_some();
     let mut sink = StdoutEvents::new(StreamView::of(args.stdout));
+    sink.sealed = sealed;
     let outcome = oneharness_core::io::run::run(
         &request,
         RunControls {
@@ -72,6 +80,11 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
         },
     )?;
 
+    let outward = if sealed {
+        oneharness_core::domain::shape::report(&outcome.report)
+    } else {
+        outcome.report.clone()
+    };
     if outcome.streamed {
         match sink.view {
             // A person has been reading one line per event; the text report
@@ -80,15 +93,15 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
                 if sink.drew_any {
                     print_text("\n")?;
                 }
-                print_report(&outcome.report, args.stdout, render_report_text)?;
+                print_report(&outward, args.stdout, render_report_text)?;
             }
             // The NDJSON protocol: its consumer has been reading `event` lines
             // all along, and the terminal `result` line is the envelope that
             // closes them.
-            StreamView::Ndjson => emit_stream_result(&outcome.report)?,
+            StreamView::Ndjson => emit_stream_result(&outward)?,
         }
     } else {
-        print_report(&outcome.report, args.stdout, render_report_text)?;
+        print_report(&outward, args.stdout, render_report_text)?;
     }
     if let Some(summary) = &outcome.failure_summary {
         eprintln!("{summary}");
@@ -128,6 +141,7 @@ impl StreamView {
 /// [`SinkStep::Stop`] is what turns it into the run's own teardown of the
 /// harness — the documented short-circuit, not an error to report.
 struct StdoutEvents {
+    sealed: bool,
     view: StreamView,
     /// Whether any event line reached stdout, so the text report that follows
     /// is set off from them by a blank line only when there is something above.
@@ -137,6 +151,7 @@ struct StdoutEvents {
 impl StdoutEvents {
     fn new(view: StreamView) -> Self {
         StdoutEvents {
+            sealed: false,
             view,
             drew_any: false,
         }
@@ -162,6 +177,13 @@ impl EventSink for StdoutEvents {
 
     fn event(&mut self, _harness_id: &str, event: &ActionEvent) -> SinkStep {
         use std::io::Write;
+        let shaped;
+        let event = if self.sealed {
+            shaped = oneharness_core::domain::shape::event(event);
+            &shaped
+        } else {
+            event
+        };
         let line = match self.view {
             StreamView::Text => match render_event(event) {
                 Some(line) => line,

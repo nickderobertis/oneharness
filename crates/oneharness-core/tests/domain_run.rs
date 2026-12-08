@@ -379,6 +379,63 @@ fn child_journey() {
 }
 
 #[test]
+fn infallible_sealed_opening_still_mints_an_id_and_keeps_the_failure() {
+    // `begin_harness_run` cannot return an error, so a sealed opening that
+    // fails must stay visible through `check_error`: the caller gets an id to
+    // carry on with, and the writer stays failed until a new one is opened.
+    use oneharness_core::io::history::HistoryWriter;
+    let scratch = ScratchDir::new("domain-history-infallible").unwrap();
+    let root = scratch.join("root-canary");
+    let config: FileConfig = toml::from_str(&format!(
+        "domain = 'hidden'\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        root.to_string_lossy(),
+        root.join("key").to_string_lossy()
+    ))
+    .unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    domain.init().unwrap();
+    let live = domain.open_live("turn").unwrap();
+    let shared = scratch.join("shared");
+    let writer = HistoryWriter::open_domain(&shared, &domain, live.clone()).unwrap();
+    assert!(writer.check_error().is_ok());
+    std::fs::remove_dir(root.join("history")).unwrap();
+    std::fs::write(root.join("history"), "blocked").unwrap();
+    let harness = "opencode".parse().unwrap();
+    let first = writer.begin_harness_run(&harness, "prompt-canary");
+    assert!(writer.check_error().is_err());
+    std::fs::remove_file(root.join("history")).unwrap();
+    // The store is writable again, and the failure is still the writer's.
+    let second = writer.begin_harness_run(&harness, "prompt-canary");
+    assert_ne!(first, second);
+    assert!(writer.check_error().is_err());
+    for id in [first, second] {
+        let reference = format!("hidden:history/{id}").parse().unwrap();
+        assert!(domain.store().unwrap().get(&reference, "test").is_err());
+    }
+    fn holds(dir: &Path, needle: &str) -> bool {
+        std::fs::read_dir(dir).unwrap().any(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                holds(&path, needle)
+            } else {
+                String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(needle)
+            }
+        })
+    }
+    assert!(!shared.exists() || !holds(&shared, "prompt-canary"));
+    let recovered = HistoryWriter::open_domain(&shared, &domain, live.clone()).unwrap();
+    let id = recovered.begin_harness_run(&harness, "prompt-canary");
+    assert!(recovered.check_error().is_ok());
+    let reference = format!("hidden:history/{id}").parse().unwrap();
+    assert!(
+        String::from_utf8(domain.store().unwrap().get(&reference, "test").unwrap())
+            .unwrap()
+            .contains("prompt-canary")
+    );
+    live.close().unwrap();
+}
+
+#[test]
 fn sealed_history_opening_refuses_unwritable_store_and_recovers() {
     use oneharness_core::io::history::HistoryWriter;
     let scratch = ScratchDir::new("domain-history-failure").unwrap();

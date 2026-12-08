@@ -1575,7 +1575,7 @@ pub struct DomainInitReport {
 #[non_exhaustive]
 pub struct DomainHistoryLookup {
     pub domain: crate::domain::config::DomainName,
-    pub session: NonEmptyString,
+    pub session: crate::domain::config::SealedId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<String>")]
     pub config: Option<Vec<String>>,

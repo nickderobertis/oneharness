@@ -27,10 +27,7 @@ pub enum DomainError {
 }
 type Result<T> = std::result::Result<T, DomainError>;
 fn safe(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    crate::domain::config::valid_sealed_component(value)
 }
 fn directory(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

@@ -286,6 +286,20 @@ cleared_domains = ["synthetic"]
         )
         .unwrap();
         assert!(live.claude_api_key_billing_valid().is_ok());
+        #[cfg(unix)]
+        {
+            // A link standing where the harness directory was is refused even
+            // though the transcript it leads to is clean, and the real
+            // directory put back reads clean again.
+            let harness = live.path().join("harness");
+            let moved = live.path().join("moved-harness");
+            std::fs::rename(&harness, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &harness).unwrap();
+            assert!(live.claude_api_key_billing_valid().is_err());
+            std::fs::remove_file(&harness).unwrap();
+            std::fs::rename(&moved, &harness).unwrap();
+            assert!(live.claude_api_key_billing_valid().is_ok());
+        }
         std::fs::write(
             &transcript,
             "{\"type\":\"api-request-route\",\"credential\":\"subscription\"}\n",

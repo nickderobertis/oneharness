@@ -250,6 +250,7 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             for malformed in [
                 {"domain": "Bad Domain", "session": "session"},
                 {"domain": "hidden", "session": ""},
+                {"domain": "hidden", "session": "../escape"},
                 {"domain": "hidden", "session": "session", "last": True},
             ]:
                 with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):

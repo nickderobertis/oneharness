@@ -418,7 +418,7 @@ export const DomainHistoryLookupSchema: z.ZodType<DomainHistoryLookup> = z.stric
     .refine((value) => value !== undefined, { message: "Required" }),
   session: z
     .string()
-    .min(1)
+    .regex(new RegExp("^[A-Za-z0-9_-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
 });
 

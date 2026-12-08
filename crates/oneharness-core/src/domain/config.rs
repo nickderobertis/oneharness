@@ -879,6 +879,64 @@ fn refuse_codex_launch_keys_elsewhere(id: &str, h: &HarnessConfig) -> Result<(),
     Ok(())
 }
 
+macro_rules! sealed_component_pattern {
+    () => {
+        "[A-Za-z0-9_-]+"
+    };
+}
+
+/// One component of a sealed reference (`<domain>:<kind>/<id>`): a single
+/// portable file name, so no reference can name a path.
+pub const SEALED_COMPONENT_PATTERN: &str = sealed_component_pattern!();
+pub(crate) const SEALED_COMPONENT_SCHEMA_PATTERN: &str =
+    concat!("^", sealed_component_pattern!(), r"(?![\s\S])");
+
+pub(crate) fn valid_sealed_component(value: &str) -> bool {
+    static PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    PATTERN
+        .get_or_init(|| regex::Regex::new(&format!(r"\A(?:{SEALED_COMPONENT_PATTERN})\z")).ok())
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(value))
+}
+
+/// The id of a sealed archive, in the grammar the domain store accepts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[non_exhaustive]
+pub struct SealedId(String);
+impl From<SealedId> for String {
+    fn from(id: SealedId) -> Self {
+        id.0
+    }
+}
+impl schemars::JsonSchema for SealedId {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SealedId".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": SEALED_COMPONENT_SCHEMA_PATTERN})
+    }
+}
+impl std::ops::Deref for SealedId {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl TryFrom<String> for SealedId {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if valid_sealed_component(&value) {
+            Ok(Self(value))
+        } else {
+            Err("invalid sealed archive id")
+        }
+    }
+}
+
 /// The shared grammar for configured domain identities.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

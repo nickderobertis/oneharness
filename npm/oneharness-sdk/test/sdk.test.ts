@@ -511,6 +511,7 @@ describe("OneHarness", () => {
 		for (const lookup of [
 			{ domain: "Bad Domain", session: "session" },
 			{ domain: "hidden", session: "" },
+			{ domain: "hidden", session: "../escape" },
 			{ domain: "hidden", session: "session", last: true },
 		])
 			await expect(unavailable.history(lookup)).rejects.toThrow(

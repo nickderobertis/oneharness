@@ -5218,7 +5218,7 @@
           },
           "session": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])"
           }
         },
         "additionalProperties": false,
@@ -25595,7 +25595,7 @@
       },
       "session": {
         "type": "string",
-        "minLength": 1
+        "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])"
       }
     },
     "additionalProperties": false,

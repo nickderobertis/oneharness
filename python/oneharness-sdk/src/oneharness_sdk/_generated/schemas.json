@@ -1798,7 +1798,7 @@
         "type": "string"
       },
       "session": {
-        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])",
         "type": "string"
       }
     },
@@ -5151,7 +5151,7 @@
             "type": "string"
           },
           "session": {
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])",
             "type": "string"
           }
         },

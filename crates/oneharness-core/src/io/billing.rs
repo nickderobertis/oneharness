@@ -215,6 +215,15 @@ impl LiveArea {
             }
             Ok(())
         }
-        visit(&self.path().join("harness"))
+        // `read_dir` follows a link at its own argument, so the walk's root
+        // is held to the rule `visit` applies to every entry beneath it.
+        let root = self.path().join("harness");
+        let kind = std::fs::symlink_metadata(&root)
+            .map_err(|_| BillingFailure)?
+            .file_type();
+        if kind.is_symlink() || !kind.is_dir() {
+            return Err(BillingFailure);
+        }
+        visit(&root)
     }
 }

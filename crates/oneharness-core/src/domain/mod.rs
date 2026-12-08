@@ -39,9 +39,12 @@ pub mod report;
 pub mod sdk;
 pub mod select;
 pub mod session;
+pub mod shape;
 pub mod shim;
 pub mod signals;
 pub mod skill_invocation;
 pub mod structured;
 pub mod sync;
 pub mod usage;
+
+pub mod billing;

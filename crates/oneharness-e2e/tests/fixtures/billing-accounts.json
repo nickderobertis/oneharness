@@ -1,0 +1,19 @@
+{
+  "none": {
+    "tokenSource": "none",
+    "apiProvider": "firstParty"
+  },
+  "subscription": {
+    "apiProvider": "firstParty"
+  },
+  "both": {
+    "tokenSource": "claude.ai",
+    "apiKeySource": "ANTHROPIC_API_KEY",
+    "apiProvider": "firstParty"
+  },
+  "api-key": {
+    "tokenSource": "none",
+    "apiKeySource": "ANTHROPIC_API_KEY",
+    "apiProvider": "firstParty"
+  }
+}

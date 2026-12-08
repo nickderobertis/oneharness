@@ -141,7 +141,9 @@ pub struct OverlayTimings {
 ///
 /// `0.4` added the `config` report's `stream` field (the layered `--stream`
 /// value, with its provenance).
-pub const SCHEMA_VERSION: &str = "0.18";
+/// `0.19` adds confidentiality-domain identity and content counts, tool
+/// categories, and the non-fallback `billing` refusal.
+pub const SCHEMA_VERSION: &str = "0.19";
 
 /// One required skill as a run delivered it ([`RunResult::skills`]).
 ///
@@ -597,6 +599,13 @@ struct StdoutObservedWire {
 /// One harness's entry in the report.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RunResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    #[schemars(regex(pattern = crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN))]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_chars: Option<u64>,
     // llmlint: ignore[invalid_states_unrepresentable] These three additive wire fields must remain directly addressable for the stable JSON/SDK contract; command construction always derives all three together from one validated composed selection in `apply_result_identity`, and round-trip integration tests pin their consistency.
     /// Canonical harness id (e.g. `claude-code`).
     pub harness: String,
@@ -1329,6 +1338,8 @@ mod tests {
     /// A finished run's envelope: how it ended, and what it billed.
     fn finished(status: Status, exit_code: Option<i32>, usage: Usage) -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             status,
             exit_code,
             usage,
@@ -1435,6 +1446,8 @@ mod tests {
         // tool call did the task just as decisively.
         let mut result = finished(Status::Ok, Some(0), Usage::default());
         result.events = Some(vec![ActionEvent {
+            category: None,
+            chars: None,
             kind: "tool_call".to_string(),
             name: Some("Bash".to_string()),
             input: None,
@@ -1453,6 +1466,8 @@ mod tests {
 
     fn sample_result() -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: "claude-code".to_string(),
             variant: None,
             harness_id: "claude-code".to_string(),

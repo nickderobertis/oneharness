@@ -27,6 +27,10 @@ path = "examples/generate_sdk_schema.rs"
 required-features = ["sdk-schema"]
 
 [dependencies]
+chacha20poly1305 = "0.10"
+# Vendor D-Bus so Linux builds need no separately installed development headers.
+# llmlint: ignore[new_command_or_client_gets_its_own_project] Task item 6 and the stacked-task seam require Domain::store in the single oneharness-core crate; acceptance checks explicitly run these integrations in the existing core/e2e projects.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "vendored"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = "1"

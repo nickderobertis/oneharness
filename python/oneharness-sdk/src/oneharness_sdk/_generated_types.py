@@ -3,7 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict, Union
+
+
+class _DomainOptionsOptional(TypedDict, total=False):
+    config: Sequence[str]
+
+
+class DomainOptions(_DomainOptionsOptional):
+    name: str
+
+
+class _DomainHistoryLookupOptional(TypedDict, total=False):
+    config: Sequence[str]
+
+
+class DomainHistoryLookup(_DomainHistoryLookupOptional):
+    domain: str
+    session: str
 
 
 class _RunOptionsOptional(TypedDict, total=False):
@@ -253,6 +270,111 @@ class _HistoryReindexOptionsOptional(TypedDict, total=False):
 
 class HistoryReindexOptions(_HistoryReindexOptionsOptional):
     pass
+
+
+class _DomainInitReportOptional(TypedDict, total=False):
+    pass
+
+
+class DomainInitReport(_DomainInitReportOptional):
+    domain: str
+    initialized: Literal[True]
+
+
+DomainDeclarationBilling = Literal["api-key", "subscription"]
+
+
+class _DomainDeclarationCacheInputCase1Optional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclarationCacheInputCase1(_DomainDeclarationCacheInputCase1Optional):
+    path_from: str
+
+
+DomainDeclarationCacheInput = Union[str, DomainDeclarationCacheInputCase1]
+
+
+class _DomainDeclarationExportCheckOptional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclarationExportCheck(_DomainDeclarationExportCheckOptional):
+    cache_inputs: list[DomainDeclarationCacheInput]
+    cacheable: bool
+    command: list[str]
+    name: str
+    timeout_secs: int
+
+
+class _DomainDeclarationKeyringDeclarationOptional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclarationKeyringDeclaration(_DomainDeclarationKeyringDeclarationOptional):
+    account: str
+    service: str
+
+
+class _DomainDeclarationDomainKeyDeclarationCase0Optional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclarationDomainKeyDeclarationCase0(
+    _DomainDeclarationDomainKeyDeclarationCase0Optional
+):
+    keyring: DomainDeclarationKeyringDeclaration
+
+
+class _DomainDeclarationDomainKeyDeclarationCase1Optional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclarationDomainKeyDeclarationCase1(
+    _DomainDeclarationDomainKeyDeclarationCase1Optional
+):
+    file: str
+
+
+class _DomainDeclarationDomainKeyDeclarationCase2Optional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclarationDomainKeyDeclarationCase2(
+    _DomainDeclarationDomainKeyDeclarationCase2Optional
+):
+    file_from: str
+
+
+DomainDeclarationDomainKeyDeclaration = Union[
+    DomainDeclarationDomainKeyDeclarationCase0,
+    DomainDeclarationDomainKeyDeclarationCase1,
+    DomainDeclarationDomainKeyDeclarationCase2,
+]
+
+
+class _DomainDeclarationOptional(TypedDict, total=False):
+    pass
+
+
+class DomainDeclaration(_DomainDeclarationOptional):
+    billing: DomainDeclarationBilling | None
+    export: dict[str, list[DomainDeclarationExportCheck]]
+    key: DomainDeclarationDomainKeyDeclaration
+    protect: list[str]
+    root: str | None
+    root_from: str | None
+
+
+class _DomainAuditRecordOptional(TypedDict, total=False):
+    pass
+
+
+class DomainAuditRecord(_DomainAuditRecordOptional):
+    at: int
+    pid: int
+    reader: str
+    ref: str
 
 
 HistoryLookup = dict[str, Any]

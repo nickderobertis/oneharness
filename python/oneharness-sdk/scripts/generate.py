@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import copy
 import difflib
 import json
@@ -20,6 +21,8 @@ OUTPUT = ROOT / "python" / "oneharness-sdk" / "src" / "oneharness_sdk" / "_gener
 # `input-keys.json`, which is how the client maps a Python key back to the
 # camelCase spelling the capability manifest binds.
 INPUT_ROOTS = (
+    "domain_options",
+    "domain_history_lookup",
     "run_options",
     "history_lookup",
     "history_list_options",
@@ -45,6 +48,8 @@ INPUT_ROOTS = (
 # express, so the client publishes it as a mapping and the JSON Schema stays the
 # thing that validates it.
 TYPED_DICTS = (
+    ("DomainOptions", "domain_options"),
+    ("DomainHistoryLookup", "domain_history_lookup"),
     ("RunOptions", "run_options"),
     ("HistoryListOptions", "history_list_options"),
     ("HistoryWatchOptions", "history_watch_options"),
@@ -188,6 +193,133 @@ def typed_dict(name: str, schema: dict[str, Any]) -> list[str]:
     return lines
 
 
+def output_types(name: str, schema: dict[str, Any]) -> list[str]:
+    """Render structured domain results from their Rust schema, including nested unions."""
+    definitions = schema.get("$defs", {})
+    emitted: set[str] = set()
+    lines: list[str] = []
+
+    # llmlint: ignore-block[structural_pattern_matching] This generator runs and is linted at the Python SDK's 3.9 floor (requires-python >=3.9, ruff target py39), where `match` is a syntax error; the key-presence and type chain is the 3.9 spelling of the schema alternatives.
+    def render(node: dict[str, Any], label: str, annotation: bool = False) -> str:
+        if "$ref" in node:
+            reference: object = node["$ref"]
+            if not isinstance(reference, str):
+                raise ValueError(
+                    f"invalid schema reference in {label}; fix the Rust schema reference and rerun just python-sdk-generate"
+                )
+            ref = reference.rsplit("/", 1)[-1]
+            target = name + ref
+            if target not in emitted:
+                emitted.add(target)
+                value = render(definitions[ref], target)
+                if value != target:
+                    lines.extend((f"{target} = {value}", "", ""))
+            return target
+        if "const" in node:
+            return f"Literal[{node['const']!r}]"
+        if "enum" in node:
+            return "Literal[" + ", ".join(repr(value) for value in node["enum"]) + "]"
+        arms = node.get("oneOf", node.get("anyOf"))
+        if arms:
+            values = [
+                render(arm, f"{label}Case{index}", annotation) for index, arm in enumerate(arms)
+            ]
+            return (
+                "(" + " | ".join(values) + ")" if annotation else "Union[" + ", ".join(values) + "]"
+            )
+        kind = node.get("type")
+        if isinstance(kind, list):
+            values = [render({**node, "type": item}, label, annotation) for item in kind]
+            return (
+                "(" + " | ".join(values) + ")" if annotation else "Union[" + ", ".join(values) + "]"
+            )
+        primitives = {
+            "string": "str",
+            "integer": "int",
+            "number": "float",
+            "boolean": "bool",
+            "null": "None",
+        }
+        if kind in primitives:
+            return primitives[kind]
+        if kind == "array":
+            return f"list[{render(node['items'], label + 'Item')}]"
+        if kind == "object":
+            properties = node.get("properties")
+            if properties is None:
+                additional = node.get("additionalProperties")
+                return (
+                    f"dict[str, {render(additional, label + 'Value')}]"
+                    if isinstance(additional, dict)
+                    else "dict[str, Any]"
+                )
+            required = set(node.get("required", []))
+            fields = [
+                (key, render(value, label + key.title().replace("_", ""), True))
+                for key, value in properties.items()
+            ]
+            invalid = [key for key, _ in fields if not key.isidentifier() or keyword.iskeyword(key)]
+            if invalid:
+                raise ValueError(
+                    f"unsupported Python result fields {invalid} in {label}; add a TypedDict field-name renderer and rerun just python-sdk-generate"
+                )
+            for class_name, base, selected in [
+                (
+                    "_" + label + "Optional",
+                    "TypedDict, total=False",
+                    [(key, value) for key, value in fields if key not in required],
+                ),
+                (
+                    label,
+                    "_" + label + "Optional",
+                    [(key, value) for key, value in fields if key in required],
+                ),
+            ]:
+                lines.append(f"class {class_name}({base}):")
+                lines.extend([f"    {key}: {value}" for key, value in selected] or ["    pass"])
+                lines.extend(("", ""))
+            return label
+        if not node or set(node) <= {"description", "title"}:
+            return "Any"
+        raise ValueError(
+            f"unsupported domain result schema in {label}: {node}; extend output_types for that Rust schema and rerun just python-sdk-generate"
+        )
+
+    # llmlint: ignore-end[structural_pattern_matching]
+
+    result = render(schema, name)
+    if result != name:
+        lines.append(f"{name} = {result}")
+    return lines
+
+
+async def format_types(source: str) -> str:
+    """Apply the pinned Python formatter to emitted declarations."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "ruff",
+            "format",
+            "--stdin-filename",
+            str(OUTPUT.parent / "_generated_types.py"),
+            "-",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as error:
+        raise SystemExit(
+            f"python-sdk-generate: could not start the Python formatter: {error}; "
+            "run just bootstrap to restore pinned tools, then rerun just python-sdk-generate"
+        ) from None
+
+    stdout, stderr = await process.communicate(source.encode("utf-8"))
+    if process.returncode != 0:
+        raise RuntimeError(
+            f"Python declaration formatting failed: {stderr.decode('utf-8', errors='replace')}; fix the emitted Python declarations and rerun just python-sdk-generate"
+        )
+    return stdout.decode("utf-8")
+
+
 def types_module(bundle: dict[str, Any]) -> str:
     """Generate public Python input shapes and validated output aliases."""
     lines = [
@@ -196,14 +328,22 @@ def types_module(bundle: dict[str, Any]) -> str:
         "from __future__ import annotations",
         "",
         "from collections.abc import Sequence",
-        "from typing import Any, TypedDict",
+        "from typing import Any, Literal, TypedDict, Union",
     ]
     for name, root in TYPED_DICTS:
         lines.extend(("", "", *typed_dict(name, pythonize(bundle[root]))))
+    for name, root in [
+        ("DomainInitReport", "domain_init_report"),
+        ("DomainDeclaration", "domain_declaration"),
+    ]:
+        lines.extend(("", "", *output_types(name, bundle[root])))
+    lines.extend(
+        ("", "", *output_types("DomainAuditRecord", bundle["domain_audit"]["$defs"]["AuditRecord"]))
+    )
     lines.extend(("", ""))
     lines.extend(f"{alias} = dict[str, Any]" for alias in OUTPUT_ALIASES)
     lines.append("")
-    return "\n".join(lines)
+    return asyncio.run(format_types("\n".join(lines)))
 
 
 def check_manifest_is_covered(capabilities: list[dict[str, Any]]) -> None:
@@ -220,6 +360,8 @@ def check_manifest_is_covered(capabilities: list[dict[str, Any]]) -> None:
     publishes element types (`Detection`) rather than envelope roots.
     """
     inputs = {item["options"] for item in capabilities if item["options"]}
+    # A second form's input root is held to the same lists as the first's.
+    inputs |= {item["alternate"]["options"] for item in capabilities if "alternate" in item}
     for missing, listing in (
         (inputs - set(INPUT_ROOTS), "INPUT_ROOTS"),
         # `history_lookup` is deliberately not a TypedDict: it is an overlapping

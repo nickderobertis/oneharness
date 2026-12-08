@@ -218,7 +218,12 @@ boundary every surface (the CLI, the SDKs, an embedder) drives.
   length and limit. A run whose channel cannot exist must never start; a
   graph-minted name one byte over made every dispatch on a host silently
   uninterruptible. `io::control::bind` re-checks after canonicalizing, which can
-  lengthen an address the caller already cleared.
+  lengthen an address the caller already cleared. A SEALED run's socket is the
+  exception: it must stay in the live area under a root of any depth, so
+  `sealed_socket_path` never refuses and `bind_sealed` / `send_sealed_observed`
+  hand the kernel a short alias (a fresh `0700` directory under `/tmp` holding
+  one symlink to the socket's directory, removed once bound or connected). Fix a
+  long sealed address there, never by rooting a test's domain under `/tmp`.
   `run --control` requires `--session` and one live TURN — exactly one harness in
   `parallel`, or a fallback chain of any length (it starts candidates one at a
   time), whose candidates may declare DIFFERENT mechanisms. The mechanism is

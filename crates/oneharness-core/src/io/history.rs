@@ -109,6 +109,15 @@ pub fn resolve_dir(configured: Option<&str>) -> Option<PathBuf> {
 /// It holds nothing whose size depends on the store: no parsed index and no
 /// set of indexed ids, for any part of its life.
 pub struct HistoryWriter {
+    run_ids: std::sync::Arc<std::sync::Mutex<Vec<HistoryId>>>,
+    /// The control session a sealed run serves, when it serves one: each
+    /// harness run it begins is recorded as that session's in the live area.
+    control_session: Option<crate::domain::control::SealedSessionKey>,
+    sealed: Option<(
+        crate::io::confidentiality::DomainStore,
+        crate::io::confidentiality::DomainName,
+        crate::io::confidentiality::LiveArea,
+    )>,
     dir: history::AbsoluteHistoryDir,
     path: PathBuf,
     relative_path: index::SessionPath,
@@ -123,6 +132,12 @@ pub struct HistoryWriter {
     /// Whether a pointer append has already failed and warned this run — the
     /// pointer is best-effort, and a file that refuses once is said once.
     pointer_warned: AtomicBool,
+    sealed_failed: AtomicBool,
+    /// The newest version gate among the events each open run has streamed.
+    /// Its closing record is read back with those events, so it must declare
+    /// a version that reads them even when the result it closes with no
+    /// longer carries them. One entry per run still open, dropped at close.
+    streamed_gates: std::sync::Mutex<std::collections::BTreeMap<HistoryId, &'static str>>,
 }
 
 #[derive(Debug)]
@@ -131,6 +146,108 @@ pub struct EventAppendOutcome {
 }
 
 impl HistoryWriter {
+    pub fn open_domain(
+        dir: &Path,
+        policy: &crate::io::confidentiality::Domain,
+        live: crate::io::confidentiality::LiveArea,
+    ) -> std::io::Result<Self> {
+        let domain = policy.name();
+        policy
+            .live_at(live.path())
+            .map_err(|_| std::io::Error::other("invalid domain live area"))?;
+        let store = policy
+            .store()
+            .map_err(|_| std::io::Error::other("domain store unavailable"))?;
+        if !crate::domain::config::valid_domain_name(domain) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid domain history identity",
+            ));
+        }
+        fs::create_dir_all(dir)?;
+        let dir = fs::canonicalize(dir)?;
+        let slug = format!("domain-{domain}");
+        let session = uuid::Uuid::now_v7().to_string();
+        let project_dir = dir.join(&slug);
+        fs::create_dir_all(&project_dir)?;
+        let path = project_dir.join(format!("{session}.{SESSION_EXT}"));
+        let invalid =
+            |error| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{error}"));
+        let project = dir
+            .ancestors()
+            .last()
+            .ok_or_else(|| std::io::Error::other("missing history volume root"))?
+            .display()
+            .to_string();
+        Ok(Self {
+            sealed: Some((store, policy.identity().clone(), live)),
+            run_ids: Default::default(),
+            control_session: None,
+            relative_path: index::SessionPath::new(&slug, &session)
+                .ok_or_else(|| std::io::Error::other("invalid domain history identity"))?,
+            dir: dir.try_into().map_err(invalid)?,
+            path,
+            session: session.try_into().map_err(invalid)?,
+            name: HistorySessionName::sanitize("sealed"),
+            labels: HistoryLabels::default(),
+            project,
+            project_slug: slug.try_into().map_err(invalid)?,
+            pointer_file: None,
+            pointer_warned: AtomicBool::new(false),
+            sealed_failed: AtomicBool::new(false),
+            streamed_gates: Default::default(),
+        })
+    }
+
+    fn checked_write<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        result.map_err(|error| {
+            if self.sealed.is_some() {
+                self.sealed_failed.store(true, Ordering::Relaxed);
+                std::io::Error::other("sealed history write failed")
+            } else {
+                error
+            }
+        })
+    }
+
+    /// A sealed write failure remains terminal even when a caller collected only warnings.
+    pub fn check_error(&self) -> std::io::Result<()> {
+        if self.sealed_failed.load(Ordering::Relaxed) {
+            Err(std::io::Error::other("sealed history write failed"))
+        } else {
+            Ok(())
+        }
+    }
+    fn seal(&self, id: HistoryId, value: &impl serde::Serialize) -> std::io::Result<()> {
+        if let Some((store, _, _)) = &self.sealed {
+            let mut bytes = serde_json::to_vec(value)?;
+            bytes.push(b'\n');
+            store.put("history", &id.to_string(), &bytes).map_err(|_| {
+                self.sealed_failed.store(true, Ordering::Relaxed);
+                std::io::Error::other("sealed history write failed")
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Name the control session this sealed run serves, so an interrupt of it
+    /// is archived under this run and not another sharing its live area.
+    pub(crate) fn with_control_session(
+        mut self,
+        session: Option<crate::domain::control::SealedSessionKey>,
+    ) -> Self {
+        self.control_session = session;
+        self
+    }
+
+    pub(crate) fn with_run_ids(
+        mut self,
+        ids: std::sync::Arc<std::sync::Mutex<Vec<HistoryId>>>,
+    ) -> Self {
+        self.run_ids = ids;
+        self
+    }
+
     /// Mint the id shared by a live run's incremental event lines and closing run line.
     pub fn begin_run(&self) -> HistoryId {
         HistoryId::from_uuid(uuid::Uuid::now_v7())
@@ -155,20 +272,69 @@ impl HistoryWriter {
     /// the store itself: a pointer file that cannot be opened or written warns
     /// on stderr once per run and the line is skipped, never the run.
     pub fn begin_harness_run(&self, harness_id: &HarnessIdentity, prompt: &str) -> HistoryId {
+        self.try_begin_harness_run(harness_id, prompt)
+            .unwrap_or_else(|_| self.begin_run())
+    }
+
+    /// Flush a sealed opening record and its ledger entry before a prompt may leave.
+    pub fn try_begin_harness_run(
+        &self,
+        harness_id: &HarnessIdentity,
+        prompt: &str,
+    ) -> std::io::Result<HistoryId> {
+        self.check_error()?;
         let run_id = self.begin_run();
-        let line = HistoryLine::RunStarted(history::HistoryRunStarted {
-            schema_version: history::RunStartedSchemaVersion,
+        if let Some((_, _, live)) = &self.sealed {
+            live.append_history_id(&run_id.to_string()).map_err(|_| {
+                self.sealed_failed.store(true, Ordering::Relaxed);
+                std::io::Error::other("sealed history ledger write failed")
+            })?;
+            if let Some(session) = &self.control_session {
+                crate::domain::config::SealedId::try_from(run_id.to_string())
+                    .map_err(|_| crate::io::confidentiality::DomainError::Invalid)
+                    .and_then(|id| live.bind_session_history(session, &id))
+                    .map_err(|_| {
+                        self.sealed_failed.store(true, Ordering::Relaxed);
+                        std::io::Error::other("sealed history ledger write failed")
+                    })?;
+            }
+        }
+        self.run_ids
+            .lock()
+            .map_err(|_| std::io::Error::other("history id tracking failed"))?
+            .push(run_id);
+        let mut line = HistoryLine::RunStarted(history::HistoryRunStarted {
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
+            schema_version: if self.sealed.is_some() {
+                history::RunStartedSchemaVersion::Domain
+            } else {
+                history::RunStartedSchemaVersion::Legacy
+            },
             history_id: run_id,
             harness_id: harness_id.clone(),
             prompt: prompt.to_string(),
             started: UtcInstant::from_epoch(now_epoch_secs()),
         });
+        let mut full = serde_json::to_value(&line)?;
+        if self.sealed.is_some() {
+            full["prompt"] = serde_json::Value::String(prompt.to_string());
+        }
+        self.seal(run_id, &full)?;
+        if self.sealed.is_some() {
+            if let HistoryLine::RunStarted(started) = &mut line {
+                started.prompt.clear();
+            }
+        }
         if let Err(error) = SessionFile::open(&self.path).and_then(|mut file| file.append(&line)) {
+            if self.sealed.is_some() {
+                self.sealed_failed.store(true, Ordering::Relaxed);
+                return Err(std::io::Error::other("sealed shape history write failed"));
+            }
             eprintln!("oneharness: warning: could not append opening history line: {error}");
         }
         if let Some(pointer_file) = &self.pointer_file {
             let written = self.pointer_session().and_then(|session| {
-                let pointer = HistoryPointer::new(
+                let mut pointer = HistoryPointer::new(
                     &session,
                     run_id,
                     harness_id,
@@ -177,19 +343,24 @@ impl HistoryWriter {
                 .map_err(|error| {
                     std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
                 })?;
+                pointer.domain = self.sealed.as_ref().map(|(_, name, _)| name.to_string());
                 append_pointer_line(pointer_file, &pointer)
             });
             if let Err(err) = written {
                 if !self.pointer_warned.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "oneharness: warning: could not append to history pointer file `{}`: \
+                    if self.sealed.is_some() {
+                        eprintln!("oneharness: warning: sealed history pointer write failed");
+                    } else {
+                        eprintln!(
+                            "oneharness: warning: could not append to history pointer file `{}`: \
                          {err}; skipping pointer lines for this run",
-                        pointer_file.display()
-                    );
+                            pointer_file.display()
+                        );
+                    }
                 }
             }
         }
-        run_id
+        Ok(run_id)
     }
 
     /// Locate the file this writer appends for a begun candidate.
@@ -199,6 +370,7 @@ impl HistoryWriter {
         history_id: HistoryId,
     ) -> history::RunBegun {
         history::RunBegun {
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             harness_id: harness_id.clone(),
             history_id,
             history_dir: self.dir.clone(),
@@ -251,12 +423,25 @@ impl HistoryWriter {
         let (base, variant) = harness
             .split_once(':')
             .map_or((harness, None), |(base, variant)| (base, Some(variant)));
+        if let Some(gate) = history::event_gate(&event) {
+            let mut gates = self
+                .streamed_gates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let newest = history::newest([gates.get(&run_id).copied(), Some(gate)]);
+            gates.insert(run_id, newest.unwrap_or(gate));
+        }
         let line = HistoryEventLine {
-            schema_version: if event.timing_source.is_some() {
-                history::EVENT_SCHEMA_VERSION
-            } else {
-                history::PREVIOUS_CURRENT_SCHEMA_VERSION
-            }
+            schema_version: history::event_line_schema_version(
+                &event,
+                if self.sealed.is_some() {
+                    history::FIRST_DOMAIN_SCHEMA_VERSION
+                } else if event.timing_source.is_some() {
+                    history::EVENT_SCHEMA_VERSION
+                } else {
+                    history::PREVIOUS_CURRENT_SCHEMA_VERSION
+                },
+            )
             .to_string(),
             run_id,
             harness: base.to_string(),
@@ -265,7 +450,15 @@ impl HistoryWriter {
             event,
             session_name: Some(self.name.clone()),
         };
-        let span = SessionFile::open(&self.path)?.append(&HistoryLine::Event(line.clone()))?;
+        self.seal(run_id, &HistoryLine::Event(line.clone()))?;
+        let mut line = line;
+        if self.sealed.is_some() {
+            line.event = crate::domain::shape::event(&line.event);
+        }
+        let span = self.checked_write(
+            SessionFile::open(&self.path)
+                .and_then(|mut file| file.append(&HistoryLine::Event(line.clone()))),
+        )?;
         let index_error = self.append_index(&self.event_entry(&line, span)).err();
         Ok(EventAppendOutcome { index_error })
     }
@@ -309,6 +502,9 @@ impl HistoryWriter {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
         };
         Ok(HistoryWriter {
+            sealed: None,
+            run_ids: Default::default(),
+            control_session: None,
             relative_path,
             dir: dir.try_into().map_err(address_error)?,
             path,
@@ -319,6 +515,8 @@ impl HistoryWriter {
             project_slug: slug.try_into().map_err(address_error)?,
             pointer_file: None,
             pointer_warned: AtomicBool::new(false),
+            sealed_failed: AtomicBool::new(false),
+            streamed_gates: Default::default(),
         })
     }
 
@@ -368,6 +566,19 @@ impl HistoryWriter {
         result: &RunResult,
         persisted_event_indexes: Option<&std::collections::BTreeSet<usize>>,
     ) -> std::io::Result<()> {
+        if self.sealed.is_some() {
+            self.seal(
+                run_id,
+                &serde_json::json!({"type":"capture", "result":result}),
+            )?;
+        }
+        let shaped;
+        let (run_prompt, result) = if self.sealed.is_some() {
+            shaped = crate::domain::shape::result(result);
+            ("", &shaped)
+        } else {
+            (run_prompt, result)
+        };
         let record = HistoryRecord::from_result(
             run_id,
             &self.session,
@@ -380,6 +591,12 @@ impl HistoryWriter {
             run_prompt,
             result,
         );
+        let streamed = self
+            .streamed_gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&run_id);
+        let record = record.readable_from(streamed);
         let run = HistoryRunRecord::from_record(&record);
         if !record.complete() || !run.valid() {
             return Err(std::io::Error::new(
@@ -392,11 +609,19 @@ impl HistoryWriter {
             lines.retain(|event| !persisted.contains(&event.index));
         }
         lines.sort_by_key(|event| event.index);
-        let mut file = SessionFile::open(&self.path)?;
+        let mut file = self.checked_write(SessionFile::open(&self.path))?;
         let mut entries = Vec::with_capacity(lines.len() + 1);
         for event in lines {
             let line = HistoryEventLine {
-                schema_version: history::EVENT_SCHEMA_VERSION.to_string(),
+                schema_version: history::event_line_schema_version(
+                    &event,
+                    if self.sealed.is_some() {
+                        history::FIRST_DOMAIN_SCHEMA_VERSION
+                    } else {
+                        history::EVENT_SCHEMA_VERSION
+                    },
+                )
+                .to_string(),
                 run_id: run.history_id,
                 harness: run.harness.clone(),
                 variant: run.variant.clone(),
@@ -404,10 +629,11 @@ impl HistoryWriter {
                 event,
                 session_name: Some(self.name.clone()),
             };
-            let span = file.append(&HistoryLine::Event(line.clone()))?;
+            let span = self.checked_write(file.append(&HistoryLine::Event(line.clone())))?;
             entries.push(self.event_entry(&line, span));
         }
         let run_entry = RunIndexEntry {
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             history_id: run.history_id,
             session_path: self.relative_path.clone(),
@@ -421,7 +647,7 @@ impl HistoryWriter {
             })?,
             span: None,
         };
-        let span = file.append(&HistoryLine::Run(run))?;
+        let span = self.checked_write(file.append(&HistoryLine::Run(run)))?;
         entries.push(HistoryIndexEntry::Run(RunIndexEntry {
             span: Some(span),
             ..run_entry
@@ -434,6 +660,7 @@ impl HistoryWriter {
 
     fn event_entry(&self, line: &HistoryEventLine, span: LineSpan) -> HistoryIndexEntry {
         HistoryIndexEntry::Event(EventIndexEntry {
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             run_id: line.run_id,
             event_index: line.event.index,
@@ -451,7 +678,7 @@ impl HistoryWriter {
     /// Append one entry to the segment its id's date names — the only index
     /// file a recording run ever touches.
     fn append_index(&self, entry: &HistoryIndexEntry) -> std::io::Result<()> {
-        append_index_entry(&self.dir, entry, Some(today()))
+        self.checked_write(append_index_entry(&self.dir, entry, Some(today())))
     }
 }
 
@@ -809,7 +1036,11 @@ fn migrate_file(dir: &Path, path: &Path) -> Result<MigrationSummary, OneharnessE
                 append_json_line(
                     &mut output,
                     &HistoryLine::Event(HistoryEventLine {
-                        schema_version: history::EVENT_SCHEMA_VERSION.to_string(),
+                        schema_version: history::event_line_schema_version(
+                            event,
+                            history::EVENT_SCHEMA_VERSION,
+                        )
+                        .to_string(),
                         run_id: record.history_id,
                         harness: record.harness.clone(),
                         variant: record.variant.clone(),
@@ -1275,6 +1506,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
     let open = || File::open(path).map(|file| BufReader::with_capacity(64 * 1024, file));
     let mut labels = HistoryLabels::default();
     let mut first_run_date = None;
+    let mut session_domain = None;
     let mut unmigrated = false;
     let mut reader = open().map_err(SpillError::Session)?;
     let mut line = Vec::new();
@@ -1287,10 +1519,17 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
         {
             break;
         }
-        if let Ok(HistoryLine::Run(run)) = serde_json::from_slice::<HistoryLine>(&line) {
-            first_run_date = timestamp_date(&run.timestamp);
-            labels = run.labels;
-            break;
+        match serde_json::from_slice::<HistoryLine>(&line) {
+            Ok(HistoryLine::Run(run)) => {
+                first_run_date = timestamp_date(&run.timestamp);
+                session_domain = run.domain;
+                labels = run.labels;
+                break;
+            }
+            Ok(HistoryLine::RunStarted(started)) => {
+                session_domain = started.domain;
+            }
+            _ => (),
         }
     }
     let Some(session_path) = index::SessionPath::new(slug, stem) else {
@@ -1329,6 +1568,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
                 });
                 (
                     HistoryIndexEntry::Run(RunIndexEntry {
+                        domain: run.domain.clone(),
                         schema_version: INDEX_SCHEMA_VERSION.to_string(),
                         history_id: run.history_id,
                         session_path: session_path.clone(),
@@ -1345,6 +1585,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
             }
             Ok(HistoryLine::Event(event)) => (
                 HistoryIndexEntry::Event(EventIndexEntry {
+                    domain: session_domain.clone(),
                     schema_version: INDEX_SCHEMA_VERSION.to_string(),
                     run_id: event.run_id,
                     event_index: event.event.index,
@@ -2715,6 +2956,16 @@ fn parse_lines(path: &Path, text: &str) -> Vec<HistoryLine> {
     lines
 }
 
+/// Decrypt a domain session with a caller-held key and audit the reader label.
+pub fn read_sealed_session(
+    domain: &crate::io::confidentiality::Domain,
+    reference: &crate::io::confidentiality::SealedRef,
+    key: crate::io::confidentiality::DomainKey,
+    reader: &str,
+) -> Result<Vec<u8>, crate::io::confidentiality::DomainError> {
+    domain.store_with(key)?.get(reference, reader)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2754,6 +3005,8 @@ mod tests {
 
     fn result(harness: &str) -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: harness.to_string(),
             variant: None,
             harness_id: harness.to_string(),
@@ -2889,6 +3142,8 @@ mod tests {
         .unwrap();
         let mut first = result("claude-code");
         first.events = Some(vec![crate::domain::events::ActionEvent {
+            category: None,
+            chars: None,
             kind: "message".to_string(),
             name: None,
             input: None,
@@ -2978,6 +3233,8 @@ mod tests {
         let writer = HistoryWriter::open(&dir, &project, "live", HistoryLabels::default()).unwrap();
         let run_id = writer.begin_run();
         let event = crate::domain::events::ActionEvent {
+            category: None,
+            chars: None,
             kind: "message".to_string(),
             name: None,
             input: None,
@@ -3030,6 +3287,8 @@ mod tests {
         let blocked = segment_path(&dir, SegmentKind::Events, today());
         fs::create_dir_all(&blocked).unwrap();
         let event = crate::domain::events::ActionEvent {
+            category: None,
+            chars: None,
             kind: "message".to_string(),
             name: None,
             input: None,
@@ -3137,6 +3396,8 @@ mod tests {
         let path = project_dir.join("interrupted.jsonl");
         let run_id = HistoryId::from_uuid(uuid::Uuid::now_v7());
         let event = crate::domain::events::ActionEvent {
+            category: None,
+            chars: None,
             kind: "message".to_string(),
             name: None,
             input: None,
@@ -3509,6 +3770,8 @@ mod tests {
 
     fn event_at(index: usize) -> crate::domain::events::ActionEvent {
         crate::domain::events::ActionEvent {
+            category: None,
+            chars: None,
             kind: "message".to_string(),
             name: None,
             input: None,

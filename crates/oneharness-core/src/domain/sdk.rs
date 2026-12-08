@@ -438,30 +438,21 @@ pub struct RunOptions {
 /// The session selector accepted by `OneHarness.history()` in the published Node
 /// SDK.
 ///
-/// A lookup must select a session, so the contract is a union of the only two
-/// ways to do that: ask for the most recent one ([`HistoryLookupByLast`]), or
-/// name one ([`HistoryLookupBySession`]). A lookup that selects nothing — `{}`,
-/// `{"session": ""}`, or `{"last": false}` — matches neither variant and fails
-/// at the boundary, so `history()` never has to re-check for one.
+/// A domain lookup names a sealed archive and requires a nonempty session id;
+/// it cannot ask for the most recent shared session. Without a domain, select
+/// either the most recent session ([`HistoryLookupByLast`]) or a named session
+/// ([`HistoryLookupBySession`]). An empty lookup selects neither and is refused.
 ///
-/// The variants overlap on purpose, and the order is load-bearing: an untagged
-/// enum takes the first match, so `Last` coming first is what gives `last: true`
-/// priority over a name. `{"session": "x", "last": true}` satisfies *both*
-/// variants and resolves to `Last`, selecting the most recent session rather
-/// than `x`; `{"session": "x", "last": false}` fails `Last` and resolves to
-/// `Session`. That is exactly the reading of the `if (last) … else if (session)`
-/// rule this replaces, now decided by the union rather than re-derived after
-/// parsing. Zod resolves its generated union in the same order, so the Node SDK
-/// agrees with Rust by construction.
-///
-/// Because `Last` ignores the name it carries, that name is a plain `String`:
-/// `{"session": "", "last": true}` stays valid and still selects the most recent
-/// session, as it always has. Only a name that actually selects has to be
-/// non-empty.
+/// The ordinary selectors overlap intentionally: `Last` precedes `Session`, so
+/// `{"session":"x","last":true}` chooses the most recent session. The ignored
+/// name may be empty when `last` is true; a name that selects must be nonempty.
+/// Rust and the generated SDK validators use the same union order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 #[schemars(rename = "HistoryLookup")]
 pub enum HistoryLookup {
+    /// Decrypt a named domain archive.
+    Domain(DomainHistoryLookup),
     /// Select the most recent session.
     Last(HistoryLookupByLast),
     /// Select the session named by `session`.
@@ -1267,12 +1258,30 @@ mod tests {
         assert_eq!(value["session"], "node-session");
         assert_eq!(value["allProjects"], true);
         assert_eq!(value["historyDir"], "/tmp/oneharness-history");
+        assert!(value.get("domain").is_none());
         assert!(value.get("last").is_none());
         assert!(value.get("project").is_none());
         assert_eq!(
             serde_json::from_value::<HistoryLookup>(value).expect("deserialize history lookup"),
             lookup
         );
+    }
+
+    #[test]
+    fn history_lookup_domain_round_trips_and_refuses_malformed_names() {
+        let value = serde_json::json!({"domain":"synthetic","session":"session"});
+        let parsed: HistoryLookup = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+        for invalid in ["", "Uppercase", "space name", "../escape"] {
+            let value = serde_json::json!({"domain":invalid,"session":"session"});
+            assert!(serde_json::from_value::<HistoryLookup>(value).is_err());
+        }
+        for value in [
+            serde_json::json!({"domain":"synthetic","last":true}),
+            serde_json::json!({"domain":"synthetic","session":"session","last":true}),
+        ] {
+            assert!(serde_json::from_value::<HistoryLookup>(value).is_err());
+        }
     }
 
     #[test]
@@ -1452,14 +1461,19 @@ mod tests {
         let document = schema.as_value();
         assert_eq!(
             document["anyOf"].as_array().map(Vec::len),
-            Some(2),
-            "a lookup selects a session in exactly two ways"
+            Some(3),
+            "a lookup selects a sealed archive, the last session, or a named session"
         );
 
-        // `Last` is first, so a consumer matching the union in order gives
+        let sealed = union_variant(document, 0);
+        assert_eq!(sealed["required"], serde_json::json!(["domain", "session"]));
+        assert_eq!(sealed["additionalProperties"], false);
+        assert!(sealed["properties"].get("last").is_none());
+
+        // `Last` precedes ordinary named lookups, so consumers give
         // `last: true` the priority it has always had over a name. The name it
         // carries never selects, so it stays unconstrained.
-        let by_last = union_variant(document, 0);
+        let by_last = union_variant(document, 1);
         assert_eq!(by_last["additionalProperties"], serde_json::json!(false));
         assert_eq!(by_last["required"], serde_json::json!(["last"]));
         assert_eq!(by_last["properties"]["last"]["const"], true);
@@ -1468,7 +1482,7 @@ mod tests {
 
         // Only the name that selects is constrained, and `last` stays an
         // ordinary boolean so a caller holding one can pass it through.
-        let by_session = union_variant(document, 1);
+        let by_session = union_variant(document, 2);
         assert_eq!(by_session["additionalProperties"], serde_json::json!(false));
         assert_eq!(by_session["required"], serde_json::json!(["session"]));
         assert_eq!(by_session["properties"]["session"]["type"], "string");
@@ -1534,4 +1548,35 @@ mod tests {
         .expect_err("misspelled option should fail");
         assert!(error.to_string().contains("unknown field `allProject`"));
     }
+}
+
+/// Select a configured confidentiality domain for administration.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainOptions {
+    pub name: crate::domain::config::DomainName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub config: Option<Vec<String>>,
+}
+
+/// Successful creation of a domain's private storage and key.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DomainInitReport {
+    pub domain: crate::domain::config::DomainName,
+    pub initialized: LiteralTrue,
+}
+
+/// Read a sealed archive rather than the shared history display view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainHistoryLookup {
+    pub domain: crate::domain::config::DomainName,
+    pub session: crate::domain::config::SealedId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub config: Option<Vec<String>>,
 }

@@ -126,7 +126,7 @@ impl Serialize for SdkSchemaBundle {
             history_pointers_options,
             history_pointers,
         } = self;
-        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 2)?;
+        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 7)?;
         out.serialize_field("capabilities", capabilities)?;
         out.serialize_field("run_report", run_report)?;
         out.serialize_field("run_stream_envelope", run_stream_envelope)?;
@@ -172,6 +172,26 @@ impl Serialize for SdkSchemaBundle {
         out.serialize_field("history_reindex_report", history_reindex_report)?;
         out.serialize_field("history_pointers_options", history_pointers_options)?;
         out.serialize_field("history_pointers", history_pointers)?;
+        out.serialize_field(
+            "domain_options",
+            &schema_for!(crate::domain::sdk::DomainOptions),
+        )?;
+        out.serialize_field(
+            "domain_init_report",
+            &schema_for_serialize::<crate::domain::sdk::DomainInitReport>(),
+        )?;
+        out.serialize_field(
+            "domain_declaration",
+            &schema_for_serialize::<crate::domain::config::DomainDeclaration>(),
+        )?;
+        out.serialize_field(
+            "domain_audit",
+            &schema_for_serialize::<Vec<crate::io::confidentiality::AuditRecord>>(),
+        )?;
+        out.serialize_field(
+            "domain_history_lookup",
+            &schema_for!(crate::domain::sdk::DomainHistoryLookup),
+        )?;
         out.end()
     }
 }
@@ -255,6 +275,60 @@ fn accepted_properties(node: &serde_json::Value, root: &serde_json::Value) -> Ve
     names
 }
 
+/// Keep pre-domain readers from accepting newly introduced content metadata.
+fn add_domain_conditions(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(values) => values.iter_mut().for_each(add_domain_conditions),
+        serde_json::Value::Object(object) => {
+            object.values_mut().for_each(add_domain_conditions);
+            // Every containing history line already requires its version.
+            // Repeat that invariant on partial gates to keep generated optional
+            // enum properties consistent with Zod under exactOptionalPropertyTypes.
+            if object
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|properties| properties.contains_key("schema_version"))
+            {
+                if let Some(required) = object
+                    .entry("required")
+                    .or_insert_with(|| serde_json::json!([]))
+                    .as_array_mut()
+                {
+                    if !required.iter().any(|value| value == "schema_version") {
+                        required.push(serde_json::json!("schema_version"));
+                    }
+                }
+            }
+            let gated = object
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|p| {
+                    p.contains_key("schema_version")
+                        && !p.contains_key("started")
+                        && (p.contains_key("history_id") || p.contains_key("run_id"))
+                });
+            if gated {
+                let gate = serde_json::json!({"anyOf": [
+                    {"type": "object", "properties": {"schema_version": versions_schema(&versions_from(crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION))}},
+                    {"type": "object", "properties": {
+                        "domain": {"type": "null"}, "text_chars": {"type": "null"},
+                        "event": {"type": "object", "properties": {"category": {"type": "null"}, "chars": {"type": "null"}}},
+                        "events": {"type": ["array", "null"], "items": {"type": "object", "properties": {"category": {"type": "null"}, "chars": {"type": "null"}}}}
+                    }}
+                ]});
+                let metadata = ["$schema", "$defs", "title", "description"]
+                    .into_iter()
+                    .filter_map(|key| object.remove(key).map(|value| (key.to_owned(), value)))
+                    .collect::<serde_json::Map<_, _>>();
+                let base = serde_json::Value::Object(std::mem::take(object));
+                object.extend(metadata);
+                object.insert("allOf".to_owned(), serde_json::json!([base, gate]));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn history_stream_schema() -> Schema {
     // llmlint: ignore[no_panics_on_recoverable_errors] SDK schema generation is a build-time codegen boundary, and every sibling schema transformation in this module treats an impossible schemars-to-JSON failure as a generator invariant; returning a partial bundle would be less actionable than failing generation here.
     let mut value = serde_json::to_value(schema_for_serialize::<HistoryStreamEnvelope>())
@@ -270,6 +344,7 @@ fn history_stream_schema() -> Schema {
     }
     add_history_line_conditions(&mut value);
     add_v03_condition(&mut value);
+    add_domain_conditions(&mut value);
     Schema::try_from(value).expect("history stream schema remains an object")
 }
 
@@ -335,6 +410,7 @@ fn history_line_schema(schema: Schema) -> Schema {
             *variant = serde_json::json!({"allOf": [variant.clone()]});
         }
     }
+    add_domain_conditions(&mut value);
     Schema::try_from(value).expect("conditional history line schema remains an object")
 }
 
@@ -350,10 +426,26 @@ fn add_history_line_conditions(value: &mut serde_json::Value) {
                 return;
             };
             if properties.contains_key("history_id") && properties.contains_key("started") {
-                object["properties"]["schema_version"] =
-                    versions_schema(&crate::domain::history::versions_from(
-                        crate::domain::history::FIRST_RUN_STARTED_SCHEMA_VERSION,
-                    ));
+                object["properties"]["schema_version"] = versions_schema(&[
+                    crate::domain::history::FIRST_RUN_STARTED_SCHEMA_VERSION,
+                    crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,
+                ]);
+                let mut ordinary = serde_json::Value::Object(object.clone());
+                ordinary["properties"]["domain"] = serde_json::json!({"type":"null"});
+                ordinary["required"]
+                    .as_array_mut()
+                    .expect("opening schema required fields")
+                    .push(serde_json::json!("prompt"));
+                let mut sealed = serde_json::Value::Object(object.clone());
+                sealed["properties"]["schema_version"] =
+                    versions_schema(&[crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION]);
+                sealed["properties"]["domain"] = serde_json::json!({"type":"string","pattern":crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN});
+                sealed["required"]
+                    .as_array_mut()
+                    .expect("opening schema required fields")
+                    .push(serde_json::json!("domain"));
+                object.clear();
+                object.insert("anyOf".into(), serde_json::json!([ordinary, sealed]));
                 return;
             }
             if properties.contains_key("run_id") && properties.contains_key("event") {
@@ -474,6 +566,7 @@ fn add_history_line_conditions(value: &mut serde_json::Value) {
 fn history_schema(schema: Schema) -> Schema {
     let mut value = serde_json::to_value(schema).expect("Schema serializes");
     add_v03_condition(&mut value);
+    add_domain_conditions(&mut value);
     Schema::try_from(value).expect("conditional history schema remains an object")
 }
 
@@ -771,75 +864,45 @@ fn cancelled_version_gate() -> serde_json::Value {
 /// a kind added with one, changes both validators from one edit rather than
 /// leaving the SDK a version looser than the reader it describes.
 ///
-/// Each sub-gate's allowed list carries `null` alongside the kinds it does not
-/// gate, because `failure_kind` is optional: an unclassified record must satisfy
-/// that branch without having to fall back on the version one.
+/// Group versions with identical allowed kinds instead of intersecting one
+/// binary union per introduction (which grows TypeScript unions exponentially).
 fn failure_kind_version_gate() -> serde_json::Value {
-    let mut gates: Vec<serde_json::Value> = Vec::new();
-    for version in gated_versions() {
-        let gated: Vec<serde_json::Value> = FailureKind::ALL
-            .into_iter()
-            .filter(|kind| gated_failure_kind_version(Some(*kind)) == Some(version))
-            .map(failure_kind_value)
-            .collect();
-        let mut others: Vec<_> = failure_kind_values()
-            .into_iter()
-            .filter(|value| !gated.contains(value))
-            .collect();
-        others.push(serde_json::Value::Null);
-        gates.push(serde_json::json!({
-            "anyOf": [
-                {
-                    "type": "object",
-                    "properties": {"failure_kind": {"enum": others}}
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "schema_version": versions_schema(&versions_from(version))
-                    }
-                }
-            ]
-        }));
+    let mut groups: Vec<(Vec<serde_json::Value>, Vec<&str>)> = Vec::new();
+    for version in crate::domain::history::READABLE_SCHEMA_VERSIONS {
+        let mut allowed = vec![serde_json::Value::Null];
+        allowed.extend(
+            FailureKind::ALL
+                .into_iter()
+                .filter(|kind| {
+                    gated_failure_kind_version(Some(*kind))
+                        .is_none_or(|minimum| versions_from(minimum).contains(&version))
+                })
+                .map(failure_kind_value),
+        );
+        if let Some((_, versions)) = groups.iter_mut().find(|(kinds, _)| *kinds == allowed) {
+            versions.push(version);
+        } else {
+            groups.push((allowed, vec![version]));
+        }
     }
-    serde_json::json!({"allOf": gates})
-}
-
-/// Every version that introduced a gated failure kind, oldest first and each
-/// named once — read off [`FailureKind::ALL`] so the list cannot drift from the
-/// gates themselves.
-fn gated_versions() -> Vec<&'static str> {
-    let gated: Vec<&'static str> = FailureKind::ALL
+    let branches: Vec<_> = groups
         .into_iter()
-        .filter_map(|kind| gated_failure_kind_version(Some(kind)))
+        .map(|(allowed, versions)| {
+            serde_json::json!({
+                "type":"object", "properties":{
+                    "schema_version": versions_schema(&versions),
+                    "failure_kind":{"enum":allowed}
+                }
+            })
+        })
         .collect();
-    // Every readable version, oldest first, kept only where a kind arrived —
-    // so the order is the history contract's own and each version appears once.
-    versions_from(FIRST_EVENT_SCHEMA_VERSION)
-        .into_iter()
-        .filter(|version| gated.contains(version))
-        .collect()
+    serde_json::json!({"anyOf":branches})
 }
 
 /// One kind as its serialized wire token.
 fn failure_kind_value(kind: FailureKind) -> serde_json::Value {
     // llmlint: ignore[no_panics_on_recoverable_errors] Schema generation is a build-time codegen boundary like every sibling transformation here; a `FailureKind` that no longer serializes to its wire token is a generator invariant, and emitting a gate that accepts the value at any version would ship an SDK looser than the reader it describes.
     serde_json::to_value(kind).expect("FailureKind serializes to its wire token")
-}
-
-/// Every [`FailureKind`] as its serialized wire token, read out of the enum's own
-/// generated schema so no list here can drift from the kinds a record can carry —
-/// the [`status_values`] rule, applied to the other gated enum.
-fn failure_kind_values() -> Vec<serde_json::Value> {
-    // llmlint: ignore[no_panics_on_recoverable_errors] Schema generation is a build-time codegen boundary like every sibling transformation in this module; a `FailureKind` that no longer renders as a union of serialized consts is a generator invariant a caller cannot recover from, and emitting an empty list would ship an SDK that silently accepts anything.
-    let rendered =
-        serde_json::to_value(schema_for!(FailureKind)).expect("FailureKind schema serializes");
-    rendered["oneOf"]
-        .as_array()
-        .expect("FailureKind renders as a union of serialized consts")
-        .iter()
-        .map(|variant| variant["const"].clone())
-        .collect()
 }
 
 fn set_history_identity_version(
@@ -882,6 +945,35 @@ fn forbid_action_event_timing_source(schema: &mut serde_json::Value) {
 
 fn forbid_record_event_timing_source(schema: &mut serde_json::Value) {
     forbid_action_event_timing_source(&mut schema["properties"]["events"]["items"]);
+}
+
+/// A domain shape identifies tool activity by counts, never provider call ids.
+fn allow_shape_tool_identity(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(values) => values.iter_mut().for_each(allow_shape_tool_identity),
+        serde_json::Value::Object(object) => {
+            object.values_mut().for_each(allow_shape_tool_identity);
+            if object
+                .get("properties")
+                .and_then(|p| p.get("kind"))
+                .and_then(|k| k.get("const"))
+                .and_then(serde_json::Value::as_str)
+                == Some("tool_call")
+            {
+                if let Some(required) = object
+                    .get_mut("required")
+                    .and_then(serde_json::Value::as_array_mut)
+                {
+                    required.retain(|field| field != "tool_call_id");
+                }
+                object.insert("anyOf".to_owned(), serde_json::json!([
+                    {"type": "object", "properties": {"tool_call_id": {"type": "string", "minLength": 1}}, "required": ["tool_call_id"]},
+                    {"type": "object", "properties": {"chars": {"type": "integer", "minimum": 0}}, "required": ["chars"]}
+                ]));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn add_v03_condition(value: &mut serde_json::Value) {
@@ -1087,6 +1179,15 @@ fn add_v03_condition(value: &mut serde_json::Value) {
                         "required": ["kind", "name", "input", "output", "index"]
                     }
                 });
+                allow_shape_tool_identity(&mut current["properties"]["events"]);
+                let identity_gate = serde_json::json!({"anyOf": [
+                    {"type": "object", "properties": {"domain": {"type": "string"}}, "required": ["domain"]},
+                    {"type": "object", "properties": {"events": {"type": ["array", "null"], "items": {"anyOf": [
+                        {"type": "object", "properties": {"kind": {"enum": ["message", "reasoning", "tool_result"]}}},
+                        {"type": "object", "properties": {"tool_call_id": {"type": "string", "minLength": 1}}, "required": ["tool_call_id"]}
+                    ]}}}}
+                ]});
+                current = serde_json::json!({"allOf": [current, identity_gate]});
                 object.clear();
                 object.extend(metadata);
                 object.insert(
@@ -1135,7 +1236,18 @@ mod tests {
         let emitted = serde_json::to_value(bundle()).expect("the bundle serializes");
         let emitted = emitted.as_object().expect("the bundle is an object");
         for capability in crate::domain::capability::CAPABILITIES {
-            for root in capability.options.into_iter().chain(capability.output()) {
+            // A second form names an input root and may name an output root of
+            // its own; both are held to the bundle like the first form's.
+            let alternate = capability
+                .alternate
+                .into_iter()
+                .flat_map(|form| std::iter::once(form.options).chain(form.stdout.output()));
+            for root in capability
+                .options
+                .into_iter()
+                .chain(capability.output())
+                .chain(alternate)
+            {
                 assert!(
                     emitted.contains_key(root),
                     "capability `{}` names the schema root `{root}`, which `bundle()` does not \

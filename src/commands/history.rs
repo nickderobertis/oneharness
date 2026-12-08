@@ -74,7 +74,11 @@ fn record(args: &HistoryRecordArgs) -> i32 {
     match recorded {
         Ok(()) => EXIT_OK,
         Err(error) => {
-            eprintln!("oneharness: history record: {error}");
+            if std::env::var_os("ONEHARNESS_DOMAIN").is_some() {
+                eprintln!("oneharness: history record: confidentiality domain operation failed");
+            } else {
+                eprintln!("oneharness: history record: {error}");
+            }
             EXIT_RECORD_FAILED
         }
     }
@@ -334,6 +338,25 @@ fn list(args: &HistoryListArgs) -> Result<i32, OneharnessError> {
 }
 
 fn show(args: &HistoryShowArgs) -> Result<i32, OneharnessError> {
+    if let Some(name) = &args.domain {
+        let domain = crate::commands::domain::load(name, &args.config, args.no_config)?;
+        let id = args
+            .session
+            .as_deref()
+            .ok_or_else(crate::commands::domain::error)?;
+        let reference = format!("{name}:history/{id}")
+            .parse()
+            .map_err(|_| crate::commands::domain::error())?;
+        let bytes = domain
+            .store()
+            .map_err(|_| crate::commands::domain::error())?
+            .get(&reference, "oneharness history show")
+            .map_err(|_| crate::commands::domain::error())?;
+        let text = String::from_utf8(bytes).map_err(|_| crate::commands::domain::error())?;
+        crate::commands::print_text(&text)?;
+        return Ok(EXIT_OK);
+    }
+
     let dir = resolve_dir(args.history_dir.as_deref(), &args.config, args.no_config)?;
     let window = window(args.days, args.since, args.all_time);
     // A UUID is an exact record lookup, independent of session names and project

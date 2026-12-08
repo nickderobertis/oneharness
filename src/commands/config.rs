@@ -19,7 +19,12 @@ pub fn run(args: &ConfigArgs) -> Result<i32, OneharnessError> {
         None => std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     };
     let layers = config_io::load_layers(&args.config, args.no_config, &project_start)?;
-    let report = domain_config::explain(&layers);
+    let loaded = config_io::load(&args.config, args.no_config, &project_start)?;
+    let mut report = domain_config::explain(&layers);
+    if loaded.config.domain.is_some() {
+        report.harnesses.value = loaded.config.harnesses;
+        report.domain_replacements = loaded.domain_replacements;
+    }
     print_report(&report, args.stdout, render_text)?;
     Ok(0)
 }
@@ -67,6 +72,7 @@ fn render_text(report: &domain_config::ConfigReport) -> String {
 /// row, so a reader sees that the table exists and is empty.
 fn render_field(out: &mut String, path: &str, node: &serde_json::Value) {
     let Some(map) = node.as_object() else {
+        out.push_str(&format!("{path}: {}\n", printable(&node.to_string())));
         return;
     };
     if map.len() == 2 && map.contains_key("value") && map.contains_key("source") {

@@ -252,6 +252,61 @@ fn a_resolution_reaches_the_wire_and_an_unsuppressed_binding_stays_unchanged() {
     );
 }
 
+#[test]
+fn an_alternate_form_is_selected_by_a_bound_option_and_reaches_the_wire() {
+    // `when` names the option an SDK branches on. One the capability does not
+    // bind can never be rendered, so the form it selects would be unreachable
+    // while the SDK still typed a return for it.
+    for capability in CAPABILITIES {
+        let Some(form) = capability.alternate else {
+            continue;
+        };
+        assert!(
+            capability
+                .bindings
+                .iter()
+                .any(|binding| binding.option == form.when),
+            "`{}` declares a form selected by `{}`, which it does not bind",
+            capability.method,
+            form.when,
+        );
+        assert_ne!(
+            (form.options, form.stdout),
+            (capability.options.unwrap_or_default(), capability.stdout),
+            "`{}` declares a second form identical to its first",
+            capability.method,
+        );
+    }
+
+    // The sealed lookup is the form this exists for: `history show --domain`
+    // writes the archive's own lines, not the display document, and the
+    // manifest is where both SDKs learn that.
+    let history = CAPABILITIES
+        .iter()
+        .find(|capability| capability.method == "history")
+        .expect("history is a capability");
+    let wire = serde_json::to_value(history).expect("a capability serializes");
+    assert_eq!(wire["output"], "history_show_entries");
+    assert_eq!(wire["stdout"], "json");
+    assert_eq!(
+        wire["alternate"],
+        serde_json::json!({
+            "when": "domain",
+            "options": "domain_history_lookup",
+            "output": null,
+            "stdout": "text",
+        })
+    );
+
+    // Additive: a capability with one form carries no key at all.
+    let list = CAPABILITIES
+        .iter()
+        .find(|capability| capability.method == "historyList")
+        .expect("historyList is a capability");
+    let wire = serde_json::to_value(list).expect("a capability serializes");
+    assert_eq!(wire.get("alternate"), None);
+}
+
 // "A JSON capability names an output contract" was asserted here too. It is
 // now unrepresentable for the same reason: `StdoutShape::Json`/`Jsonl` carry
 // their schema root, and `Text` has no field to put one in. The half that a
@@ -284,7 +339,8 @@ fn method_names_are_unique_and_translate_to_python() {
 /// carries: every capability's `{method, argv, options, output, stdout, stdin,
 /// rust, always, bindings, uncovered}`, each binding flattened to `{option,
 /// flag, kind, unless}` plus the additive `unless_resolution` and `window` keys
-/// only where they apply. A change to the wire shape here is a change to what
+/// only where they apply, and the additive `alternate` on a capability with a
+/// second form. A change to the wire shape here is a change to what
 /// both SDKs build their argv from.
 #[test]
 fn the_serialized_manifest_is_the_one_the_python_sdk_ships() {

@@ -18,6 +18,8 @@ from typing import Any, Optional, cast
 from oneharness_sdk import (
     CompactOptions,
     ContractError,
+    DomainHistoryLookup,
+    DomainOptions,
     HistoryListOptions,
     HistoryLookup,
     HistoryNotFoundError,
@@ -108,6 +110,7 @@ POPULATED: dict[str, Any] = {
     "control": True,
     "cwd": "/nowhere",
     "denyIfContains": "rm -rf",
+    "domain": "sealed",
     "env": {"MOCK_STDOUT": "hi"},
     "event": "{}",
     "events": True,
@@ -134,6 +137,7 @@ POPULATED: dict[str, Any] = {
     "mode": "bypass",
     "model": "gpt-5",
     "models": ["gpt-5"],
+    "name": "sealed",
     "noConfig": False,
     "noHistory": False,
     "noMcp": True,
@@ -202,6 +206,98 @@ def python_input(root: str, value: Any) -> Any:
 
 class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
     """Exercise every public method through the built CLI."""
+
+    async def test_domain_administration_round_trip_and_refuses_overwrite(self) -> None:
+        directory = scratch(self, "domain-sdk")
+        with without_ambient_overrides():
+            root = directory / "sealed"
+            config = directory / "domain.toml"
+            config.write_text(
+                f"[domains.hidden]\nroot = '{root}'\nkey = {{ file = '{directory / 'key'}' }}\n",
+                encoding="utf-8",
+            )
+            client = OneHarness(executable=str(BINARY))
+            options: DomainOptions = {"name": "hidden", "config": [str(config)]}
+            self.assertEqual(
+                await client.domain_init(options), {"domain": "hidden", "initialized": True}
+            )
+            self.assertEqual((await client.domain_show(options))["root"], str(root))
+            self.assertEqual(await client.domain_audit(options), [])
+            with self.assertRaisesRegex(
+                OneHarnessProcessError, "confidentiality domain operation failed"
+            ):
+                await client.domain_init(options)
+            self.assertEqual(await client.domain_audit(options), [])
+            config.write_text(
+                f"domain = 'hidden'\n[domains.hidden]\nroot = '{root}'\nbilling = 'api-key'\nkey = {{file = '{directory / 'key'}'}}\n"
+                "[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
+                encoding="utf-8",
+            )
+            runner = OneHarness(
+                executable=str(BINARY),
+                env={
+                    "ANTHROPIC_API_KEY": "synthetic-key",
+                    "MOCK_BILLING_ACCOUNT": json.dumps(
+                        {
+                            "apiKeySource": "ANTHROPIC_API_KEY",
+                            "apiProvider": "firstParty",
+                            "tokenSource": "none",
+                        }
+                    ),
+                },
+            )
+            unavailable = OneHarness(executable=str(directory / "missing-cli"))
+            for malformed in [
+                {"domain": "Bad Domain", "session": "session"},
+                {"domain": "hidden", "session": ""},
+                {"domain": "hidden", "session": "../escape"},
+                {"domain": "hidden", "session": "session", "last": True},
+            ]:
+                with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):
+                    await unavailable.history(malformed)
+            lookup: DomainHistoryLookup = {
+                "domain": "hidden",
+                "session": "missing",
+                "config": [str(config)],
+            }
+            with self.assertRaises(OneHarnessProcessError):
+                await runner.history(lookup)
+            pointer = directory / "pointer"
+            await runner.run(
+                {
+                    "prompt": "domain-sdk-prompt",
+                    "harnesses": ["claude-code:cleared"],
+                    "config": [str(config)],
+                    "history": True,
+                    "history_dir": str(directory / "shared"),
+                    "history_pointer_file": str(pointer),
+                    "bins": {"claude-code": str(MOCK)},
+                    "timeout_seconds": 5,
+                    "env": {"MOCK_STDOUT": '{"type":"result","result":"domain-sdk-reply"}'},
+                }
+            )
+            lookup["session"] = json.loads(pointer.read_text(encoding="utf-8"))["history_id"]
+            archive = await runner.history(lookup)
+            # Returning the archive as text is the manifest's declaration, not a
+            # rule of this client: the form `domain` selects is declared there.
+            self.assertEqual(
+                _CAPABILITIES["history"]["alternate"],
+                {
+                    "when": "domain",
+                    "options": "domain_history_lookup",
+                    "output": None,
+                    "stdout": "text",
+                },
+            )
+            self.assertIsInstance(archive, str)
+            self.assertIn("domain-sdk-prompt", archive)
+            self.assertIn("domain-sdk-reply", archive)
+            self.assertTrue(
+                any(
+                    entry["reader"] == "oneharness history show"
+                    for entry in await runner.domain_audit(options)
+                )
+            )
 
     def client(self) -> OneHarness:
         """Return a hermetic client for the real development binary."""
@@ -760,6 +856,11 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             await client.run(cast("Any", {"prompt": "typo", "harneses": ["codex"]}))
         with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):
             await client.history(cast("Any", {}))
+        # Not a mapping at all: refused by the same validator, never by the
+        # dispatch that asks a lookup which arm it is.
+        for shapeless in [None, 3, "session", ["domain"]]:
+            with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):
+                await client.history(cast("Any", shapeless))
         with self.assertRaisesRegex(ContractError, "invalid oneharness history list options"):
             await client.history_list(cast("Any", {"all_project": True}))
         # A `since` window is a real calendar date, as the CLI parses it, and a
@@ -1373,7 +1474,7 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read["skipped"], 0)
         self.assertEqual(len(read["pointers"]), 1)
         [pointer] = read["pointers"]
-        self.assertEqual(pointer["schema_version"], "1.0")
+        self.assertEqual(pointer["schema_version"], "1.1")
         self.assertEqual(pointer["history_id"], record["history_id"])
         self.assertEqual(pointer["history_file"], report["history_file"])
         self.assertEqual(pointer["history_session"], record["session"])
@@ -1438,23 +1539,36 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             # `gate`/`mock` take their event on stdin rather than in argv.
             names = {binding["option"] for binding in capability["bindings"]}
             names.update(INPUT_KEYS[root][key] for key in SCHEMAS[root].get("required", []))
-            populated = {inverse.get(name, name): POPULATED[name] for name in names}
-            # Every option at once is a legal *document* but not a legal *call*:
-            # the manifest annotates mutually exclusive pairs `refuse`, and a
-            # caller setting both halves is the contradiction the client now
-            # rejects. So the contract is still walked over everything, while the
-            # argv walk drops the suppressed half of each refusing pair — the
-            # request the CLI itself would accept.
+            # A sealed read is its own arm of the lookup union, closed to every
+            # ordinary selector, so "every option at once" is two documents
+            # there: the sealed arm's own fields, and everything else. Between
+            # them each bound option is still walked exactly once or more.
+            sealed = SCHEMAS[root].get("$defs", {}).get("DomainHistoryLookup")
+            if sealed is None:
+                documents = [names]
+            else:
+                arm = {INPUT_KEYS[root][key] for key in sealed["properties"]}
+                documents = [names & arm, names - {"domain"}]
+                self.assertEqual(names, documents[0] | documents[1])
             bound = {binding["option"]: binding for binding in capability["bindings"]}
-            renderable = {
-                inverse.get(name, name): POPULATED[name]
-                for name in names
-                if not _contradicts(bound, name)
-            }
-            with self.subTest(method=method):
-                self.assertEqual(_validate(root, populated, "populated options"), populated)
-                rendered = _capability_arguments(method, _input(root, renderable, "populated"))
-                self.assertEqual(rendered[: len(capability["argv"])], capability["argv"])
+            for document in documents:
+                populated = {inverse.get(name, name): POPULATED[name] for name in document}
+                # Every option at once is a legal *document* but not a legal
+                # *call*: the manifest annotates mutually exclusive pairs
+                # `refuse`, and a caller setting both halves is the
+                # contradiction the client now rejects. So the contract is still
+                # walked over everything, while the argv walk drops the
+                # suppressed half of each refusing pair — the request the CLI
+                # itself would accept.
+                renderable = {
+                    inverse.get(name, name): POPULATED[name]
+                    for name in document
+                    if not _contradicts(bound, name)
+                }
+                with self.subTest(method=method, options=sorted(document)):
+                    self.assertEqual(_validate(root, populated, "populated options"), populated)
+                    rendered = _capability_arguments(method, _input(root, renderable, "populated"))
+                    self.assertEqual(rendered[: len(capability["argv"])], capability["argv"])
 
     async def test_additive_output_fields_are_preserved(self) -> None:
         """Accept a newer compatible CLI response without erasing its additions."""

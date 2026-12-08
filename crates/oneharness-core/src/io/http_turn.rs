@@ -56,8 +56,16 @@ impl HttpTurn {
     /// supervisor told "ok" while the turn keeps running is worse off than one
     /// told it failed.
     pub fn interrupt(&self) -> io::Result<()> {
+        self.interrupt_observed(|_| {})
+    }
+
+    pub(crate) fn interrupt_observed(
+        &self,
+        observe: impl FnOnce(&crate::io::http::HttpResponse),
+    ) -> io::Result<()> {
         let request = http::interrupt_request(&self.address);
         let response = self.client.send(&request)?;
+        observe(&response);
         if response.ok() {
             Ok(())
         } else {

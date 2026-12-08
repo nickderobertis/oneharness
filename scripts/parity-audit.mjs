@@ -70,7 +70,14 @@ function capabilityTable(declared, ts, py) {
 				: capability.stdout === "jsonl"
 					? `\`${capability.output}\` (one per line)`
 					: `\`${capability.output}\``;
-		return `| \`${capability.method}\` | \`oneharness ${capability.argv.join(" ")}\` | \`${capability.rust}\` | ${mark(py.has(pythonName(capability.method)))} | ${mark(ts.has(capability.method))} | ${output} |`;
+		// A second form is part of what the capability returns, so the published
+		// row says so: which option selects it and what stdout is then.
+		const form = capability.alternate;
+		const alternate =
+			form === undefined
+				? ""
+				: `; with \`${form.when}\`, ${form.output === null ? "text" : `\`${form.output}\``} (\`${form.options}\`)`;
+		return `| \`${capability.method}\` | \`oneharness ${capability.argv.join(" ")}\` | \`${capability.rust}\` | ${mark(py.has(pythonName(capability.method)))} | ${mark(ts.has(capability.method))} | ${output}${alternate} |`;
 	});
 	return [
 		"### Capabilities",

@@ -18,6 +18,12 @@
 //!                   run to its end (Unix; elsewhere it is written at once)
 //!   MOCK_OUTPUT_GATE path that must exist before output (bounded to 30s)
 //!   MOCK_SLEEP_MS   milliseconds to sleep before exiting (to force a timeout)
+//!   MOCK_BILLING_TRANSCRIPT with MOCK_BILLING_ACCOUNT, write native transcript
+//!                   bytes to CLAUDE_CONFIG_DIR/session.jsonl after the user frame.
+//!                   With MOCK_TURN_LOG, the answered handshake is followed by
+//!                   the controlled turn instead of one reply, so a gated run
+//!                   can be interrupted; MOCK_SYSTEM_FILE_RECORD is honoured
+//!                   before the handshake.
 //!   MOCK_ARGV_FILE  if set, the received argv (one per line) is written here
 //!   MOCK_INPUT_FILE if set, `{"argv":[…],"stdin":"…"}` is written here: the
 //!                   received argv and ALL of stdin, byte-exact (an argument
@@ -3029,6 +3035,22 @@ fn run_controlled_turn(log_path: &str) -> ! {
     std::process::exit(0);
 }
 
+/// MOCK_SYSTEM_FILE_RECORD: what the native system file held while the harness ran.
+fn record_system_file(argv: &[String]) {
+    if let Ok(record) = std::env::var("MOCK_SYSTEM_FILE_RECORD") {
+        let path = argv
+            .windows(2)
+            .find(|w| w[0] == "--append-system-prompt-file" || w[0] == "--system-prompt-file")
+            .expect("native system file flag");
+        let contents = std::fs::read_to_string(&path[1]).expect("native system file contents");
+        std::fs::write(
+            record,
+            serde_json::json!({"flag": path[0], "path": path[1], "contents": contents}).to_string(),
+        )
+        .expect("record native system delivery");
+    }
+}
+
 /// Hold the end of an interrupted turn until the file MOCK_INTERRUPT_GATE
 /// names exists: `true` once it did, for the caller to log `GATE_OPENED`, and
 /// `false` when no gate was asked for. A gate that never opens ends the
@@ -3184,6 +3206,90 @@ pub fn run() -> ! {
         }
     }
 
+    // Replay a prompt-less initialize response before accepting any user frame.
+    if let Ok(account) = std::env::var("MOCK_BILLING_ACCOUNT") {
+        if let (Ok(path), Ok(names)) = (
+            std::env::var("MOCK_BILLING_ENV_FILE"),
+            std::env::var("MOCK_BILLING_ENV_NAMES"),
+        ) {
+            let env: std::collections::BTreeMap<_, _> = names
+                .split(',')
+                .filter_map(|name| std::env::var(name).ok().map(|value| (name, value)))
+                .collect();
+            let _ = std::fs::write(path, serde_json::to_vec(&env).unwrap_or_default());
+        }
+        if let Ok(path) = std::env::var("MOCK_ENV_FILE") {
+            let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+            let _ = std::fs::write(path, serde_json::to_vec(&env).unwrap_or_default());
+        }
+        if let Ok(path) = std::env::var("MOCK_ARGV_FILE") {
+            let _ = std::fs::write(
+                path,
+                std::env::args().skip(1).collect::<Vec<_>>().join("\n"),
+            );
+        }
+
+        record_system_file(&std::env::args().skip(1).collect::<Vec<_>>());
+        let stdin = std::io::stdin();
+        let mut lines = std::io::BufRead::lines(stdin.lock());
+        if let Some(Ok(line)) = lines.next() {
+            if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
+                let _ = std::fs::write(log, format!("{line}\n"));
+            }
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+            let account: serde_json::Value = serde_json::from_str(&account).unwrap_or_default();
+            println!(
+                "{}",
+                serde_json::json!({"type":"control_response","response":{
+                "request_id":request["request_id"],"subtype":"success","response":{"account":account}}})
+            );
+            let _ = std::io::stdout().flush();
+            if let Ok(log) = std::env::var("MOCK_TURN_LOG") {
+                // The controlled turn takes the stream's lock itself.
+                drop(lines);
+                run_controlled_turn(&log);
+            }
+            if let Some(Ok(line)) = lines.next() {
+                if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
+                    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(log) {
+                        let _ = writeln!(file, "{line}");
+                    }
+                }
+                // Native transcript evidence is separate from the output stream.
+                if let Ok(transcript) = std::env::var("MOCK_BILLING_TRANSCRIPT") {
+                    let home =
+                        std::env::var("CLAUDE_CONFIG_DIR").expect("billing config directory");
+                    std::fs::write(
+                        std::path::Path::new(&home).join("session.jsonl"),
+                        transcript,
+                    )
+                    .expect("write mock billing transcript");
+                }
+                println!(
+                    "{}",
+                    std::env::var("MOCK_STDOUT")
+                        .unwrap_or_else(|_| "{\"type\":\"result\",\"result\":\"ok\"}".into())
+                );
+                let _ = std::io::stdout().flush();
+                if let Ok(stderr) = std::env::var("MOCK_STDERR") {
+                    eprint!("{stderr}");
+                }
+                if let Ok(delay) = std::env::var("MOCK_SLEEP_MS") {
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        delay.parse().unwrap_or(0),
+                    ));
+                }
+                std::process::exit(
+                    std::env::var("MOCK_EXIT")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0),
+                );
+            }
+        }
+        std::process::exit(0);
+    }
+
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv == ["--version"] {
         answer_version(&argv);
@@ -3201,18 +3307,7 @@ pub fn run() -> ! {
         fire_hook(&command);
     }
 
-    if let Ok(record) = std::env::var("MOCK_SYSTEM_FILE_RECORD") {
-        let path = argv
-            .windows(2)
-            .find(|w| w[0] == "--append-system-prompt-file" || w[0] == "--system-prompt-file")
-            .expect("native system file flag");
-        let contents = std::fs::read_to_string(&path[1]).expect("native system file contents");
-        std::fs::write(
-            record,
-            serde_json::json!({"flag": path[0], "path": path[1], "contents": contents}).to_string(),
-        )
-        .expect("record native system delivery");
-    }
+    record_system_file(&argv);
     #[cfg(unix)]
     if let Ok(log) = std::env::var("MOCK_CRUSH_HTTP_LOG") {
         run_crush_http_server(&log, &argv);

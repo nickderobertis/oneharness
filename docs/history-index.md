@@ -49,7 +49,7 @@ or deletes them.
 
 ## Entries
 
-One JSON object per line. Every entry carries `schema_version` (`1.0`) and
+One JSON object per line. Every entry carries `schema_version` (`1.1`) and
 `kind`. No field's size depends on the prompt, output or event content an entry
 points at — an entry is a pointer, and the session file is the record.
 
@@ -57,8 +57,9 @@ points at — an entry is a pointer, and the session file is the record.
 
 | field | meaning |
 | --- | --- |
-| `schema_version` | the index entry version, `1.0` |
+| `schema_version` | the index entry version, `1.1` |
 | `kind` | `run` |
+| `domain` | confidentiality domain, omitted for unsealed sessions |
 | `history_id` | the run's history id (UUIDv7) |
 | `session_path` | the session file, relative to the store: `<project-slug>/<session>.jsonl` |
 | `session` | the session id — the session file's stem |
@@ -73,8 +74,9 @@ points at — an entry is a pointer, and the session file is the record.
 
 | field | meaning |
 | --- | --- |
-| `schema_version` | the index entry version, `1.0` |
+| `schema_version` | the index entry version, `1.1` |
 | `kind` | `event` |
+| `domain` | confidentiality domain, omitted for unsealed sessions |
 | `run_id` | the id of the run the event belongs to |
 | `event_index` | the event's `index` within its run |
 | `session_path` | the session file, relative to the store |
@@ -238,3 +240,8 @@ continues to display actions.
 A session file is removed only by an explicit `oneharness history clear --yes`.
 Nothing else in oneharness prunes, rotates or moves the store. Consumers may
 journal these references independently of the lifetime of a worktree or run.
+
+Confidentiality adds index schema **1.1** and pointer schema **1.1**. Their
+optional `domain` labels identify shape sessions; an unsealed entry omits the
+field. Readers continue accepting compatible `1.<minor>` versions. A sealed
+opening line uses history schema **1.14**, omits `prompt`, and carries `domain`.

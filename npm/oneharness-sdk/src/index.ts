@@ -1,3 +1,7 @@
+import type { DomainHistoryLookup } from "./generated/domain-history-lookup.js";
+
+export type { DomainHistoryLookup } from "./generated/domain-history-lookup.js";
+
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
@@ -15,6 +19,10 @@ import type { ConfigReport } from "./generated/config-report.js";
 import type { RunReport } from "./generated/contracts.js";
 import type { DetectOptions } from "./generated/detect-options.js";
 import type { DetectInfo } from "./generated/detection.js";
+import type { DomainAudit } from "./generated/domain-audit.js";
+import type { DomainDeclaration } from "./generated/domain-declaration.js";
+import type { DomainInitReport } from "./generated/domain-init-report.js";
+import type { DomainOptions } from "./generated/domain-options.js";
 import type { GateOptions } from "./generated/gate-options.js";
 import type { HistoryRecord } from "./generated/history.js";
 import type { HistoryClearOptions } from "./generated/history-clear-options.js";
@@ -58,6 +66,11 @@ import {
 	ConfigReportSchema,
 	DetectOptionsSchema,
 	DetectReportSchema,
+	DomainAuditSchema,
+	DomainDeclarationSchema,
+	DomainHistoryLookupSchema,
+	DomainInitReportSchema,
+	DomainOptionsSchema,
 	GateOptionsSchema,
 	HistoryClearOptionsSchema,
 	HistoryClearReportSchema,
@@ -118,6 +131,10 @@ export type {
 } from "./generated/contracts.js";
 export type { DetectOptions } from "./generated/detect-options.js";
 export type { DetectInfo, DetectReport } from "./generated/detection.js";
+export type { DomainAudit } from "./generated/domain-audit.js";
+export type { DomainDeclaration } from "./generated/domain-declaration.js";
+export type { DomainInitReport } from "./generated/domain-init-report.js";
+export type { DomainOptions } from "./generated/domain-options.js";
 export type { GateOptions } from "./generated/gate-options.js";
 export type { HistoryRecord } from "./generated/history.js";
 export type { HistoryClearOptions } from "./generated/history-clear-options.js";
@@ -584,6 +601,16 @@ function windowArguments(
 }
 
 /**
+ * The input contract of each alternate form the manifest declares, by the
+ * schema root that form names. A form naming a root with no row here does not
+ * compile, so the manifest decides which contract a second form validates
+ * against and this table only spells it.
+ */
+const ALTERNATE_INPUTS = {
+	domain_history_lookup: DomainHistoryLookupSchema,
+} as const;
+
+/**
  * Render one capability's argv from its declared bindings.
  *
  * The client lists no flags of its own: `CAPABILITIES` says which option
@@ -835,6 +862,33 @@ export class OneHarness {
 		return report.detected;
 	}
 
+	async domainInit(options: DomainOptions): Promise<DomainInitReport> {
+		return await this.call(
+			"domainInit",
+			options,
+			DomainOptionsSchema,
+			DomainInitReportSchema,
+		);
+	}
+
+	async domainShow(options: DomainOptions): Promise<DomainDeclaration> {
+		return await this.call(
+			"domainShow",
+			options,
+			DomainOptionsSchema,
+			DomainDeclarationSchema,
+		);
+	}
+
+	async domainAudit(options: DomainOptions): Promise<DomainAudit> {
+		return await this.call(
+			"domainAudit",
+			options,
+			DomainOptionsSchema,
+			DomainAuditSchema,
+		);
+	}
+
 	async config(options: ConfigOptions = {}): Promise<ConfigReport> {
 		return await this.call(
 			"config",
@@ -982,15 +1036,48 @@ export class OneHarness {
 	 * entry (`type: "incomplete"`) carrying its `run_id`, `harness` and the
 	 * `events` so far.
 	 */
-	async history(lookup: HistoryLookup): Promise<HistoryShowEntries> {
+	/** Domain history returns sealed JSONL unchanged, ignores format, and is readable only inside the domain. */
+	async history(lookup: DomainHistoryLookup): Promise<string>;
+	async history(
+		lookup: HistoryLookup & { domain?: undefined },
+	): Promise<HistoryShowEntries>;
+	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string>;
+	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string> {
+		// Which form a lookup is, and what that form takes and returns, is the
+		// manifest's declaration: the option naming the sealed form, its input
+		// root and its text stdout all come from `CAPABILITIES.history.alternate`.
+		// An untyped caller can hand over anything; only an object can set that
+		// option, and everything else falls through to the contract's refusal.
+		const form = CAPABILITIES.history.alternate;
+		const named: unknown = lookup;
+		const sealed =
+			typeof named === "object" && named !== null && form.when in named
+				? named
+				: undefined;
+		if (sealed?.[form.when] !== undefined) {
+			const input = parseContract(
+				ALTERNATE_INPUTS[form.options],
+				lookup,
+				"invalid oneharness history options",
+			);
+			return await invokeText(
+				this.options,
+				capabilityArguments("history", input),
+			);
+		}
 		// The `--last`-suppresses-a-name rule is declared, not re-derived here:
 		// the union deliberately accepts `{session, last: true}` and resolves it
 		// to "the most recent", and the manifest binds `session` with
 		// `unless: "last"` so the builder renders only `--last`. Rust, the
 		// generated Zod, and this call therefore agree by construction.
+		const ordinary = sealed
+			? Object.fromEntries(
+					Object.entries(lookup).filter(([key]) => key !== form.when),
+				)
+			: lookup;
 		return await this.call(
 			"history",
-			lookup,
+			ordinary,
 			HistoryLookupSchema,
 			HistoryShowEntriesSchema,
 			{

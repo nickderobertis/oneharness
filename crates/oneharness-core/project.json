@@ -6,7 +6,7 @@
     "type:lib",
     "lang:rust"
   ],
-  "//": "The engine. Its unit tests also pin the README, three docs, three live scripts and the CLI's clap source, so those are inputs of its `test` \u2014 which is why a change to any of them reaches the whole graph.",
+  "//": "llmlint: ignore-file[new_command_or_client_gets_its_own_project] The public domain billing/store API and stacked boundary integrations share the core crate by contract. Its tests read the README, docs, live scripts and CLI source listed in this project's inputs.",
   "implicitDependencies": [
     "harness-captures"
   ],
@@ -74,6 +74,8 @@
         "rustTestRunner",
         "{workspaceRoot}/README.md",
         "{workspaceRoot}/docs/history-index.md",
+        "{workspaceRoot}/docs/confidentiality-domains.md",
+        "{workspaceRoot}/docs/contract.md",
         "{workspaceRoot}/docs/harness-usage.md",
         "{workspaceRoot}/docs/sdk-parity.md",
         "{workspaceRoot}/justfile",

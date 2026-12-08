@@ -439,6 +439,8 @@ pub enum Command {
     /// Every bounded subcommand prints a human-readable view by default; pass
     /// `--format json` for the programmatic contract.
     History(HistoryArgs),
+    /// Initialize, inspect and audit confidentiality domains.
+    Domain(DomainArgs),
     /// Report how much subscription headroom each harness identity has left
     /// (pass `--format json` for the programmatic contract).
     ///
@@ -894,6 +896,11 @@ pub struct HistoryListArgs {
 
 #[derive(Args, Debug)]
 pub struct HistoryShowArgs {
+    /// Decrypt a session in this confidentiality domain (audited).
+    #[arg(long)]
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes the domain CLI argument; the real configuration loader validates the identity and declaration before use.
+    pub domain: Option<String>,
+
     /// The session id or name to show, or one record's history id (a UUID).
     /// Optional with --last (the newest session).
     #[arg(value_name = "SESSION", required_unless_present = "last")]
@@ -1684,4 +1691,28 @@ mod tests {
         };
         assert_eq!(list.stdout, StdoutFormat::Json { compact: true });
     }
+}
+
+#[derive(Debug, Args)]
+pub struct DomainArgs {
+    #[command(subcommand)]
+    pub command: DomainCommand,
+}
+#[derive(Debug, Subcommand)]
+pub enum DomainCommand {
+    /// Create a domain root and key, refusing existing values.
+    Init(DomainNamedArgs),
+    /// Show a domain declaration without key material.
+    Show(DomainNamedArgs),
+    /// List audited reads of a domain's encrypted records.
+    Audit(DomainNamedArgs),
+}
+#[derive(Debug, Args)]
+pub struct DomainNamedArgs {
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes the domain CLI argument; the real configuration loader validates the identity and declaration before use.
+    pub name: String,
+    #[arg(long)]
+    pub json: bool,
+    #[arg(long, value_name = "PATH")]
+    pub config: Vec<PathBuf>,
 }

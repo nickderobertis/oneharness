@@ -47,6 +47,23 @@ const METADATA_KEYS = new Set([
 /** @typedef {boolean | JsonSchemaObject} JsonSchemaNode */
 
 export const SDK_SCHEMA_ROOTS = Object.freeze([
+	{
+		module: "domain-history-lookup",
+		key: "domain_history_lookup",
+		type: "DomainHistoryLookup",
+	},
+	{ module: "domain-options", key: "domain_options", type: "DomainOptions" },
+	{
+		module: "domain-init-report",
+		key: "domain_init_report",
+		type: "DomainInitReport",
+	},
+	{
+		module: "domain-declaration",
+		key: "domain_declaration",
+		type: "DomainDeclaration",
+	},
+	{ module: "domain-audit", key: "domain_audit", type: "DomainAudit" },
 	{ key: "run_options", type: "RunOptions", module: "options" },
 	{ key: "history_lookup", type: "HistoryLookup", module: "history-lookup" },
 	{

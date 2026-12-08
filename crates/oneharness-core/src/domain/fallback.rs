@@ -316,6 +316,7 @@ pub fn startup_failure_reason(
         return None;
     }
     match (status, failure_kind) {
+        (_, Some(FailureKind::Billing)) => None,
         (_, Some(FailureKind::Auth))
             if matches!(status, Status::Ok | Status::Nonzero | Status::Skipped) =>
         {
@@ -936,6 +937,8 @@ mod tests {
     /// A result shaped like the real zero-work Claude session-limit rejection.
     fn zero_work_result() -> RunResult {
         RunResult {
+            domain: None,
+            text_chars: None,
             harness: "claude-code".to_string(),
             variant: None,
             harness_id: "claude-code".to_string(),
@@ -984,6 +987,8 @@ mod tests {
 
     fn tool_call() -> crate::domain::events::ActionEvent {
         crate::domain::events::ActionEvent {
+            category: None,
+            chars: None,
             kind: "tool_call".to_string(),
             name: Some("Bash".to_string()),
             input: None,

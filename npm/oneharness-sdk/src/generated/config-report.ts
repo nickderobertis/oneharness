@@ -1,6 +1,25 @@
 /* Generated from oneharness-core. Do not edit. */
 
 /**
+ * Billing identity required by a confidentiality policy.
+ */
+export type Billing = "api-key" | "subscription";
+export type CacheInput =
+  | string
+  | {
+      path_from: string;
+    };
+export type DomainKeyDeclaration =
+  | {
+      keyring: KeyringDeclaration;
+    }
+  | {
+      file: string;
+    }
+  | {
+      file_from: string;
+    };
+/**
  * Where a controlled (`--control`) Codex dispatch's turn runs: the
  * `app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.
  *
@@ -47,55 +66,60 @@ export type ToolClass = "shell" | "read";
  * default) shaped each setting of a run.
  */
 export interface ConfigReport {
-  all: Field;
-  allowed_tools: Field2;
+  all: Field2;
+  allowed_tools: Field3;
   auto_compact_tokens: Field5;
-  bypass: Field;
+  bypass: Field2;
   /**
    * The files consulted, in layering order (user first, project last).
    */
   config_files: string[];
+  domain: Field;
+  domain_replacements: DomainReplacement[];
+  domains: {
+    [k: string]: DomainDeclaration;
+  };
   /**
    * Per-key provenance for the top-level `[env]`.
    */
   env: {
-    [k: string]: Field3;
+    [k: string]: Field;
   };
-  exclude: Field2;
+  exclude: Field3;
   /**
    * Per-harness overrides, with per-field provenance.
    */
   harness: {
     [k: string]: HarnessReport;
   };
-  harnesses: Field2;
-  history: Field;
-  history_dir: Field3;
+  harnesses: Field3;
+  history: Field2;
+  history_dir: Field;
   /**
    * Per-key provenance for history labels.
    */
   history_labels: {
-    [k: string]: Field3;
+    [k: string]: Field;
   };
-  history_pointer_file: Field3;
-  load_mcp: Field;
-  load_skills: Field;
+  history_pointer_file: Field;
+  load_mcp: Field2;
+  load_skills: Field2;
   max_parallel: Field9;
   mode: Field4;
-  model: Field3;
-  models: Field21;
+  model: Field;
+  models: Field31;
   output_format: Field7;
-  reasoning: Field31;
-  replace_system: Field;
-  require_available: Field;
+  reasoning: Field1;
+  replace_system: Field2;
+  require_available: Field2;
   run_mode: Field10;
-  schema_file: Field3;
+  schema_file: Field;
   schema_max_retries: Field8;
   schema_version: string;
   server_overloaded_max_retries: Field8;
-  stream: Field1;
+  stream: Field21;
   sync: SyncPolicyReport;
-  system: Field3;
+  system: Field;
   timeout: Field5;
   tool_set: Field6;
   [k: string]: unknown;
@@ -105,7 +129,7 @@ export interface ConfigReport {
  * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
  * are `null` when the field is unset everywhere and has no built-in default.
  */
-export interface Field {
+export interface Field2 {
   source: string | null;
   value: boolean | null;
   [k: string]: unknown;
@@ -115,7 +139,7 @@ export interface Field {
  * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
  * are `null` when the field is unset everywhere and has no built-in default.
  */
-export interface Field2 {
+export interface Field3 {
   source: string | null;
   value: string[] | null;
   [k: string]: unknown;
@@ -135,20 +159,46 @@ export interface Field5 {
  * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
  * are `null` when the field is unset everywhere and has no built-in default.
  */
-export interface Field3 {
+export interface Field {
   source: string | null;
   value: string | null;
   [k: string]: unknown;
+}
+export interface DomainReplacement {
+  original: string;
+  resolved: string;
+  [k: string]: unknown;
+}
+export interface DomainDeclaration {
+  billing: Billing | null;
+  export: {
+    [k: string]: ExportCheck[];
+  };
+  key: DomainKeyDeclaration;
+  protect: string[];
+  root: string | null;
+  root_from: string | null;
+}
+export interface ExportCheck {
+  cache_inputs: CacheInput[];
+  cacheable: boolean;
+  command: string[];
+  name: string;
+  timeout_secs: number;
+}
+export interface KeyringDeclaration {
+  account: string;
+  service: string;
 }
 /**
  * One harness's `[harness.<id>]` overrides, with provenance.
  */
 export interface HarnessReport {
-  allowed_tools: Field2;
+  allowed_tools: Field3;
   /**
    * The resolved `analytics` (`false` by default), present only for `codex`.
    */
-  analytics?: Field | null | undefined;
+  analytics?: Field2 | null | undefined;
   /**
    * The resolved `app_server` (`"shared"` by default), present only for
    * `codex`.
@@ -158,13 +208,13 @@ export interface HarnessReport {
    * The resolved `apps` opt-in (`false` by default), present only for
    * `codex`.
    */
-  apps?: Field | null | undefined;
-  args: Field2;
-  bin: Field3;
+  apps?: Field2 | null | undefined;
+  args: Field3;
+  bin: Field;
   env: {
-    [k: string]: Field3;
+    [k: string]: Field;
   };
-  model: Field3;
+  model: Field;
   /**
    * The resolved `model_catalog_refresh_seconds` (`3600` by default),
    * present only for `codex`.
@@ -174,18 +224,18 @@ export interface HarnessReport {
    * The resolved plugins opt-in (`false` by default), present only for a
    * harness with a plugins feature (`codex`).
    */
-  plugins?: Field | null | undefined;
-  reasoning: Field3;
+  plugins?: Field2 | null | undefined;
+  reasoning: Field;
   /**
    * The resolved `shared_model_catalog` (`true` by default), present only
    * for `codex`.
    */
-  shared_model_catalog?: Field | null | undefined;
+  shared_model_catalog?: Field2 | null | undefined;
   /**
    * The resolved `skip_git_repo_check` (`false` by default), present only
    * for `codex`.
    */
-  skip_git_repo_check?: Field | null | undefined;
+  skip_git_repo_check?: Field2 | null | undefined;
   variant: {
     [k: string]: VariantReport;
   };
@@ -202,12 +252,12 @@ export interface Field12 {
   [k: string]: unknown;
 }
 export interface VariantReport {
-  allowed_tools: Field2;
+  allowed_tools: Field3;
   /**
    * The `analytics` a launch of this variant resolves to: the variant's own,
    * else its harness's, else `false`. Present only for `codex`.
    */
-  analytics?: Field | null | undefined;
+  analytics?: Field2 | null | undefined;
   /**
    * The `app_server` a launch of this variant resolves to: the variant's
    * own, else its harness's, else `"shared"`. Present only for `codex`.
@@ -217,17 +267,19 @@ export interface VariantReport {
    * The apps opt-in a launch of this variant resolves to: the variant's
    * own, else its harness's, else `false`. Present only for `codex`.
    */
-  apps?: Field | null | undefined;
-  args: Field2;
-  bin: Field3;
+  apps?: Field2 | null | undefined;
+  args: Field3;
+  billing: Field13;
+  bin: Field;
+  cleared_domains: Field3;
   env: {
-    [k: string]: Field3;
+    [k: string]: Field;
   };
-  env_file: Field3;
+  env_file: Field;
   env_from: {
-    [k: string]: Field3;
+    [k: string]: Field;
   };
-  model: Field3;
+  model: Field;
   /**
    * The `model_catalog_refresh_seconds` a launch of this variant resolves
    * to: the variant's own, else its harness's, else `3600`. Present only for
@@ -239,20 +291,30 @@ export interface VariantReport {
    * own, else its harness's, else `false`. Present only for a harness with
    * a plugins feature (`codex`).
    */
-  plugins?: Field | null | undefined;
-  reasoning: Field3;
+  plugins?: Field2 | null | undefined;
+  reasoning: Field;
   /**
    * The `shared_model_catalog` a launch of this variant resolves to: the
    * variant's own, else its harness's, else `true`. Present only for `codex`.
    */
-  shared_model_catalog?: Field | null | undefined;
+  shared_model_catalog?: Field2 | null | undefined;
   /**
    * The `skip_git_repo_check` a launch of this variant resolves to: the
    * variant's own, else its harness's, else `false`. Present only for
    * `codex`.
    */
-  skip_git_repo_check?: Field | null | undefined;
-  unset_env: Field2;
+  skip_git_repo_check?: Field2 | null | undefined;
+  unset_env: Field3;
+  [k: string]: unknown;
+}
+/**
+ * One resolved field in the `oneharness config` report: the effective value
+ * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
+ * are `null` when the field is unset everywhere and has no built-in default.
+ */
+export interface Field13 {
+  source: string | null;
+  value: Billing | null;
   [k: string]: unknown;
 }
 /**
@@ -279,7 +341,7 @@ export interface Field4 {
  * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
  * are `null` when the field is unset everywhere and has no built-in default.
  */
-export interface Field21 {
+export interface Field31 {
   source: string | null;
   value: string[] | null;
   [k: string]: unknown;
@@ -299,7 +361,7 @@ export interface Field7 {
  * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
  * are `null` when the field is unset everywhere and has no built-in default.
  */
-export interface Field31 {
+export interface Field1 {
   source: string | null;
   value: string | null;
   [k: string]: unknown;
@@ -329,7 +391,7 @@ export interface Field8 {
  * plus where it came from (a config file path, or [`DEFAULT_SOURCE`]). Both
  * are `null` when the field is unset everywhere and has no built-in default.
  */
-export interface Field1 {
+export interface Field21 {
   source: string | null;
   value: boolean | null;
   [k: string]: unknown;
@@ -339,8 +401,8 @@ export interface Field1 {
  * provenance: what `oneharness sync` writes into each harness's files.
  */
 export interface SyncPolicyReport {
-  allowed_tools: Field2;
-  denied_tools: Field2;
+  allowed_tools: Field3;
+  denied_tools: Field3;
   /**
    * Per-harness sync policy (`[sync.harness.<id>]`), with provenance,
    * keyed by the registry's id.
@@ -355,8 +417,8 @@ export interface SyncPolicyReport {
  * One harness's `[sync.harness.<id>]` policy, with provenance.
  */
 export interface SyncHarnessPolicyReport {
-  allowed_tools: Field2;
-  denied_tools: Field2;
+  allowed_tools: Field3;
+  denied_tools: Field3;
   hooks: {
     [k: string]: unknown;
   };
@@ -372,8 +434,8 @@ export interface SyncHarnessPolicyReport {
  * One variant's `[sync.harness.<id>.variant.<name>]` policy, with provenance.
  */
 export interface SyncVariantPolicyReport {
-  allowed_tools: Field2;
-  denied_tools: Field2;
+  allowed_tools: Field3;
+  denied_tools: Field3;
   hooks: {
     [k: string]: unknown;
   };

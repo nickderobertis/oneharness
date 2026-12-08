@@ -1286,6 +1286,50 @@ pub fn socket_path(dir: &Path, name: &str) -> Result<PathBuf, SocketAddressTooLo
     }
 }
 
+/// The socket backing session `name` of a sealed run, whose session store `dir`
+/// is inside its domain's live area: [`socket_path`] wherever that fits, and
+/// otherwise the shortest name in the same directory.
+///
+/// Never refused. A sealed socket must stay under its domain's root, whose
+/// depth is the domain's own and can exceed [`SOCKET_ADDRESS_MAX`] before any
+/// file name is added, so the address is not held to the budget here: the run
+/// that binds it and the `oneharness interrupt` that dials it both reach it
+/// through a short alias (`io::control::bind_sealed`). Pure, and the same from
+/// both sides.
+#[must_use]
+pub fn sealed_socket_path(dir: &Path, name: &str) -> PathBuf {
+    socket_path(dir, name).unwrap_or_else(|too_long| too_long.path().to_path_buf())
+}
+
+/// The name a sealed live area files one control session's serving run under:
+/// the socket's own identity for the session ([`socket_file_name`], at a fixed
+/// budget so no store depth changes it), without the suffix. Two names that
+/// would share a socket share a key, and nothing else does. Pure, and the same
+/// from the run that records it and the `oneharness interrupt` that reads it;
+/// always a single portable file name, whatever the session is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedSessionKey(String);
+
+impl SealedSessionKey {
+    /// The key of session `name`.
+    #[must_use]
+    pub fn of(name: &str) -> Self {
+        const BUDGET: usize = 64;
+        let file = socket_file_name(name, BUDGET).unwrap_or_else(|| digest(&sanitize_name(name)));
+        Self(
+            file.strip_suffix(SOCKET_SUFFIX)
+                .unwrap_or(&file)
+                .to_string(),
+        )
+    }
+
+    /// The key as the file name it is.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Whether `path` can be bound as a unix-socket address on this platform — the
 /// same budget [`socket_path`] builds against, checked against an address that
 /// has already been resolved (canonicalized) rather than one being built.
@@ -1964,6 +2008,28 @@ mod control_mode_parity {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sealed_session_key_is_one_safe_component_whatever_the_name() {
+        use super::SealedSessionKey;
+        let long = "x".repeat(300);
+        for name in ["w", "a session/with: parts", "", long.as_str()] {
+            let key = SealedSessionKey::of(name);
+            assert!(
+                crate::domain::config::valid_sealed_component(key.as_str())
+                    && key.as_str().len() <= 64,
+                "{name:?} -> {key:?}"
+            );
+            assert_eq!(key, SealedSessionKey::of(name));
+        }
+        assert_ne!(
+            SealedSessionKey::of(&long),
+            SealedSessionKey::of(&format!("{long}y"))
+        );
+        assert_ne!(
+            SealedSessionKey::of("first"),
+            SealedSessionKey::of("second")
+        );
+    }
     #[test]
     fn the_pool_key_schema_accepts_exactly_what_parse_does() {
         let schema = serde_json::to_value(schemars::schema_for!(PoolKey)).unwrap();

@@ -10,7 +10,7 @@ import shutil
 from collections.abc import AsyncIterator, Mapping, Sequence
 from functools import cache
 from pathlib import Path
-from typing import Any, Optional, TypedDict, cast
+from typing import Any, Optional, TypedDict, cast, overload
 
 from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
@@ -23,6 +23,11 @@ from ._generated_types import (
     ConfigReport,
     Detection,
     DetectOptions,
+    DomainAuditRecord,
+    DomainDeclaration,
+    DomainHistoryLookup,
+    DomainInitReport,
+    DomainOptions,
     GateOptions,
     HarnessInfo,
     HistoryClearOptions,
@@ -530,6 +535,30 @@ class OneHarness:
         # cast: `_call` validated `detect_report`, whose `detected` items are Detection.
         return cast("builtins.list[Detection]", report["detected"])
 
+    async def domain_init(self, options: DomainOptions) -> DomainInitReport:
+        """Call the configured domain's init operation."""
+        # cast: `_call` validates the generated `domain_init_report` contract.
+        return cast(
+            "DomainInitReport",
+            await self._call("domainInit", options, "domain_options", "domain_init_report"),
+        )
+
+    async def domain_show(self, options: DomainOptions) -> DomainDeclaration:
+        """Call the configured domain's show operation."""
+        # cast: `_call` validates the generated `domain_declaration` contract.
+        return cast(
+            "DomainDeclaration",
+            await self._call("domainShow", options, "domain_options", "domain_declaration"),
+        )
+
+    async def domain_audit(self, options: DomainOptions) -> builtins.list[DomainAuditRecord]:
+        """Call the configured domain's audit operation."""
+        # cast: `_call` validates the generated `domain_audit` contract.
+        return cast(
+            "builtins.list[DomainAuditRecord]",
+            await self._call("domainAudit", options, "domain_options", "domain_audit"),
+        )
+
     async def config(self, options: Optional[ConfigOptions] = None) -> ConfigReport:
         """Return the effective layered configuration and each value's source."""
         # cast: `_call` validated this document against `config_report`.
@@ -655,12 +684,32 @@ class OneHarness:
             ),
         )
 
-    async def history(self, lookup: HistoryLookup) -> builtins.list[HistoryShowEntry]:
+    @overload
+    async def history(self, lookup: DomainHistoryLookup) -> str: ...
+
+    @overload
+    async def history(self, lookup: HistoryLookup) -> builtins.list[HistoryShowEntry]: ...
+
+    async def history(
+        self, lookup: HistoryLookup | DomainHistoryLookup
+    ) -> builtins.list[HistoryShowEntry] | str:
         """Resolve one history record or session.
 
-        A run still in flight has no record yet: it is an entry whose `type` is
+        With a domain, returns sealed JSONL unchanged, ignores format, and is
+        readable only inside the domain. Without a domain, a run still in flight
+        has no record yet: it is an entry whose `type` is
         `incomplete`, carrying its `run_id`, `harness` and the `events` so far.
         """
+        # The annotation is not the boundary: an untyped caller can pass anything,
+        # so only a mapping is asked which arm it is and the validator below
+        # refuses the rest.
+        # Which form a lookup is, and what that form takes and returns, is the
+        # manifest's declaration: the selecting option, its input root and its
+        # text stdout all come from the capability's `alternate`.
+        form = _CAPABILITIES["history"]["alternate"]
+        if isinstance(lookup, Mapping) and form["when"] in lookup:
+            parsed = _input(form["options"], lookup, "invalid oneharness history options")
+            return await self._invoke_text(_capability_arguments("history", parsed))
         # The `--last`-suppresses-a-name rule is declared, not re-derived here:
         # the union deliberately accepts `{session, last: True}` and resolves it
         # to "the most recent", and the manifest binds `session` with

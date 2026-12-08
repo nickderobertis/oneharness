@@ -6,6 +6,7 @@
 pub mod app_server;
 pub mod cancel;
 pub mod compact;
+pub mod confidentiality;
 pub mod config;
 // `oneharness session context`: read a session's conversation, writing nothing.
 pub mod context;
@@ -70,3 +71,5 @@ pub mod usage;
 // The WebSocket client a shared `codex app-server --listen unix://` is spoken
 // to over, on an AF_UNIX socket on every platform.
 pub mod websocket;
+
+pub mod billing;

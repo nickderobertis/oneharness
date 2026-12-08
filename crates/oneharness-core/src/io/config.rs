@@ -36,6 +36,7 @@ pub struct LoadedConfig {
     /// Surfaced in the run report so a consumer can see which files shaped a
     /// run.
     pub files: Vec<String>,
+    pub domain_replacements: Vec<config::DomainReplacement>,
 }
 
 /// Load the effective config for an invocation: [`load_layers`], folded with
@@ -50,6 +51,25 @@ pub fn load(
         loaded.config = config::merge(loaded.config, layer);
         loaded.files.push(path);
     }
+    for (name, declaration) in &loaded.config.domains {
+        let root = declaration.root.clone().or_else(|| {
+            declaration
+                .root_from
+                .as_ref()
+                .and_then(|variable| std::env::var(variable).ok())
+        });
+        if !root
+            .as_ref()
+            .is_some_and(|root| Path::new(root).is_absolute())
+            || declaration.protect.iter().any(|path| !path.is_absolute())
+        {
+            return Err(OneharnessError::EnvConfigInvalid(format!(
+                "domain `{name}` requires absolute root and protect paths"
+            )));
+        }
+    }
+    loaded.domain_replacements =
+        config::resolve_domain(&mut loaded.config).map_err(OneharnessError::EnvConfigInvalid)?;
     Ok(loaded)
 }
 
@@ -115,6 +135,21 @@ pub fn load_layers(
         .map_err(OneharnessError::EnvConfigInvalid)?
     {
         layers.push((config::ENV_SOURCE.to_string(), env));
+    }
+    for (source, layer) in &mut layers {
+        let directory = Path::new(source).parent().unwrap_or(project_start);
+        for declaration in layer.domains.values_mut() {
+            for check in declaration.export.values_mut().flatten() {
+                for input in &mut check.cache_inputs {
+                    match input {
+                        config::CacheInput::Path(path) if Path::new(path).is_relative() => {
+                            *path = directory.join(&*path).to_string_lossy().into_owned();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
     Ok(layers)
 }
@@ -285,6 +320,61 @@ mod tests {
 
     fn temp_dir(tag: &str) -> ScratchDir {
         ScratchDir::new(&format!("cfg-{tag}")).unwrap()
+    }
+
+    #[test]
+    fn sealed_loader_swaps_deduplicates_and_refuses_ambiguous_twins() {
+        let dir = temp_dir("sealed-twins");
+        let root =
+            toml::Value::String(dir.join("private").to_string_lossy().into_owned()).to_string();
+        let key = toml::Value::String(dir.join("key").to_string_lossy().into_owned()).to_string();
+        let parent = format!(
+            r#"harnesses = ["claude-code:s1", "codex:s1", "claude-code:s2", "claude-code"]
+[domains.secret]
+root = {root}
+key = {{ file = {key} }}
+billing = "api-key"
+[harness.claude-code]
+model = "m1"
+[harness.claude-code.variant.s1]
+billing = "subscription"
+[harness.claude-code.variant.s2]
+billing = "subscription"
+[harness.claude-code.variant.k]
+billing = "api-key"
+cleared_domains = ["secret"]
+[harness.codex]
+model = "m2"
+[harness.codex.variant.s1]
+billing = "subscription"
+[harness.codex.variant.k]
+billing = "api-key"
+cleared_domains = ["secret"]
+"#
+        );
+        plant(
+            &dir,
+            &[
+                ("parent.toml", &parent),
+                (
+                    "role.toml",
+                    "extends = \"parent.toml\"\ndomain = \"secret\"",
+                ),
+            ],
+        );
+        let loaded = load(&[dir.join("role.toml")], false, &dir).unwrap();
+        assert_eq!(
+            loaded.config.harnesses.unwrap(),
+            ["claude-code:k", "codex:k"]
+        );
+        assert_eq!(loaded.domain_replacements.len(), 4);
+        std::fs::write(dir.join("parent.toml"), format!("{parent}\n[harness.claude-code.variant.k2]\nbilling = \"api-key\"\ncleared_domains = [\"secret\"]")).unwrap();
+        let error = load(&[dir.join("role.toml")], false, &dir)
+            .unwrap_err()
+            .to_string();
+        for selector in ["claude-code:s1", "claude-code:s2", "claude-code"] {
+            assert!(error.contains(selector), "{error}");
+        }
     }
 
     #[test]

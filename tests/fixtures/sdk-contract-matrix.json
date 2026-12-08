@@ -1,5 +1,538 @@
 {
   "cases": [
+    {"name": "unsealed opening 1.11 requires prompt", "root": "history_line", "accepted": false, "value": {"type": "run-started", "schema_version": "1.11", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "started": "2026-10-21T12:00:00Z"}},
+    {"name": "unsealed opening 1.14 requires prompt", "root": "history_line", "accepted": false, "value": {"type": "run-started", "schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "started": "2026-10-21T12:00:00Z"}},
+    {"name": "history_record refuses malformed domain ''", "root": "history_record", "accepted": false, "value": {"schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-0000000000f3", "session": "session", "name": "name", "labels": {}, "project": "/tmp/project", "timestamp": "2026-12-07T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test", "skills": [{"name": "deploy", "skill_md": "/repo/.agents/skills/deploy/SKILL.md", "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6", "delivery": "prompt"}], "permission_mode": "bypass", "status": "ok", "exit_code": 0, "duration_ms": 1000, "started_at": "2026-12-07T00:00:00Z", "finished_at": "2026-12-07T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonl:codex-agent-message", "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null}, "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d", "events": [{"kind": "tool_call", "index": 0, "started_at": "2026-12-07T00:00:00.600Z", "finished_at": "2026-12-07T00:00:00.900Z", "duration_ms": 300, "status": "completed", "chars": 12, "category": "shell"}], "failure_kind": null, "domain": "", "text_chars": 12}},
+    {"name": "history_record refuses malformed domain 'Bad_domain'", "root": "history_record", "accepted": false, "value": {"schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-0000000000f3", "session": "session", "name": "name", "labels": {}, "project": "/tmp/project", "timestamp": "2026-12-07T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test", "skills": [{"name": "deploy", "skill_md": "/repo/.agents/skills/deploy/SKILL.md", "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6", "delivery": "prompt"}], "permission_mode": "bypass", "status": "ok", "exit_code": 0, "duration_ms": 1000, "started_at": "2026-12-07T00:00:00Z", "finished_at": "2026-12-07T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonl:codex-agent-message", "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null}, "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d", "events": [{"kind": "tool_call", "index": 0, "started_at": "2026-12-07T00:00:00.600Z", "finished_at": "2026-12-07T00:00:00.900Z", "duration_ms": 300, "status": "completed", "chars": 12, "category": "shell"}], "failure_kind": null, "domain": "Bad_domain", "text_chars": 12}},
+    {"name": "history_record refuses malformed domain 'hidden\\n'", "root": "history_record", "accepted": false, "value": {"schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-0000000000f3", "session": "session", "name": "name", "labels": {}, "project": "/tmp/project", "timestamp": "2026-12-07T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test", "skills": [{"name": "deploy", "skill_md": "/repo/.agents/skills/deploy/SKILL.md", "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6", "delivery": "prompt"}], "permission_mode": "bypass", "status": "ok", "exit_code": 0, "duration_ms": 1000, "started_at": "2026-12-07T00:00:00Z", "finished_at": "2026-12-07T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonl:codex-agent-message", "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null}, "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d", "events": [{"kind": "tool_call", "index": 0, "started_at": "2026-12-07T00:00:00.600Z", "finished_at": "2026-12-07T00:00:00.900Z", "duration_ms": 300, "status": "completed", "chars": 12, "category": "shell"}], "failure_kind": null, "domain": "hidden\n", "text_chars": 12}},
+    {"name": "history_line refuses malformed domain ''", "root": "history_line", "accepted": false, "value": {"type": "run-started", "schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "started": "2026-10-21T12:00:00Z", "domain": ""}},
+    {"name": "history_line refuses malformed domain 'Bad_domain'", "root": "history_line", "accepted": false, "value": {"type": "run-started", "schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "started": "2026-10-21T12:00:00Z", "domain": "Bad_domain"}},
+    {"name": "history_line refuses malformed domain 'hidden\\n'", "root": "history_line", "accepted": false, "value": {"type": "run-started", "schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "started": "2026-10-21T12:00:00Z", "domain": "hidden\n"}},
+    {
+      "name": "history domain shape accepts measured tool activity without content identity",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": [
+          {
+            "kind": "tool_call",
+            "index": 0,
+            "started_at": "2026-12-07T00:00:00.600Z",
+            "finished_at": "2026-12-07T00:00:00.900Z",
+            "duration_ms": 300,
+            "status": "completed",
+            "chars": 12,
+            "category": "shell"
+          }
+        ],
+        "failure_kind": null,
+        "domain": "synthetic",
+        "text_chars": 12
+      }
+    },
+    {
+      "name": "history unsealed measured tool activity still requires content identity",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": [
+          {
+            "kind": "tool_call",
+            "index": 0,
+            "started_at": "2026-12-07T00:00:00.600Z",
+            "finished_at": "2026-12-07T00:00:00.900Z",
+            "duration_ms": 300,
+            "status": "completed",
+            "chars": 12,
+            "category": "shell"
+          }
+        ],
+        "failure_kind": null,
+        "text_chars": 12
+      }
+    },
+    {
+      "name": "history opening line v1.11 rejects domain",
+      "root": "history_line",
+      "accepted": false,
+      "value": {
+        "type": "run-started",
+        "schema_version": "1.11",
+        "history_id": "0198f0d0-7b31-7000-8000-000000000001",
+        "harness_id": "codex",
+        "started": "2026-10-21T12:00:00Z",
+        "domain": "synthetic"
+      }
+    },
+    {
+      "name": "history opening line v1.14 accepts domain",
+      "root": "history_line",
+      "accepted": true,
+      "value": {
+        "type": "run-started",
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-000000000001",
+        "harness_id": "codex",
+        "started": "2026-10-21T12:00:00Z",
+        "domain": "synthetic"
+      }
+    },
+    {
+      "name": "history record v1.13 rejects domain metadata domain",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.13",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": null,
+        "failure_kind": null,
+        "domain": "synthetic"
+      }
+    },
+    {
+      "name": "history record v1.14 accepts domain metadata domain",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": null,
+        "failure_kind": null,
+        "domain": "synthetic"
+      }
+    },
+    {
+      "name": "history record v1.13 rejects domain metadata text_chars",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.13",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": null,
+        "failure_kind": null,
+        "text_chars": 12
+      }
+    },
+    {
+      "name": "history record v1.14 accepts domain metadata text_chars",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": null,
+        "failure_kind": null,
+        "text_chars": 12
+      }
+    },
+    {
+      "name": "history record v1.13 rejects domain metadata events",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.13",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": [
+          {
+            "kind": "message",
+            "name": null,
+            "input": null,
+            "output": null,
+            "index": 0,
+            "category": "other",
+            "chars": 12,
+            "tool_call_id": null,
+            "started_at": null,
+            "finished_at": null,
+            "duration_ms": null,
+            "status": null
+          }
+        ],
+        "failure_kind": null
+      }
+    },
+    {
+      "name": "history record v1.14 accepts domain metadata events",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f3",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-12-07T00:00:01Z",
+        "harness": "codex",
+        "harness_id": "codex",
+        "model": null,
+        "prompt": "test",
+        "skills": [
+          {
+            "name": "deploy",
+            "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+            "sha256": "4f1f1b1e7c2bd8d3b5e5a3e8f6c7a9b0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+            "delivery": "prompt"
+          }
+        ],
+        "permission_mode": "bypass",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1000,
+        "started_at": "2026-12-07T00:00:00Z",
+        "finished_at": "2026-12-07T00:00:01Z",
+        "model_ms": 600,
+        "tool_ms": 300,
+        "text": "done",
+        "text_source": "jsonl:codex-agent-message",
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": "01a0908e-1c1e-74e2-94f6-2b7d76737f6d",
+        "events": [
+          {
+            "kind": "message",
+            "name": null,
+            "input": null,
+            "output": null,
+            "index": 0,
+            "category": "other",
+            "chars": 12,
+            "tool_call_id": null,
+            "started_at": null,
+            "finished_at": null,
+            "duration_ms": null,
+            "status": null
+          }
+        ],
+        "failure_kind": null
+      }
+    },
+    {
+      "name": "history record v1.13 rejects billing failure",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.13",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f1",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-11-02T00:00:01Z",
+        "harness": "goose",
+        "harness_id": "goose",
+        "model": null,
+        "prompt": "describe",
+        "permission_mode": "bypass",
+        "status": "skipped",
+        "exit_code": null,
+        "duration_ms": null,
+        "finished_at": null,
+        "text": null,
+        "text_source": null,
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": null,
+        "events": null,
+        "failure_kind": "billing",
+        "error": "`goose` has no image input, so a run with `images` was not sent to it"
+      }
+    },
+    {
+      "name": "history record v1.14 accepts billing failure",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.14",
+        "history_id": "0198f0d0-7b31-7000-8000-0000000000f1",
+        "session": "session",
+        "name": "name",
+        "labels": {},
+        "project": "/tmp/project",
+        "timestamp": "2026-11-02T00:00:01Z",
+        "harness": "goose",
+        "harness_id": "goose",
+        "model": null,
+        "prompt": "describe",
+        "permission_mode": "bypass",
+        "status": "skipped",
+        "exit_code": null,
+        "duration_ms": null,
+        "finished_at": null,
+        "text": null,
+        "text_source": null,
+        "usage": {
+          "input_tokens": null,
+          "output_tokens": null,
+          "cache_read_tokens": null,
+          "cache_write_tokens": null,
+          "cost_usd": null
+        },
+        "session_id": null,
+        "events": null,
+        "failure_kind": "billing",
+        "error": "`goose` has no image input, so a run with `images` was not sent to it"
+      }
+    },
     {
       "name": "history record rejects invocation bounds carrying a provider finish but no split",
       "root": "history_record",
@@ -1633,6 +2166,26 @@
     {"name": "history opening refuses selector 'codex:bad\\n'", "root": "history_line", "accepted": false, "value": {"type": "run-started", "schema_version": "1.11", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex:bad\n", "prompt": "whole prompt", "started": "2026-10-21T12:00:00Z"}},
     {"name": "stream opening refuses history_project ''", "root": "run_stream_envelope", "accepted": false, "value": {"type": "run-started", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "history_dir": "/history", "history_project": "", "history_session": "session"}},
     {"name": "stream opening refuses history_session ''", "root": "run_stream_envelope", "accepted": false, "value": {"type": "run-started", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "history_dir": "/history", "history_project": "project", "history_session": ""}},
-    {"name": "stream opening refuses history_dir '/history\\n'", "root": "run_stream_envelope", "accepted": false, "value": {"type": "run-started", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "history_dir": "/history\n", "history_project": "project", "history_session": "session"}}
+    {"name": "stream opening refuses history_dir '/history\\n'", "root": "run_stream_envelope", "accepted": false, "value": {"type": "run-started", "history_id": "0198f0d0-7b31-7000-8000-000000000001", "harness_id": "codex", "history_dir": "/history\n", "history_project": "project", "history_session": "session"}},
+    {"name": "domain_audit accepts a sealed reference", "root": "domain_audit", "accepted": true, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:history/0198f0d0-7b31-7000-8000-000000000001"}]},
+    {"name": "domain_audit accepts an empty log", "root": "domain_audit", "accepted": true, "value": []},
+    {"name": "domain_audit refuses malformed reference ''", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": ""}]},
+    {"name": "domain_audit refuses malformed reference 'hidden'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:history'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:history"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden/history:id'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden/history:id"}]},
+    {"name": "domain_audit refuses malformed reference 'Bad_domain:history/id'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "Bad_domain:history/id"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:history/../escape'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:history/../escape"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:hist ory/id'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:hist ory/id"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:history/id/extra'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:history/id/extra"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:history/id\\n'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:history/id\n"}]},
+    {"name": "domain_audit refuses malformed reference ':history/id'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": ":history/id"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:/id'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:/id"}]},
+    {"name": "domain_audit refuses malformed reference 'hidden:history/'", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 4242, "ref": "hidden:history/"}]},
+    {"name": "domain_audit refuses a zero pid", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 0, "ref": "hidden:history/id"}]},
+    {"name": "domain_audit refuses an unknown field", "root": "domain_audit", "accepted": false, "value": [{"at": 1796688000, "reader": "dag-view", "pid": 1, "ref": "hidden:history/id", "text": "x"}]},
+    {"name": "history event line v1.14 carries shape category and chars", "root": "history_line", "accepted": true, "value": {"type": "event", "schema_version": "1.14", "run_id": "0198f0d0-7b31-7000-8000-000000000001", "harness": "codex", "harness_id": "codex", "event": {"kind": "tool_call", "name": null, "input": null, "output": null, "index": 0, "tool_call_id": null, "started_at": null, "finished_at": null, "duration_ms": null, "status": "completed", "category": "shell", "chars": 12}}},
+    {"name": "history event line v1.13 rejects a shape category", "root": "history_line", "accepted": false, "value": {"type": "event", "schema_version": "1.13", "run_id": "0198f0d0-7b31-7000-8000-000000000001", "harness": "codex", "harness_id": "codex", "event": {"kind": "tool_call", "name": null, "input": null, "output": null, "index": 0, "tool_call_id": null, "started_at": null, "finished_at": null, "duration_ms": null, "status": "completed", "category": "shell"}}},
+    {"name": "history event line v1.13 rejects a shape character count", "root": "history_line", "accepted": false, "value": {"type": "event", "schema_version": "1.13", "run_id": "0198f0d0-7b31-7000-8000-000000000001", "harness": "codex", "harness_id": "codex", "event": {"kind": "tool_call", "name": null, "input": null, "output": null, "index": 0, "tool_call_id": null, "started_at": null, "finished_at": null, "duration_ms": null, "status": "completed", "chars": 12}}},
+    {"name": "history event line v1.14 rejects an unknown shape category", "root": "history_line", "accepted": false, "value": {"type": "event", "schema_version": "1.14", "run_id": "0198f0d0-7b31-7000-8000-000000000001", "harness": "codex", "harness_id": "codex", "event": {"kind": "tool_call", "name": null, "input": null, "output": null, "index": 0, "tool_call_id": null, "started_at": null, "finished_at": null, "duration_ms": null, "status": "completed", "category": "browse"}}}
   ]
 }

@@ -1045,6 +1045,9 @@ fn server_may_hold(name: &str) -> bool {
         // Set by an instrumented mock's own profiling runtime inside its
         // process (the coverage run), never passed in by oneharness.
         || name.starts_with("__LLVM_PROFILE_")
+        // CoreFoundation initializes this inside a macOS process, even after
+        // env_clear(): https://github.com/apple-oss-distributions/CF/blob/main/CFRuntime.c
+        || (cfg!(target_os = "macos") && name == "__CF_USER_TEXT_ENCODING")
 }
 
 /// Every pool lease a dispatch in `pool` holds now, across its servers: one is

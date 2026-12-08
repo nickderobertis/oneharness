@@ -1,3 +1,5 @@
+import ts from "typescript";
+
 const schemaMetadataKeys = new Set([
 	"$defs",
 	"$schema",
@@ -42,29 +44,31 @@ export const typescriptSchema = (schema) => {
 
 /** @param {string} declarations @returns {string} */
 export const exactOptionalProperties = (declarations) => {
-	const lines = declarations.split("\n");
-	for (let index = 0; index < lines.length; index += 1) {
-		const line = lines[index];
-		if (line === undefined) continue;
-		const property = /^(\s*)[A-Za-z_$][A-Za-z0-9_$]*\?:\s/u.exec(line);
-		if (!property) continue;
-		const indentation = property[1] ?? "";
-		let end = index;
-		while (true) {
-			const candidate = lines[end];
-			if (candidate === undefined) {
+	const source = ts.createSourceFile(
+		"generated.ts",
+		declarations,
+		ts.ScriptTarget.Latest,
+		true,
+		ts.ScriptKind.TS,
+	);
+	/** @type {number[]} */
+	const positions = [];
+	/** @param {ts.Node} node */
+	const visit = (node) => {
+		if (ts.isPropertySignature(node) && node.questionToken && node.type) {
+			if (!declarations.slice(node.type.end, node.end).trim().startsWith(";")) {
 				throw new Error(
-					`generated optional property has no terminator: ${line}; update the Rust schema or extend scripts/typescript-generator.mjs for this declaration shape, then rerun just sdk-generate`,
+					`generated optional property has no terminator: ${node.getText(source)}; update the Rust schema or extend scripts/typescript-generator.mjs for this declaration shape, then rerun just sdk-generate`,
 				);
 			}
-			const atPropertyIndent =
-				candidate.startsWith(indentation) &&
-				!candidate.slice(indentation.length).startsWith(" ");
-			if (atPropertyIndent && candidate.trimEnd().endsWith(";")) break;
-			end += 1;
+			positions.push(node.type.end);
 		}
-		lines[end] = lines[end]?.replace(/;\s*$/u, " | undefined;") ?? "";
-		index = end;
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	let output = declarations;
+	for (const position of positions.sort((left, right) => right - left)) {
+		output = `${output.slice(0, position)} | undefined${output.slice(position)}`;
 	}
-	return lines.join("\n");
+	return output;
 };

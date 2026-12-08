@@ -25,6 +25,17 @@ use crate::domain::report::OutputFormat;
 /// Default of two same-candidate retries after a zero-work Codex overload refusal.
 pub const SERVER_OVERLOADED_MAX_RETRIES_DEFAULT: u32 = 2;
 
+macro_rules! domain_name_pattern {
+    () => {
+        "[a-z0-9-]+"
+    };
+}
+
+/// Domain names are portable opaque-reference prefixes.
+pub const DOMAIN_NAME_PATTERN: &str = domain_name_pattern!();
+pub(crate) const DOMAIN_NAME_SCHEMA_PATTERN: &str =
+    concat!("^", domain_name_pattern!(), r"(?![\s\S])");
+
 /// Where a controlled (`--control`) Codex dispatch's turn runs: the
 /// `app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.
 ///
@@ -113,6 +124,12 @@ pub const CODEX_SERVER_ENV_PREFIX: &str = "CODEX_";
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileConfig {
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    pub domain: Option<String>,
+    #[serde(default)]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    pub domains: BTreeMap<String, DomainDeclaration>,
+
     /// A parent config this file inherits from (`extends = "base.toml"`),
     /// exactly as this document spelled it. The parent is a layer immediately
     /// below the declaring file, folded with [`merge`], and may itself extend
@@ -441,6 +458,11 @@ impl<'de> Deserialize<'de> for ExtendsPath {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VariantConfig {
+    pub billing: Option<Billing>,
+    #[serde(default)]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    pub cleared_domains: Option<Vec<String>>,
+
     pub model: Option<String>,
     pub reasoning: Option<String>,
     pub bin: Option<String>,
@@ -473,6 +495,77 @@ pub struct VariantConfig {
     // llmlint: ignore[invalid_states_unrepresentable] These names share the established string-list config shape; `validate` checks the complete list before FileConfig is exposed, and Command receives only validated values.
     pub unset_env: Vec<String>,
 }
+
+/// Billing identity required by a confidentiality policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Billing {
+    ApiKey,
+    Subscription,
+}
+
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainDeclaration {
+    pub root: Option<String>,
+    pub root_from: Option<String>,
+    pub key: DomainKeyDeclaration,
+    pub billing: Option<Billing>,
+    #[serde(default)]
+    pub protect: Vec<std::path::PathBuf>,
+    #[serde(default)]
+    pub export: BTreeMap<String, Vec<ExportCheck>>,
+}
+// llmlint: ignore-end[invalid_states_unrepresentable]
+
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum DomainKeyDeclaration {
+    Keyring { keyring: KeyringDeclaration },
+    File { file: String },
+    FileFrom { file_from: String },
+}
+// llmlint: ignore-end[invalid_states_unrepresentable]
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+// llmlint: ignore[invalid_states_unrepresentable] Task item 1 fixes the public keyring service/account strings; configuration parsing rejects empty values before constructing a domain.
+pub struct KeyringDeclaration {
+    pub service: String,
+    pub account: String,
+}
+
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ExportCheck {
+    pub name: String,
+    pub command: Vec<String>,
+    #[serde(default = "export_timeout")]
+    pub timeout_secs: u64,
+    #[serde(default)]
+    pub cacheable: bool,
+    #[serde(default)]
+    pub cache_inputs: Vec<CacheInput>,
+}
+// llmlint: ignore-end[invalid_states_unrepresentable]
+fn export_timeout() -> u64 {
+    300
+}
+
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CacheInput {
+    Path(String),
+    From { path_from: String },
+}
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 /// The `[sync]` section: the policy `oneharness sync` writes into each
 /// harness's own project config file. It holds every sync-policy field and
@@ -786,9 +879,222 @@ fn refuse_codex_launch_keys_elsewhere(id: &str, h: &HarnessConfig) -> Result<(),
     Ok(())
 }
 
-fn validate(config: &FileConfig) -> Result<(), String> {
+macro_rules! sealed_component_pattern {
+    () => {
+        "[A-Za-z0-9_-]+"
+    };
+}
+
+/// One component of a sealed reference (`<domain>:<kind>/<id>`): a single
+/// portable file name, so no reference can name a path.
+pub const SEALED_COMPONENT_PATTERN: &str = sealed_component_pattern!();
+pub(crate) const SEALED_COMPONENT_SCHEMA_PATTERN: &str =
+    concat!("^", sealed_component_pattern!(), r"(?![\s\S])");
+
+/// A whole sealed reference, `<domain>:<kind>/<id>`, built from the two
+/// grammars above so a schema and `SealedRef`'s parser cannot disagree.
+pub(crate) const SEALED_REF_SCHEMA_PATTERN: &str = concat!(
+    "^",
+    domain_name_pattern!(),
+    ":",
+    sealed_component_pattern!(),
+    "/",
+    sealed_component_pattern!(),
+    r"(?![\s\S])"
+);
+
+pub(crate) fn valid_sealed_component(value: &str) -> bool {
+    static PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    PATTERN
+        .get_or_init(|| regex::Regex::new(&format!(r"\A(?:{SEALED_COMPONENT_PATTERN})\z")).ok())
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(value))
+}
+
+/// The id of a sealed archive, in the grammar the domain store accepts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[non_exhaustive]
+pub struct SealedId(String);
+impl From<SealedId> for String {
+    fn from(id: SealedId) -> Self {
+        id.0
+    }
+}
+impl schemars::JsonSchema for SealedId {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SealedId".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": SEALED_COMPONENT_SCHEMA_PATTERN})
+    }
+}
+impl std::ops::Deref for SealedId {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl TryFrom<String> for SealedId {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if valid_sealed_component(&value) {
+            Ok(Self(value))
+        } else {
+            Err("invalid sealed archive id")
+        }
+    }
+}
+
+/// The shared grammar for configured domain identities.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[non_exhaustive]
+pub struct DomainName(String);
+impl From<DomainName> for String {
+    fn from(name: DomainName) -> Self {
+        name.0
+    }
+}
+impl schemars::JsonSchema for DomainName {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DomainName".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": DOMAIN_NAME_SCHEMA_PATTERN})
+    }
+}
+impl std::ops::Deref for DomainName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Display for DomainName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl TryFrom<String> for DomainName {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if crate::domain::config::valid_domain_name(&value) {
+            Ok(Self(value))
+        } else {
+            Err("invalid domain identity")
+        }
+    }
+}
+
+pub(crate) fn deserialize_domain_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    if value
+        .as_deref()
+        .is_some_and(|name| !valid_domain_name(name))
+    {
+        return Err(serde::de::Error::custom("invalid domain identity"));
+    }
+    Ok(value)
+}
+
+pub(crate) fn valid_domain_name(name: &str) -> bool {
+    static PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    PATTERN
+        .get_or_init(|| regex::Regex::new(&format!(r"\A(?:{DOMAIN_NAME_PATTERN})\z")).ok())
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(name))
+}
+
+pub(crate) fn validate(config: &FileConfig) -> Result<(), String> {
+    for (name, declaration) in &config.domains {
+        if !valid_domain_name(name) {
+            return Err(format!(
+                "invalid `[domains.{name}]` name; expected {DOMAIN_NAME_PATTERN}"
+            ));
+        }
+        if declaration.root.is_some() == declaration.root_from.is_some() {
+            return Err(format!(
+                "domain `{name}` requires exactly one of root or root_from"
+            ));
+        }
+        let valid_variable = |name: &str| {
+            !name.is_empty()
+                && name.bytes().enumerate().all(|(i, b)| {
+                    b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit())
+                })
+        };
+        if declaration
+            .root_from
+            .as_ref()
+            .is_some_and(|name| !valid_variable(name))
+        {
+            return Err(format!("domain `{name}` has invalid root_from"));
+        }
+        match &declaration.key {
+            DomainKeyDeclaration::File { file } if !std::path::Path::new(file).is_absolute() => {
+                return Err(format!("domain `{name}` key file must be absolute"))
+            }
+            DomainKeyDeclaration::FileFrom { file_from } if !valid_variable(file_from) => {
+                return Err(format!("domain `{name}` has invalid file_from"))
+            }
+            DomainKeyDeclaration::Keyring { keyring }
+                if keyring.service.is_empty() || keyring.account.is_empty() =>
+            {
+                return Err(format!(
+                    "domain `{name}` requires keyring service and account"
+                ))
+            }
+            _ => {}
+        }
+        for (kind, checks) in &declaration.export {
+            if kind.is_empty()
+                || !kind
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err(format!("domain `{name}` has invalid export kind `{kind}`"));
+            }
+            for check in checks {
+                for input in &check.cache_inputs {
+                    match input {
+                        CacheInput::Path(path) if path.is_empty() || path.contains('\0') => {
+                            return Err(format!("domain `{name}` has invalid cache input"))
+                        }
+                        CacheInput::From { path_from } if !valid_variable(path_from) => {
+                            return Err(format!("domain `{name}` has invalid cache input variable"))
+                        }
+                        _ => {}
+                    }
+                }
+                if check.name.is_empty()
+                    || check.command.is_empty()
+                    || check.command[0].is_empty()
+                    || check.timeout_secs == 0
+                {
+                    return Err(format!("domain `{name}` has an invalid export check"));
+                }
+            }
+        }
+    }
+
     for harness in config.harness.values() {
         for variant in harness.variant.values() {
+            if variant
+                .cleared_domains
+                .iter()
+                .flatten()
+                .any(|name| !valid_domain_name(name))
+            {
+                return Err("invalid cleared domain identity".into());
+            }
             if variant
                 .env_file
                 .as_ref()
@@ -1026,6 +1332,7 @@ pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<FileConfi
     let read = |name: &str| get(name).filter(|v| !v.is_empty());
 
     let config = FileConfig {
+        domain: read("ONEHARNESS_DOMAIN"),
         all: env_bool(&read, "ONEHARNESS_ALL")?,
         harnesses: env_list(&read, "ONEHARNESS_HARNESSES"),
         exclude: env_list(&read, "ONEHARNESS_EXCLUDE"),
@@ -1219,7 +1526,11 @@ pub fn merge(base: FileConfig, over: FileConfig) -> FileConfig {
         };
     }
 
+    let mut domains = base.domains;
+    domains.extend(over.domains);
     FileConfig {
+        domain: over.domain.or(base.domain),
+        domains,
         extends: None,
         all,
         harnesses,
@@ -1302,6 +1613,8 @@ fn merge_variant_maps(
         let mut env_from = std::mem::take(&mut e.env_from);
         env_from.extend(o.env_from);
         *e = VariantConfig {
+            billing: o.billing.or(e.billing),
+            cleared_domains: o.cleared_domains.or(e.cleared_domains.take()),
             model: o.model.or(e.model.take()),
             reasoning: o.reasoning.or(e.reasoning.take()),
             bin: o.bin.or(e.bin.take()),
@@ -1327,6 +1640,90 @@ fn merge_variant_maps(
         };
     }
     base
+}
+
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 2 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[non_exhaustive]
+pub struct DomainReplacement {
+    pub original: String,
+    pub resolved: String,
+}
+// llmlint: ignore-end[invalid_states_unrepresentable]
+
+/// Resolve a sealed chain before any process can receive its prompt.
+pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>, String> {
+    let Some(name) = config.domain.clone() else {
+        return Ok(Vec::new());
+    };
+    let declaration = config
+        .domains
+        .get(&name)
+        .ok_or_else(|| format!("undeclared domain `{name}`"))?;
+    let mut replacements = Vec::new();
+    let mut resolved = Vec::new();
+    let mut errors = Vec::new();
+    for original in config.harnesses.clone().unwrap_or_default() {
+        let (base, _) = config.split_harness_id(&original);
+        let eligible = |variant: &VariantConfig| {
+            variant
+                .cleared_domains
+                .as_ref()
+                .is_some_and(|domains| domains.contains(&name))
+                && declaration
+                    .billing
+                    .is_none_or(|billing| variant.billing == Some(billing))
+        };
+        if config.variant_for(&original).is_some_and(|variant| {
+            variant
+                .cleared_domains
+                .as_ref()
+                .is_some_and(|domains| domains.contains(&name))
+                && !eligible(variant)
+        }) {
+            errors.push(original);
+            continue;
+        }
+        let selected = if config.variant_for(&original).is_some_and(eligible) {
+            Some(original.clone())
+        } else {
+            let candidates: Vec<String> = config
+                .harness
+                .get(base)
+                .into_iter()
+                .flat_map(|h| &h.variant)
+                .filter_map(|(variant, value)| {
+                    let candidate = format!("{base}:{variant}");
+                    (eligible(value) && config.model_for(&candidate) == config.model_for(&original))
+                        .then_some(candidate)
+                })
+                .collect();
+            if candidates.len() == 1 {
+                candidates.into_iter().next()
+            } else {
+                None
+            }
+        };
+        if let Some(selected) = selected {
+            replacements.push(DomainReplacement {
+                original,
+                resolved: selected.clone(),
+            });
+            if !resolved.contains(&selected) {
+                resolved.push(selected);
+            }
+        } else {
+            errors.push(original);
+        }
+    }
+    if !errors.is_empty() {
+        return Err(format!(
+            "domain `{name}` has no unique cleared billing twin for: {}",
+            errors.join(", ")
+        ));
+    }
+    config.harnesses = Some(resolved);
+    Ok(replacements)
 }
 
 impl FileConfig {
@@ -1708,6 +2105,12 @@ impl<T> Field<T> {
 /// default) shaped each setting of a run.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ConfigReport {
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    pub domain: Field<String>,
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    pub domains: BTreeMap<String, DomainDeclaration>,
+    pub domain_replacements: Vec<DomainReplacement>,
+
     pub schema_version: &'static str,
     /// The files consulted, in layering order (user first, project last).
     pub config_files: Vec<String>,
@@ -1807,6 +2210,9 @@ pub struct HarnessReport {
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct VariantReport {
+    pub billing: Field<Billing>,
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    pub cleared_domains: Field<Vec<String>>,
     pub model: Field<String>,
     pub reasoning: Field<String>,
     pub bin: Field<String>,
@@ -2067,6 +2473,8 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
             variants.insert(
                 name.to_string(),
                 VariantReport {
+                    billing: pick(layers, |c| variant(c).and_then(|v| v.billing)),
+                    cleared_domains: pick(layers, |c| variant(c).and_then(|v| v.cleared_domains)),
                     model: pick(layers, |c| variant(c).and_then(|v| v.model)),
                     reasoning: pick(layers, |c| variant(c).and_then(|v| v.reasoning)),
                     bin: pick(layers, |c| variant(c).and_then(|v| v.bin)),
@@ -2140,6 +2548,12 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
     }
 
     ConfigReport {
+        domain: pick(layers, |c| c.domain.clone()),
+        domains: layers
+            .iter()
+            .fold(FileConfig::default(), |base, (_, c)| merge(base, c.clone()))
+            .domains,
+        domain_replacements: Vec::new(),
         schema_version: crate::domain::report::SCHEMA_VERSION,
         config_files: layers.iter().map(|(path, _)| path.clone()).collect(),
         all,
@@ -2185,6 +2599,131 @@ mod tests {
 
     fn parsed(text: &str) -> FileConfig {
         parse(text).expect("config should parse")
+    }
+
+    #[test]
+    fn confidentiality_documentation_names_the_public_policy_and_versions() {
+        let document = include_str!("../../../../docs/confidentiality-domains.md");
+        for field in [
+            "root_from",
+            "file_from",
+            "billing",
+            "protect",
+            "cache_inputs",
+            "cleared_domains",
+            "ONEHARNESS_DOMAIN",
+        ] {
+            assert!(
+                document.contains(field),
+                "missing domain contract field {field}"
+            );
+        }
+        let scrubbed_section = document
+            .split_once("environments remove ")
+            .unwrap()
+            .1
+            .split_once(", and set ")
+            .unwrap()
+            .0;
+        let variables = regex::Regex::new(r"`([A-Z_]+)`").unwrap();
+        let documented: std::collections::BTreeSet<_> = variables
+            .captures_iter(scrubbed_section)
+            .map(|capture| capture[1].to_owned())
+            .collect();
+        let expected = crate::io::billing::SCRUBBED_ENV
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(documented, expected);
+        let category_section = document
+            .split_once("Tool categories are ")
+            .unwrap()
+            .1
+            .split_once('.')
+            .unwrap()
+            .0
+            .replace('\n', " ")
+            .replace(" and ", ", ");
+        let documented: std::collections::BTreeSet<_> =
+            category_section.split(',').map(str::trim).collect();
+        let categories =
+            serde_json::to_value(schemars::schema_for!(crate::domain::events::ToolCategory))
+                .unwrap();
+        let expected = categories["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(documented, expected);
+        for version in [
+            crate::domain::report::SCHEMA_VERSION,
+            crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,
+        ] {
+            assert!(
+                document.contains(version),
+                "missing domain schema version {version}"
+            );
+        }
+        assert!(document
+            .replace("\r\n", "\n")
+            .contains("macOS sealed\nwrites were not measured"));
+        assert!(include_str!("../../../../docs/contract.md").contains(DOMAIN_NAME_PATTERN));
+        let contract = include_str!("../../../../docs/contract.md");
+        assert!(contract.contains(&format!(
+            "index schema **{}**",
+            crate::domain::history_index::INDEX_SCHEMA_VERSION
+        )));
+        assert!(contract.contains(&format!(
+            "pointer schema **{}**",
+            crate::domain::history::POINTER_SCHEMA_VERSION
+        )));
+    }
+
+    #[test]
+    fn domain_declarations_validate_policy_and_environment() {
+        let base = r#"domain = "secret"
+[domains.secret]
+root = "/private"
+key = { file = "/private/key" }
+billing = "api-key"
+[[domains.secret.export.custom-kind]]
+name = "check"
+command = ["checker"]
+cache_inputs = ["terms", { path_from = "TERMS" }]
+"#;
+        let portable = |text: &str| {
+            if cfg!(windows) {
+                text.replace("/private", "C:/private")
+            } else {
+                text.to_owned()
+            }
+        };
+        let config = parse(&portable(base)).unwrap();
+        let check = &config.domains["secret"].export["custom-kind"][0];
+        assert_eq!(check.timeout_secs, 300);
+        assert!(!check.cacheable);
+        assert_eq!(check.cache_inputs.len(), 2);
+        assert_eq!(
+            from_env(|name| (name == "ONEHARNESS_DOMAIN").then(|| "secret".to_owned()))
+                .unwrap()
+                .unwrap()
+                .domain
+                .as_deref(),
+            Some("secret")
+        );
+        for invalid in [
+            base.replace("domains.secret", "domains.Invalid"),
+            base.replace("custom-kind", "Invalid"),
+            base.replace("command = [\"checker\"]", "command = []"),
+            base.replace(
+                "root = \"/private\"",
+                "root = \"/private\"\nroot_from = \"ROOT\"",
+            ),
+            base.replace("file = \"/private/key\"", "file = \"relative\""),
+        ] {
+            assert!(parse(&portable(&invalid)).is_err(), "{invalid}");
+        }
     }
 
     #[test]

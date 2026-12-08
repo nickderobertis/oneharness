@@ -99,6 +99,8 @@ pub struct UsageReading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
+    /// The selected credential does not satisfy the confidentiality domain billing policy.
+    Billing,
     /// Authentication / authorization rejected the request (401/403, missing or
     /// invalid credentials).
     Auth,
@@ -163,10 +165,11 @@ pub enum FailureKind {
 impl FailureKind {
     /// Every kind, for the callers that must reason over the closed set — the
     /// history version gates and the schema generator that mirrors them. Pinned
-    /// against the enum's own generated schema (`sdk_schema`), so a kind added
+    /// against the enum's own generated schema (the registry test), so a kind added
     /// without being listed here fails the gate rather than shipping an SDK that
     /// accepts it at a version whose reader refuses it.
-    pub const ALL: [FailureKind; 12] = [
+    pub const ALL: [FailureKind; 13] = [
+        FailureKind::Billing,
         FailureKind::Auth,
         FailureKind::RateLimit,
         FailureKind::ModelNotFound,
@@ -205,7 +208,8 @@ impl FailureKind {
     #[must_use]
     pub fn is_refusal(self) -> bool {
         match self {
-            FailureKind::Auth
+            FailureKind::Billing
+            | FailureKind::Auth
             | FailureKind::RateLimit
             | FailureKind::ModelNotFound
             | FailureKind::Quota
@@ -223,6 +227,7 @@ impl FailureKind {
     /// (stderr diagnostics, the fallback reason map) that need the raw string.
     pub fn as_str(self) -> &'static str {
         match self {
+            FailureKind::Billing => "billing",
             FailureKind::Auth => "auth",
             FailureKind::RateLimit => "rate_limit",
             FailureKind::ModelNotFound => "model_not_found",
@@ -1240,6 +1245,36 @@ fn json_candidates(stdout: &str) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_kind_registry_matches_the_generated_enum_contract() {
+        use crate::domain::signals::FailureKind;
+        use std::collections::BTreeSet;
+        let schema = serde_json::to_value(schemars::schema_for!(FailureKind)).unwrap();
+        let expected: BTreeSet<_> = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variant| variant["const"].as_str().unwrap().to_owned())
+            .collect();
+        let listed: Vec<_> = FailureKind::ALL
+            .into_iter()
+            .map(|kind| {
+                serde_json::to_value(kind)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        let actual: BTreeSet<_> = listed.iter().cloned().collect();
+        assert_eq!(
+            listed.len(),
+            actual.len(),
+            "duplicate failure kind registry entry"
+        );
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn usage_from_claude_shaped_json() {

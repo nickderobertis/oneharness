@@ -4,6 +4,7 @@
 pub mod compact;
 pub mod config;
 pub mod detect;
+pub mod domain;
 pub mod gate;
 pub mod history;
 pub mod init;

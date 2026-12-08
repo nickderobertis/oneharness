@@ -131,16 +131,52 @@ pub fn resolve_history_dir_from(
 /// keeps the lines that landed before it, and delivering the same payload
 /// again records only what did not land.
 pub fn record_payload(dir: &Path, harness: &str, payload: &[u8]) -> Result<(), OneharnessError> {
+    let result = record_payload_inner(dir, harness, payload);
+    if std::env::var_os("ONEHARNESS_DOMAIN").is_some() {
+        result.map_err(|_| sealed_error())
+    } else {
+        result
+    }
+}
+fn record_payload_inner(dir: &Path, harness: &str, payload: &[u8]) -> Result<(), OneharnessError> {
+    let domain = if std::env::var_os("ONEHARNESS_DOMAIN").is_some() {
+        let cwd = std::env::current_dir().map_err(|_| sealed_error())?;
+        let loaded = crate::io::config::load(&[], false, &cwd).map_err(|_| sealed_error())?;
+        crate::io::confidentiality::Domain::from_config(&loaded.config)
+            .map_err(|_| sealed_error())?
+    } else {
+        None
+    };
     let HookPayload {
         session_id,
         cwd,
         action,
-    } = recorded::parse_payload(harness, payload)
-        .map_err(|reason| OneharnessError::HistoryPayloadInvalid { reason })?;
+    } = recorded::parse_payload(harness, payload).map_err(|reason| {
+        if domain.is_some() {
+            sealed_error()
+        } else {
+            OneharnessError::HistoryPayloadInvalid { reason }
+        }
+    })?;
     if action == PayloadAction::Nothing {
         return Ok(());
     }
-    let mut store = RecordedSession::open(dir, harness, session_id.as_str(), cwd.as_deref())?;
+    let mut store = if let Some(domain) = domain {
+        use sha2::{Digest, Sha256};
+        let opaque = format!("{:x}", Sha256::digest(session_id.as_str().as_bytes()));
+        let session = RecordedSession::open_domain(dir, harness, &opaque, domain)?;
+        if let Some((store, _)) = &session.sealed {
+            let native = serde_json::json!({"type":"native-hook", "payload":serde_json::from_slice::<Value>(payload)?});
+            let mut bytes = serde_json::to_vec(&native)?;
+            bytes.push(b'\n');
+            store
+                .put("history", &opaque, &bytes)
+                .map_err(|_| sealed_error())?;
+        }
+        session
+    } else {
+        RecordedSession::open(dir, harness, session_id.as_str(), cwd.as_deref())?
+    };
     match action {
         PayloadAction::Prompt(text) => store.begin(&text, RecordedTurn::Prompt),
         PayloadAction::Tool(tool) => store.tool(&tool),
@@ -478,9 +514,35 @@ struct RecordedSession {
     state: SessionState,
     /// Held for the store's whole life: dropping it releases the lock.
     _lock: File,
+    sealed: Option<(
+        crate::io::confidentiality::DomainStore,
+        crate::io::confidentiality::DomainName,
+    )>,
 }
 
 impl RecordedSession {
+    fn open_domain(
+        dir: &Path,
+        harness: &str,
+        id: &str,
+        domain: crate::io::confidentiality::Domain,
+    ) -> Result<Self, OneharnessError> {
+        let mut session = Self::open(dir, harness, id, Some("sealed"))?;
+        let store = domain.store().map_err(|_| sealed_error())?;
+        if session.exists {
+            let reference = format!("{}:history/{id}", domain.name())
+                .parse()
+                .map_err(|_| sealed_error())?;
+            let bytes = store
+                .get(&reference, "oneharness history record")
+                .map_err(|_| sealed_error())?;
+            session.state =
+                SessionState::parse(std::str::from_utf8(&bytes).map_err(|_| sealed_error())?);
+        }
+        session.project = "sealed".into();
+        session.sealed = Some((store, domain.identity().clone()));
+        Ok(session)
+    }
     /// Take the record lock, then find the session's file (or plan where it
     /// goes: under the project `cwd` names, else the current directory) and
     /// read it.
@@ -569,6 +631,7 @@ impl RecordedSession {
             slug,
             state,
             _lock: lock,
+            sealed: None,
         })
     }
 
@@ -649,7 +712,8 @@ impl RecordedSession {
         recorded: RecordedTurn,
     ) -> Result<usize, OneharnessError> {
         let started = HistoryRunStarted {
-            schema_version: RunStartedSchemaVersion,
+            domain: None,
+            schema_version: RunStartedSchemaVersion::Legacy,
             history_id: HistoryId::from_uuid(uuid::Uuid::now_v7()),
             harness_id: self.harness.clone(),
             prompt: text.to_string(),
@@ -676,7 +740,11 @@ impl RecordedSession {
         }
         self.state.turns[turn].next_event = event.index + 1;
         let line = HistoryEventLine {
-            schema_version: history::PREVIOUS_CURRENT_SCHEMA_VERSION.to_string(),
+            schema_version: history::event_line_schema_version(
+                &event,
+                history::PREVIOUS_CURRENT_SCHEMA_VERSION,
+            )
+            .to_string(),
             run_id,
             harness: self.harness.base().to_string(),
             variant: None,
@@ -686,6 +754,7 @@ impl RecordedSession {
         };
         let span = self.append_line(&HistoryLine::Event(line.clone()))?;
         self.index(&HistoryIndexEntry::Event(EventIndexEntry {
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             run_id,
             event_index: line.event.index,
@@ -704,6 +773,8 @@ impl RecordedSession {
         let started = &self.state.turns[turn].started;
         let marked = with_mark(labels);
         let run = HistoryRunRecord {
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
+            text_chars: None,
             schema_version: history::PREVIOUS_CURRENT_SCHEMA_VERSION.to_string(),
             history_id: started.history_id,
             session: self.session.to_string(),
@@ -737,6 +808,7 @@ impl RecordedSession {
             error: None,
         };
         let entry = RunIndexEntry {
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             history_id: run.history_id,
             session_path: self.relative.clone(),
@@ -753,6 +825,7 @@ impl RecordedSession {
             labels: labels.clone(),
         };
         self.index(&HistoryIndexEntry::Run(RunIndexEntry {
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             span: Some(span),
             ..entry
         }))
@@ -765,6 +838,41 @@ impl RecordedSession {
     /// skips (a retry's second entry for the session is one a listing folds
     /// into the first).
     fn append_line<T: Serialize>(&mut self, line: &T) -> Result<index::LineSpan, OneharnessError> {
+        let mut value = serde_json::to_value(line)?;
+        if let Some((store, name)) = &self.sealed {
+            let mut full = serde_json::to_vec(&value)?;
+            full.push(b'\n');
+            store
+                .put("history", self.session.as_str(), &full)
+                .map_err(|_| sealed_error())?;
+            value["domain"] = Value::String(name.to_string());
+            match value["type"].as_str() {
+                Some("event") => {
+                    value["schema_version"] =
+                        Value::String(history::FIRST_DOMAIN_SCHEMA_VERSION.into());
+                    let event: ActionEvent = serde_json::from_value(value["event"].clone())?;
+                    value["event"] = serde_json::to_value(crate::domain::shape::event(&event))?;
+                }
+                Some("run-started") => {
+                    value
+                        .as_object_mut()
+                        .ok_or_else(sealed_error)?
+                        .remove("prompt");
+                    value["schema_version"] =
+                        Value::String(history::FIRST_DOMAIN_SCHEMA_VERSION.into());
+                    value[RECORDED_FIELD] = serde_json::json!({"source":"prompt"});
+                }
+                Some("run") => {
+                    let run: HistoryRunRecord = serde_json::from_value(value.clone())?;
+                    let mut shaped =
+                        serde_json::to_value(crate::domain::shape::history_run(&run, name))?;
+                    shaped["type"] = Value::String("run".into());
+                    shaped[RECORDED_FIELD] = value[RECORDED_FIELD].clone();
+                    value = shaped;
+                }
+                _ => {}
+            }
+        }
         if !self.exists {
             self.register()?;
             if let Some(parent) = self.path.parent() {
@@ -772,7 +880,7 @@ impl RecordedSession {
             }
         }
         let span = SessionFile::open(&self.path)
-            .and_then(|mut file| file.append_json(line))
+            .and_then(|mut file| file.append_json(&value))
             .map_err(|source| self.io_error(source))?;
         self.exists = true;
         Ok(span)
@@ -927,6 +1035,10 @@ fn project_of(cwd: Option<&str>) -> String {
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     fs::canonicalize(&dir).unwrap_or(dir).display().to_string()
+}
+
+fn sealed_error() -> OneharnessError {
+    OneharnessError::EnvConfigInvalid("confidentiality domain operation failed".into())
 }
 
 #[cfg(test)]

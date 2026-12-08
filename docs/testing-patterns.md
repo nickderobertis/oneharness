@@ -39,6 +39,7 @@ const report = await new OneHarness().runMock(
 | Variable | Behavior |
 | --- | --- |
 | `MOCK_STDOUT` | Exact stdout bytes; defaults to `{"result":"mock ok"}`. |
+| `MOCK_BILLING_TRANSCRIPT` | With `MOCK_BILLING_ACCOUNT`, write these native transcript bytes to `$CLAUDE_CONFIG_DIR/session.jsonl` after accepting the user frame, separately from stdout. |
 | `MOCK_STDERR` | Exact stderr bytes. |
 | `MOCK_EXIT` | Exit code; defaults to `0`. |
 | `MOCK_OUTPUT_GATE` | Wait before output until this path exists, failing after 30 seconds. |

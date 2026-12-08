@@ -4,23 +4,36 @@
  * One event-sourced history JSONL line.
  */
 export type HistoryLine =
-  | {
-      harness_id: string;
-      history_id: string;
-      prompt: string;
-      schema_version: "1.11" | "1.12" | "1.13";
-      started: UtcInstant;
-      type: "run-started";
-      [k: string]: unknown;
-    }
   | (
       | {
+          domain?: null | undefined;
+          harness_id: string;
+          history_id: string;
+          prompt: string;
+          schema_version: "1.11" | "1.14";
+          started: UtcInstant;
+          type: "run-started";
+          [k: string]: unknown;
+        }
+      | {
+          domain: string;
+          harness_id: string;
+          history_id: string;
+          prompt?: string | undefined;
+          schema_version: "1.14";
+          started: UtcInstant;
+          type: "run-started";
+          [k: string]: unknown;
+        }
+    )
+  | (
+      | ({
           event: ActionEvent;
           harness: string;
           harness_id?: string | null | undefined;
           run_id: string;
           schema_version:
-            "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+            "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
           /**
            * The name of the session this line belongs to — the `name` its run's
            * closing `run` line will carry — so a run still in progress (events but
@@ -32,8 +45,30 @@ export type HistoryLine =
           type: "event";
           variant?: string | null | undefined;
           [k: string]: unknown;
-        }
-      | {
+        } & (
+          | {
+              schema_version?: "1.14" | undefined;
+              [k: string]: unknown;
+            }
+          | {
+              domain?: null | undefined;
+              event?: {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              } | undefined;
+              events?:
+                | {
+                    category?: null | undefined;
+                    chars?: null | undefined;
+                    [k: string]: unknown;
+                  }[]
+                | null | undefined;
+              text_chars?: null | undefined;
+              [k: string]: unknown;
+            }
+        ))
+      | ({
           event: ActionEvent & {
             timing_source?: never | undefined;
             [k: string]: unknown;
@@ -53,7 +88,29 @@ export type HistoryLine =
           type: "event";
           variant?: string | null | undefined;
           [k: string]: unknown;
-        }
+        } & (
+          | {
+              schema_version?: "1.14" | undefined;
+              [k: string]: unknown;
+            }
+          | {
+              domain?: null | undefined;
+              event?: {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              } | undefined;
+              events?:
+                | {
+                    category?: null | undefined;
+                    chars?: null | undefined;
+                    [k: string]: unknown;
+                  }[]
+                | null | undefined;
+              text_chars?: null | undefined;
+              [k: string]: unknown;
+            }
+        ))
     )
   | ((
       | {
@@ -62,7 +119,8 @@ export type HistoryLine =
         }
       | ({
           error: string;
-          schema_version?: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+          schema_version:
+            "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
           [k: string]: unknown;
         } & (
           | {
@@ -81,7 +139,7 @@ export type HistoryLine =
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+            schema_version: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
             status?: "nonzero" | "timeout" | "cancelled" | undefined;
             work: "done" | "none";
             [k: string]: unknown;
@@ -94,7 +152,7 @@ export type HistoryLine =
           }
         | {
             observed_model: string;
-            schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+            schema_version: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
             [k: string]: unknown;
           }
       ) &
@@ -104,7 +162,7 @@ export type HistoryLine =
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.13" | undefined;
+            schema_version: "1.13" | "1.14";
             skills: {
               [k: string]: unknown;
             }[];
@@ -117,143 +175,125 @@ export type HistoryLine =
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+            schema_version: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
             [k: string]: unknown;
           }
       ) &
-      ((
+      (
+        | {
+            failure_kind?: null | "auth" | "rate_limit" | "model_not_found" | "quota" | "tool_deferred" | undefined;
+            schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4";
+            [k: string]: unknown;
+          }
         | {
             failure_kind?:
+              null | "auth" | "rate_limit" | "model_not_found" | "quota" | "session_not_found" | "tool_deferred" | undefined;
+            schema_version: "1.5";
+            [k: string]: unknown;
+          }
+        | {
+            failure_kind?:
+              | null
               | "auth"
               | "rate_limit"
               | "model_not_found"
               | "quota"
+              | "session_not_found"
+              | "tool_deferred"
+              | "untrusted_directory"
+              | "input_too_large" | undefined;
+            schema_version: "1.6" | "1.7";
+            [k: string]: unknown;
+          }
+        | {
+            failure_kind?:
+              | null
+              | "auth"
+              | "rate_limit"
+              | "model_not_found"
+              | "quota"
+              | "session_not_found"
+              | "tool_deferred"
+              | "untrusted_directory"
+              | "input_too_large"
+              | "model_mismatch" | undefined;
+            schema_version: "1.8";
+            [k: string]: unknown;
+          }
+        | {
+            failure_kind?:
+              | null
+              | "auth"
+              | "rate_limit"
+              | "model_not_found"
+              | "quota"
+              | "session_not_found"
+              | "tool_deferred"
+              | "untrusted_directory"
+              | "input_too_large"
+              | "model_mismatch"
+              | "server_overloaded" | undefined;
+            schema_version: "1.9";
+            [k: string]: unknown;
+          }
+        | {
+            failure_kind?:
+              | null
+              | "auth"
+              | "rate_limit"
+              | "model_not_found"
+              | "quota"
+              | "session_not_found"
+              | "tool_deferred"
+              | "untrusted_directory"
+              | "input_too_large"
+              | "model_mismatch"
+              | "server_overloaded"
+              | "app_server_lost" | undefined;
+            schema_version: "1.10" | "1.11";
+            [k: string]: unknown;
+          }
+        | {
+            failure_kind?:
+              | null
+              | "auth"
+              | "rate_limit"
+              | "model_not_found"
+              | "quota"
+              | "session_not_found"
               | "tool_deferred"
               | "untrusted_directory"
               | "input_too_large"
               | "model_mismatch"
               | "server_overloaded"
               | "app_server_lost"
-              | "unsupported_input"
-              | null;
+              | "unsupported_input" | undefined;
+            schema_version: "1.12" | "1.13";
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+            failure_kind?:
+              | null
+              | "billing"
+              | "auth"
+              | "rate_limit"
+              | "model_not_found"
+              | "quota"
+              | "session_not_found"
+              | "tool_deferred"
+              | "untrusted_directory"
+              | "input_too_large"
+              | "model_mismatch"
+              | "server_overloaded"
+              | "app_server_lost"
+              | "unsupported_input" | undefined;
+            schema_version: "1.14";
             [k: string]: unknown;
           }
       ) &
-        (
-          | {
-              failure_kind?:
-                | "auth"
-                | "rate_limit"
-                | "model_not_found"
-                | "quota"
-                | "session_not_found"
-                | "tool_deferred"
-                | "model_mismatch"
-                | "server_overloaded"
-                | "app_server_lost"
-                | "unsupported_input"
-                | null;
-              [k: string]: unknown;
-            }
-          | {
-              schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
-              [k: string]: unknown;
-            }
-        ) &
-        (
-          | {
-              failure_kind?:
-                | "auth"
-                | "rate_limit"
-                | "model_not_found"
-                | "quota"
-                | "session_not_found"
-                | "tool_deferred"
-                | "untrusted_directory"
-                | "input_too_large"
-                | "server_overloaded"
-                | "app_server_lost"
-                | "unsupported_input"
-                | null;
-              [k: string]: unknown;
-            }
-          | {
-              schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
-              [k: string]: unknown;
-            }
-        ) &
-        (
-          | {
-              failure_kind?:
-                | "auth"
-                | "rate_limit"
-                | "model_not_found"
-                | "quota"
-                | "session_not_found"
-                | "tool_deferred"
-                | "untrusted_directory"
-                | "input_too_large"
-                | "model_mismatch"
-                | "app_server_lost"
-                | "unsupported_input"
-                | null;
-              [k: string]: unknown;
-            }
-          | {
-              schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
-              [k: string]: unknown;
-            }
-        ) &
-        (
-          | {
-              failure_kind?:
-                | "auth"
-                | "rate_limit"
-                | "model_not_found"
-                | "quota"
-                | "session_not_found"
-                | "tool_deferred"
-                | "untrusted_directory"
-                | "input_too_large"
-                | "model_mismatch"
-                | "server_overloaded"
-                | "unsupported_input"
-                | null;
-              [k: string]: unknown;
-            }
-          | {
-              schema_version?: "1.10" | "1.11" | "1.12" | "1.13" | undefined;
-              [k: string]: unknown;
-            }
-        ) &
-        (
-          | {
-              failure_kind?:
-                | "auth"
-                | "rate_limit"
-                | "model_not_found"
-                | "quota"
-                | "session_not_found"
-                | "tool_deferred"
-                | "untrusted_directory"
-                | "input_too_large"
-                | "model_mismatch"
-                | "server_overloaded"
-                | "app_server_lost"
-                | null;
-              [k: string]: unknown;
-            }
-          | {
-              schema_version?: "1.12" | "1.13" | undefined;
-              [k: string]: unknown;
-            }
-        )) &
       (
-        | {
+        | ({
+            domain?: string | null | undefined;
             duration_ms: number;
             /**
              * Normalized failure text for a run that did not succeed (see
@@ -293,7 +333,8 @@ export type HistoryLine =
               | "1.10"
               | "1.11"
               | "1.12"
-              | "1.13";
+              | "1.13"
+              | "1.14";
             session: string;
             session_id: string | null;
             /**
@@ -304,6 +345,7 @@ export type HistoryLine =
             started_at: string;
             status: "ok" | "nonzero";
             text: string | null;
+            text_chars?: number | null | undefined;
             text_source: string | null;
             time_to_first_token_ms?: number | null | undefined;
             timestamp: string;
@@ -317,8 +359,31 @@ export type HistoryLine =
              */
             work?: RunWork | null | undefined;
             [k: string]: unknown;
-          }
-        | {
+          } & (
+            | {
+                schema_version?: "1.14" | undefined;
+                [k: string]: unknown;
+              }
+            | {
+                domain?: null | undefined;
+                event?: {
+                  category?: null | undefined;
+                  chars?: null | undefined;
+                  [k: string]: unknown;
+                } | undefined;
+                events?:
+                  | {
+                      category?: null | undefined;
+                      chars?: null | undefined;
+                      [k: string]: unknown;
+                    }[]
+                  | null | undefined;
+                text_chars?: null | undefined;
+                [k: string]: unknown;
+              }
+          ))
+        | ({
+            domain?: string | null | undefined;
             duration_ms: number;
             /**
              * Normalized failure text for a run that did not succeed (see
@@ -358,7 +423,8 @@ export type HistoryLine =
               | "1.10"
               | "1.11"
               | "1.12"
-              | "1.13";
+              | "1.13"
+              | "1.14";
             session: string;
             session_id: string | null;
             /**
@@ -369,6 +435,7 @@ export type HistoryLine =
             started_at: string;
             status: "timeout" | "cancelled" | "spawn-error" | "skipped" | "planned";
             text: string | null;
+            text_chars?: number | null | undefined;
             text_source: string | null;
             time_to_first_token_ms?: number | null | undefined;
             timestamp: string;
@@ -382,8 +449,31 @@ export type HistoryLine =
              */
             work?: RunWork | null | undefined;
             [k: string]: unknown;
-          }
-        | {
+          } & (
+            | {
+                schema_version?: "1.14" | undefined;
+                [k: string]: unknown;
+              }
+            | {
+                domain?: null | undefined;
+                event?: {
+                  category?: null | undefined;
+                  chars?: null | undefined;
+                  [k: string]: unknown;
+                } | undefined;
+                events?:
+                  | {
+                      category?: null | undefined;
+                      chars?: null | undefined;
+                      [k: string]: unknown;
+                    }[]
+                  | null | undefined;
+                text_chars?: null | undefined;
+                [k: string]: unknown;
+              }
+          ))
+        | ({
+            domain?: string | null | undefined;
             duration_ms: number;
             /**
              * Normalized failure text for a run that did not succeed (see
@@ -410,7 +500,19 @@ export type HistoryLine =
             project: string;
             prompt: string;
             schema_version:
-              "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+              | "1.2"
+              | "1.3"
+              | "1.4"
+              | "1.5"
+              | "1.6"
+              | "1.7"
+              | "1.8"
+              | "1.9"
+              | "1.10"
+              | "1.11"
+              | "1.12"
+              | "1.13"
+              | "1.14";
             session: string;
             session_id: string | null;
             /**
@@ -421,6 +523,7 @@ export type HistoryLine =
             started_at?: never | undefined;
             status: Status;
             text: string | null;
+            text_chars?: number | null | undefined;
             text_source: string | null;
             time_to_first_token_ms?: never | undefined;
             timestamp: string;
@@ -434,8 +537,31 @@ export type HistoryLine =
              */
             work?: RunWork | null | undefined;
             [k: string]: unknown;
-          }
-        | {
+          } & (
+            | {
+                schema_version?: "1.14" | undefined;
+                [k: string]: unknown;
+              }
+            | {
+                domain?: null | undefined;
+                event?: {
+                  category?: null | undefined;
+                  chars?: null | undefined;
+                  [k: string]: unknown;
+                } | undefined;
+                events?:
+                  | {
+                      category?: null | undefined;
+                      chars?: null | undefined;
+                      [k: string]: unknown;
+                    }[]
+                  | null | undefined;
+                text_chars?: null | undefined;
+                [k: string]: unknown;
+              }
+          ))
+        | ({
+            domain?: string | null | undefined;
             duration_ms: number | null;
             /**
              * Normalized failure text for a run that did not succeed (see
@@ -475,7 +601,8 @@ export type HistoryLine =
               | "1.10"
               | "1.11"
               | "1.12"
-              | "1.13";
+              | "1.13"
+              | "1.14";
             session: string;
             session_id: string | null;
             /**
@@ -486,6 +613,7 @@ export type HistoryLine =
             started_at?: never | undefined;
             status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
             text: string | null;
+            text_chars?: number | null | undefined;
             text_source: string | null;
             time_to_first_token_ms?: never | undefined;
             timestamp: string;
@@ -499,8 +627,31 @@ export type HistoryLine =
              */
             work?: RunWork | null | undefined;
             [k: string]: unknown;
-          }
-        | {
+          } & (
+            | {
+                schema_version?: "1.14" | undefined;
+                [k: string]: unknown;
+              }
+            | {
+                domain?: null | undefined;
+                event?: {
+                  category?: null | undefined;
+                  chars?: null | undefined;
+                  [k: string]: unknown;
+                } | undefined;
+                events?:
+                  | {
+                      category?: null | undefined;
+                      chars?: null | undefined;
+                      [k: string]: unknown;
+                    }[]
+                  | null | undefined;
+                text_chars?: null | undefined;
+                [k: string]: unknown;
+              }
+          ))
+        | ({
+            domain?: string | null | undefined;
             duration_ms: number;
             /**
              * Normalized failure text for a run that did not succeed (see
@@ -526,7 +677,8 @@ export type HistoryLine =
             permission_mode: PermissionMode;
             project: string;
             prompt: string;
-            schema_version: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+            schema_version:
+              "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
             session: string;
             session_id: string | null;
             /**
@@ -537,6 +689,7 @@ export type HistoryLine =
             started_at: string;
             status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
             text: string | null;
+            text_chars?: number | null | undefined;
             text_source: string | null;
             time_to_first_token_ms?: number | null | undefined;
             timestamp: string;
@@ -550,8 +703,31 @@ export type HistoryLine =
              */
             work?: RunWork | null | undefined;
             [k: string]: unknown;
-          }
-        | {
+          } & (
+            | {
+                schema_version?: "1.14" | undefined;
+                [k: string]: unknown;
+              }
+            | {
+                domain?: null | undefined;
+                event?: {
+                  category?: null | undefined;
+                  chars?: null | undefined;
+                  [k: string]: unknown;
+                } | undefined;
+                events?:
+                  | {
+                      category?: null | undefined;
+                      chars?: null | undefined;
+                      [k: string]: unknown;
+                    }[]
+                  | null | undefined;
+                text_chars?: null | undefined;
+                [k: string]: unknown;
+              }
+          ))
+        | ({
+            domain?: string | null | undefined;
             duration_ms: number | null;
             /**
              * Normalized failure text for a run that did not succeed (see
@@ -591,7 +767,8 @@ export type HistoryLine =
               | "1.10"
               | "1.11"
               | "1.12"
-              | "1.13";
+              | "1.13"
+              | "1.14";
             session: string;
             session_id: string | null;
             /**
@@ -602,6 +779,7 @@ export type HistoryLine =
             started_at?: never | undefined;
             status: "ok" | "planned";
             text: string | null;
+            text_chars?: number | null | undefined;
             text_source: string | null;
             time_to_first_token_ms?: never | undefined;
             timestamp: string;
@@ -615,12 +793,38 @@ export type HistoryLine =
              */
             work?: RunWork | null | undefined;
             [k: string]: unknown;
-          }
+          } & (
+            | {
+                schema_version?: "1.14" | undefined;
+                [k: string]: unknown;
+              }
+            | {
+                domain?: null | undefined;
+                event?: {
+                  category?: null | undefined;
+                  chars?: null | undefined;
+                  [k: string]: unknown;
+                } | undefined;
+                events?:
+                  | {
+                      category?: null | undefined;
+                      chars?: null | undefined;
+                      [k: string]: unknown;
+                    }[]
+                  | null | undefined;
+                text_chars?: null | undefined;
+                [k: string]: unknown;
+              }
+          ))
       ));
 /**
  * An RFC 3339 timestamp in UTC (`Z`), in oneharness's canonical spelling.
  */
 export type UtcInstant = string;
+/**
+ * Content-free classification of tool activity.
+ */
+export type ToolCategory = "shell" | "read" | "edit" | "search" | "web" | "agent" | "other";
 export type ToolCallStatus = "completed" | "failed" | "timeout" | "interrupted";
 /**
  * How a normalized tool interval was obtained.
@@ -638,6 +842,7 @@ export type TimingSource = "provider_measured" | "stdout_observed";
  * literals.
  */
 export type FailureKind =
+  | "billing"
   | "auth"
   | "rate_limit"
   | "model_not_found"
@@ -685,10 +890,11 @@ export type Status = "ok" | "nonzero" | "timeout" | "cancelled" | "spawn-error" 
 
 /**
  * One normalized action a harness took, harness-agnostic so a single consumer
- * assertion works across harnesses. Every field is always serialized (null when
- * absent) so the shape is stable, mirroring the `usage` contract.
+ * assertion works across harnesses. Sealed events omit content-bearing fields.
  */
 export interface ActionEvent {
+  category?: ToolCategory | null | undefined;
+  chars?: number | null | undefined;
   /**
    * Monotonic elapsed tool time. `None` means no terminal boundary was seen.
    */
@@ -706,7 +912,7 @@ export interface ActionEvent {
    * so a consumer asserts on specific args without re-parsing; `null` when the
    * event carries none (e.g. a `tool_result`).
    */
-  input: unknown;
+  input?: unknown | undefined;
   /**
    * The kind of event: `tool_call` (the model invoked a tool),
    * `tool_result` (the observation returned to the model), `message` (the
@@ -723,11 +929,11 @@ export interface ActionEvent {
    * the `tool_call` it answers (matched by `tool_call_id`) when that call
    * was seen earlier in the same run, else `null`.
    */
-  name: string | null;
+  name?: string | null | undefined;
   /**
    * The result/observation text, when the trace exposes it; `null` otherwise.
    */
-  output: string | null;
+  output?: string | null | undefined;
   /**
    * UTC interval bounds for tool execution, populated on history records.
    */
@@ -750,7 +956,7 @@ export interface ActionEvent {
    * matching results when the provider exposes an identity; history fills a
    * deterministic run-local identity for providers that do not.
    */
-  tool_call_id: string | null;
+  tool_call_id?: string | null | undefined;
   [k: string]: unknown;
 }
 export interface HistoryLabels {

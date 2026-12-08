@@ -180,6 +180,96 @@
     "stdout": "json",
     "uncovered": []
   },
+  "domainAudit": {
+    "always": [
+      "--json"
+    ],
+    "argv": [
+      "domain",
+      "audit"
+    ],
+    "bindings": [
+      {
+        "flag": "",
+        "kind": "positional",
+        "option": "name",
+        "unless": null
+      },
+      {
+        "flag": "--config",
+        "kind": "repeated",
+        "option": "config",
+        "unless": null
+      }
+    ],
+    "method": "domainAudit",
+    "options": "domain_options",
+    "output": "domain_audit",
+    "rust": "oneharness_core::io::confidentiality::Domain::store",
+    "stdin": false,
+    "stdout": "json",
+    "uncovered": []
+  },
+  "domainInit": {
+    "always": [
+      "--json"
+    ],
+    "argv": [
+      "domain",
+      "init"
+    ],
+    "bindings": [
+      {
+        "flag": "",
+        "kind": "positional",
+        "option": "name",
+        "unless": null
+      },
+      {
+        "flag": "--config",
+        "kind": "repeated",
+        "option": "config",
+        "unless": null
+      }
+    ],
+    "method": "domainInit",
+    "options": "domain_options",
+    "output": "domain_init_report",
+    "rust": "oneharness_core::io::confidentiality::Domain::init",
+    "stdin": false,
+    "stdout": "json",
+    "uncovered": []
+  },
+  "domainShow": {
+    "always": [
+      "--json"
+    ],
+    "argv": [
+      "domain",
+      "show"
+    ],
+    "bindings": [
+      {
+        "flag": "",
+        "kind": "positional",
+        "option": "name",
+        "unless": null
+      },
+      {
+        "flag": "--config",
+        "kind": "repeated",
+        "option": "config",
+        "unless": null
+      }
+    ],
+    "method": "domainShow",
+    "options": "domain_options",
+    "output": "domain_declaration",
+    "rust": "oneharness_core::io::confidentiality::Domain::declaration",
+    "stdin": false,
+    "stdout": "json",
+    "uncovered": []
+  },
   "gate": {
     "always": [],
     "argv": [
@@ -214,6 +304,12 @@
     "uncovered": []
   },
   "history": {
+    "alternate": {
+      "options": "domain_history_lookup",
+      "output": null,
+      "stdout": "text",
+      "when": "domain"
+    },
     "always": [
       "--compact",
       "--format",
@@ -224,6 +320,12 @@
       "show"
     ],
     "bindings": [
+      {
+        "flag": "--domain",
+        "kind": "value",
+        "option": "domain",
+        "unless": null
+      },
       {
         "flag": "",
         "kind": "positional",

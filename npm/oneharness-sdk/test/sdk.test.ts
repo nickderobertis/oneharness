@@ -14,6 +14,7 @@ import {
 	DetectOptionsSchema,
 	type DetectReport,
 	DetectReportSchema,
+	DomainAuditSchema,
 	FallbackReportSchema,
 	GateOptionsSchema,
 	type HarnessInfo,
@@ -90,7 +91,8 @@ const contractMatrix = JSON.parse(
 			| "history_line"
 			| "history_record"
 			| "history_stream_envelope"
-			| "run_stream_envelope";
+			| "run_stream_envelope"
+			| "domain_audit";
 		accepted: boolean;
 		value: unknown;
 	}>;
@@ -182,6 +184,8 @@ const PATTERNED: Array<[RegExp, string]> = [
 	[/\{8\}-/u, "0198f0d0-7b31-7000-8000-000000000001"],
 	[/-02-29/u, "2026-09-29"],
 	[/\{64\}/u, "0".repeat(64)],
+	// A sealed reference, `<domain>:<kind>/<id>`.
+	[/\+:\[.*\]\+\//u, "a:a/a"],
 ];
 
 /**
@@ -273,6 +277,19 @@ function populate(
 				// document the contract refuses on purpose.
 				if (child === false) continue;
 				value[name] = populate(child as JsonSchema, scope);
+				// Populating optional domain fields needs the newest history reader.
+				if (
+					name === "schema_version" &&
+					typeof value[name] === "string" &&
+					value[name].startsWith("1.")
+				) {
+					const versions =
+						JSON.stringify(bundle.history_record).match(/"1\.\d+"/g) ?? [];
+					value[name] = versions
+						.map((version) => version.slice(1, -1))
+						.sort((a, b) => Number(a.split(".")[1]) - Number(b.split(".")[1]))
+						.at(-1);
+				}
 			}
 			const extra = node.additionalProperties;
 			if (extra && typeof extra === "object")
@@ -395,6 +412,7 @@ describe("OneHarness", () => {
 			history_record: HistoryRecordSchema,
 			history_stream_envelope: HistoryStreamEnvelopeSchema,
 			run_stream_envelope: RunStreamEnvelopeSchema,
+			domain_audit: DomainAuditSchema,
 		};
 		expect(contractMatrix.cases.length).toBeGreaterThan(0);
 		for (const fixture of contractMatrix.cases) {
@@ -467,6 +485,122 @@ describe("OneHarness", () => {
 			token: null,
 			store_file: null,
 		});
+	});
+
+	test("domain administration creates, inspects, audits and refuses overwrite", async () => {
+		const directory = await scratch("domain-sdk");
+		const config = resolve(directory, "domain.toml");
+		const root = resolve(directory, "sealed");
+		await writeFile(
+			config,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n`,
+		);
+		const client = new OneHarness({
+			executable: binary,
+			env: { ONEHARNESS_NO_CONFIG: "0", ONEHARNESS_DOMAIN: "" },
+		});
+		const options = { name: "hidden", config: [config] };
+		expect(await client.domainInit(options)).toEqual({
+			domain: "hidden",
+			initialized: true,
+		});
+		expect(await client.domainShow(options)).toMatchObject({ root });
+		expect(await client.domainAudit(options)).toEqual([]);
+		await expect(client.domainInit(options)).rejects.toThrow(
+			"confidentiality domain operation failed",
+		);
+		expect(await client.domainAudit(options)).toEqual([]);
+		const unavailable = new OneHarness({
+			executable: resolve(directory, "missing-cli"),
+		});
+		for (const lookup of [
+			{ domain: "Bad Domain", session: "session" },
+			{ domain: "hidden", session: "" },
+			{ domain: "hidden", session: "../escape" },
+			{ domain: "hidden", session: "session", last: true },
+		])
+			await expect(unavailable.history(lookup)).rejects.toThrow(
+				"invalid oneharness history options",
+			);
+		const pointer = resolve(directory, "pointer");
+		await writeFile(
+			config,
+			`domain = 'hidden'\n[domains.hidden]\nroot = '${root}'\nbilling = 'api-key'\nkey = { file = '${resolve(directory, "key")}' }\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n`,
+		);
+		const runner = new OneHarness({
+			executable: binary,
+			env: {
+				ONEHARNESS_NO_CONFIG: "0",
+				ONEHARNESS_DOMAIN: "",
+				ANTHROPIC_API_KEY: "synthetic-key",
+				MOCK_BILLING_ACCOUNT: JSON.stringify({
+					apiKeySource: "ANTHROPIC_API_KEY",
+					apiProvider: "firstParty",
+					tokenSource: "none",
+				}),
+			},
+		});
+		await expect(
+			runner.history({
+				domain: "hidden",
+				session: "missing",
+				config: [config],
+			}),
+		).rejects.toThrow();
+		await runner.run({
+			prompt: "domain-sdk-prompt",
+			harnesses: ["claude-code:cleared"],
+			config: [config],
+			history: true,
+			historyDir: resolve(directory, "shared"),
+			historyPointerFile: pointer,
+			bins: { "claude-code": mock },
+			env: { MOCK_STDOUT: '{"type":"result","result":"domain-sdk-reply"}' },
+			timeoutSeconds: 5,
+		});
+		const id = (await runner.historyPointers({ file: pointer })).pointers[0]
+			?.history_id;
+		if (!id) throw new Error("sealed run wrote no history pointer");
+		const ordinary = await runner.history({
+			domain: undefined,
+			session: id,
+			historyDir: resolve(directory, "shared"),
+		});
+		expect(ordinary[0]?.history_id).toBe(id);
+		const archive = await runner.history({
+			domain: "hidden",
+			session: id,
+			config: [config],
+		});
+		// Returning the archive as text is the manifest's declaration, not a
+		// rule of this client: the form `domain` selects is declared there.
+		expect(CAPABILITIES.history.alternate).toEqual({
+			when: "domain",
+			options: "domain_history_lookup",
+			output: null,
+			stdout: "text",
+		});
+		expect(archive).toContain("domain-sdk-prompt");
+		expect(archive).toContain("domain-sdk-reply");
+		expect(archive).toBe(
+			execFileSync(
+				binary,
+				["history", "show", id, "--domain", "hidden", "--config", config],
+				{
+					encoding: "utf8",
+					env: {
+						...process.env,
+						ONEHARNESS_NO_CONFIG: "0",
+						ONEHARNESS_DOMAIN: "",
+					},
+				},
+			),
+		);
+		expect(
+			(await runner.domainAudit(options)).some(
+				(entry) => entry.reader === "oneharness history show",
+			),
+		).toBe(true);
 	});
 
 	test("every generated validator accepts a fully populated instance of its own schema", async () => {
@@ -1531,7 +1665,7 @@ describe("OneHarness", () => {
 			`${JSON.stringify({ session_path: legacy.sessionPath, record: legacyRecord })}\n`,
 		);
 
-		const found = async (lookup: HistoryLookup) =>
+		const found = async (lookup: HistoryLookup & { domain?: undefined }) =>
 			client.history(lookup).then(
 				(records) => records[0]?.name,
 				(error: unknown) => {
@@ -2396,7 +2530,7 @@ describe("OneHarness", () => {
 		expect(read.skipped).toBe(0);
 		expect(read.pointers).toHaveLength(1);
 		const [pointer] = read.pointers;
-		expect(pointer?.schema_version).toBe("1.0");
+		expect(pointer?.schema_version).toBe("1.1");
 		expect(pointer?.history_id).toBe(record?.history_id);
 		expect(pointer?.history_file).toBe(report.history_file ?? "");
 		expect(pointer?.history_session).toBe(record?.session);

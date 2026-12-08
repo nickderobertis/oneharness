@@ -3263,7 +3263,7 @@ ONEHARNESS_HISTORY=1 ONEHARNESS_HISTORY_POINTER_FILE=run/pointers.jsonl oneharne
 history_pointer_file = "run/pointers.jsonl"
 ```
 
-Each line is one JSON object (`schema_version` `1.0`, its own contract) written
+Each line is one JSON object (`schema_version` `1.1`, its own contract) written
 at the moment the run's `history_id` is minted, **before the harness is
 spawned** — on the CLI and on the library path alike:
 
@@ -3276,6 +3276,9 @@ spawned** — on the CLI and on the library path alike:
 | `harness`, `variant`, `harness_id` | the harness id's base, its variant (omitted for a bare harness), and the whole id |
 | `started` | RFC3339 UTC, when this harness run began |
 | `labels` | the session's validated labels, omitted when empty |
+
+A sealed run's line also names its confidentiality `domain` (added in `1.1`,
+omitted for an unsealed run) and points at the shared shape session.
 
 One line per harness run the pipeline begins: an ordinary session writes one; a
 fallback chain writes one per candidate it tries, each sharing the session's

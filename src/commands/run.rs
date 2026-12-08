@@ -51,7 +51,18 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
         }
     };
     request.stream = Some(stream);
-    let mut sink = StdoutEvents::new(StreamView::of(args.stdout));
+    let project = request.cwd.clone().unwrap_or_else(|| {
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    });
+    let content =
+        match oneharness_core::io::config::load(&request.config, request.no_config, &project)?
+            .config
+            .domain
+        {
+            Some(_) => ContentView::SealedShape,
+            None => ContentView::FullContent,
+        };
+    let mut sink = StdoutEvents::new(StreamView::of(args.stdout), content);
     let outcome = oneharness_core::io::run::run(
         &request,
         RunControls {
@@ -72,6 +83,10 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
         },
     )?;
 
+    let outward = match content {
+        ContentView::SealedShape => oneharness_core::domain::shape::report(&outcome.report),
+        ContentView::FullContent => outcome.report.clone(),
+    };
     if outcome.streamed {
         match sink.view {
             // A person has been reading one line per event; the text report
@@ -80,15 +95,15 @@ pub fn run(args: &RunArgs) -> Result<i32, OneharnessError> {
                 if sink.drew_any {
                     print_text("\n")?;
                 }
-                print_report(&outcome.report, args.stdout, render_report_text)?;
+                print_report(&outward, args.stdout, render_report_text)?;
             }
             // The NDJSON protocol: its consumer has been reading `event` lines
             // all along, and the terminal `result` line is the envelope that
             // closes them.
-            StreamView::Ndjson => emit_stream_result(&outcome.report)?,
+            StreamView::Ndjson => emit_stream_result(&outward)?,
         }
     } else {
-        print_report(&outcome.report, args.stdout, render_report_text)?;
+        print_report(&outward, args.stdout, render_report_text)?;
     }
     if let Some(summary) = &outcome.failure_summary {
         eprintln!("{summary}");
@@ -118,6 +133,12 @@ impl StreamView {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ContentView {
+    FullContent,
+    SealedShape,
+}
+
 /// The CLI's event sink. Under the NDJSON view each normalized event is one
 /// `{"type":"event","event":{…}}` line on stdout, the streaming protocol a
 /// consumer reads to short-circuit mid-turn; under the text view it is the
@@ -128,6 +149,7 @@ impl StreamView {
 /// [`SinkStep::Stop`] is what turns it into the run's own teardown of the
 /// harness — the documented short-circuit, not an error to report.
 struct StdoutEvents {
+    content: ContentView,
     view: StreamView,
     /// Whether any event line reached stdout, so the text report that follows
     /// is set off from them by a blank line only when there is something above.
@@ -135,8 +157,9 @@ struct StdoutEvents {
 }
 
 impl StdoutEvents {
-    fn new(view: StreamView) -> Self {
+    fn new(view: StreamView, content: ContentView) -> Self {
         StdoutEvents {
+            content,
             view,
             drew_any: false,
         }
@@ -162,6 +185,14 @@ impl EventSink for StdoutEvents {
 
     fn event(&mut self, _harness_id: &str, event: &ActionEvent) -> SinkStep {
         use std::io::Write;
+        let shaped;
+        let event = match self.content {
+            ContentView::SealedShape => {
+                shaped = oneharness_core::domain::shape::event(event);
+                &shaped
+            }
+            ContentView::FullContent => event,
+        };
         let line = match self.view {
             StreamView::Text => match render_event(event) {
                 Some(line) => line,

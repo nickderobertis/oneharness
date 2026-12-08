@@ -82,6 +82,8 @@ fn project(tag: &str, contents: &str) -> ScratchDir {
 /// it ends, which is what turns an in-flight run into a listable session.
 fn finished_result() -> report::RunResult {
     report::RunResult {
+        domain: None,
+        text_chars: None,
         harness: "claude-code".to_string(),
         variant: None,
         harness_id: "claude-code".to_string(),
@@ -810,6 +812,8 @@ fn a_consumer_lists_reads_and_clears_the_run_history_it_recorded() {
             run,
             "claude-code",
             oneharness_core::domain::events::ActionEvent {
+                category: None,
+                chars: None,
                 kind: "tool_call".to_string(),
                 name: Some("Bash".to_string()),
                 input: Some(serde_json::json!({"command": "true"})),
@@ -869,6 +873,176 @@ fn a_consumer_lists_reads_and_clears_the_run_history_it_recorded() {
     );
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&project);
+}
+
+/// A tool call carrying the activity metadata (`category`, `chars`) history
+/// v1.14 introduced, on a run that is otherwise ordinary: no domain, no
+/// `text_chars`.
+fn categorized_event(index: usize) -> oneharness_core::domain::events::ActionEvent {
+    oneharness_core::domain::events::ActionEvent {
+        category: Some(oneharness_core::domain::events::ToolCategory::Shell),
+        chars: Some(17),
+        kind: "tool_call".to_string(),
+        name: Some("Bash".to_string()),
+        input: Some(serde_json::json!({"command": "true"})),
+        output: None,
+        index,
+        tool_call_id: Some(format!("tool-{index}")),
+        started_at: None,
+        finished_at: None,
+        duration_ms: None,
+        status: None,
+        timing_source: None,
+    }
+}
+
+/// Every line of the one session under `dir`, as the JSON a reader is handed.
+fn session_lines(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    use oneharness_core::io::history;
+    let sessions = history::list_sessions(dir, None, history::HistoryWindow::default())
+        .expect("the store lists");
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    std::fs::read_to_string(&sessions[0].path)
+        .expect("the session file reads")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a session line is JSON"))
+        .collect()
+}
+
+/// The one record `dir` holds, read back through the public reader, with the
+/// version every one of its lines declares.
+fn read_back_categorized(dir: &std::path::Path) -> oneharness_core::domain::history::HistoryRecord {
+    use oneharness_core::io::history;
+    let lines = session_lines(dir);
+    for line in lines
+        .iter()
+        .filter(|line| line["type"] == "event" || line["type"] == "run")
+    {
+        assert_eq!(
+            line["schema_version"], "1.14",
+            "a line of a run whose events carry category or chars declares the version that defines them: {line}"
+        );
+    }
+    let sessions = history::list_sessions(dir, None, history::HistoryWindow::default())
+        .expect("the store lists");
+    let mut records = history::read_session(std::path::Path::new(&sessions[0].path))
+        .expect("the writer's own reader accepts what it wrote");
+    assert_eq!(records.len(), 1, "one completed run");
+    let record = records.remove(0);
+    assert!(record.domain.is_none() && record.text_chars.is_none());
+    record
+}
+
+#[test]
+fn an_ordinary_run_streaming_categorized_events_reads_back_through_its_own_reader() {
+    // `category` and `chars` are public fields of `ActionEvent`, so a library
+    // caller may put them on a run that names no domain. They are gated to
+    // history v1.14 by the reader; the writer has to stamp what the reader
+    // demands, both on the streamed event line and on the closing record that
+    // is read back with it — here a record whose result no longer carries the
+    // event, so nothing but the stream says the gate applies.
+    use oneharness_core::domain::events::ToolCategory;
+    use oneharness_core::domain::history::HistoryLabels;
+    use oneharness_core::io::history::HistoryWriter;
+
+    hermetic_environment();
+    let dir = scratch("history-categorized-stream");
+    let project = scratch("history-categorized-stream-project");
+    let writer = HistoryWriter::open(&dir, &project, "categorized", HistoryLabels::default())
+        .expect("the store opens");
+    let run = writer.begin_run();
+    writer
+        .append_event(run, "claude-code", categorized_event(0))
+        .expect("the event is durable");
+    writer
+        .append_streamed(
+            run,
+            oneharness_core::domain::mode::PermissionMode::Default,
+            None,
+            "do the thing",
+            &finished_result(),
+            &std::collections::BTreeSet::from([0]),
+        )
+        .expect("the terminal record is durable");
+
+    let record = read_back_categorized(&dir);
+    let events = record.events.expect("the streamed event is read back");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].category, Some(ToolCategory::Shell));
+    assert_eq!(events[0].chars, Some(17));
+}
+
+#[test]
+fn an_ordinary_run_closing_with_categorized_events_reads_back_through_its_own_reader() {
+    // The other producer: nothing was streamed, and the closing append writes
+    // the result's events itself, beside the record.
+    use oneharness_core::domain::events::ToolCategory;
+    use oneharness_core::domain::history::HistoryLabels;
+    use oneharness_core::io::history::HistoryWriter;
+
+    hermetic_environment();
+    let dir = scratch("history-categorized-close");
+    let project = scratch("history-categorized-close-project");
+    let writer = HistoryWriter::open(&dir, &project, "categorized", HistoryLabels::default())
+        .expect("the store opens");
+    let mut result = finished_result();
+    result.events = Some(vec![categorized_event(0), categorized_event(1)]);
+    writer
+        .append(
+            oneharness_core::domain::mode::PermissionMode::Default,
+            None,
+            "do the thing",
+            &result,
+        )
+        .expect("the run is durable");
+
+    let record = read_back_categorized(&dir);
+    let events = record.events.expect("the events are read back");
+    assert_eq!(events.len(), 2);
+    assert!(events
+        .iter()
+        .all(|event| event.category == Some(ToolCategory::Shell) && event.chars == Some(17)));
+}
+
+#[test]
+fn an_ordinary_run_with_no_gated_event_keeps_the_version_it_always_declared() {
+    // The gate moves only the lines that need it: an event carrying neither
+    // field is stamped exactly as before, so older readers still read it.
+    use oneharness_core::domain::history::HistoryLabels;
+    use oneharness_core::io::history::HistoryWriter;
+
+    hermetic_environment();
+    let dir = scratch("history-uncategorized");
+    let project = scratch("history-uncategorized-project");
+    let writer = HistoryWriter::open(&dir, &project, "plain", HistoryLabels::default())
+        .expect("the store opens");
+    let run = writer.begin_run();
+    let mut event = categorized_event(0);
+    event.category = None;
+    event.chars = None;
+    writer
+        .append_event(run, "claude-code", event)
+        .expect("the event is durable");
+    writer
+        .append_streamed(
+            run,
+            oneharness_core::domain::mode::PermissionMode::Default,
+            None,
+            "do the thing",
+            &finished_result(),
+            &std::collections::BTreeSet::from([0]),
+        )
+        .expect("the terminal record is durable");
+
+    let versions: Vec<_> = session_lines(&dir)
+        .into_iter()
+        .filter(|line| line["type"] == "event" || line["type"] == "run")
+        .map(|line| line["schema_version"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(
+        versions,
+        vec![Some("1.1".to_string()), Some("1.1".to_string())]
+    );
 }
 
 // capability: historyMigrate
@@ -1054,6 +1228,8 @@ fn a_consumer_follows_the_history_store_as_records_land() {
             run,
             "opencode",
             oneharness_core::domain::events::ActionEvent {
+                category: None,
+                chars: None,
                 kind: "tool_call".to_string(),
                 name: Some("Bash".to_string()),
                 input: None,
@@ -1094,4 +1270,26 @@ fn a_consumer_follows_the_history_store_as_records_land() {
     );
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&project);
+}
+
+// capability: domainInit
+// capability: domainShow
+// capability: domainAudit
+#[test]
+fn domain_administration_uses_the_library_store() {
+    use oneharness_core::io::confidentiality::Domain;
+    let dir = scratch("domain-administration");
+    let root = dir.join("sealed");
+    let config = config::parse(&format!(
+        "[domains.hidden]\nroot = '{}'\nkey = {{file = '{}'}}\n",
+        root.display(),
+        dir.join("key").display()
+    ))
+    .unwrap();
+    let domain = Domain::new("hidden".into(), config.domains["hidden"].clone()).unwrap();
+    domain.init().unwrap();
+    assert_eq!(domain.declaration(), &config.domains["hidden"]);
+    assert!(domain.store().unwrap().audit().unwrap().is_empty());
+    assert!(domain.init().is_err());
+    assert!(domain.store().unwrap().audit().unwrap().is_empty());
 }

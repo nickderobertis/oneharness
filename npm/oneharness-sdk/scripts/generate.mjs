@@ -63,6 +63,31 @@ const bundle = schemaBundle({
  * as written and stays strict.
  */
 const CONTRACT_MODULES = Object.freeze([
+	{
+		module: "domain-history-lookup",
+		key: "domain_history_lookup",
+		type: "DomainHistoryLookup",
+	},
+	{ module: "domain-options", key: "domain_options", type: "DomainOptions" },
+	{
+		module: "domain-init-report",
+		key: "domain_init_report",
+		type: "DomainInitReport",
+		output: true,
+	},
+	{
+		module: "domain-declaration",
+		key: "domain_declaration",
+		type: "DomainDeclaration",
+		output: true,
+	},
+	{
+		module: "domain-audit",
+		key: "domain_audit",
+		title: true,
+		type: "DomainAudit",
+		output: true,
+	},
 	{ module: "contracts", key: "run_report", type: "RunReport", output: true },
 	{
 		module: "run-stream-envelope",
@@ -254,7 +279,13 @@ const CONTRACT_MODULES = Object.freeze([
 	const missing = [
 		...new Set(
 			bundle.capabilities
-				.flatMap((capability) => [capability.options, capability.output])
+				.flatMap((capability) => [
+					capability.options,
+					capability.output,
+					// A second form's roots are held to the same lists as the first's.
+					capability.alternate?.options ?? null,
+					capability.alternate?.output ?? null,
+				])
 				.filter((key) => key !== null && !typed.has(key)),
 		),
 	];
@@ -351,6 +382,17 @@ export type OptionBinding = {
 /** How a verb's stdout reaches a caller. */
 export type StdoutShape = "json" | "jsonl" | "text";
 
+/**
+ * A second form of one capability: a call that sets \`when\` takes \`options\`
+ * and reads stdout as \`stdout\`, validating against \`output\` when there is one.
+ */
+export type AlternateForm = {
+	readonly when: string;
+	readonly options: string;
+	readonly output: string | null;
+	readonly stdout: StdoutShape;
+};
+
 /** One thing the CLI can do, and how this client reaches it. */
 export type Capability = {
 	readonly method: string;
@@ -363,6 +405,8 @@ export type Capability = {
 	readonly always: readonly string[];
 	readonly bindings: readonly OptionBinding[];
 	readonly uncovered: readonly { readonly flag: string; readonly reason: string }[];
+	/** Only present on a capability with a second form. */
+	readonly alternate?: AlternateForm;
 };
 
 /**

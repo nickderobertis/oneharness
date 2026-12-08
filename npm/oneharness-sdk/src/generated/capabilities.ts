@@ -41,6 +41,17 @@ export type OptionBinding = {
 /** How a verb's stdout reaches a caller. */
 export type StdoutShape = "json" | "jsonl" | "text";
 
+/**
+ * A second form of one capability: a call that sets `when` takes `options`
+ * and reads stdout as `stdout`, validating against `output` when there is one.
+ */
+export type AlternateForm = {
+	readonly when: string;
+	readonly options: string;
+	readonly output: string | null;
+	readonly stdout: StdoutShape;
+};
+
 /** One thing the CLI can do, and how this client reaches it. */
 export type Capability = {
 	readonly method: string;
@@ -56,6 +67,8 @@ export type Capability = {
 		readonly flag: string;
 		readonly reason: string;
 	}[];
+	/** Only present on a capability with a second form. */
+	readonly alternate?: AlternateForm;
 };
 
 /**
@@ -65,6 +78,81 @@ export type Capability = {
  * widening the literals an annotation would.
  */
 export const CAPABILITIES = {
+	domainInit: {
+		method: "domainInit",
+		argv: ["domain", "init"],
+		options: "domain_options",
+		output: "domain_init_report",
+		stdout: "json",
+		stdin: false,
+		rust: "oneharness_core::io::confidentiality::Domain::init",
+		always: ["--json"],
+		bindings: [
+			{
+				option: "name",
+				flag: "",
+				kind: "positional",
+				unless: null,
+			},
+			{
+				option: "config",
+				flag: "--config",
+				kind: "repeated",
+				unless: null,
+			},
+		],
+		uncovered: [],
+	},
+	domainShow: {
+		method: "domainShow",
+		argv: ["domain", "show"],
+		options: "domain_options",
+		output: "domain_declaration",
+		stdout: "json",
+		stdin: false,
+		rust: "oneharness_core::io::confidentiality::Domain::declaration",
+		always: ["--json"],
+		bindings: [
+			{
+				option: "name",
+				flag: "",
+				kind: "positional",
+				unless: null,
+			},
+			{
+				option: "config",
+				flag: "--config",
+				kind: "repeated",
+				unless: null,
+			},
+		],
+		uncovered: [],
+	},
+	domainAudit: {
+		method: "domainAudit",
+		argv: ["domain", "audit"],
+		options: "domain_options",
+		output: "domain_audit",
+		stdout: "json",
+		stdin: false,
+		rust: "oneharness_core::io::confidentiality::Domain::store",
+		always: ["--json"],
+		bindings: [
+			{
+				option: "name",
+				flag: "",
+				kind: "positional",
+				unless: null,
+			},
+			{
+				option: "config",
+				flag: "--config",
+				kind: "repeated",
+				unless: null,
+			},
+		],
+		uncovered: [],
+	},
 	run: {
 		method: "run",
 		argv: ["run"],
@@ -1212,6 +1300,12 @@ export const CAPABILITIES = {
 		always: ["--compact", "--format", "json"],
 		bindings: [
 			{
+				option: "domain",
+				flag: "--domain",
+				kind: "value",
+				unless: null,
+			},
+			{
 				option: "session",
 				flag: "",
 				kind: "positional",
@@ -1275,6 +1369,12 @@ export const CAPABILITIES = {
 			},
 		],
 		uncovered: [],
+		alternate: {
+			when: "domain",
+			options: "domain_history_lookup",
+			output: null,
+			stdout: "text",
+		},
 	},
 	historyList: {
 		method: "historyList",

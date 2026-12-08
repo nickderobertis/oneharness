@@ -29,6 +29,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
@@ -193,12 +194,15 @@ impl Project {
     // llmlint: ignore-end[e2e_not_mocked]
 }
 
-/// One completed Codex command in the shape `codex exec --json` records it.
+/// One completed Codex command in the shape `codex exec --json` records it,
+/// under an item id of its own as Codex numbers them: two records sharing an
+/// id are read as one tool call.
 fn codex_command(command: Value, output: &str, status: &str) -> String {
+    static ITEMS: AtomicUsize = AtomicUsize::new(0);
     serde_json::json!({
         "type": "item.completed",
         "item": {
-            "id": "item_1",
+            "id": format!("item_{}", ITEMS.fetch_add(1, Ordering::Relaxed)),
             "type": "command_execution",
             "command": command,
             "aggregated_output": output,
@@ -385,6 +389,91 @@ fn a_skill_md_name_is_reported_from_every_yaml_string_style() {
     }
 }
 
+/// Which of a front matter's lines is the name, and where it ends: the first
+/// of two `name` keys, a plain scalar up to a ` #` comment or a comment line
+/// (a `#` inside a word is part of it), a double-quoted scalar's control and
+/// Unicode escapes decoded, and a kept block scalar holding only its break.
+#[test]
+fn a_skill_md_name_is_the_first_key_read_up_to_its_comment_and_decoded() {
+    for (tag, tide, tide_name, ledger, ledger_name) in [
+        (
+            "first-key-and-comment-line",
+            "name: 'tide-table'\nname: second",
+            "tide-table",
+            "name: ledger\n  # ends the name\n  ignored",
+            "ledger",
+        ),
+        (
+            "hash-in-a-word-and-comment-after-a-fold",
+            "name: tide#table",
+            "tide#table",
+            "name: ledger\n\n\n  format # ends the name\n  ignored",
+            "ledger\n\nformat",
+        ),
+        (
+            "control-and-unicode-escapes",
+            "name: \"\\0\\a\\b\\t\\n\\v\\f\\r\\e\"",
+            "\0\u{7}\u{8}\t\n\u{b}\u{c}\r\u{1b}",
+            "name: \"nb\\_sp\\ l\\L\\P\\N\\U0000002D\\\"\\\\\\/\"",
+            "nb\u{a0}sp l\u{2028}\u{2029}\u{85}-\"\\/",
+        ),
+        (
+            "kept-empty-block-and-leading-blank-line",
+            "name: |+\n",
+            "\n",
+            "name: >-\n\n  ledger",
+            "\nledger",
+        ),
+    ] {
+        let project = Project::new(&format!("claude-read-{tag}"));
+        for (dir, name) in [("tide-dir", tide), ("ledger-fmt", ledger)] {
+            let text = format!("---\n{name}\ndescription: d\n---\n\nbody\n");
+            project.skill_md(".claude/skills", dir, &text);
+        }
+        assert_eq!(
+            project.skills_invoked("claude-code", &project.claude_recording()),
+            serde_json::json!([tide_name, ledger_name]),
+            "{tag}"
+        );
+    }
+}
+
+/// A `SKILL.md` is read as text whatever its bytes: one that is not UTF-8
+/// still declares its name, with each invalid byte the replacement character.
+/// One that cannot be opened declares nothing, and the skill keeps its
+/// directory's name.
+#[test]
+fn a_skill_md_that_is_not_utf8_or_cannot_be_opened_still_reports_its_skill() {
+    let project = Project::new("claude-bytes");
+    let tide = project
+        .create_skill_dir(".claude/skills", "tide-dir")
+        .join("SKILL.md");
+    std::fs::write(
+        &tide,
+        b"---\nname: tide-\xfftable\ndescription: \xfe\n---\n",
+    )
+    .unwrap();
+    project.skill(".claude/skills", "ledger-fmt", "ledger-format");
+    assert_eq!(
+        project.skills_invoked("claude-code", &project.claude_recording()),
+        serde_json::json!(["tide-\u{fffd}table", "ledger-format"])
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tide, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A superuser reads it anyway, so there is no refusal to observe.
+        if std::fs::read(&tide).is_err() {
+            assert_eq!(
+                project.skills_invoked("claude-code", &project.claude_recording()),
+                serde_json::json!(["tide-dir", "ledger-format"])
+            );
+        }
+        std::fs::set_permissions(&tide, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
 /// A `SKILL.md` that is there and declares no string `name` leaves the skill
 /// under its directory name, as one that is no regular file does.
 #[test]
@@ -424,6 +513,51 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
             "unclosed-and-plain",
             "---\nname: never-closed\nbody\n",
             "# ledger\n\nname: not-front-matter\n",
+        ),
+        (
+            "empty-quoted-and-no-value",
+            "---\nname: \"\"\n---\nbody\n",
+            "---\nname:\ndescription: d\n---\nbody\n",
+        ),
+        (
+            "alias-and-comment-only",
+            "---\nname: *shared\n---\nbody\n",
+            "---\nname: # only a comment\n---\nbody\n",
+        ),
+        (
+            "non-string-tag-and-tag-alone",
+            "---\nname: !!int 7\n---\nbody\n",
+            "---\nname: !!str\n---\nbody\n",
+        ),
+        (
+            "unterminated-and-trailing-text",
+            "---\nname: \"never closed\n---\nbody\n",
+            "---\nname: \"ledger\" format\n---\nbody\n",
+        ),
+        (
+            "escape-at-the-end-and-short-unicode",
+            "---\nname: \"ends in an escape \\\n---\nbody\n",
+            "---\nname: \"short \\u00\"\n---\nbody\n",
+        ),
+        (
+            "unicode-not-hex-and-no-such-scalar",
+            "---\nname: \"not hex \\uzzzz\"\n---\nbody\n",
+            "---\nname: \"no scalar \\UFFFFFFFF\"\n---\nbody\n",
+        ),
+        (
+            "empty-block-and-tab-indented-block",
+            "---\nname: |\n---\nbody\n",
+            "---\nname: |-\n\tledger-format\n---\nbody\n",
+        ),
+        (
+            "block-header-chomped-twice-and-with-text",
+            "---\nname: |--\n  tide-table\n---\nbody\n",
+            "---\nname: >- text\n  ledger-format\n---\nbody\n",
+        ),
+        (
+            "mapping-and-glued-colon",
+            "---\nname: key: value\n---\nbody\n",
+            "---\nname:glued\n---\nbody\n",
         ),
     ] {
         let project = Project::new(&format!("claude-{tag}"));
@@ -628,10 +762,13 @@ fn a_codex_skill_path_is_read_with_backslashes_or_quotes() {
 
 /// Composed: only a completed command whose output shows a skill's front
 /// matter read that skill. One that mentions, removes or fails to read the
-/// file, names no one skill's file, or carries no command line, did not.
+/// file, shows only its tail, carries no command line, or names no one
+/// skill's file (a glob or shell expansion for its directory, a `SKILL.md`
+/// under no named directory, another file name ending the same way), did not.
+/// Each such command shows a name of its own, so one wrongly taken for a read
+/// would be reported under it.
 #[test]
 fn a_codex_command_that_did_not_read_one_skills_file_is_not_reported() {
-    let shown = front_matter("shown");
     let transcript = [
         codex_command(
             "echo skills/mentioned/SKILL.md".into(),
@@ -639,18 +776,41 @@ fn a_codex_command_that_did_not_read_one_skills_file_is_not_reported() {
             "completed",
         ),
         codex_command("rm skills/removed/SKILL.md".into(), "", "completed"),
-        codex_command("cat skills/failed/SKILL.md".into(), &shown, "failed"),
         codex_command(
-            "cat .agents/skills/*/SKILL.md ./SKILL.md".into(),
-            &shown,
+            "cat skills/failed/SKILL.md".into(),
+            &front_matter("from-a-failed-command"),
+            "failed",
+        ),
+        codex_command(
+            "cat .agents/skills/*/SKILL.md ./SKILL.md ../SKILL.md".into(),
+            &front_matter("from-no-one-directory"),
+            "completed",
+        ),
+        codex_command(
+            "cat \"$CODEX_HOME/skills/$name/SKILL.md\" /SKILL.md SKILL.md".into(),
+            &front_matter("from-a-shell-expansion"),
+            "completed",
+        ),
+        codex_command(
+            "cat skills/backup/SKILL.md.bak skills/other/NOTSKILL.md skills/doc/README.md".into(),
+            &front_matter("from-another-file"),
+            "completed",
+        ),
+        codex_command(
+            "sed -n '9,20p' skills/tail-only/SKILL.md".into(),
+            "body\n---\nrule\n",
             "completed",
         ),
         codex_command(
             serde_json::json!(["cat", "skills/argv/SKILL.md"]),
-            &shown,
+            &front_matter("from-no-command-line"),
             "completed",
         ),
-        codex_command("cat skills/read/SKILL.md".into(), &shown, "completed"),
+        codex_command(
+            "cat skills/read/SKILL.md".into(),
+            &front_matter("shown"),
+            "completed",
+        ),
     ]
     .join("\n");
     let project = Project::new("codex-not-a-read");
@@ -661,39 +821,55 @@ fn a_codex_command_that_did_not_read_one_skills_file_is_not_reported() {
 }
 
 /// A run stopped at its timeout keeps what its transcript had shown: the
-/// harness wrote the recording's first skill read and part of the next
-/// record, then hung.
+/// harness wrote one whole record of its recording and part of the next,
+/// then hung. Codex's is the first skill read. Claude Code's is the first
+/// `Skill` call, which counts before the result that answers it arrives, under
+/// the directory name since nothing yet says where the skill lives.
 #[test]
 fn a_timed_out_run_reports_the_skills_its_partial_transcript_shows() {
-    let project = Project::new("codex-timeout");
-    let read = CODEX_SKILLS
-        .lines()
-        .find(|line| line.contains("item.completed") && line.contains("command_execution"))
-        .expect("the recording completes a command");
-    let transcript = format!("{read}\n{read}\n");
-    let first_write = (read.len() + 1 + read.len() / 2).to_string();
-    for path in BOTH_PATHS {
-        let (ended_ok, result) = project.run(
+    let record = |recording: &'static str, needles: [&str; 2]| {
+        recording
+            .lines()
+            .find(|line| needles.iter().all(|needle| line.contains(needle)))
+            .expect("the recording holds the record")
+    };
+    for (harness, record, expected) in [
+        (
             "codex",
-            Some(&transcript),
-            path,
-            &["--timeout", "1"],
-            &[
-                ("MOCK_STREAM_CHUNK_BYTES", first_write.as_str()),
-                ("MOCK_STREAM_DELAY_MS", "30000"),
-            ],
-        );
-        assert!(!ended_ok, "{path:?}: {result}");
-        assert_eq!(result["status"], "timeout", "{path:?}: {result}");
-        assert!(
-            !result["stdout"].as_str().unwrap().ends_with('\n'),
-            "{path:?}: the capture ends inside a record: {result}"
-        );
-        assert_eq!(
-            result["skills_invoked"],
+            record(CODEX_SKILLS, ["item.completed", "command_execution"]),
             serde_json::json!(["tide-table", "ledger-fmt"]),
-            "{path:?}"
-        );
+        ),
+        (
+            "claude-code",
+            record(
+                CLAUDE_SKILLS,
+                ["\"type\":\"assistant\"", "\"skill\":\"tide-dir\""],
+            ),
+            serde_json::json!(["tide-dir"]),
+        ),
+    ] {
+        let project = Project::new(&format!("{harness}-timeout"));
+        let transcript = format!("{record}\n{record}\n");
+        let first_write = (record.len() + 1 + record.len() / 2).to_string();
+        for path in BOTH_PATHS {
+            let (ended_ok, result) = project.run(
+                harness,
+                Some(&transcript),
+                path,
+                &["--timeout", "1"],
+                &[
+                    ("MOCK_STREAM_CHUNK_BYTES", first_write.as_str()),
+                    ("MOCK_STREAM_DELAY_MS", "30000"),
+                ],
+            );
+            assert!(!ended_ok, "{harness} {path:?}: {result}");
+            assert_eq!(result["status"], "timeout", "{harness} {path:?}: {result}");
+            assert!(
+                !result["stdout"].as_str().unwrap().ends_with('\n'),
+                "{harness} {path:?}: the capture ends inside a record: {result}"
+            );
+            assert_eq!(result["skills_invoked"], expected, "{harness} {path:?}");
+        }
     }
 }
 

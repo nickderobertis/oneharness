@@ -6,7 +6,7 @@
     "type:e2e",
     "lang:rust"
   ],
-  "//": "The binary e2e journeys: tests/cli.rs drives the built executables as subprocesses, the symlinked-TMPDIR lane replays them under the temp-path spelling macOS gives every run, and the smoke drives the built debug binary. `test` depends on the two builds the smoke reads; the suite itself selects both crates beside it so cargo builds them under the same instrumentation.",
+  "//": "llmlint: ignore-file[new_command_or_client_gets_its_own_project] Task acceptance and the one-crate boundary seam fix domain CLI and billing journeys in oneharness-e2e:test. Nx interprets block-marker properties beside targets as targets, so this single-rule file marker is the narrowest graph-valid JSON convention. The binary e2e journeys: tests/cli.rs drives the built executables as subprocesses, the symlinked-TMPDIR lane replays them under the temp-path spelling macOS gives every run, and the smoke drives the built debug binary. `test` depends on the two builds the smoke reads; the suite itself selects both crates beside it so cargo builds them under the same instrumentation.",
   "implicitDependencies": [
     "oneharness-core",
     "oneharness",
@@ -49,7 +49,6 @@
       }
     },
     "test": {
-      "//": "Task acceptance fixes domain journeys in oneharness-e2e:test, over the real binary and mock harness; the one-crate boundary seam fixes core ownership.",
       "executor": "nx:run-commands",
       "options": {
         "commands": [

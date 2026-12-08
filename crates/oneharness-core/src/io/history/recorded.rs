@@ -709,12 +709,8 @@ impl RecordedSession {
         recorded: RecordedTurn,
     ) -> Result<usize, OneharnessError> {
         let started = HistoryRunStarted {
-            domain: self.sealed.as_ref().map(|(_, name)| name.clone()),
-            schema_version: if self.sealed.is_some() {
-                RunStartedSchemaVersion::Domain
-            } else {
-                RunStartedSchemaVersion::Legacy
-            },
+            domain: None,
+            schema_version: RunStartedSchemaVersion::Legacy,
             history_id: HistoryId::from_uuid(uuid::Uuid::now_v7()),
             harness_id: self.harness.clone(),
             prompt: text.to_string(),
@@ -845,19 +841,27 @@ impl RecordedSession {
             value["domain"] = Value::String(name.clone());
             match value["type"].as_str() {
                 Some("event") => {
+                    value["schema_version"] =
+                        Value::String(history::FIRST_DOMAIN_SCHEMA_VERSION.into());
                     let event: ActionEvent = serde_json::from_value(value["event"].clone())?;
                     value["event"] = serde_json::to_value(crate::domain::shape::event(&event))?;
                 }
                 Some("run-started") => {
-                    value["prompt"] = Value::String(String::new());
+                    value
+                        .as_object_mut()
+                        .ok_or_else(sealed_error)?
+                        .remove("prompt");
+                    value["schema_version"] =
+                        Value::String(history::FIRST_DOMAIN_SCHEMA_VERSION.into());
                     value[RECORDED_FIELD] = serde_json::json!({"source":"prompt"});
                 }
                 Some("run") => {
-                    value["prompt"] = Value::String(String::new());
-                    value["text"] = Value::Null;
-                    value["error"] = Value::Null;
-                    value["project"] = Value::String("sealed".into());
-                    value["session_id"] = Value::Null;
+                    let run: HistoryRunRecord = serde_json::from_value(value.clone())?;
+                    let mut shaped =
+                        serde_json::to_value(crate::domain::shape::history_run(&run, name))?;
+                    shaped["type"] = Value::String("run".into());
+                    shaped[RECORDED_FIELD] = value[RECORDED_FIELD].clone();
+                    value = shaped;
                 }
                 _ => {}
             }

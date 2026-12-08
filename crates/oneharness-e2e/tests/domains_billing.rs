@@ -192,6 +192,8 @@ cleared_domains = ["synthetic"]
         }
         std::fs::write(&transcript, [0xff]).unwrap();
         assert!(live.claude_billing_valid().is_err());
+        std::fs::write(&transcript, "{malformed").unwrap();
+        assert!(live.claude_billing_valid().is_err());
         let second = prepare(&domain, "claude-code:api-key", &live, false).unwrap();
         assert_ne!(
             second
@@ -466,4 +468,43 @@ fn interactive_billing_refuses_misleading_http_authorities_and_escaped_keys() {
             "invalid URL or key reached the HTTP client"
         );
     }
+}
+
+#[test]
+fn sealed_shared_history_open_failure_refuses_before_spawn() {
+    let scratch = ScratchDir::new("domain-shared-open-failure").unwrap();
+    let path = config(&scratch, "opencode");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"api-key\"", "\"subscription\"");
+    std::fs::write(&path, text).unwrap();
+    let blocked = scratch.join("shared-history");
+    std::fs::write(&blocked, "not-a-directory").unwrap();
+    let spawned = scratch.join("spawned");
+    let output = Command::new(bin("oneharness"))
+        .args(["run", "--config"])
+        .arg(&path)
+        .args(["--prompt", "synthetic-open-failure", "--history-dir"])
+        .arg(&blocked)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env("MOCK_ARGV_FILE", &spawned)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!spawned.exists());
+    assert!(!scratch.join("later-spawned").exists());
+    assert_eq!(
+        std::fs::read_dir(scratch.join("domain/live"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let outward = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!outward.contains("synthetic-open-failure"));
+    assert!(!outward.contains(blocked.to_str().unwrap()));
 }

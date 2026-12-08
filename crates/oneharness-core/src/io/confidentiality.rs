@@ -56,6 +56,31 @@ fn directory(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+fn owned_file(root: &Path, path: &Path) -> Result<()> {
+    let relative = path.strip_prefix(root).map_err(|_| DomainError::Invalid)?;
+    let mut current = root.to_path_buf();
+    let components: Vec<_> = relative.components().collect();
+    for index in 0..=components.len() {
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                let valid_type = if index == components.len() {
+                    metadata.is_file()
+                } else {
+                    metadata.is_dir()
+                };
+                if metadata.file_type().is_symlink() || !valid_type {
+                    return Err(DomainError::Invalid);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(DomainError::Io),
+        }
+        if let Some(component) = components.get(index) {
+            current.push(component);
+        }
+    }
+    Ok(())
+}
 fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true);
@@ -340,10 +365,12 @@ impl LiveArea {
     pub fn close(self) -> Result<()> {
         fs::remove_dir_all(self.path).map_err(|_| DomainError::Io)
     }
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 7a freezes the live ledger's string history ids; this boundary validates both writes and subsequent disk reads.
     pub fn append_history_id(&self, id: &str) -> Result<()> {
         if !safe(id) {
             return Err(DomainError::Invalid);
         }
+        owned_file(&self.path, &self.path.join("history-ids"))?;
         let mut file = private_options()
             .read(true)
             .create(true)
@@ -358,9 +385,20 @@ impl LiveArea {
         }
         Ok(())
     }
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 7a fixes LiveArea::history_ids() -> Result<Vec<String>> as the stacked export task's ledger interface; every disk entry is validated here.
     pub fn history_ids(&self) -> Result<Vec<String>> {
+        owned_file(&self.path, &self.path.join("history-ids"))?;
         match fs::read_to_string(self.path.join("history-ids")) {
-            Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
+            Ok(text) => text
+                .lines()
+                .map(|id| {
+                    if safe(id) {
+                        Ok(id.to_owned())
+                    } else {
+                        Err(DomainError::Invalid)
+                    }
+                })
+                .collect(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
             Err(_) => Err(DomainError::Io),
         }
@@ -411,12 +449,14 @@ pub struct DomainStore {
     key: DomainKey,
 }
 impl DomainStore {
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 6 freezes DomainStore::put(kind, name, bytes) for callers and the stacked export task; components are validated before any storage path is formed.
     pub fn put(&self, kind: &str, name: &str, bytes: &[u8]) -> Result<SealedRef> {
         if !safe(kind) || !safe(name) {
             return Err(DomainError::Invalid);
         }
         let reference = SealedRef(format!("{}:{kind}/{name}", self.domain.name));
         let path = self.path(&reference)?;
+        owned_file(&self.domain.root, &path)?;
         directory(path.parent().ok_or(DomainError::Invalid)?)?;
         let mut nonce = [0; 24];
         OsRng
@@ -460,6 +500,7 @@ impl DomainStore {
             .as_millis();
         let audit =
             serde_json::json!({"at":at,"reader":reader,"pid":std::process::id(),"ref":reference});
+        owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
         let mut file = private_options()
             .create(true)
             .append(true)
@@ -467,6 +508,7 @@ impl DomainStore {
             .map_err(|_| DomainError::Io)?;
         file.lock_exclusive().map_err(|_| DomainError::Io)?;
         writeln!(file, "{audit}").map_err(|_| DomainError::Io)?;
+        owned_file(&self.domain.root, &path)?;
         let mut session = fs::File::open(path).map_err(|_| DomainError::Io)?;
         FileExt::lock_shared(&session).map_err(|_| DomainError::Io)?;
         let mut records = String::new();
@@ -496,6 +538,7 @@ impl DomainStore {
         Ok(result)
     }
     pub fn audit(&self) -> Result<Vec<serde_json::Value>> {
+        owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
         match fs::read_to_string(self.domain.root.join("audit.jsonl")) {
             Ok(text) => text
                 .lines()
@@ -691,5 +734,44 @@ mod tests {
         assert!(path.exists());
         live.close().unwrap();
         assert!(!path.exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn storage_files_and_ledger_reject_links_and_malformed_entries() {
+        use std::os::unix::fs::symlink;
+        let scratch = ScratchDir::new("domain-storage-links").unwrap();
+        let domain = domain(&scratch);
+        domain.init().unwrap();
+        let store = domain.store().unwrap();
+        let reference = store.put("history", "id", b"content").unwrap();
+        let object = domain.root().join("history/history/id");
+        let outside = scratch.join("outside");
+        fs::write(&outside, "untouched").unwrap();
+        fs::remove_file(&object).unwrap();
+        symlink(&outside, &object).unwrap();
+        assert!(store.put("history", "id", b"more").is_err());
+        assert!(store.get(&reference, "linked-object").is_err());
+        fs::remove_file(&object).unwrap();
+        store.put("history", "id", b"content").unwrap();
+        let audit = domain.root().join("audit.jsonl");
+        fs::remove_file(&audit).unwrap();
+        symlink(&outside, &audit).unwrap();
+        assert!(store.get(&reference, "linked-audit").is_err());
+        assert!(store.audit().is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        fs::remove_file(&audit).unwrap();
+        assert_eq!(store.get(&reference, "recovered").unwrap(), b"content");
+        let live = domain.open_live("ledger").unwrap();
+        let ledger = live.path().join("history-ids");
+        fs::write(&ledger, "../escape\n").unwrap();
+        assert!(live.history_ids().is_err());
+        fs::remove_file(&ledger).unwrap();
+        symlink(&outside, &ledger).unwrap();
+        assert!(live.history_ids().is_err());
+        assert!(live.append_history_id("id").is_err());
+        fs::remove_file(&ledger).unwrap();
+        live.append_history_id("id").unwrap();
+        assert_eq!(live.history_ids().unwrap(), ["id"]);
+        live.close().unwrap();
     }
 }

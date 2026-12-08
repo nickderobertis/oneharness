@@ -86,3 +86,29 @@ pub fn report(full: &RunReport) -> RunReport {
     shaped.results = full.results.iter().map(result).collect();
     shaped
 }
+
+/// Shape the hook recorder's terminal history line through the same boundary.
+pub(crate) fn history_run(
+    full: &super::history::HistoryRunRecord,
+    domain: &str,
+) -> super::history::HistoryRunRecord {
+    let mut shaped = full.clone();
+    shaped.domain = Some(domain.into());
+    shaped.schema_version = super::history::FIRST_DOMAIN_SCHEMA_VERSION.into();
+    shaped.text_chars = Some(full.text_chars.unwrap_or_else(|| {
+        full.text
+            .as_ref()
+            .map_or(0, |text| text.chars().count() as u64)
+    }));
+    shaped.prompt.clear();
+    shaped.text = None;
+    shaped.error = None;
+    shaped.session_id = None;
+    shaped.skills.clear();
+    shaped.project = std::path::Path::new(&full.project)
+        .ancestors()
+        .last()
+        .map(|root| root.display().to_string())
+        .unwrap_or_default();
+    shaped
+}

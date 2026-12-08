@@ -102,7 +102,14 @@ fn hook_recorder_seals_content_and_shares_shape() {
         .status
         .success());
     let payload = serde_json::json!({"session_id":"session-canary", "cwd":"/cwd-canary", "hook_event_name":"UserPromptSubmit", "prompt":"prompt-canary"});
-    for _ in 0..2 {
+    let payloads = [
+        payload.clone(),
+        payload,
+        serde_json::json!({"session_id":"session-canary", "cwd":"/cwd-canary", "hook_event_name":"PreToolUse", "tool_use_id":"tool-id-canary", "tool_name":"Bash", "tool_input":{"command":"input-canary"}}),
+        serde_json::json!({"session_id":"session-canary", "cwd":"/cwd-canary", "hook_event_name":"PostToolUse", "tool_use_id":"tool-id-canary", "tool_name":"Bash", "tool_input":{"command":"input-canary"}, "tool_response":"output-canary"}),
+        serde_json::json!({"session_id":"session-canary", "cwd":"/cwd-canary", "hook_event_name":"Stop"}),
+    ];
+    for payload in payloads {
         let mut child = Command::new(binary())
             .current_dir(&*scratch)
             .args(["history", "record", "claude-code"])
@@ -156,6 +163,31 @@ fn hook_recorder_seals_content_and_shares_shape() {
     assert!(full.contains("prompt-canary"));
     assert!(full.contains("cwd-canary"));
     assert!(full.contains("session-canary"));
+    assert!(full.contains("input-canary"));
+    assert!(full.contains("output-canary"));
+    let mut records = Vec::new();
+    for project in std::fs::read_dir(&shared).unwrap() {
+        let project = project.unwrap().path();
+        if !project.is_dir() || project.file_name().unwrap() == ".index.d" {
+            continue;
+        }
+        for session in std::fs::read_dir(project).unwrap() {
+            let session = session.unwrap().path();
+            if session.extension().is_some_and(|ext| ext == "jsonl") {
+                let entries = oneharness_core::io::history::read_session_display(&session).unwrap();
+                let wire = serde_json::to_value(entries).unwrap();
+                assert!(wire.to_string().contains("category"), "{wire}");
+                records.extend(oneharness_core::io::history::read_session(&session).unwrap());
+            }
+        }
+    }
+    // Repeating a submitted prompt is a second user turn; both must close.
+    assert_eq!(records.len(), 2);
+    for record in records {
+        assert_eq!(record.domain.as_deref(), Some("hidden"));
+        assert!(record.prompt.is_empty());
+        assert!(record.text.is_none());
+    }
 }
 
 #[test]

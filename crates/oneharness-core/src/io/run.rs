@@ -3294,6 +3294,7 @@ fn open_history_writer(
         HistoryWriter::open(&dir, project_start, &name, labels)
     } {
         Ok(writer) => Ok(Some(writer.with_pointer_file(pointer_file))),
+        Err(_) if sealed.is_some() => Err(sealed_error()),
         Err(err) => {
             eprintln!(
                 "oneharness: warning: could not open a history file under `{}`: {err}; \

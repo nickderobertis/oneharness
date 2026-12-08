@@ -200,12 +200,11 @@ impl LiveArea {
                     let file = std::fs::File::open(entry.path()).map_err(|_| BillingFailure)?;
                     for line in std::io::BufReader::new(file).lines() {
                         let line = line.map_err(|_| BillingFailure)?;
-                        if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
-                            if !crate::domain::billing::claude_route_does_not_contradict_api_key(
-                                &event,
-                            ) {
-                                return Err(BillingFailure);
-                            }
+                        let event = serde_json::from_str::<serde_json::Value>(&line)
+                            .map_err(|_| BillingFailure)?;
+                        if !crate::domain::billing::claude_route_does_not_contradict_api_key(&event)
+                        {
+                            return Err(BillingFailure);
                         }
                     }
                 }

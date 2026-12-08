@@ -41,6 +41,17 @@ export type OptionBinding = {
 /** How a verb's stdout reaches a caller. */
 export type StdoutShape = "json" | "jsonl" | "text";
 
+/**
+ * A second form of one capability: a call that sets `when` takes `options`
+ * and reads stdout as `stdout`, validating against `output` when there is one.
+ */
+export type AlternateForm = {
+	readonly when: string;
+	readonly options: string;
+	readonly output: string | null;
+	readonly stdout: StdoutShape;
+};
+
 /** One thing the CLI can do, and how this client reaches it. */
 export type Capability = {
 	readonly method: string;
@@ -56,6 +67,8 @@ export type Capability = {
 		readonly flag: string;
 		readonly reason: string;
 	}[];
+	/** Only present on a capability with a second form. */
+	readonly alternate?: AlternateForm;
 };
 
 /**
@@ -1356,6 +1369,12 @@ export const CAPABILITIES = {
 			},
 		],
 		uncovered: [],
+		alternate: {
+			when: "domain",
+			options: "domain_history_lookup",
+			output: null,
+			stdout: "text",
+		},
 	},
 	historyList: {
 		method: "historyList",

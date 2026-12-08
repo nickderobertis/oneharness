@@ -1236,7 +1236,18 @@ mod tests {
         let emitted = serde_json::to_value(bundle()).expect("the bundle serializes");
         let emitted = emitted.as_object().expect("the bundle is an object");
         for capability in crate::domain::capability::CAPABILITIES {
-            for root in capability.options.into_iter().chain(capability.output()) {
+            // A second form names an input root and may name an output root of
+            // its own; both are held to the bundle like the first form's.
+            let alternate = capability
+                .alternate
+                .into_iter()
+                .flat_map(|form| std::iter::once(form.options).chain(form.stdout.output()));
+            for root in capability
+                .options
+                .into_iter()
+                .chain(capability.output())
+                .chain(alternate)
+            {
                 assert!(
                     emitted.contains_key(root),
                     "capability `{}` names the schema root `{root}`, which `bundle()` does not \

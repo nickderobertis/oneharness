@@ -572,6 +572,14 @@ describe("OneHarness", () => {
 			session: id,
 			config: [config],
 		});
+		// Returning the archive as text is the manifest's declaration, not a
+		// rule of this client: the form `domain` selects is declared there.
+		expect(CAPABILITIES.history.alternate).toEqual({
+			when: "domain",
+			options: "domain_history_lookup",
+			output: null,
+			stdout: "text",
+		});
 		expect(archive).toContain("domain-sdk-prompt");
 		expect(archive).toContain("domain-sdk-reply");
 		expect(archive).toBe(

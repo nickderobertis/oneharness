@@ -304,6 +304,12 @@
     "uncovered": []
   },
   "history": {
+    "alternate": {
+      "options": "domain_history_lookup",
+      "output": null,
+      "stdout": "text",
+      "when": "domain"
+    },
     "always": [
       "--compact",
       "--format",

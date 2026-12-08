@@ -601,6 +601,16 @@ function windowArguments(
 }
 
 /**
+ * The input contract of each alternate form the manifest declares, by the
+ * schema root that form names. A form naming a root with no row here does not
+ * compile, so the manifest decides which contract a second form validates
+ * against and this table only spells it.
+ */
+const ALTERNATE_INPUTS = {
+	domain_history_lookup: DomainHistoryLookupSchema,
+} as const;
+
+/**
  * Render one capability's argv from its declared bindings.
  *
  * The client lists no flags of its own: `CAPABILITIES` says which option
@@ -1033,16 +1043,20 @@ export class OneHarness {
 	): Promise<HistoryShowEntries>;
 	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string>;
 	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string> {
-		// An untyped caller can hand over anything; only an object can name a
-		// domain, and everything else falls through to the contract's refusal.
+		// Which form a lookup is, and what that form takes and returns, is the
+		// manifest's declaration: the option naming the sealed form, its input
+		// root and its text stdout all come from `CAPABILITIES.history.alternate`.
+		// An untyped caller can hand over anything; only an object can set that
+		// option, and everything else falls through to the contract's refusal.
+		const form = CAPABILITIES.history.alternate;
 		const named: unknown = lookup;
 		const sealed =
-			typeof named === "object" && named !== null && "domain" in named
+			typeof named === "object" && named !== null && form.when in named
 				? named
 				: undefined;
-		if (sealed?.domain !== undefined) {
+		if (sealed?.[form.when] !== undefined) {
 			const input = parseContract(
-				DomainHistoryLookupSchema,
+				ALTERNATE_INPUTS[form.options],
 				lookup,
 				"invalid oneharness history options",
 			);
@@ -1058,7 +1072,7 @@ export class OneHarness {
 		// generated Zod, and this call therefore agree by construction.
 		const ordinary = sealed
 			? Object.fromEntries(
-					Object.entries(lookup).filter(([key]) => key !== "domain"),
+					Object.entries(lookup).filter(([key]) => key !== form.when),
 				)
 			: lookup;
 		return await this.call(

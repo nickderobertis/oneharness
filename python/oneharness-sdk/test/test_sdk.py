@@ -278,6 +278,18 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             )
             lookup["session"] = json.loads(pointer.read_text(encoding="utf-8"))["history_id"]
             archive = await runner.history(lookup)
+            # Returning the archive as text is the manifest's declaration, not a
+            # rule of this client: the form `domain` selects is declared there.
+            self.assertEqual(
+                _CAPABILITIES["history"]["alternate"],
+                {
+                    "when": "domain",
+                    "options": "domain_history_lookup",
+                    "output": None,
+                    "stdout": "text",
+                },
+            )
+            self.assertIsInstance(archive, str)
             self.assertIn("domain-sdk-prompt", archive)
             self.assertIn("domain-sdk-reply", archive)
             self.assertTrue(

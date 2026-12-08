@@ -164,7 +164,7 @@ entry point a consumer calls instead of spawning the binary; **Python** and
 | `interrupt` | `oneharness interrupt` | `oneharness_core::io::control::send` | yes | yes | `interrupt_response` |
 | `compact` | `oneharness compact` | `oneharness_core::io::compact::compact_session` | yes | yes | `compact_outcome` |
 | `sessionContext` | `oneharness session context` | `oneharness_core::io::context::session_context` | yes | yes | `session_context` |
-| `history` | `oneharness history show` | `oneharness_core::io::history::read_session_display` | yes | yes | `history_show_entries` |
+| `history` | `oneharness history show` | `oneharness_core::io::history::read_session_display` | yes | yes | `history_show_entries`; with `domain`, text (`domain_history_lookup`) |
 | `historyList` | `oneharness history list` | `oneharness_core::io::history::list_sessions` | yes | yes | `history_list` |
 | `historyWatch` | `oneharness history watch` | `oneharness_core::io::history::HistoryWatcher` | yes | yes | `history_stream_envelope` (one per line) |
 | `historyClear` | `oneharness history clear` | `oneharness_core::io::history::remove_sessions` | yes | yes | `history_clear_report` |

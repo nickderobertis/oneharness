@@ -703,8 +703,12 @@ class OneHarness:
         # The annotation is not the boundary: an untyped caller can pass anything,
         # so only a mapping is asked which arm it is and the validator below
         # refuses the rest.
-        if isinstance(lookup, Mapping) and "domain" in lookup:
-            parsed = _input("domain_history_lookup", lookup, "invalid oneharness history options")
+        # Which form a lookup is, and what that form takes and returns, is the
+        # manifest's declaration: the selecting option, its input root and its
+        # text stdout all come from the capability's `alternate`.
+        form = _CAPABILITIES["history"]["alternate"]
+        if isinstance(lookup, Mapping) and form["when"] in lookup:
+            parsed = _input(form["options"], lookup, "invalid oneharness history options")
             return await self._invoke_text(_capability_arguments("history", parsed))
         # The `--last`-suppresses-a-name rule is declared, not re-derived here:
         # the union deliberately accepts `{session, last: True}` and resolves it

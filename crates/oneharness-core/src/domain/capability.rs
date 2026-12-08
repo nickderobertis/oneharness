@@ -302,6 +302,40 @@ impl Serialize for StdoutShape {
     }
 }
 
+/// A second form of one capability: the option whose presence selects it,
+/// and what a call in that form takes and hands back.
+///
+/// One verb can answer in two shapes. `history show --domain` writes the
+/// decrypted archive as it was sealed — raw lines, no display envelope —
+/// where the same verb without a domain writes the validated
+/// `history_show_entries` document. Declaring the second shape here is what
+/// keeps an SDK from deciding it locally: the generated manifest names the
+/// selecting option, the input root and the stdout shape, and both clients
+/// branch on that rather than on a rule of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlternateForm {
+    /// The bound option that selects this form when a call sets it.
+    pub when: &'static str,
+    /// The schema root of this form's input contract.
+    pub options: &'static str,
+    /// How the SDK reads stdout in this form.
+    pub stdout: StdoutShape,
+}
+
+impl Serialize for AlternateForm {
+    /// The same flattening as [`Capability`]: `stdout` and `output` stay
+    /// separate keys on the wire.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("AlternateForm", 4)?;
+        out.serialize_field("when", self.when)?;
+        out.serialize_field("options", self.options)?;
+        out.serialize_field("output", &self.stdout.output())?;
+        out.serialize_field("stdout", &self.stdout)?;
+        out.end()
+    }
+}
+
 /// One thing this CLI can do, and how each consumer surface reaches it.
 #[derive(Debug, Clone, Copy)]
 pub struct Capability {
@@ -321,6 +355,9 @@ pub struct Capability {
     /// with no source behind it, so "an SDK method returning `unknown`" is
     /// unreachable from both directions: one by the type, one by that test.
     pub stdout: StdoutShape,
+    /// The other form this capability answers in, when it has one: selected by
+    /// an option, with its own input contract and stdout shape.
+    pub alternate: Option<AlternateForm>,
     /// Whether the call writes a payload to the CLI's stdin (the hook verbs).
     pub stdin: bool,
     /// The `oneharness-core` entry point a Rust consumer calls instead of
@@ -342,7 +379,8 @@ impl Serialize for Capability {
     /// not a contract change.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut out = serializer.serialize_struct("Capability", 9)?;
+        let fields = 10 + usize::from(self.alternate.is_some());
+        let mut out = serializer.serialize_struct("Capability", fields)?;
         out.serialize_field("method", self.method)?;
         out.serialize_field("argv", self.argv)?;
         out.serialize_field("options", &self.options)?;
@@ -353,6 +391,11 @@ impl Serialize for Capability {
         out.serialize_field("always", self.always)?;
         out.serialize_field("bindings", self.bindings)?;
         out.serialize_field("uncovered", self.uncovered)?;
+        // Additive: only a capability with a second form carries the key, so
+        // every other entry is the shape each released generator already reads.
+        if let Some(alternate) = &self.alternate {
+            out.serialize_field("alternate", alternate)?;
+        }
         out.end()
     }
 }
@@ -553,6 +596,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["domain", "init"],
         options: Some("domain_options"),
         stdout: StdoutShape::Json("domain_init_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::confidentiality::Domain::init",
         always: &["--json"],
@@ -567,6 +611,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["domain", "show"],
         options: Some("domain_options"),
         stdout: StdoutShape::Json("domain_declaration"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::confidentiality::Domain::declaration",
         always: &["--json"],
@@ -581,6 +626,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["domain", "audit"],
         options: Some("domain_options"),
         stdout: StdoutShape::Json("domain_audit"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::confidentiality::Domain::store",
         always: &["--json"],
@@ -595,6 +641,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["run"],
         options: Some("run_options"),
         stdout: StdoutShape::Json("run_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::run::run",
         always: &["--compact", "--format", "json", "--no-stream"],
@@ -606,6 +653,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["run"],
         options: Some("run_options"),
         stdout: StdoutShape::Jsonl("run_stream_envelope"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::run::run",
         // A stream prints text unless JSON is asked for by name, so the SDK
@@ -621,6 +669,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["list"],
         options: None,
         stdout: StdoutShape::Json("list_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::registry::list",
         always: JSON_DOCUMENT,
@@ -632,6 +681,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["detect"],
         options: Some("detect_options"),
         stdout: StdoutShape::Json("detect_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::detect::detect",
         always: JSON_DOCUMENT,
@@ -651,6 +701,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["config"],
         options: Some("config_options"),
         stdout: StdoutShape::Json("config_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::domain::config::explain",
         always: JSON_DOCUMENT,
@@ -666,6 +717,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["sync"],
         options: Some("sync_options"),
         stdout: StdoutShape::Json("sync_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::sync::sync_with",
         always: JSON_DOCUMENT,
@@ -685,6 +737,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["init"],
         options: Some("init_options"),
         stdout: StdoutShape::Text,
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::init::init",
         always: &[],
@@ -699,6 +752,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["usage"],
         options: Some("usage_options"),
         stdout: StdoutShape::Json("usage_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::usage::report",
         always: JSON_DOCUMENT,
@@ -719,6 +773,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["gate"],
         options: Some("gate_options"),
         stdout: StdoutShape::Text,
+        alternate: None,
         stdin: true,
         rust: "oneharness_core::domain::gate::render_deny",
         always: &[],
@@ -734,6 +789,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["mock"],
         options: Some("mock_options"),
         stdout: StdoutShape::Text,
+        alternate: None,
         stdin: true,
         rust: "oneharness_core::domain::mock::decide",
         always: &[],
@@ -749,6 +805,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["interrupt"],
         options: Some("interrupt_options"),
         stdout: StdoutShape::Json("interrupt_response"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::control::send",
         always: JSON_DOCUMENT,
@@ -765,6 +822,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["compact"],
         options: Some("compact_options"),
         stdout: StdoutShape::Json("compact_outcome"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::compact::compact_session",
         always: JSON_DOCUMENT,
@@ -787,6 +845,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["session", "context"],
         options: Some("session_context_options"),
         stdout: StdoutShape::Json("session_context"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::context::session_context",
         always: JSON_DOCUMENT,
@@ -804,6 +863,13 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "show"],
         options: Some("history_lookup"),
         stdout: StdoutShape::Json("history_show_entries"),
+        // A domain lookup reads the sealed archive, which the CLI writes as
+        // the lines it decrypted: no display document, so nothing to validate.
+        alternate: Some(AlternateForm {
+            when: "domain",
+            options: "domain_history_lookup",
+            stdout: StdoutShape::Text,
+        }),
         stdin: false,
         rust: "oneharness_core::io::history::read_session_display",
         always: JSON_DOCUMENT,
@@ -826,6 +892,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "list"],
         options: Some("history_list_options"),
         stdout: StdoutShape::Json("history_list"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::history::list_sessions",
         always: JSON_DOCUMENT,
@@ -845,6 +912,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "watch"],
         options: Some("history_watch_options"),
         stdout: StdoutShape::Jsonl("history_stream_envelope"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::history::HistoryWatcher",
         always: &["--format", "jsonl"],
@@ -868,6 +936,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "clear"],
         options: Some("history_clear_options"),
         stdout: StdoutShape::Json("history_clear_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::history::remove_sessions",
         always: JSON_DOCUMENT,
@@ -886,6 +955,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "migrate"],
         options: Some("history_migrate_options"),
         stdout: StdoutShape::Json("history_migrate_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::history::migrate",
         always: JSON_DOCUMENT,
@@ -901,6 +971,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "reindex"],
         options: Some("history_reindex_options"),
         stdout: StdoutShape::Json("history_reindex_report"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::history::reindex",
         always: JSON_DOCUMENT,
@@ -916,6 +987,7 @@ pub const CAPABILITIES: &[Capability] = &[
         argv: &["history", "pointers"],
         options: Some("history_pointers_options"),
         stdout: StdoutShape::Json("history_pointers"),
+        alternate: None,
         stdin: false,
         rust: "oneharness_core::io::history::read_pointers",
         always: JSON_DOCUMENT,

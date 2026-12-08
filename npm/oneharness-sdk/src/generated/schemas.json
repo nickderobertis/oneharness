@@ -1379,7 +1379,13 @@
           "unless": null
         }
       ],
-      "uncovered": []
+      "uncovered": [],
+      "alternate": {
+        "when": "domain",
+        "options": "domain_history_lookup",
+        "output": null,
+        "stdout": "text"
+      }
     },
     {
       "method": "historyList",

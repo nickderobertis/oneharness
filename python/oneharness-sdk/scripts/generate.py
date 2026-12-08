@@ -360,6 +360,8 @@ def check_manifest_is_covered(capabilities: list[dict[str, Any]]) -> None:
     publishes element types (`Detection`) rather than envelope roots.
     """
     inputs = {item["options"] for item in capabilities if item["options"]}
+    # A second form's input root is held to the same lists as the first's.
+    inputs |= {item["alternate"]["options"] for item in capabilities if "alternate" in item}
     for missing, listing in (
         (inputs - set(INPUT_ROOTS), "INPUT_ROOTS"),
         # `history_lookup` is deliberately not a TypedDict: it is an overlapping

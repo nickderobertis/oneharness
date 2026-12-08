@@ -142,6 +142,7 @@ cleared_domains = ["hidden"]
         assert!(kinds.contains("event"));
     };
     assert_index_domains();
+    std::fs::remove_dir_all(shared.join(".index.d")).unwrap();
     let reindexed = cli()
         .args(["history", "reindex", "--history-dir"])
         .arg(&shared)

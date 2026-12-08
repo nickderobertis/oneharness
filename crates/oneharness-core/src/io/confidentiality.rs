@@ -464,6 +464,22 @@ mod tests {
         Domain::new("private".into(), declaration).unwrap()
     }
     #[test]
+    fn native_keyring_backend_selected() {
+        let builder = keyring::default::default_credential_builder();
+        #[cfg(target_os = "linux")]
+        assert!(builder
+            .as_any()
+            .is::<keyring::secret_service::SsCredentialBuilder>());
+        #[cfg(target_os = "macos")]
+        assert!(builder
+            .as_any()
+            .is::<keyring::macos::MacCredentialBuilder>());
+        #[cfg(target_os = "windows")]
+        assert!(builder
+            .as_any()
+            .is::<keyring::windows::WinCredentialBuilder>());
+    }
+    #[test]
     fn encrypted_append_audited_reads_and_wrong_key() {
         let scratch = ScratchDir::new("domain-store").unwrap();
         let domain = domain(&scratch);

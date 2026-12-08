@@ -422,27 +422,31 @@ fn an_unreadable_cache_key_input_leaves_the_pass_uncached() {
     assert_eq!([world.runs("one"), world.runs("two")], [2, 2]);
     assert_eq!(world.cached(), 0);
 
-    // A check's executable: one that can be run but not read.
-    let world = World::new("unreadable-executable");
-    let runner = world.path("runner");
-    std::fs::copy("/bin/sh", &runner).unwrap();
-    let (one, two) = (world.check("one", "exit 0"), world.check("two", "exit 0"));
-    world.declare(&format!(
-        "[[domains.priv.export.note]]\nname = 'one'\ncommand = ['{}', '{}']\ncacheable = true\n{}",
-        runner.display(),
-        one.display(),
-        table("note", "two", &two, "cacheable = true"),
-    ));
-    std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o111)).unwrap();
-    assert!(
-        std::fs::read(&runner).is_err(),
-        "this journey cannot run as a superuser"
-    );
-    for _ in 0..2 {
-        assert_eq!(world.export("note", &json!("fine"), &[]).0, 0);
+    // A check's executable: one that can be run but not read. Linux runs an
+    // execute-only binary; other kernels need not, so the case is Linux's.
+    #[cfg(target_os = "linux")]
+    {
+        let world = World::new("unreadable-executable");
+        let runner = world.path("runner");
+        std::fs::copy("/bin/sh", &runner).unwrap();
+        let (one, two) = (world.check("one", "exit 0"), world.check("two", "exit 0"));
+        world.declare(&format!(
+            "[[domains.priv.export.note]]\nname = 'one'\ncommand = ['{}', '{}']\ncacheable = true\n{}",
+            runner.display(),
+            one.display(),
+            table("note", "two", &two, "cacheable = true"),
+        ));
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o111)).unwrap();
+        assert!(
+            std::fs::read(&runner).is_err(),
+            "this journey cannot run as a superuser"
+        );
+        for _ in 0..2 {
+            assert_eq!(world.export("note", &json!("fine"), &[]).0, 0);
+        }
+        assert_eq!([world.runs("one"), world.runs("two")], [2, 2]);
+        assert_eq!(world.cached(), 0);
     }
-    assert_eq!([world.runs("one"), world.runs("two")], [2, 2]);
-    assert_eq!(world.cached(), 0);
 
     // The sealed content of a session `history_ids` names.
     let world = World::new("unreadable-session");

@@ -796,3 +796,20 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert!(String::from_utf8_lossy(&refused.stderr).contains("must be absolute"));
     assert!(!world.path("argv").exists());
 }
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn off_linux_a_codex_run_says_its_rules_and_guard_are_withheld() {
+    // A Codex overlay is only ever opened on Linux, so everywhere else a
+    // declared domain reaches Codex as a warning and an unchanged launch.
+    let world = World::new("codex-withheld");
+    let output = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
+    assert!(output.status.success(), "{output:?}");
+    let warned = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        warned.contains("the confidentiality domain rules and guard are withheld"),
+        "{warned}"
+    );
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(!argv.contains("features.hooks=true"), "{argv}");
+}

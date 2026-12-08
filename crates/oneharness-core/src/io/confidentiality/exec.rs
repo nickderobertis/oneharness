@@ -64,21 +64,21 @@ impl Domain {
         // it nothing is opened.
         self.store()?;
         let live = self.open_live(&uuid::Uuid::now_v7().to_string())?;
-        let environment = match harness {
-            Some(harness) => match prepare(self, harness, &live, true) {
-                Ok(environment) => environment,
-                Err(_) => {
-                    live.close()?;
-                    return Ok(ExecOutcome::Billing);
-                }
-            },
-            None => match sealed_environment(&live) {
-                Ok(environment) => environment,
-                Err(error) => {
-                    live.close()?;
-                    return Err(error.into());
-                }
-            },
+        // `None` is a billing refusal; anything else is the area's own failure.
+        let prepared = match harness {
+            Some(harness) => prepare(self, harness, &live, true).map_err(|_| None),
+            None => sealed_environment(&live).map_err(Some),
+        };
+        let environment = match prepared {
+            Ok(environment) => environment,
+            Err(failure) => {
+                live.close()?;
+                return match failure {
+                    None => Ok(ExecOutcome::Billing),
+                    // llmlint: ignore[changed_behavior_has_e2e] Reaching this arm needs a directory creation to fail inside a live area this call made an instant earlier (a full disk, or a same-user swap the documented threat model excludes), which no journey can arrange; the close above it is this same path's, driven by the billing refusals in `exec_with_a_harness_verifies_its_billing_before_the_command_starts`.
+                    Some(error) => Err(error.into()),
+                };
+            }
         };
         let mut child = Command::new(program);
         child.args(arguments).envs(environment);

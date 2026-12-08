@@ -183,6 +183,13 @@ pub fn project_trust_args(spec: &HarnessSpec, project_keys: &ProjectTrustKeys) -
 /// shape the explore-hooks probe verified Claude Code loads from a per-run
 /// `--settings` file.
 pub fn settings_hooks_json(command: &str) -> String {
+    settings_hooks(command).to_string()
+}
+
+/// [`settings_hooks_json`] as the document itself, for a caller that joins
+/// more settings to it before writing the one file Claude Code reads.
+#[must_use]
+pub fn settings_hooks(command: &str) -> Value {
     json!({
         "hooks": {
             "PreToolUse": [
@@ -190,7 +197,6 @@ pub fn settings_hooks_json(command: &str) -> String {
             ]
         }
     })
-    .to_string()
 }
 
 /// Compile a [`Action::Stub`] into the substituted shell-tool input: a

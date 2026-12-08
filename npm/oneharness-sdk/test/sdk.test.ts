@@ -559,6 +559,18 @@ describe("OneHarness", () => {
 			// @ts-expect-error -- the contract requires `content`; this proves the runtime refusal.
 			client.domainExport(request),
 		).rejects.toThrow("invalid oneharness domain export options");
+		// A CLI that stops reading before the document is written is a failed
+		// call, not a hang: the broken pipe rejects it.
+		const deaf = resolve(directory, "deaf-cli.sh");
+		await writeFile(deaf, "#!/bin/sh\nexec 0<&-\nsleep 2\nexit 3\n", {
+			mode: 0o755,
+		});
+		await expect(
+			new OneHarness({ executable: deaf }).domainExport({
+				...request,
+				content: "x".repeat(8 * 1024 * 1024),
+			}),
+		).rejects.toThrow(/EPIPE/u);
 		const unavailable = new OneHarness({
 			executable: resolve(directory, "missing-cli"),
 		});

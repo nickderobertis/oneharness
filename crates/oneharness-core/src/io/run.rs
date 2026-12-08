@@ -1493,23 +1493,13 @@ fn run_inner(
         // settings join the isolation's instead of riding a flag of their own.
         let claude_isolation = isolation.as_ref().filter(|_| spec.id == "claude-code");
         let mut isolation_settings = claude_isolation.map(|isolation| isolation.claude_settings());
-        if let (Some(settings), ["--settings", mocked]) = (
+        if let (Some(settings), Some(mocked)) = (
             isolation_settings.as_mut(),
-            mock_args
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .as_slice(),
+            mock_wiring
+                .as_ref()
+                .and_then(|wiring| wiring.settings.get(spec.id)),
         ) {
-            let mocked = std::fs::read_to_string(mocked)
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .ok_or_else(|| OneharnessError::MockSetup {
-                    message: "could not read the mock hook settings to join the \
-                              confidentiality domain rules"
-                        .to_string(),
-                })?;
-            *settings = crate::domain::sync::deep_merge(&mocked, settings);
+            *settings = crate::domain::sync::deep_merge(mocked, settings);
             mock_args.clear();
         }
         extra.extend(mock_args);
@@ -2744,6 +2734,9 @@ struct MockWiring {
     snapshot: HookSnapshot,
     /// Temp settings files to delete afterwards (the `SettingsFlag` delivery).
     temp_files: Vec<std::path::PathBuf>,
+    /// What each of those files holds, by harness: a run that hands the same
+    /// harness more settings joins them to this instead of adding a flag.
+    settings: std::collections::HashMap<&'static str, serde_json::Value>,
     /// What the report records.
     rules: Option<serde_json::Value>,
     spy_file: Option<String>,
@@ -2893,6 +2886,7 @@ fn setup_mock(
         extra_args: std::collections::HashMap::new(),
         snapshot: HookSnapshot::default(),
         temp_files: Vec::new(),
+        settings: std::collections::HashMap::new(),
         rules: rules_value,
         spy_file: spy_str.clone(),
     };
@@ -2910,7 +2904,8 @@ fn setup_mock(
                     spec.id,
                     std::process::id()
                 ));
-                std::fs::write(&path, mock::settings_hooks_json(&command)).map_err(|err| {
+                let settings = mock::settings_hooks(&command);
+                std::fs::write(&path, settings.to_string()).map_err(|err| {
                     OneharnessError::MockSetup {
                         message: format!(
                             "could not write temp settings `{}`: {err}",
@@ -2920,6 +2915,7 @@ fn setup_mock(
                 })?;
                 let path_str = embed(&path)?;
                 wiring.temp_files.push(path);
+                wiring.settings.insert(spec.id, settings);
                 wiring
                     .extra_args
                     .insert(spec.id, vec![flag.to_string(), path_str]);

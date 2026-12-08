@@ -4688,6 +4688,9 @@ mod sealed_interrupt_tests {
                             Err(error) => panic!("interrupt request missing: {error}"),
                         }
                     };
+                    // A BSD accept (macOS's) hands back a stream that inherited
+                    // the listener's non-blocking flag; Linux's does not.
+                    stream.set_nonblocking(false).unwrap();
                     stream
                         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                         .unwrap();

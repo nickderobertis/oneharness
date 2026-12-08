@@ -488,6 +488,9 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
                 loop {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            // A BSD accept (macOS's) hands back a stream that
+                            // inherited the listener's non-blocking flag.
+                            stream.set_nonblocking(false).unwrap();
                             stream
                                 .set_read_timeout(Some(std::time::Duration::from_secs(
                                     if status == -4 { 15 } else { 2 },
@@ -628,6 +631,8 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
                     Err(error) => panic!("interrupt CLI never connected: {error}"),
                 }
             };
+            // As above: macOS's accept inherits the listener's non-blocking flag.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                 .unwrap();

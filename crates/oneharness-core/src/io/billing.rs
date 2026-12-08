@@ -61,8 +61,9 @@ pub fn prepare(
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
     let mut env = live.child_env();
+    let tmp = live.child_directory(&["tmp"]).map_err(|_| BillingFailure)?;
     for name in ["TMPDIR", "TMP", "TEMP"] {
-        env.push((name.into(), live.tmp().to_string_lossy().into_owned()));
+        env.push((name.into(), tmp.to_string_lossy().into_owned()));
     }
     let home_id = uuid::Uuid::now_v7().to_string();
     let home = live

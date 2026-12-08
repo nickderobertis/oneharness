@@ -699,6 +699,9 @@ pub fn run_supervised(
                 .open_live(&uuid::Uuid::now_v7().to_string())
                 .map_err(|_| sealed_error())?,
         };
+        // Prompt files are written through the area's `tmp` before any
+        // candidate's billing check, so it is an owned directory by then.
+        live.child_directory(&["tmp"]).map_err(|_| sealed_error())?;
         Some(SealedRun {
             domain,
             live,

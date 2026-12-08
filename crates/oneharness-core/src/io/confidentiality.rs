@@ -214,9 +214,18 @@ impl Domain {
             path: resolved,
         };
         // The area's own children are written through (prompt files, `TMPDIR`),
-        // so one replaced by a link would carry plaintext out of the area.
-        directory(&area.tmp())?;
-        directory(&area.work_dir())?;
+        // so one replaced by a link would carry plaintext out of the area. A
+        // closed area has neither, and validating one creates nothing.
+        for child in [area.tmp(), area.work_dir()] {
+            match fs::symlink_metadata(&child) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                    return Err(DomainError::Invalid);
+                }
+                Ok(_) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err(DomainError::Invalid),
+            }
+        }
         Ok(area)
     }
     fn key_path(&self) -> Result<PathBuf> {

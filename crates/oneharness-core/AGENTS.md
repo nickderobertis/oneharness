@@ -727,6 +727,15 @@ shape. When you add one:
   on what it reads). `sdk_schema::bundle` is the single Rust
   generation source for that envelope, `HistoryStreamEnvelope`, and the shared
   SDK contracts.
+- **A result's `skills_invoked` is `null` until a real transcript proves the
+  harness's shape.** `HarnessSpec.skill_invocation` names it
+  (`domain::skill_invocation`), and a harness with none reports `null` however
+  readable its transcript, never `[]`. Harnesses name a skill by its directory
+  and say where it lives only the first time they load it, so the declared
+  `name` is settled after the run (`io::skill_invocation`). A new shape ships
+  with its recording under `tests/fixtures/`, a journey in
+  `crates/oneharness-e2e/tests/skills_invoked.rs`, and the
+  `oh_skills_invoked_assert <id> <skills-root> [run-args…]` live phase.
 - Everything else in `startup_failure_reason` follows one question — *could this
   candidate have run the task at all?* — never *what did the outcome look
   like?*; classifying by outcome is this module's recurring category error. The

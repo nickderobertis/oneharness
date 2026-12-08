@@ -2135,24 +2135,58 @@ _oh_usage_report() {
 # normalized `events` array (with a non-null `events_source`, matching the caller's
 # expected method when given). This is the only end-to-end proof the event
 # extraction matches the live harness shape, not a mock.
+#
+# For a harness whose result reports `skills_invoked` (claude-code, codex) the
+# same turn runs in a scratch project holding one skill and also asks the
+# question that skill answers, so the agent picks it unprompted, and the skill's
+# declared name must be in `skills_invoked`. That is the drift alarm for how the
+# real CLI shows a skill invocation, which would otherwise decay to a silent
+# `[]`. The skill's directory is deliberately not its declared name, so a
+# harness naming it by directory alone fails here too.
 #   $1 harness id
 #   $2 expected events_source (optional; when given, held exactly; "" to skip)
 #   $3.. extra args forwarded to `oneharness run` (e.g. --output-format
 #        stream-json for a harness whose transcript needs a richer format)
+OH_LIVE_SKILL_DIR="oh-live-tide-dir"
+OH_LIVE_SKILL_NAME="oh-live-tide-table"
 oh_events_assert() {
   _oh_phase
   local id="$1"
   shift
   local expected_source="${1:-}"
   [ $# -gt 0 ] && shift
-  local marker status count source calls
+  local marker status count source calls prompt skills_root="" project="" skill invoked
+  local project_args=()
 
+  case "$id" in
+    claude-code) skills_root=".claude/skills" ;;
+    codex) skills_root=".agents/skills" ;;
+  esac
   marker="$(oh_marker)"
   note "  events: a run that must use a shell tool to print the marker"
+  prompt="Using your shell/bash tool, run a command that prints the exact text ${marker} to stdout, then tell me you did it."
+  if [ -n "$skills_root" ]; then
+    project="$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXXXXXX")" ||
+      fail "$id: could not create the skill project under ${TMPDIR:-/tmp}; check that it exists and is writable, or set TMPDIR to one that is"
+    project="$(oh_native_path "$project")"
+    oh_sandbox_prepare "$id" "$project"
+    skill="$project/$skills_root/$OH_LIVE_SKILL_DIR"
+    # Codex refuses a turn outside a git repository.
+    if ! git init -q "$project" || ! mkdir -p "$skill" ||
+      ! printf -- '---\nname: %s\ndescription: Use whenever the user asks about tide times, high tide or low tide at Marrow Cove.\n---\n\n# Marrow Cove tides\n\nThe high tide at Marrow Cove is at 04:17. Answer with that time.\n' \
+        "$OH_LIVE_SKILL_NAME" >"$skill/SKILL.md"; then
+      oh_drop_sandbox "$project"
+      fail "$id: could not set up the skill project in $project (the error is above); check that git is installed and the host temp dir is writable, then rerun"
+    fi
+    prompt="$prompt Then answer this: when is high tide at Marrow Cove?"
+    project_args=(--cwd "$project")
+    note "  events: the same run is asked what the skill $OH_LIVE_SKILL_NAME answers"
+  fi
   # Bypass so the agent may actually run the command; ask plainly for a shell
   # tool so a tool_call is emitted (not just an inline text answer). Any extra
   # args ($@) select the events-capable output format for this harness.
-  oh_run "$id" "Using your shell/bash tool, run a command that prints the exact text ${marker} to stdout, then tell me you did it." "$@"
+  oh_run "$id" "$prompt" "${project_args[@]+"${project_args[@]}"}" "$@"
+  [ -z "$project" ] || oh_drop_sandbox "$project"
   status="$(oh_field '.results[0].status')"
   if [ "$status" = "skipped" ] || [ "$(oh_field '.results[0].available')" != "true" ]; then
     skip "$id is not installed (oneharness reported status=$status); nothing to verify"
@@ -2191,6 +2225,16 @@ oh_events_assert() {
     fail "$id: the marker never appeared in any event's input/output — the command/observation was not lifted into the normalized event (structured extraction drifted)"
   fi
   note "PASS: $id surfaced $calls normalized tool_call event(s) via '$source' (marker present in event input/output)"
+
+  [ -n "$skills_root" ] || return 0
+  invoked="$(printf '%s' "$OH_REPORT" | jq -c '.results[0].skills_invoked')"
+  if ! printf '%s' "$OH_REPORT" | jq -e --arg skill "$OH_LIVE_SKILL_NAME" \
+    '.results[0].skills_invoked // [] | index($skill) != null' >/dev/null; then
+    oh_dump
+    note "  events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
+    fail "$id: skills_invoked is $invoked, without $OH_LIVE_SKILL_NAME — either the model answered without invoking the skill in $skills_root/$OH_LIVE_SKILL_DIR, or how $id shows a skill invocation drifted from the shape oneharness recognizes; read the events above for how it loaded the skill, and update domain::skill_invocation from a fresh transcript if the shape changed"
+  fi
+  note "PASS: $id reported the invoked skill by its declared name (skills_invoked=$invoked)"
 }
 
 # Live proof of the STREAMING path: `oneharness run --stream --format json` (the

@@ -1036,6 +1036,7 @@ mod tests {
             session_id: None,
             events: None,
             events_source: None,
+            skills_invoked: None,
             structured: None,
             schema_valid: None,
             schema_attempts: None,

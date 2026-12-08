@@ -47,6 +47,7 @@ $ oneharness run --all --run-mode parallel --prompt "Reply with the single word:
       "observed_model": null,
       "events": null,
       "events_source": null,
+      "skills_invoked": null,
       "failure_kind": null,
       "work": null,
       "failure_kind_source": null,
@@ -1656,14 +1657,14 @@ invalidating earlier ones):
 
   <!-- llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] This is the user-facing statement of where each Claude Code `calls` entry's figures come from, which the task requires here; its drift gate is the behavior, pinned through the real binary by `crates/oneharness-e2e/tests/lean_session.rs` (the one-call, two-call, schema re-ask and malformed-stream journeys assert the flag in argv and each call's figures). -->
 
-  | harness | events via | `events_source` |
-  |---------|------------|-----------------|
-  | `opencode` | `json` (default) | `json:opencode-parts` |
-  | `cursor` | `stream-json` (default) | `stream-json:cursor-tool-calls` |
-  | `claude-code` | `--events` → `stream-json` (adds the required `--verbose`, and `--include-partial-messages` for per-call usage) | `stream-json:content-blocks` |
-  | `codex` | `exec --json` (default; `--events` needs no upgrade) | `json:codex-items` |
-  | `qwen` | `--events` → `--output-format stream-json` | `stream-json:content-blocks` |
-  | `goose`, `crush`, `copilot` | no machine-readable transcript headlessly | — (null) |
+  | harness | events via | `events_source` | `skills_invoked` |
+  |---------|------------|-----------------|------------------|
+  | `opencode` | `json` (default) | `json:opencode-parts` | — (null) |
+  | `cursor` | `stream-json` (default) | `stream-json:cursor-tool-calls` | — (null) |
+  | `claude-code` | `--events` → `stream-json` (adds the required `--verbose`, and `--include-partial-messages` for per-call usage) | `stream-json:content-blocks` | reported |
+  | `codex` | `exec --json` (default; `--events` needs no upgrade) | `json:codex-items` | reported |
+  | `qwen` | `--events` → `--output-format stream-json` | `stream-json:content-blocks` | — (null) |
+  | `goose`, `crush`, `copilot` | no machine-readable transcript headlessly | — (null) | — (null) |
 
   <!-- llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate] -->
 
@@ -1693,6 +1694,27 @@ invalidating earlier ones):
   A config that asks for streaming on a selection that cannot stream raises the
   same loud usage error the flag does — turn it off for that call with
   `--no-stream`.
+- `skills_invoked` — the **skills the agent invoked** during the run, so a
+  consumer can ask "did this prompt make the agent pick skill X" without
+  knowing how each harness shows it. `null`, or an array of strings: each is
+  the `name` a skill's `SKILL.md` front matter declares, in order of first
+  invocation, each name at most once, and `[]` when oneharness read the run's
+  transcript and found no skill invoked. It is `null` when the run carries no
+  transcript oneharness reads (`events_source` is `null`), or when oneharness
+  recognizes no skill-invocation shape for that harness, so a non-null value
+  needs the transcript asked for the way `events` does (`--events` or
+  `--stream`). `claude-code` and `codex` report it (the last column of the
+  table above), each held to its real CLI by a live e2e
+  (`oh_skills_invoked_assert`); every other harness reports `null`, never a
+  misleading `[]`.
+
+  A harness identifies a skill by its directory, so the declared name is taken
+  from the front matter the transcript itself shows, else from the `SKILL.md`
+  the transcript points at, read once the run has ended. When neither yields
+  one (the file is gone, or declares no `name`), the string is the name of the
+  skill's directory, which is the same name for any skill following the Agent
+  Skills rule that `name` matches its directory. A recognized invocation is
+  never dropped.
 - `failure_kind` / `failure_kind_source` — on a non-zero run, a coarse reason
   (`auth`, `rate_limit`, `model_not_found`, `quota`, `session_not_found`,
   `untrusted_directory`, `input_too_large`, `model_mismatch`) so a

@@ -77,6 +77,7 @@ use crate::io::run_overlay::{self, HelperLaunch, RunOverlay};
 use crate::io::runner::{self, Job, NextRun, Outcome, ProcessSupervisor, SpawnControls};
 use crate::io::server_pool;
 use crate::io::session as session_io;
+use crate::io::skill_invocation as skill_invocation_io;
 use crate::io::skill_ledger::{HeldSkill, SkillLedger};
 use crate::skills::{self, LoadedSkill};
 use std::path::PathBuf;
@@ -2054,6 +2055,7 @@ pub fn run_supervised(
             }
         }
         apply_result_identity(result, selected_id);
+        result.skills_invoked = skill_invocation_io::names(spec, result, &project_start);
         calls_plan.earlier_attempts = earlier_attempts.get(index).cloned().unwrap_or_default();
         lean_io::attach(result, calls_plan);
     }
@@ -4910,6 +4912,7 @@ fn planned_result(
         session_id: None,
         events: None,
         events_source: None,
+        skills_invoked: None,
         structured: None,
         schema_valid: None,
         schema_attempts: None,
@@ -4959,6 +4962,7 @@ fn skipped_result(
         session_id: None,
         events: None,
         events_source: None,
+        skills_invoked: None,
         structured: None,
         schema_valid: None,
         schema_attempts: None,
@@ -5467,6 +5471,7 @@ fn executed_result(
         session_id,
         events: normalized_events,
         events_source,
+        skills_invoked: None,
         structured,
         schema_valid,
         schema_attempts,
@@ -6643,6 +6648,7 @@ mod tests {
             session_id: None,
             events: None,
             events_source: None,
+            skills_invoked: None,
             structured: None,
             schema_valid: None,
             schema_attempts: None,
@@ -7184,6 +7190,7 @@ mod tests {
             install_hint: "",
             output_format: OutputFormat::Text,
             events_format: None,
+            skill_invocation: None,
             telemetry: None,
             supports_resume: false,
             session_formats: &[],

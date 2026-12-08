@@ -332,8 +332,9 @@ fn a_claude_code_skill_call_that_failed_is_not_reported() {
 }
 
 /// Composed: `Skill` blocks carrying no call id or no skill name are no
-/// invocation, and a loaded-skill message no `Skill` result precedes gives no
-/// skill a directory.
+/// invocation, and a loaded-skill message gives a skill its directory only
+/// straight after that skill's own result: one before any result, or after
+/// another tool's, belongs to no call.
 #[test]
 fn a_claude_code_skill_block_naming_no_call_or_no_skill_is_not_reported() {
     let line = |role: &str, block: Value| {
@@ -346,7 +347,7 @@ fn a_claude_code_skill_block_naming_no_call_or_no_skill_is_not_reported() {
         project.skill_dir(".claude/skills", "stray").display()
     );
     let transcript = [
-        line("user", serde_json::json!({"type": "text", "text": stray})),
+        line("user", serde_json::json!({"type": "text", "text": stray.clone()})),
         line(
             "assistant",
             serde_json::json!({"type": "tool_use", "name": "Skill", "input": {"skill": "no-id"}}),
@@ -359,6 +360,15 @@ fn a_claude_code_skill_block_naming_no_call_or_no_skill_is_not_reported() {
             "assistant",
             serde_json::json!({"type": "tool_use", "id": "toolu_stray", "name": "Skill", "input": {"skill": "stray"}}),
         ),
+        line(
+            "user",
+            serde_json::json!({"type": "tool_result", "tool_use_id": "toolu_stray", "content": "Launching skill: stray"}),
+        ),
+        line(
+            "user",
+            serde_json::json!({"type": "tool_result", "tool_use_id": "toolu_bash", "content": "ok"}),
+        ),
+        line("user", serde_json::json!({"type": "text", "text": stray})),
     ]
     .join("\n");
     assert_eq!(
@@ -398,6 +408,59 @@ fn codex_reads_the_name_of_a_skill_md_the_run_directory_holds() {
     assert_eq!(
         project.skills_invoked("codex", &transcript),
         serde_json::json!(["tide-dir", "ledger-format"])
+    );
+}
+
+/// Composed: what a later read of a skill shows completes what an earlier one
+/// left open, and the skill keeps its first place.
+#[test]
+fn a_later_codex_read_supplies_the_name_an_earlier_one_did_not_show() {
+    let project = Project::new("codex-later-read");
+    let transcript = [
+        codex_command(
+            "cat skills/first/SKILL.md skills/second/SKILL.md".into(),
+            &front_matter("shown-once"),
+            "completed",
+        ),
+        codex_command(
+            "cat skills/second/SKILL.md".into(),
+            &front_matter("second-declared"),
+            "completed",
+        ),
+    ]
+    .join("\n");
+    assert_eq!(
+        project.skills_invoked("codex", &transcript),
+        serde_json::json!(["first", "second-declared"])
+    );
+}
+
+/// Composed: a skill's file is found however the shell spells its path. A
+/// Windows path names its directory after a backslash, and a quoted absolute
+/// path is read where it points, whatever the run's directory.
+#[test]
+fn a_codex_skill_path_is_read_with_backslashes_or_quotes() {
+    let project = Project::new("codex-path-spellings");
+    project.skill("elsewhere/skills", "quoted", "quoted-on-disk");
+    let quoted = project
+        .skill_dir("elsewhere/skills", "quoted")
+        .join("SKILL.md");
+    let transcript = [
+        codex_command(
+            r"Get-Content C:\Users\dev\.codex\skills\win-skill\SKILL.md".into(),
+            &front_matter("win-declared"),
+            "completed",
+        ),
+        codex_command(
+            format!("(cat '{}')|head -99", quoted.display()).into(),
+            &format!("{}{}", front_matter("one"), front_matter("two")),
+            "completed",
+        ),
+    ]
+    .join("\n");
+    assert_eq!(
+        project.skills_invoked("codex", &transcript),
+        serde_json::json!(["win-declared", "quoted-on-disk"])
     );
 }
 

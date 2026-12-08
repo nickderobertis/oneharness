@@ -387,10 +387,10 @@ fn add_history_line_conditions(value: &mut serde_json::Value) {
                 return;
             };
             if properties.contains_key("history_id") && properties.contains_key("started") {
-                object["properties"]["schema_version"] =
-                    versions_schema(&crate::domain::history::versions_from(
-                        crate::domain::history::FIRST_RUN_STARTED_SCHEMA_VERSION,
-                    ));
+                object["properties"]["schema_version"] = versions_schema(&[
+                    crate::domain::history::FIRST_RUN_STARTED_SCHEMA_VERSION,
+                    crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,
+                ]);
                 return;
             }
             if properties.contains_key("run_id") && properties.contains_key("event") {
@@ -922,6 +922,35 @@ fn forbid_record_event_timing_source(schema: &mut serde_json::Value) {
     forbid_action_event_timing_source(&mut schema["properties"]["events"]["items"]);
 }
 
+/// A domain shape identifies tool activity by counts, never provider call ids.
+fn allow_shape_tool_identity(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(values) => values.iter_mut().for_each(allow_shape_tool_identity),
+        serde_json::Value::Object(object) => {
+            object.values_mut().for_each(allow_shape_tool_identity);
+            if object
+                .get("properties")
+                .and_then(|p| p.get("kind"))
+                .and_then(|k| k.get("const"))
+                .and_then(serde_json::Value::as_str)
+                == Some("tool_call")
+            {
+                if let Some(required) = object
+                    .get_mut("required")
+                    .and_then(serde_json::Value::as_array_mut)
+                {
+                    required.retain(|field| field != "tool_call_id");
+                }
+                object.insert("anyOf".to_owned(), serde_json::json!([
+                    {"type": "object", "properties": {"tool_call_id": {"type": "string", "minLength": 1}}, "required": ["tool_call_id"]},
+                    {"type": "object", "properties": {"chars": {"type": "integer", "minimum": 0}}, "required": ["chars"]}
+                ]));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn add_v03_condition(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Array(values) => values.iter_mut().for_each(add_v03_condition),
@@ -1125,6 +1154,15 @@ fn add_v03_condition(value: &mut serde_json::Value) {
                         "required": ["kind", "name", "input", "output", "index"]
                     }
                 });
+                allow_shape_tool_identity(&mut current["properties"]["events"]);
+                let identity_gate = serde_json::json!({"anyOf": [
+                    {"type": "object", "properties": {"domain": {"type": "string"}}, "required": ["domain"]},
+                    {"type": "object", "properties": {"events": {"type": ["array", "null"], "items": {"anyOf": [
+                        {"type": "object", "properties": {"kind": {"enum": ["message", "reasoning", "tool_result"]}}},
+                        {"type": "object", "properties": {"tool_call_id": {"type": "string", "minLength": 1}}, "required": ["tool_call_id"]}
+                    ]}}}}
+                ]});
+                current = serde_json::json!({"allOf": [current, identity_gate]});
                 object.clear();
                 object.extend(metadata);
                 object.insert(

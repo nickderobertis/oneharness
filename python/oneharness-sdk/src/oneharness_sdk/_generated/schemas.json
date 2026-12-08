@@ -2159,8 +2159,6 @@
                   "schema_version": {
                     "enum": [
                       "1.11",
-                      "1.12",
-                      "1.13",
                       "1.14"
                     ],
                     "type": "string"
@@ -2177,7 +2175,6 @@
                   "schema_version",
                   "history_id",
                   "harness_id",
-                  "prompt",
                   "started",
                   "type"
                 ],
@@ -6271,478 +6268,636 @@
       {
         "allOf": [
           {
-            "properties": {
-              "domain": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "duration_ms": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "error": {
-                "description": "Best-effort normalized failure text for a run that did not succeed: the\nharness's own diagnostic as oneharness captured it on stderr, or\noneharness's own message when it generated one (a spawn failure, a\ntimeout, a binary that is not installed). This is the *only* place a\nrecord quotes the process's own bytes, and it is deliberately narrow \u2014\ntrimmed, bounded to [`ERROR_MAX`] characters, and written only for a run\nthat failed. `failure_kind` says what class of failure it was; this says\nwhat the harness actually reported, which is what an operator reads when\nthe class is unclassified. Never derived from stdout, so it can never\nstand in for provider output the run did not produce. Omitted on the wire\nwhen absent, and gated to [`FIRST_ERROR_SCHEMA_VERSION`].",
-                "maxLength": 2048,
-                "minLength": 1,
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "events": {
-                "description": "Best-effort normalized tool-call events; `null` when the harness exposes\nno machine-readable trace.",
-                "items": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ActionEvent"
-                        },
-                        {
-                          "properties": {
-                            "duration_ms": {
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "finished_at": {
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "tool_call",
-                              "type": "string"
-                            },
-                            "started_at": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "const": "completed",
-                              "type": "string"
-                            },
-                            "tool_call_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "tool_call_id",
-                            "started_at",
-                            "status",
-                            "finished_at",
-                            "duration_ms"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ActionEvent"
-                        },
-                        {
-                          "properties": {
-                            "duration_ms": {
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "finished_at": {
-                              "type": "string"
-                            },
-                            "kind": {
-                              "const": "tool_call",
-                              "type": "string"
-                            },
-                            "started_at": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "const": "failed",
-                              "type": "string"
-                            },
-                            "tool_call_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "tool_call_id",
-                            "started_at",
-                            "status",
-                            "finished_at",
-                            "duration_ms"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ActionEvent"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "tool_call",
-                              "type": "string"
-                            },
-                            "started_at": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "const": "timeout",
-                              "type": "string"
-                            },
-                            "tool_call_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "tool_call_id",
-                            "started_at",
-                            "status"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ActionEvent"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "tool_call",
-                              "type": "string"
-                            },
-                            "started_at": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "const": "interrupted",
-                              "type": "string"
-                            },
-                            "tool_call_id": {
-                              "minLength": 1,
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "tool_call_id",
-                            "started_at",
-                            "status"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ActionEvent"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "const": "tool_result",
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/ActionEvent"
-                        },
-                        {
-                          "properties": {
-                            "kind": {
-                              "enum": [
-                                "message",
-                                "reasoning"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                "type": [
-                  "array",
-                  "null"
-                ]
-              },
-              "exit_code": {
-                "format": "int32",
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "failure_kind": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/FailureKind"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Best-effort classified failure reason (see [`FailureKind`]); `null` when\nunclassified."
-              },
-              "finished_at": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "harness": {
-                "description": "Canonical harness id (e.g. `claude-code`).",
-                "type": "string"
-              },
-              "harness_id": {
-                "type": "string"
-              },
-              "history_id": {
-                "description": "Globally unique, time-ordered record id. This is also the cursor accepted\nby `history watch --after` and the exact id accepted by history lookup.",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                "type": "string"
-              },
-              "labels": {
-                "$ref": "#/$defs/HistoryLabels",
-                "description": "Caller-supplied metadata used to select related task-graph records.\nOmitted on the wire when empty for additive compatibility."
-              },
-              "model": {
-                "description": "The model this run **requested** \u2014 the value oneharness put on the\nharness's model flag or protocol frame \u2014 if any. Copied from\n[`RunResult::model`], so it keeps meaning the requested model even where\n`observed_model` below is present.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "model_ms": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "name": {
-                "description": "The human-meaningful session name (see [`session_name`]); repeated on\nevery record so a reader can resolve a session by name from any line.",
-                "type": "string"
-              },
-              "observed_model": {
-                "description": "The model the harness **itself** reported the conversation would run\nunder, read off its own protocol before any token was spent \u2014 for codex\nover `app-server`, `result.model` of the `thread/start` /\n`thread/resume` response. Copied from [`RunResult::observed_model`]:\nnever inferred and never copied from `model`, and omitted on the wire on\nevery path that reports none.\n\nOn a completed app-server turn the two agree, because a turn whose\nreported model differed from the requested one was refused before it\nran (`model_mismatch`) \u2014 so a completed record's `model` is what codex\nran, and the record can no longer say one model while another was\nbilled. They differ only on such a refused record, and where no model\nwas requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "observed_tool_ms": false,
-              "permission_mode": {
-                "$ref": "#/$defs/PermissionMode",
-                "description": "The normalized approval mode requested for the run."
-              },
-              "project": {
-                "description": "The project directory the run operated in (the real path, not the\non-disk slug), so the list view can show where a session ran.",
-                "type": "string"
-              },
-              "prompt": {
-                "description": "The prompt this harness run received (its own, on a batch run; else the\nrun's single prompt).",
-                "type": "string"
-              },
-              "schema_version": {
-                "enum": [
-                  "1.2",
-                  "1.3",
-                  "1.4",
-                  "1.5",
-                  "1.6",
-                  "1.7",
-                  "1.8",
-                  "1.9",
-                  "1.10",
-                  "1.11",
-                  "1.12",
-                  "1.13",
-                  "1.14"
-                ],
-                "type": "string"
-              },
-              "session": {
-                "description": "The oneharness session id this run belongs to (the history file's stem).",
-                "type": "string"
-              },
-              "session_id": {
-                "description": "The harness's own continuation id, when it exposed one; `null` otherwise.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "skills": {
-                "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
-                "items": {
-                  "$ref": "#/$defs/SkillDelivery"
-                },
-                "type": "array"
-              },
-              "started_at": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "status": {
-                "$ref": "#/$defs/Status"
-              },
-              "text": {
-                "description": "Best-effort final assistant text; `null` when extraction was impossible.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "text_chars": {
-                "format": "uint64",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "text_source": {
-                "description": "How `text` was extracted; `null` when absent.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "time_to_first_token_ms": {
-                "format": "uint128",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "timestamp": {
-                "description": "RFC3339 UTC instant the record was written (append time).",
-                "type": "string"
-              },
-              "tool_ms": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "usage": {
-                "$ref": "#/$defs/Usage",
-                "description": "Best-effort token/cost accounting (every field `null` when unreported)."
-              },
-              "variant": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "work": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/RunWork"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "What a run that failed with **nothing to classify** has to show for\nitself: [`RunWork::Done`] where the harness recorded a tool call or billed\nusage, [`RunWork::None`] where nothing says it got that far. Copied from\n[`RunResult::work`] \u2014 one value with one source, like every signal here \u2014\nand omitted on the wire on every other run, since a success raises the\nquestion and a classified failure has already answered it.\n\nThis is the field that tells apart, for a reader of the record, the two\nthings an unexplained failure can be: a candidate that never got started,\nand one that ran the task and lost. Without it both are a `nonzero` line with a\nnull `failure_kind` and empty accounting, and a chain that stopped at the\nfirst reads exactly like a chain that stopped at the second. Gated to\n[`FIRST_WORK_EVIDENCE_SCHEMA_VERSION`]."
-              }
-            },
-            "required": [
-              "schema_version",
-              "history_id",
-              "session",
-              "name",
-              "project",
-              "timestamp",
-              "harness",
-              "model",
-              "prompt",
-              "permission_mode",
-              "status",
-              "exit_code",
-              "duration_ms",
-              "finished_at",
-              "text",
-              "text_source",
-              "usage",
-              "session_id",
-              "events",
-              "failure_kind",
-              "harness_id",
-              "started_at",
-              "model_ms",
-              "tool_ms"
-            ],
-            "type": "object"
-          },
-          {
-            "anyOf": [
-              {
-                "properties": {
-                  "schema_version": {
-                    "enum": [
-                      "1.14"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "type": "object"
-              },
+            "allOf": [
               {
                 "properties": {
                   "domain": {
-                    "type": "null"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
-                  "event": {
-                    "properties": {
-                      "category": {
-                        "type": "null"
-                      },
-                      "chars": {
-                        "type": "null"
-                      }
-                    },
-                    "type": "object"
+                  "duration_ms": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "error": {
+                    "description": "Best-effort normalized failure text for a run that did not succeed: the\nharness's own diagnostic as oneharness captured it on stderr, or\noneharness's own message when it generated one (a spawn failure, a\ntimeout, a binary that is not installed). This is the *only* place a\nrecord quotes the process's own bytes, and it is deliberately narrow \u2014\ntrimmed, bounded to [`ERROR_MAX`] characters, and written only for a run\nthat failed. `failure_kind` says what class of failure it was; this says\nwhat the harness actually reported, which is what an operator reads when\nthe class is unclassified. Never derived from stdout, so it can never\nstand in for provider output the run did not produce. Omitted on the wire\nwhen absent, and gated to [`FIRST_ERROR_SCHEMA_VERSION`].",
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "events": {
+                    "description": "Best-effort normalized tool-call events; `null` when the harness exposes\nno machine-readable trace.",
                     "items": {
-                      "properties": {
-                        "category": {
-                          "type": "null"
+                      "oneOf": [
+                        {
+                          "allOf": [
+                            {
+                              "$ref": "#/$defs/ActionEvent"
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "properties": {
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "tool_call_id"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "properties": {
+                                    "chars": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "chars"
+                                  ],
+                                  "type": "object"
+                                }
+                              ],
+                              "properties": {
+                                "duration_ms": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "finished_at": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "tool_call",
+                                  "type": "string"
+                                },
+                                "started_at": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "const": "completed",
+                                  "type": "string"
+                                },
+                                "tool_call_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "started_at",
+                                "status",
+                                "finished_at",
+                                "duration_ms"
+                              ],
+                              "type": "object"
+                            }
+                          ]
                         },
-                        "chars": {
-                          "type": "null"
+                        {
+                          "allOf": [
+                            {
+                              "$ref": "#/$defs/ActionEvent"
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "properties": {
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "tool_call_id"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "properties": {
+                                    "chars": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "chars"
+                                  ],
+                                  "type": "object"
+                                }
+                              ],
+                              "properties": {
+                                "duration_ms": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "finished_at": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "tool_call",
+                                  "type": "string"
+                                },
+                                "started_at": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "const": "failed",
+                                  "type": "string"
+                                },
+                                "tool_call_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "started_at",
+                                "status",
+                                "finished_at",
+                                "duration_ms"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "$ref": "#/$defs/ActionEvent"
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "properties": {
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "tool_call_id"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "properties": {
+                                    "chars": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "chars"
+                                  ],
+                                  "type": "object"
+                                }
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "const": "tool_call",
+                                  "type": "string"
+                                },
+                                "started_at": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "const": "timeout",
+                                  "type": "string"
+                                },
+                                "tool_call_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "started_at",
+                                "status"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "$ref": "#/$defs/ActionEvent"
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "properties": {
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "tool_call_id"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "properties": {
+                                    "chars": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "chars"
+                                  ],
+                                  "type": "object"
+                                }
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "const": "tool_call",
+                                  "type": "string"
+                                },
+                                "started_at": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "const": "interrupted",
+                                  "type": "string"
+                                },
+                                "tool_call_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "started_at",
+                                "status"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "$ref": "#/$defs/ActionEvent"
+                            },
+                            {
+                              "properties": {
+                                "kind": {
+                                  "const": "tool_result",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "$ref": "#/$defs/ActionEvent"
+                            },
+                            {
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "message",
+                                    "reasoning"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ]
                         }
-                      },
-                      "type": "object"
+                      ]
                     },
                     "type": [
                       "array",
                       "null"
                     ]
                   },
+                  "exit_code": {
+                    "format": "int32",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "failure_kind": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/FailureKind"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Best-effort classified failure reason (see [`FailureKind`]); `null` when\nunclassified."
+                  },
+                  "finished_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "harness": {
+                    "description": "Canonical harness id (e.g. `claude-code`).",
+                    "type": "string"
+                  },
+                  "harness_id": {
+                    "type": "string"
+                  },
+                  "history_id": {
+                    "description": "Globally unique, time-ordered record id. This is also the cursor accepted\nby `history watch --after` and the exact id accepted by history lookup.",
+                    "maxLength": 36,
+                    "minLength": 36,
+                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                    "type": "string"
+                  },
+                  "labels": {
+                    "$ref": "#/$defs/HistoryLabels",
+                    "description": "Caller-supplied metadata used to select related task-graph records.\nOmitted on the wire when empty for additive compatibility."
+                  },
+                  "model": {
+                    "description": "The model this run **requested** \u2014 the value oneharness put on the\nharness's model flag or protocol frame \u2014 if any. Copied from\n[`RunResult::model`], so it keeps meaning the requested model even where\n`observed_model` below is present.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model_ms": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "description": "The human-meaningful session name (see [`session_name`]); repeated on\nevery record so a reader can resolve a session by name from any line.",
+                    "type": "string"
+                  },
+                  "observed_model": {
+                    "description": "The model the harness **itself** reported the conversation would run\nunder, read off its own protocol before any token was spent \u2014 for codex\nover `app-server`, `result.model` of the `thread/start` /\n`thread/resume` response. Copied from [`RunResult::observed_model`]:\nnever inferred and never copied from `model`, and omitted on the wire on\nevery path that reports none.\n\nOn a completed app-server turn the two agree, because a turn whose\nreported model differed from the requested one was refused before it\nran (`model_mismatch`) \u2014 so a completed record's `model` is what codex\nran, and the record can no longer say one model while another was\nbilled. They differ only on such a refused record, and where no model\nwas requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "observed_tool_ms": false,
+                  "permission_mode": {
+                    "$ref": "#/$defs/PermissionMode",
+                    "description": "The normalized approval mode requested for the run."
+                  },
+                  "project": {
+                    "description": "The project directory the run operated in (the real path, not the\non-disk slug), so the list view can show where a session ran.",
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "description": "The prompt this harness run received (its own, on a batch run; else the\nrun's single prompt).",
+                    "type": "string"
+                  },
+                  "schema_version": {
+                    "enum": [
+                      "1.2",
+                      "1.3",
+                      "1.4",
+                      "1.5",
+                      "1.6",
+                      "1.7",
+                      "1.8",
+                      "1.9",
+                      "1.10",
+                      "1.11",
+                      "1.12",
+                      "1.13",
+                      "1.14"
+                    ],
+                    "type": "string"
+                  },
+                  "session": {
+                    "description": "The oneharness session id this run belongs to (the history file's stem).",
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "description": "The harness's own continuation id, when it exposed one; `null` otherwise.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "skills": {
+                    "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                    "items": {
+                      "$ref": "#/$defs/SkillDelivery"
+                    },
+                    "type": "array"
+                  },
+                  "started_at": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "status": {
+                    "$ref": "#/$defs/Status"
+                  },
+                  "text": {
+                    "description": "Best-effort final assistant text; `null` when extraction was impossible.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "text_chars": {
-                    "type": "null"
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "text_source": {
+                    "description": "How `text` was extracted; `null` when absent.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "time_to_first_token_ms": {
+                    "format": "uint128",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "timestamp": {
+                    "description": "RFC3339 UTC instant the record was written (append time).",
+                    "type": "string"
+                  },
+                  "tool_ms": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usage": {
+                    "$ref": "#/$defs/Usage",
+                    "description": "Best-effort token/cost accounting (every field `null` when unreported)."
+                  },
+                  "variant": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "work": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/RunWork"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "What a run that failed with **nothing to classify** has to show for\nitself: [`RunWork::Done`] where the harness recorded a tool call or billed\nusage, [`RunWork::None`] where nothing says it got that far. Copied from\n[`RunResult::work`] \u2014 one value with one source, like every signal here \u2014\nand omitted on the wire on every other run, since a success raises the\nquestion and a classified failure has already answered it.\n\nThis is the field that tells apart, for a reader of the record, the two\nthings an unexplained failure can be: a candidate that never got started,\nand one that ran the task and lost. Without it both are a `nonzero` line with a\nnull `failure_kind` and empty accounting, and a chain that stopped at the\nfirst reads exactly like a chain that stopped at the second. Gated to\n[`FIRST_WORK_EVIDENCE_SCHEMA_VERSION`]."
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "history_id",
+                  "session",
+                  "name",
+                  "project",
+                  "timestamp",
+                  "harness",
+                  "model",
+                  "prompt",
+                  "permission_mode",
+                  "status",
+                  "exit_code",
+                  "duration_ms",
+                  "finished_at",
+                  "text",
+                  "text_source",
+                  "usage",
+                  "session_id",
+                  "events",
+                  "failure_kind",
+                  "harness_id",
+                  "started_at",
+                  "model_ms",
+                  "tool_ms"
+                ],
+                "type": "object"
+              },
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "schema_version": {
+                        "enum": [
+                          "1.14"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "domain": {
+                        "type": "null"
+                      },
+                      "event": {
+                        "properties": {
+                          "category": {
+                            "type": "null"
+                          },
+                          "chars": {
+                            "type": "null"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "events": {
+                        "items": {
+                          "properties": {
+                            "category": {
+                              "type": "null"
+                            },
+                            "chars": {
+                              "type": "null"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ]
+                      },
+                      "text_chars": {
+                        "type": "null"
+                      }
+                    },
+                    "type": "object"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "domain"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "events": {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "message",
+                                "reasoning",
+                                "tool_result"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "tool_call_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "tool_call_id"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
                   }
                 },
                 "type": "object"
@@ -10211,478 +10366,636 @@
           {
             "allOf": [
               {
-                "properties": {
-                  "domain": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "duration_ms": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "error": {
-                    "description": "Best-effort normalized failure text for a run that did not succeed: the\nharness's own diagnostic as oneharness captured it on stderr, or\noneharness's own message when it generated one (a spawn failure, a\ntimeout, a binary that is not installed). This is the *only* place a\nrecord quotes the process's own bytes, and it is deliberately narrow \u2014\ntrimmed, bounded to [`ERROR_MAX`] characters, and written only for a run\nthat failed. `failure_kind` says what class of failure it was; this says\nwhat the harness actually reported, which is what an operator reads when\nthe class is unclassified. Never derived from stdout, so it can never\nstand in for provider output the run did not produce. Omitted on the wire\nwhen absent, and gated to [`FIRST_ERROR_SCHEMA_VERSION`].",
-                    "maxLength": 2048,
-                    "minLength": 1,
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "events": {
-                    "description": "Best-effort normalized tool-call events; `null` when the harness exposes\nno machine-readable trace.",
-                    "items": {
-                      "oneOf": [
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "duration_ms": {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "finished_at": {
-                                  "type": "string"
-                                },
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "completed",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status",
-                                "finished_at",
-                                "duration_ms"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "duration_ms": {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "finished_at": {
-                                  "type": "string"
-                                },
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "failed",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status",
-                                "finished_at",
-                                "duration_ms"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "timeout",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "interrupted",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "const": "tool_result",
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "enum": [
-                                    "message",
-                                    "reasoning"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    "type": [
-                      "array",
-                      "null"
-                    ]
-                  },
-                  "exit_code": {
-                    "format": "int32",
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "failure_kind": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/FailureKind"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Best-effort classified failure reason (see [`FailureKind`]); `null` when\nunclassified."
-                  },
-                  "finished_at": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "harness": {
-                    "description": "Canonical harness id (e.g. `claude-code`).",
-                    "type": "string"
-                  },
-                  "harness_id": {
-                    "type": "string"
-                  },
-                  "history_id": {
-                    "description": "Globally unique, time-ordered record id. This is also the cursor accepted\nby `history watch --after` and the exact id accepted by history lookup.",
-                    "maxLength": 36,
-                    "minLength": 36,
-                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "type": "string"
-                  },
-                  "labels": {
-                    "$ref": "#/$defs/HistoryLabels",
-                    "description": "Caller-supplied metadata used to select related task-graph records.\nOmitted on the wire when empty for additive compatibility."
-                  },
-                  "model": {
-                    "description": "The model this run **requested** \u2014 the value oneharness put on the\nharness's model flag or protocol frame \u2014 if any. Copied from\n[`RunResult::model`], so it keeps meaning the requested model even where\n`observed_model` below is present.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "model_ms": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "description": "The human-meaningful session name (see [`session_name`]); repeated on\nevery record so a reader can resolve a session by name from any line.",
-                    "type": "string"
-                  },
-                  "observed_model": {
-                    "description": "The model the harness **itself** reported the conversation would run\nunder, read off its own protocol before any token was spent \u2014 for codex\nover `app-server`, `result.model` of the `thread/start` /\n`thread/resume` response. Copied from [`RunResult::observed_model`]:\nnever inferred and never copied from `model`, and omitted on the wire on\nevery path that reports none.\n\nOn a completed app-server turn the two agree, because a turn whose\nreported model differed from the requested one was refused before it\nran (`model_mismatch`) \u2014 so a completed record's `model` is what codex\nran, and the record can no longer say one model while another was\nbilled. They differ only on such a refused record, and where no model\nwas requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "observed_tool_ms": false,
-                  "permission_mode": {
-                    "$ref": "#/$defs/PermissionMode",
-                    "description": "The normalized approval mode requested for the run."
-                  },
-                  "project": {
-                    "description": "The project directory the run operated in (the real path, not the\non-disk slug), so the list view can show where a session ran.",
-                    "type": "string"
-                  },
-                  "prompt": {
-                    "description": "The prompt this harness run received (its own, on a batch run; else the\nrun's single prompt).",
-                    "type": "string"
-                  },
-                  "schema_version": {
-                    "enum": [
-                      "1.2",
-                      "1.3",
-                      "1.4",
-                      "1.5",
-                      "1.6",
-                      "1.7",
-                      "1.8",
-                      "1.9",
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ],
-                    "type": "string"
-                  },
-                  "session": {
-                    "description": "The oneharness session id this run belongs to (the history file's stem).",
-                    "type": "string"
-                  },
-                  "session_id": {
-                    "description": "The harness's own continuation id, when it exposed one; `null` otherwise.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "skills": {
-                    "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
-                    "items": {
-                      "$ref": "#/$defs/SkillDelivery"
-                    },
-                    "type": "array"
-                  },
-                  "started_at": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "status": {
-                    "$ref": "#/$defs/Status"
-                  },
-                  "text": {
-                    "description": "Best-effort final assistant text; `null` when extraction was impossible.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "text_chars": {
-                    "format": "uint64",
-                    "minimum": 0,
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "text_source": {
-                    "description": "How `text` was extracted; `null` when absent.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "time_to_first_token_ms": {
-                    "format": "uint128",
-                    "minimum": 0,
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "timestamp": {
-                    "description": "RFC3339 UTC instant the record was written (append time).",
-                    "type": "string"
-                  },
-                  "tool_ms": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usage": {
-                    "$ref": "#/$defs/Usage",
-                    "description": "Best-effort token/cost accounting (every field `null` when unreported)."
-                  },
-                  "variant": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "work": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/RunWork"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "What a run that failed with **nothing to classify** has to show for\nitself: [`RunWork::Done`] where the harness recorded a tool call or billed\nusage, [`RunWork::None`] where nothing says it got that far. Copied from\n[`RunResult::work`] \u2014 one value with one source, like every signal here \u2014\nand omitted on the wire on every other run, since a success raises the\nquestion and a classified failure has already answered it.\n\nThis is the field that tells apart, for a reader of the record, the two\nthings an unexplained failure can be: a candidate that never got started,\nand one that ran the task and lost. Without it both are a `nonzero` line with a\nnull `failure_kind` and empty accounting, and a chain that stopped at the\nfirst reads exactly like a chain that stopped at the second. Gated to\n[`FIRST_WORK_EVIDENCE_SCHEMA_VERSION`]."
-                  }
-                },
-                "required": [
-                  "schema_version",
-                  "history_id",
-                  "session",
-                  "name",
-                  "project",
-                  "timestamp",
-                  "harness",
-                  "model",
-                  "prompt",
-                  "permission_mode",
-                  "status",
-                  "exit_code",
-                  "duration_ms",
-                  "finished_at",
-                  "text",
-                  "text_source",
-                  "usage",
-                  "session_id",
-                  "events",
-                  "failure_kind",
-                  "harness_id",
-                  "started_at",
-                  "model_ms",
-                  "tool_ms"
-                ],
-                "type": "object"
-              },
-              {
-                "anyOf": [
-                  {
-                    "properties": {
-                      "schema_version": {
-                        "enum": [
-                          "1.14"
-                        ],
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
+                "allOf": [
                   {
                     "properties": {
                       "domain": {
-                        "type": "null"
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
-                      "event": {
-                        "properties": {
-                          "category": {
-                            "type": "null"
-                          },
-                          "chars": {
-                            "type": "null"
-                          }
-                        },
-                        "type": "object"
+                      "duration_ms": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "error": {
+                        "description": "Best-effort normalized failure text for a run that did not succeed: the\nharness's own diagnostic as oneharness captured it on stderr, or\noneharness's own message when it generated one (a spawn failure, a\ntimeout, a binary that is not installed). This is the *only* place a\nrecord quotes the process's own bytes, and it is deliberately narrow \u2014\ntrimmed, bounded to [`ERROR_MAX`] characters, and written only for a run\nthat failed. `failure_kind` says what class of failure it was; this says\nwhat the harness actually reported, which is what an operator reads when\nthe class is unclassified. Never derived from stdout, so it can never\nstand in for provider output the run did not produce. Omitted on the wire\nwhen absent, and gated to [`FIRST_ERROR_SCHEMA_VERSION`].",
+                        "maxLength": 2048,
+                        "minLength": 1,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "events": {
+                        "description": "Best-effort normalized tool-call events; `null` when the harness exposes\nno machine-readable trace.",
                         "items": {
-                          "properties": {
-                            "category": {
-                              "type": "null"
+                          "oneOf": [
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "duration_ms": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "finished_at": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "completed",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status",
+                                    "finished_at",
+                                    "duration_ms"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
                             },
-                            "chars": {
-                              "type": "null"
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "duration_ms": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "finished_at": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "failed",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status",
+                                    "finished_at",
+                                    "duration_ms"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "timeout",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "interrupted",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "tool_result",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "properties": {
+                                    "kind": {
+                                      "enum": [
+                                        "message",
+                                        "reasoning"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                }
+                              ]
                             }
-                          },
-                          "type": "object"
+                          ]
                         },
                         "type": [
                           "array",
                           "null"
                         ]
                       },
+                      "exit_code": {
+                        "format": "int32",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "failure_kind": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/FailureKind"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Best-effort classified failure reason (see [`FailureKind`]); `null` when\nunclassified."
+                      },
+                      "finished_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "harness": {
+                        "description": "Canonical harness id (e.g. `claude-code`).",
+                        "type": "string"
+                      },
+                      "harness_id": {
+                        "type": "string"
+                      },
+                      "history_id": {
+                        "description": "Globally unique, time-ordered record id. This is also the cursor accepted\nby `history watch --after` and the exact id accepted by history lookup.",
+                        "maxLength": 36,
+                        "minLength": 36,
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "type": "string"
+                      },
+                      "labels": {
+                        "$ref": "#/$defs/HistoryLabels",
+                        "description": "Caller-supplied metadata used to select related task-graph records.\nOmitted on the wire when empty for additive compatibility."
+                      },
+                      "model": {
+                        "description": "The model this run **requested** \u2014 the value oneharness put on the\nharness's model flag or protocol frame \u2014 if any. Copied from\n[`RunResult::model`], so it keeps meaning the requested model even where\n`observed_model` below is present.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "model_ms": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "description": "The human-meaningful session name (see [`session_name`]); repeated on\nevery record so a reader can resolve a session by name from any line.",
+                        "type": "string"
+                      },
+                      "observed_model": {
+                        "description": "The model the harness **itself** reported the conversation would run\nunder, read off its own protocol before any token was spent \u2014 for codex\nover `app-server`, `result.model` of the `thread/start` /\n`thread/resume` response. Copied from [`RunResult::observed_model`]:\nnever inferred and never copied from `model`, and omitted on the wire on\nevery path that reports none.\n\nOn a completed app-server turn the two agree, because a turn whose\nreported model differed from the requested one was refused before it\nran (`model_mismatch`) \u2014 so a completed record's `model` is what codex\nran, and the record can no longer say one model while another was\nbilled. They differ only on such a refused record, and where no model\nwas requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "observed_tool_ms": false,
+                      "permission_mode": {
+                        "$ref": "#/$defs/PermissionMode",
+                        "description": "The normalized approval mode requested for the run."
+                      },
+                      "project": {
+                        "description": "The project directory the run operated in (the real path, not the\non-disk slug), so the list view can show where a session ran.",
+                        "type": "string"
+                      },
+                      "prompt": {
+                        "description": "The prompt this harness run received (its own, on a batch run; else the\nrun's single prompt).",
+                        "type": "string"
+                      },
+                      "schema_version": {
+                        "enum": [
+                          "1.2",
+                          "1.3",
+                          "1.4",
+                          "1.5",
+                          "1.6",
+                          "1.7",
+                          "1.8",
+                          "1.9",
+                          "1.10",
+                          "1.11",
+                          "1.12",
+                          "1.13",
+                          "1.14"
+                        ],
+                        "type": "string"
+                      },
+                      "session": {
+                        "description": "The oneharness session id this run belongs to (the history file's stem).",
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "description": "The harness's own continuation id, when it exposed one; `null` otherwise.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "skills": {
+                        "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
+                      },
+                      "started_at": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "status": {
+                        "$ref": "#/$defs/Status"
+                      },
+                      "text": {
+                        "description": "Best-effort final assistant text; `null` when extraction was impossible.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "text_chars": {
-                        "type": "null"
+                        "format": "uint64",
+                        "minimum": 0,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "text_source": {
+                        "description": "How `text` was extracted; `null` when absent.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "time_to_first_token_ms": {
+                        "format": "uint128",
+                        "minimum": 0,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "timestamp": {
+                        "description": "RFC3339 UTC instant the record was written (append time).",
+                        "type": "string"
+                      },
+                      "tool_ms": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "usage": {
+                        "$ref": "#/$defs/Usage",
+                        "description": "Best-effort token/cost accounting (every field `null` when unreported)."
+                      },
+                      "variant": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "work": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/RunWork"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "What a run that failed with **nothing to classify** has to show for\nitself: [`RunWork::Done`] where the harness recorded a tool call or billed\nusage, [`RunWork::None`] where nothing says it got that far. Copied from\n[`RunResult::work`] \u2014 one value with one source, like every signal here \u2014\nand omitted on the wire on every other run, since a success raises the\nquestion and a classified failure has already answered it.\n\nThis is the field that tells apart, for a reader of the record, the two\nthings an unexplained failure can be: a candidate that never got started,\nand one that ran the task and lost. Without it both are a `nonzero` line with a\nnull `failure_kind` and empty accounting, and a chain that stopped at the\nfirst reads exactly like a chain that stopped at the second. Gated to\n[`FIRST_WORK_EVIDENCE_SCHEMA_VERSION`]."
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "history_id",
+                      "session",
+                      "name",
+                      "project",
+                      "timestamp",
+                      "harness",
+                      "model",
+                      "prompt",
+                      "permission_mode",
+                      "status",
+                      "exit_code",
+                      "duration_ms",
+                      "finished_at",
+                      "text",
+                      "text_source",
+                      "usage",
+                      "session_id",
+                      "events",
+                      "failure_kind",
+                      "harness_id",
+                      "started_at",
+                      "model_ms",
+                      "tool_ms"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "schema_version": {
+                            "enum": [
+                              "1.14"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      {
+                        "properties": {
+                          "domain": {
+                            "type": "null"
+                          },
+                          "event": {
+                            "properties": {
+                              "category": {
+                                "type": "null"
+                              },
+                              "chars": {
+                                "type": "null"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "events": {
+                            "items": {
+                              "properties": {
+                                "category": {
+                                  "type": "null"
+                                },
+                                "chars": {
+                                  "type": "null"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": [
+                              "array",
+                              "null"
+                            ]
+                          },
+                          "text_chars": {
+                            "type": "null"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "domain": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "domain"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "events": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "message",
+                                    "reasoning",
+                                    "tool_result"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "properties": {
+                                "tool_call_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "tool_call_id"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ]
                       }
                     },
                     "type": "object"
@@ -14587,478 +14900,636 @@
           {
             "allOf": [
               {
-                "properties": {
-                  "domain": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "duration_ms": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "error": {
-                    "description": "Best-effort normalized failure text for a run that did not succeed: the\nharness's own diagnostic as oneharness captured it on stderr, or\noneharness's own message when it generated one (a spawn failure, a\ntimeout, a binary that is not installed). This is the *only* place a\nrecord quotes the process's own bytes, and it is deliberately narrow \u2014\ntrimmed, bounded to [`ERROR_MAX`] characters, and written only for a run\nthat failed. `failure_kind` says what class of failure it was; this says\nwhat the harness actually reported, which is what an operator reads when\nthe class is unclassified. Never derived from stdout, so it can never\nstand in for provider output the run did not produce. Omitted on the wire\nwhen absent, and gated to [`FIRST_ERROR_SCHEMA_VERSION`].",
-                    "maxLength": 2048,
-                    "minLength": 1,
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "events": {
-                    "description": "Best-effort normalized tool-call events; `null` when the harness exposes\nno machine-readable trace.",
-                    "items": {
-                      "oneOf": [
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "duration_ms": {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "finished_at": {
-                                  "type": "string"
-                                },
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "completed",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status",
-                                "finished_at",
-                                "duration_ms"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "duration_ms": {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "finished_at": {
-                                  "type": "string"
-                                },
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "failed",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status",
-                                "finished_at",
-                                "duration_ms"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "timeout",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "const": "tool_call",
-                                  "type": "string"
-                                },
-                                "started_at": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "const": "interrupted",
-                                  "type": "string"
-                                },
-                                "tool_call_id": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "tool_call_id",
-                                "started_at",
-                                "status"
-                              ],
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "const": "tool_result",
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          ]
-                        },
-                        {
-                          "allOf": [
-                            {
-                              "$ref": "#/$defs/ActionEvent"
-                            },
-                            {
-                              "properties": {
-                                "kind": {
-                                  "enum": [
-                                    "message",
-                                    "reasoning"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    "type": [
-                      "array",
-                      "null"
-                    ]
-                  },
-                  "exit_code": {
-                    "format": "int32",
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "failure_kind": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/FailureKind"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Best-effort classified failure reason (see [`FailureKind`]); `null` when\nunclassified."
-                  },
-                  "finished_at": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "harness": {
-                    "description": "Canonical harness id (e.g. `claude-code`).",
-                    "type": "string"
-                  },
-                  "harness_id": {
-                    "type": "string"
-                  },
-                  "history_id": {
-                    "description": "Globally unique, time-ordered record id. This is also the cursor accepted\nby `history watch --after` and the exact id accepted by history lookup.",
-                    "maxLength": 36,
-                    "minLength": 36,
-                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-                    "type": "string"
-                  },
-                  "labels": {
-                    "$ref": "#/$defs/HistoryLabels",
-                    "description": "Caller-supplied metadata used to select related task-graph records.\nOmitted on the wire when empty for additive compatibility."
-                  },
-                  "model": {
-                    "description": "The model this run **requested** \u2014 the value oneharness put on the\nharness's model flag or protocol frame \u2014 if any. Copied from\n[`RunResult::model`], so it keeps meaning the requested model even where\n`observed_model` below is present.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "model_ms": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "description": "The human-meaningful session name (see [`session_name`]); repeated on\nevery record so a reader can resolve a session by name from any line.",
-                    "type": "string"
-                  },
-                  "observed_model": {
-                    "description": "The model the harness **itself** reported the conversation would run\nunder, read off its own protocol before any token was spent \u2014 for codex\nover `app-server`, `result.model` of the `thread/start` /\n`thread/resume` response. Copied from [`RunResult::observed_model`]:\nnever inferred and never copied from `model`, and omitted on the wire on\nevery path that reports none.\n\nOn a completed app-server turn the two agree, because a turn whose\nreported model differed from the requested one was refused before it\nran (`model_mismatch`) \u2014 so a completed record's `model` is what codex\nran, and the record can no longer say one model while another was\nbilled. They differ only on such a refused record, and where no model\nwas requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "observed_tool_ms": false,
-                  "permission_mode": {
-                    "$ref": "#/$defs/PermissionMode",
-                    "description": "The normalized approval mode requested for the run."
-                  },
-                  "project": {
-                    "description": "The project directory the run operated in (the real path, not the\non-disk slug), so the list view can show where a session ran.",
-                    "type": "string"
-                  },
-                  "prompt": {
-                    "description": "The prompt this harness run received (its own, on a batch run; else the\nrun's single prompt).",
-                    "type": "string"
-                  },
-                  "schema_version": {
-                    "enum": [
-                      "1.2",
-                      "1.3",
-                      "1.4",
-                      "1.5",
-                      "1.6",
-                      "1.7",
-                      "1.8",
-                      "1.9",
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ],
-                    "type": "string"
-                  },
-                  "session": {
-                    "description": "The oneharness session id this run belongs to (the history file's stem).",
-                    "type": "string"
-                  },
-                  "session_id": {
-                    "description": "The harness's own continuation id, when it exposed one; `null` otherwise.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "skills": {
-                    "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
-                    "items": {
-                      "$ref": "#/$defs/SkillDelivery"
-                    },
-                    "type": "array"
-                  },
-                  "started_at": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "status": {
-                    "$ref": "#/$defs/Status"
-                  },
-                  "text": {
-                    "description": "Best-effort final assistant text; `null` when extraction was impossible.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "text_chars": {
-                    "format": "uint64",
-                    "minimum": 0,
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "text_source": {
-                    "description": "How `text` was extracted; `null` when absent.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "time_to_first_token_ms": {
-                    "format": "uint128",
-                    "minimum": 0,
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "timestamp": {
-                    "description": "RFC3339 UTC instant the record was written (append time).",
-                    "type": "string"
-                  },
-                  "tool_ms": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "usage": {
-                    "$ref": "#/$defs/Usage",
-                    "description": "Best-effort token/cost accounting (every field `null` when unreported)."
-                  },
-                  "variant": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "work": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/RunWork"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "What a run that failed with **nothing to classify** has to show for\nitself: [`RunWork::Done`] where the harness recorded a tool call or billed\nusage, [`RunWork::None`] where nothing says it got that far. Copied from\n[`RunResult::work`] \u2014 one value with one source, like every signal here \u2014\nand omitted on the wire on every other run, since a success raises the\nquestion and a classified failure has already answered it.\n\nThis is the field that tells apart, for a reader of the record, the two\nthings an unexplained failure can be: a candidate that never got started,\nand one that ran the task and lost. Without it both are a `nonzero` line with a\nnull `failure_kind` and empty accounting, and a chain that stopped at the\nfirst reads exactly like a chain that stopped at the second. Gated to\n[`FIRST_WORK_EVIDENCE_SCHEMA_VERSION`]."
-                  }
-                },
-                "required": [
-                  "schema_version",
-                  "history_id",
-                  "session",
-                  "name",
-                  "project",
-                  "timestamp",
-                  "harness",
-                  "model",
-                  "prompt",
-                  "permission_mode",
-                  "status",
-                  "exit_code",
-                  "duration_ms",
-                  "finished_at",
-                  "text",
-                  "text_source",
-                  "usage",
-                  "session_id",
-                  "events",
-                  "failure_kind",
-                  "harness_id",
-                  "started_at",
-                  "model_ms",
-                  "tool_ms"
-                ],
-                "type": "object"
-              },
-              {
-                "anyOf": [
-                  {
-                    "properties": {
-                      "schema_version": {
-                        "enum": [
-                          "1.14"
-                        ],
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
+                "allOf": [
                   {
                     "properties": {
                       "domain": {
-                        "type": "null"
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
-                      "event": {
-                        "properties": {
-                          "category": {
-                            "type": "null"
-                          },
-                          "chars": {
-                            "type": "null"
-                          }
-                        },
-                        "type": "object"
+                      "duration_ms": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "error": {
+                        "description": "Best-effort normalized failure text for a run that did not succeed: the\nharness's own diagnostic as oneharness captured it on stderr, or\noneharness's own message when it generated one (a spawn failure, a\ntimeout, a binary that is not installed). This is the *only* place a\nrecord quotes the process's own bytes, and it is deliberately narrow \u2014\ntrimmed, bounded to [`ERROR_MAX`] characters, and written only for a run\nthat failed. `failure_kind` says what class of failure it was; this says\nwhat the harness actually reported, which is what an operator reads when\nthe class is unclassified. Never derived from stdout, so it can never\nstand in for provider output the run did not produce. Omitted on the wire\nwhen absent, and gated to [`FIRST_ERROR_SCHEMA_VERSION`].",
+                        "maxLength": 2048,
+                        "minLength": 1,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "events": {
+                        "description": "Best-effort normalized tool-call events; `null` when the harness exposes\nno machine-readable trace.",
                         "items": {
-                          "properties": {
-                            "category": {
-                              "type": "null"
+                          "oneOf": [
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "duration_ms": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "finished_at": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "completed",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status",
+                                    "finished_at",
+                                    "duration_ms"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
                             },
-                            "chars": {
-                              "type": "null"
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "duration_ms": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "finished_at": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "failed",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status",
+                                    "finished_at",
+                                    "duration_ms"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "timeout",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "tool_call_id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "tool_call_id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "chars": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "chars"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ],
+                                  "properties": {
+                                    "kind": {
+                                      "const": "tool_call",
+                                      "type": "string"
+                                    },
+                                    "started_at": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "const": "interrupted",
+                                      "type": "string"
+                                    },
+                                    "tool_call_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "started_at",
+                                    "status"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "tool_result",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "allOf": [
+                                {
+                                  "$ref": "#/$defs/ActionEvent"
+                                },
+                                {
+                                  "properties": {
+                                    "kind": {
+                                      "enum": [
+                                        "message",
+                                        "reasoning"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                }
+                              ]
                             }
-                          },
-                          "type": "object"
+                          ]
                         },
                         "type": [
                           "array",
                           "null"
                         ]
                       },
+                      "exit_code": {
+                        "format": "int32",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "failure_kind": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/FailureKind"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Best-effort classified failure reason (see [`FailureKind`]); `null` when\nunclassified."
+                      },
+                      "finished_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "harness": {
+                        "description": "Canonical harness id (e.g. `claude-code`).",
+                        "type": "string"
+                      },
+                      "harness_id": {
+                        "type": "string"
+                      },
+                      "history_id": {
+                        "description": "Globally unique, time-ordered record id. This is also the cursor accepted\nby `history watch --after` and the exact id accepted by history lookup.",
+                        "maxLength": 36,
+                        "minLength": 36,
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+                        "type": "string"
+                      },
+                      "labels": {
+                        "$ref": "#/$defs/HistoryLabels",
+                        "description": "Caller-supplied metadata used to select related task-graph records.\nOmitted on the wire when empty for additive compatibility."
+                      },
+                      "model": {
+                        "description": "The model this run **requested** \u2014 the value oneharness put on the\nharness's model flag or protocol frame \u2014 if any. Copied from\n[`RunResult::model`], so it keeps meaning the requested model even where\n`observed_model` below is present.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "model_ms": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "description": "The human-meaningful session name (see [`session_name`]); repeated on\nevery record so a reader can resolve a session by name from any line.",
+                        "type": "string"
+                      },
+                      "observed_model": {
+                        "description": "The model the harness **itself** reported the conversation would run\nunder, read off its own protocol before any token was spent \u2014 for codex\nover `app-server`, `result.model` of the `thread/start` /\n`thread/resume` response. Copied from [`RunResult::observed_model`]:\nnever inferred and never copied from `model`, and omitted on the wire on\nevery path that reports none.\n\nOn a completed app-server turn the two agree, because a turn whose\nreported model differed from the requested one was refused before it\nran (`model_mismatch`) \u2014 so a completed record's `model` is what codex\nran, and the record can no longer say one model while another was\nbilled. They differ only on such a refused record, and where no model\nwas requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "observed_tool_ms": false,
+                      "permission_mode": {
+                        "$ref": "#/$defs/PermissionMode",
+                        "description": "The normalized approval mode requested for the run."
+                      },
+                      "project": {
+                        "description": "The project directory the run operated in (the real path, not the\non-disk slug), so the list view can show where a session ran.",
+                        "type": "string"
+                      },
+                      "prompt": {
+                        "description": "The prompt this harness run received (its own, on a batch run; else the\nrun's single prompt).",
+                        "type": "string"
+                      },
+                      "schema_version": {
+                        "enum": [
+                          "1.2",
+                          "1.3",
+                          "1.4",
+                          "1.5",
+                          "1.6",
+                          "1.7",
+                          "1.8",
+                          "1.9",
+                          "1.10",
+                          "1.11",
+                          "1.12",
+                          "1.13",
+                          "1.14"
+                        ],
+                        "type": "string"
+                      },
+                      "session": {
+                        "description": "The oneharness session id this run belongs to (the history file's stem).",
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "description": "The harness's own continuation id, when it exposed one; `null` otherwise.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "skills": {
+                        "description": "The required skills this run delivered, one record per skill in the\norder the run named them: which `SKILL.md` and through which channel.\nCopied from [`RunResult::skills`]; omitted on the wire when empty.\nGated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].",
+                        "items": {
+                          "$ref": "#/$defs/SkillDelivery"
+                        },
+                        "type": "array"
+                      },
+                      "started_at": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "status": {
+                        "$ref": "#/$defs/Status"
+                      },
+                      "text": {
+                        "description": "Best-effort final assistant text; `null` when extraction was impossible.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "text_chars": {
-                        "type": "null"
+                        "format": "uint64",
+                        "minimum": 0,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "text_source": {
+                        "description": "How `text` was extracted; `null` when absent.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "time_to_first_token_ms": {
+                        "format": "uint128",
+                        "minimum": 0,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "timestamp": {
+                        "description": "RFC3339 UTC instant the record was written (append time).",
+                        "type": "string"
+                      },
+                      "tool_ms": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "usage": {
+                        "$ref": "#/$defs/Usage",
+                        "description": "Best-effort token/cost accounting (every field `null` when unreported)."
+                      },
+                      "variant": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "work": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/RunWork"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "What a run that failed with **nothing to classify** has to show for\nitself: [`RunWork::Done`] where the harness recorded a tool call or billed\nusage, [`RunWork::None`] where nothing says it got that far. Copied from\n[`RunResult::work`] \u2014 one value with one source, like every signal here \u2014\nand omitted on the wire on every other run, since a success raises the\nquestion and a classified failure has already answered it.\n\nThis is the field that tells apart, for a reader of the record, the two\nthings an unexplained failure can be: a candidate that never got started,\nand one that ran the task and lost. Without it both are a `nonzero` line with a\nnull `failure_kind` and empty accounting, and a chain that stopped at the\nfirst reads exactly like a chain that stopped at the second. Gated to\n[`FIRST_WORK_EVIDENCE_SCHEMA_VERSION`]."
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "history_id",
+                      "session",
+                      "name",
+                      "project",
+                      "timestamp",
+                      "harness",
+                      "model",
+                      "prompt",
+                      "permission_mode",
+                      "status",
+                      "exit_code",
+                      "duration_ms",
+                      "finished_at",
+                      "text",
+                      "text_source",
+                      "usage",
+                      "session_id",
+                      "events",
+                      "failure_kind",
+                      "harness_id",
+                      "started_at",
+                      "model_ms",
+                      "tool_ms"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "schema_version": {
+                            "enum": [
+                              "1.14"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      {
+                        "properties": {
+                          "domain": {
+                            "type": "null"
+                          },
+                          "event": {
+                            "properties": {
+                              "category": {
+                                "type": "null"
+                              },
+                              "chars": {
+                                "type": "null"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "events": {
+                            "items": {
+                              "properties": {
+                                "category": {
+                                  "type": "null"
+                                },
+                                "chars": {
+                                  "type": "null"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": [
+                              "array",
+                              "null"
+                            ]
+                          },
+                          "text_chars": {
+                            "type": "null"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "domain": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "domain"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "events": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "message",
+                                    "reasoning",
+                                    "tool_result"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "properties": {
+                                "tool_call_id": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "tool_call_id"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ]
                       }
                     },
                     "type": "object"

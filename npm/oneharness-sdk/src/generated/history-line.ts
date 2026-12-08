@@ -8,8 +8,8 @@ export type HistoryLine =
       domain?: string | null | undefined;
       harness_id: string;
       history_id: string;
-      prompt: string;
-      schema_version: "1.11" | "1.12" | "1.13" | "1.14";
+      prompt?: string | undefined;
+      schema_version: "1.11" | "1.14";
       started: UtcInstant;
       type: "run-started";
       [k: string]: unknown;

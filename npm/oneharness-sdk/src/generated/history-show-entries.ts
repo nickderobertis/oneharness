@@ -233,7 +233,7 @@ export type HistoryShowEntry =
             }
         )) &
       (
-        | ({
+        | (({
             domain?: string | null | undefined;
             duration_ms: number;
             /**
@@ -256,38 +256,17 @@ export type HistoryShowEntry =
              */
             events:
               | (
-                  | (ActionEvent & {
-                      duration_ms: number;
-                      finished_at: string;
-                      kind: "tool_call";
-                      started_at: string;
-                      status: "completed";
-                      tool_call_id: string;
-                      [k: string]: unknown;
-                    })
-                  | (ActionEvent & {
-                      duration_ms: number;
-                      finished_at: string;
-                      kind: "tool_call";
-                      started_at: string;
-                      status: "failed";
-                      tool_call_id: string;
-                      [k: string]: unknown;
-                    })
-                  | (ActionEvent & {
-                      kind: "tool_call";
-                      started_at: string;
-                      status: "timeout";
-                      tool_call_id: string;
-                      [k: string]: unknown;
-                    })
-                  | (ActionEvent & {
-                      kind: "tool_call";
-                      started_at: string;
-                      status: "interrupted";
-                      tool_call_id: string;
-                      [k: string]: unknown;
-                    })
+                  | (ActionEvent &
+                      (
+                        | {
+                            tool_call_id: string;
+                            [k: string]: unknown;
+                          }
+                        | {
+                            chars: number;
+                            [k: string]: unknown;
+                          }
+                      ))
                   | (ActionEvent & {
                       kind?: "tool_result" | undefined;
                       [k: string]: unknown;
@@ -447,7 +426,28 @@ export type HistoryShowEntry =
                 text_chars?: null | undefined;
                 [k: string]: unknown;
               }
-          ))
+          )) &
+            (
+              | {
+                  domain: string;
+                  [k: string]: unknown;
+                }
+              | {
+                  events?:
+                    | (
+                        | {
+                            kind?: "message" | "reasoning" | "tool_result" | undefined;
+                            [k: string]: unknown;
+                          }
+                        | {
+                            tool_call_id: string;
+                            [k: string]: unknown;
+                          }
+                      )[]
+                    | null;
+                  [k: string]: unknown;
+                }
+            ))
         | ({
             domain?: string | null | undefined;
             duration_ms: number;

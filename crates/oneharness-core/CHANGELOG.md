@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.37.0...oneharness-core-v0.38.0) - 2026-12-08
+
+### Added
+
+- *(run)* [**breaking**] report which skills each run invoked ([#1711](https://github.com/nickderobertis/oneharness/pull/1711))
+
 ## [0.37.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.36.0...oneharness-core-v0.37.0) - 2026-12-08
 
 ### Added

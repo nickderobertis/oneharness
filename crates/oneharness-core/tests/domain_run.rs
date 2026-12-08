@@ -57,8 +57,10 @@ fn library_full_content_and_inherited_live_ledger() {
     let root = scratch.join("private");
     let script = scratch.join("harness");
     std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"reply-canary\"}}'\nprintf '%s\\n' 'stderr-canary' >&2\n").unwrap();
-    let mut script_text = std::fs::read_to_string(&script).unwrap();
-    script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"completed\",\"input\":{\"value\":\"input-canary\"},\"output\":\"output-canary\"}}}'\n");
+    let mut script_text = std::fs::read_to_string(&script).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"step_start\",\"part\":{\"type\":\"step-start\"}}'\n", 1);
+    script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"running\",\"input\":{\"value\":\"input-canary\"},\"time\":{\"start\":1}}}}'\n");
+    script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"completed\",\"time\":{\"start\":1,\"end\":2},\"input\":{\"value\":\"input-canary\"},\"output\":\"output-canary\"}}}'\n");
+    script_text.push_str("printf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\",\"tokens\":{\"input\":1,\"output\":1}}}'\n");
     std::fs::write(&script, script_text).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     let config = format!("domain = 'hidden'\nharnesses = ['opencode:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
@@ -229,6 +231,16 @@ fn child_journey() {
             },
         )
         .unwrap();
+        let shared =
+            std::fs::read_to_string(outcome.report.history_file.as_ref().unwrap()).unwrap();
+        assert!(!shared.contains("canary"));
+        assert!(
+            shared
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .any(|line| line["type"] == "run"),
+            "sealed shared history lacks closing run record"
+        );
         let full = serde_json::to_string(&outcome.report).unwrap();
         assert!(full.contains("reply-canary"), "{full}");
         assert!(full.contains("stderr-canary"));

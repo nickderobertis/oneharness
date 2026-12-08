@@ -176,7 +176,9 @@ impl Domain {
         directory(&self.root)?;
         let result = (|| {
             let mut bytes = [0; 32];
-            OsRng.fill_bytes(&mut bytes);
+            OsRng
+                .try_fill_bytes(&mut bytes)
+                .map_err(|_| DomainError::Key)?;
             match &self.declaration.key {
                 DomainKeyDeclaration::Keyring { keyring } => {
                     let entry = keyring::Entry::new(&keyring.service, &keyring.account)
@@ -364,7 +366,9 @@ impl DomainStore {
         let path = self.path(&reference)?;
         directory(path.parent().ok_or(DomainError::Invalid)?)?;
         let mut nonce = [0; 24];
-        OsRng.fill_bytes(&mut nonce);
+        OsRng
+            .try_fill_bytes(&mut nonce)
+            .map_err(|_| DomainError::Key)?;
         let cipher = XChaCha20Poly1305::new((&self.key.0).into());
         let encrypted = cipher
             .encrypt(

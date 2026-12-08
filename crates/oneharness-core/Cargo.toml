@@ -28,7 +28,8 @@ required-features = ["sdk-schema"]
 
 [dependencies]
 chacha20poly1305 = "0.10"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+# Vendor D-Bus so Linux builds need no separately installed development headers.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "vendored"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = "1"

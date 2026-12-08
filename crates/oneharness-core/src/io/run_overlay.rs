@@ -89,6 +89,14 @@ const REAL_HOME_FILE: &str = "real-codex-home";
 /// oneharness, so both must name the same place.
 const CODEX_HOME_DIR: &str = "codex-home";
 
+/// The hooks file Codex reads at its home's top level.
+const RUN_HOOKS_FILE: &str = "hooks.json";
+
+/// The file inside an overlay recording that its home's [`RUN_HOOKS_FILE`] is
+/// the run's own, so a sweep (this run's, or a later one reclaiming it as an
+/// orphan) never returns it to the real home.
+const RUN_HOOKS_MARKER: &str = "run-hooks";
+
 /// How long an overlay with no owner lock yet may exist before it counts as
 /// an orphan (a run killed between creating the directory and locking it).
 const UNLOCKED_GRACE: Duration = Duration::from_secs(60);
@@ -213,6 +221,26 @@ impl RunOverlay {
             real: real.to_path_buf(),
         });
         Ok(home)
+    }
+
+    /// Give the overlay home a `hooks.json` of the run's own, in place of
+    /// its link to the real home's. It stays behind when the home is swept.
+    ///
+    /// # Errors
+    ///
+    /// The home was not built yet, or writing the file failed.
+    pub fn codex_hooks(&mut self, text: &str) -> io::Result<()> {
+        let codex = self
+            .codex
+            .as_ref()
+            .ok_or_else(|| io::Error::other("the overlay has no Codex home"))?;
+        let hooks = codex.home.join(RUN_HOOKS_FILE);
+        match fs::remove_file(&hooks) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        fs::write(self.dir.join(RUN_HOOKS_MARKER), "")?;
+        fs::write(hooks, text)
     }
 
     /// Seed the overlay home's thread index with one `bin` builds over an
@@ -344,8 +372,12 @@ impl CodexHome {
     /// directory where a link was, or a new name) into the real home. The
     /// overlay's own thread index and run rules stay behind.
     fn sweep(&self) {
+        let own_hooks = self
+            .home
+            .parent()
+            .is_some_and(|overlay| overlay.join(RUN_HOOKS_MARKER).exists());
         sweep_dir(&self.home, &self.real, &|name| {
-            name == "rules" || is_thread_index(name)
+            name == "rules" || is_thread_index(name) || (own_hooks && name == RUN_HOOKS_FILE)
         });
         sweep_dir(
             &self.home.join("rules"),

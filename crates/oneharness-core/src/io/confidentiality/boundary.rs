@@ -75,15 +75,87 @@ fn spellings(path: &Path, home: Option<&Path>) -> Vec<String> {
 
 /// The oneharness executable a per-run guard hook runs: this process when it
 /// is the CLI, else the `oneharness` on `PATH` (a library embedder's own
-/// executable has no `domain guard`). `None` when neither exists, or the path
-/// could not ride a hook's command line.
-#[must_use]
-pub fn guard_executable() -> Option<String> {
+/// executable has no `domain guard`), else the bare name for the hook's own
+/// shell to resolve.
+fn guard_executable() -> String {
     let cli = std::env::current_exe().ok().filter(|exe| {
         exe.file_stem()
             .is_some_and(|stem| stem.eq_ignore_ascii_case("oneharness"))
     });
-    let exe = cli.or_else(|| which::which("oneharness").ok())?;
-    let text = exe.to_string_lossy().replace('\\', "/");
-    (!text.chars().any(char::is_whitespace)).then_some(text)
+    cli.or_else(|| which::which("oneharness").ok()).map_or_else(
+        || "oneharness".into(),
+        |exe| exe.to_string_lossy().into_owned(),
+    )
+}
+
+/// `word` as one POSIX shell word: a harness runs its hook command through a shell.
+fn shell_word(word: &str) -> String {
+    let word = word.replace('\\', "/");
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-:+=@,".contains(&byte));
+    if plain {
+        word
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// What holds one run out of every declared domain but its own: the deny
+/// rules and guard hook each harness is handed.
+#[derive(Debug, Clone)]
+pub struct RunIsolation {
+    domains: Vec<Guarded>,
+    own: Option<String>,
+    /// The guard's command line up to its `--format` value.
+    guard: String,
+}
+
+impl RunIsolation {
+    /// The isolation of a run of `config` inside `own` (or outside every
+    /// domain), or `None` when no other domain is declared. `config_files`
+    /// are the files `config` was loaded from: the guard reloads exactly
+    /// those, since a sealed child's relocated home discovers none of them.
+    #[must_use]
+    pub fn plan(config: &FileConfig, own: Option<&str>, config_files: &[PathBuf]) -> Option<Self> {
+        let domains = guarded(config);
+        crate::domain::boundary::others(&domains, own).next()?;
+        let mut guard = format!("{} domain guard", shell_word(&guard_executable()));
+        for file in config_files {
+            let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
+            guard.push_str(&format!(
+                " --config {}",
+                shell_word(&file.to_string_lossy())
+            ));
+        }
+        guard.push_str(" --format");
+        Some(Self {
+            domains,
+            own: own.map(str::to_string),
+            guard,
+        })
+    }
+
+    /// Claude Code's per-run `--settings` document.
+    #[must_use]
+    pub fn claude_settings(&self) -> serde_json::Value {
+        crate::domain::boundary::claude_settings(
+            &self.domains,
+            self.own.as_deref(),
+            &format!("{} claude-code", self.guard),
+        )
+    }
+
+    /// The statements joining a Codex run's per-run overlay rules file.
+    #[must_use]
+    pub fn codex_rules(&self) -> String {
+        crate::domain::boundary::codex_rules(&self.domains, self.own.as_deref())
+    }
+
+    /// The overlay home's `hooks.json`, over the real home's own (`existing`).
+    #[must_use]
+    pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {
+        crate::domain::boundary::codex_hooks(existing, &format!("{} codex", self.guard))
+    }
 }

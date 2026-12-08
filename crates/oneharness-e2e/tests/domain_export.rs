@@ -1,0 +1,504 @@
+//! Domain journeys for `oneharness domain export`: the real CLI over a real
+//! domain root, with the domain's checks as real fixture scripts that count
+//! their own runs, so a cached pass is seen as a check that did not run.
+#![cfg(unix)]
+
+use oneharness_core::domain::config::DomainDeclaration;
+use oneharness_core::io::confidentiality::Domain;
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(name)
+}
+
+/// One journey's domain: its root and key, a config the checks are declared
+/// in, and the fixture scripts those checks run.
+struct World {
+    dir: ScratchDir,
+}
+
+impl World {
+    fn new(tag: &str) -> World {
+        let world = World {
+            dir: ScratchDir::new(&format!("domain-export-{tag}")).unwrap(),
+        };
+        world.declare("");
+        let initialized = world
+            .cli()
+            .args(["domain", "init", "priv", "--json", "--config"])
+            .arg(world.config())
+            .output()
+            .unwrap();
+        assert!(initialized.status.success(), "{initialized:?}");
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.path("oneharness.toml")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.path("root")
+    }
+
+    /// Declare the domain with `export` as its export tables.
+    fn declare(&self, export: &str) {
+        std::fs::write(
+            self.config(),
+            format!(
+                "[domains.priv]\nroot = '{}'\nkey = {{ file = '{}' }}\n{export}",
+                self.root().display(),
+                self.path("key").display()
+            ),
+        )
+        .unwrap();
+    }
+
+    fn cli(&self) -> Command {
+        let mut command = Command::new(binary("oneharness"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("ONEHARNESS_") {
+                command.env_remove(key);
+            }
+        }
+        command.current_dir(&*self.dir);
+        command
+    }
+
+    /// An executable fixture check: it appends a line to its own counter,
+    /// then runs `body` with the request on stdin in `$input`.
+    fn check(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\ninput=$(cat)\necho run >> '{}'\n{body}\n",
+                self.path(&format!("{name}.count")).display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// How many times the fixture check `name` has run.
+    fn runs(&self, name: &str) -> usize {
+        std::fs::read_to_string(self.path(&format!("{name}.count")))
+            .map_or(0, |text| text.lines().count())
+    }
+
+    fn export_with(&self, kind: &str, input: &Value, extra: &[&str]) -> Output {
+        let file = self.path("input.json");
+        std::fs::write(&file, input.to_string()).unwrap();
+        self.cli()
+            .args(["domain", "export", "--domain", "priv", "--kind", kind])
+            .arg("--input")
+            .arg(&file)
+            .arg("--config")
+            .arg(self.config())
+            .args(extra)
+            .output()
+            .unwrap()
+    }
+
+    /// The exit code and JSON verdict of exporting `content` as `kind`.
+    fn export(&self, kind: &str, content: &Value, history_ids: &[&str]) -> (i32, Value) {
+        let output = self.export_with(
+            kind,
+            &json!({"content": content, "history_ids": history_ids}),
+            &["--json"],
+        );
+        let verdict = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("no verdict ({error}): {output:?}"));
+        (output.status.code().unwrap(), verdict)
+    }
+
+    /// The passes the domain store holds cached.
+    fn cached(&self) -> usize {
+        std::fs::read_dir(self.root().join("history/export-cache")).map_or(0, Iterator::count)
+    }
+
+    /// The domain as the library opens it, to write the sealed sessions a
+    /// journey's `history_ids` name.
+    fn domain(&self) -> Domain {
+        let declaration: DomainDeclaration = toml::from_str(&format!(
+            "root = '{}'\nkey = {{ file = '{}' }}",
+            self.root().display(),
+            self.path("key").display()
+        ))
+        .unwrap();
+        Domain::new("priv".into(), declaration).unwrap()
+    }
+
+    fn seal(&self, id: &str, content: &str) {
+        self.domain()
+            .store()
+            .unwrap()
+            .put("history", id, format!("{content}\n").as_bytes())
+            .unwrap();
+    }
+
+    /// A cacheable check that reads each session `history_ids` names through
+    /// `oneharness history show --domain` and fails when the content's
+    /// `value` appears in one.
+    fn session_check(&self) -> PathBuf {
+        self.check(
+            "sessions",
+            &format!(
+                r#"value=$(printf %s "$input" | sed -n 's/.*"content":{{"value":"\([^"]*\)".*/\1/p')
+ids=$(printf %s "$input" | sed -n 's/.*"history_ids":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
+for id in $ids; do
+  session=$('{}' history show --domain priv "$id" --config '{}') || exit 2
+  case "$session" in *"$value"*) exit 1;; esac
+done"#,
+                binary("oneharness").display(),
+                self.config().display()
+            ),
+        )
+    }
+}
+
+fn table(kind: &str, name: &str, command: &Path, rest: &str) -> String {
+    format!(
+        "[[domains.priv.export.{kind}]]\nname = '{name}'\ncommand = ['{}']\n{rest}\n",
+        command.display()
+    )
+}
+
+/// Make `path` unreadable to this process, which a superuser's cannot be.
+fn unreadable(path: &Path) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        std::fs::read(path).is_err(),
+        "{} is still readable: this journey cannot run as a superuser",
+        path.display()
+    );
+}
+
+#[test]
+fn export_passes_what_every_check_passes_and_fails_closed() {
+    let world = World::new("verdicts");
+    let count = world.check("count", "exit 0");
+    let scan = world.check("scan", r#"case "$input" in *reject*) exit 3;; esac"#);
+    let slow = world.check("slow", "sleep 30");
+    world.declare(&format!(
+        "{}{}{}{}[domains.priv.export]\nempty = []\n",
+        table("note", "count", &count, "cacheable = false"),
+        table("note", "scan", &scan, ""),
+        table("slow", "slow", &slow, "timeout_secs = 1"),
+        table("gone", "gone", &world.path("no-such-check"), ""),
+    ));
+
+    let (code, verdict) = world.export("note", &json!({"text": "fine"}), &[]);
+    assert_eq!(code, 0, "{verdict}");
+    assert_eq!(
+        verdict,
+        json!({"verdict": "pass", "checks": [
+            {"name": "count", "verdict": "pass"},
+            {"name": "scan", "verdict": "pass"},
+        ]})
+    );
+    // The request each check read: the kind, the content and the ids, on stdin.
+    let text = world.export_with("note", &json!({"content": {"text": "fine"}}), &[]);
+    assert_eq!(text.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&text.stdout),
+        "pass\n  count: pass\n  scan: pass\n"
+    );
+
+    // One failing check fails the export, and every check still ran.
+    let before = world.runs("count");
+    let (code, verdict) = world.export("note", &json!({"text": "reject"}), &[]);
+    assert_eq!(code, 1);
+    assert_eq!(verdict["verdict"], "fail");
+    assert_eq!(
+        verdict["checks"][0],
+        json!({"name": "count", "verdict": "pass"})
+    );
+    assert_eq!(
+        verdict["checks"][1],
+        json!({"name": "scan", "verdict": "fail"})
+    );
+    assert_eq!(world.runs("count"), before + 1);
+
+    // A check that gives no answer, by timing out or by never starting, is an
+    // error, and an error fails the export.
+    for kind in ["slow", "gone"] {
+        let (code, verdict) = world.export(kind, &json!("fine"), &[]);
+        assert_eq!(code, 1, "{kind}");
+        assert_eq!(
+            verdict,
+            json!({"verdict": "fail", "checks": [{"name": kind, "verdict": "error"}]})
+        );
+    }
+
+    // A kind the domain does not declare, or declares with no check, fails
+    // with no check process started.
+    let spawned = ["count", "scan", "slow"].map(|name| world.runs(name));
+    for kind in ["undeclared", "empty"] {
+        let (code, verdict) = world.export(kind, &json!("fine"), &[]);
+        assert_eq!(code, 1, "{kind}");
+        assert_eq!(verdict, json!({"verdict": "fail", "checks": []}), "{kind}");
+    }
+    assert_eq!(
+        ["count", "scan", "slow"].map(|name| world.runs(name)),
+        spawned
+    );
+
+    // An error is neither verdict: nothing is checked and the exit is 2,
+    // naming none of the input.
+    for (input, extra) in [
+        (json!("input-content-marker"), vec![]),
+        (
+            json!({"content": 1, "history_ids": ["../input-content-marker"]}),
+            vec![],
+        ),
+        (json!({"content": 1}), vec!["--live-history"]),
+    ] {
+        let output = world.export_with("note", &input, &extra);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("input-content-marker"));
+    }
+    let undeclared = world
+        .cli()
+        .args([
+            "domain", "export", "--domain", "other", "--kind", "note", "--input",
+        ])
+        .arg(world.path("input.json"))
+        .arg("--config")
+        .arg(world.config())
+        .output()
+        .unwrap();
+    assert_eq!(undeclared.status.code(), Some(2));
+    assert_eq!(
+        ["count", "scan", "slow"].map(|name| world.runs(name)),
+        spawned
+    );
+}
+
+#[test]
+fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
+    let world = World::new("reuse");
+    std::fs::write(world.path("terms"), "allowed\n").unwrap();
+    let policy = world.check(
+        "policy",
+        &format!(
+            "grep -q deny '{}' && exit 1; exit 0",
+            world.path("terms").display()
+        ),
+    );
+    let declared = table(
+        "note",
+        "policy",
+        &policy,
+        "cacheable = true\ncache_inputs = ['terms']",
+    );
+    world.declare(&declared);
+    let content = json!({"text": "fine"});
+
+    assert_eq!(world.export("note", &content, &[]).0, 0);
+    assert_eq!(world.runs("policy"), 1);
+    // The repeat is answered from the cached pass: the check does not run.
+    let (code, verdict) = world.export("note", &content, &[]);
+    assert_eq!((code, &verdict["verdict"]), (0, &json!("pass")));
+    assert_eq!(
+        verdict["checks"],
+        json!([{"name": "policy", "verdict": "pass"}])
+    );
+    assert_eq!(world.runs("policy"), 1);
+
+    // A file under the check's `cache_inputs` changes so the check fails.
+    std::fs::write(world.path("terms"), "deny\n").unwrap();
+    assert_eq!(world.export("note", &content, &[]).0, 1);
+    assert_eq!(world.runs("policy"), 2);
+    std::fs::write(world.path("terms"), "allowed\n").unwrap();
+
+    // The check's executable changes in place, under the same argv.
+    world.check("policy", "exit 1");
+    assert_eq!(world.export("note", &content, &[]).0, 1);
+    assert_eq!(world.runs("policy"), 3);
+
+    // The kind's checks change to a failing one.
+    let failing = world.check("failing", "exit 1");
+    world.declare(&table("note", "failing", &failing, "cacheable = true"));
+    assert_eq!(world.export("note", &content, &[]).0, 1);
+    assert_eq!(world.runs("failing"), 1);
+}
+
+#[test]
+fn a_cached_pass_follows_the_sealed_sessions_its_history_ids_name() {
+    let world = World::new("sessions");
+    let sessions = world.session_check();
+    world.declare(&table("note", "sessions", &sessions, "cacheable = true"));
+    world.seal("clean", "nothing of note");
+    world.seal("holding", "it holds second-value here");
+    let first = json!({"value": "first-value"});
+
+    assert_eq!(world.export("note", &first, &["clean"]).0, 0);
+    assert_eq!(world.export("note", &first, &["clean"]).0, 0);
+    assert_eq!(world.runs("sessions"), 1);
+    // The session gains the value: the identical export is checked again.
+    world.seal("clean", "now it holds first-value too");
+    assert_eq!(world.export("note", &first, &["clean"]).0, 1);
+    assert_eq!(world.runs("sessions"), 2);
+
+    // The same content naming a session that holds the value is its own
+    // export: the pass cached beside it answers nothing.
+    let second = json!({"value": "second-value"});
+    world.seal("other", "nothing of note");
+    assert_eq!(world.export("note", &second, &["other"]).0, 0);
+    assert_eq!(world.runs("sessions"), 3);
+    assert_eq!(world.export("note", &second, &["holding"]).0, 1);
+    assert_eq!(world.runs("sessions"), 4);
+    // Every read the check made of a session is in the domain's audit.
+    let audit = world.domain().store().unwrap().audit().unwrap();
+    assert!(audit
+        .iter()
+        .any(|entry| entry.reader == "oneharness history show"));
+}
+
+#[test]
+fn a_pass_is_cached_only_when_every_check_of_the_kind_opts_in() {
+    let world = World::new("opt-in");
+    let plain = world.check("plain", "exit 0");
+    let beside = world.check("beside", "exit 0");
+    let opted = world.check("opted", "exit 0");
+    world.declare(&format!(
+        "{}{}{}",
+        table("plain", "plain", &plain, ""),
+        table("mixed", "beside", &beside, ""),
+        table("mixed", "opted", &opted, "cacheable = true"),
+    ));
+    // Every cache-key input is readable, the named session included, so
+    // only the missing opt-in keeps these passes out of the cache.
+    world.seal("one", "a session");
+    let content = json!({"text": "fine"});
+    for _ in 0..2 {
+        assert_eq!(world.export("plain", &content, &["one"]).0, 0);
+        assert_eq!(world.export("mixed", &content, &["one"]).0, 0);
+    }
+    assert_eq!(
+        ["plain", "beside", "opted"].map(|name| world.runs(name)),
+        [2, 2, 2]
+    );
+    assert_eq!(world.cached(), 0);
+}
+
+#[test]
+fn an_unreadable_cache_key_input_leaves_the_pass_uncached() {
+    // A check's `cache_inputs` file.
+    let world = World::new("unreadable-input");
+    std::fs::write(world.path("terms"), "allowed\n").unwrap();
+    let (one, two) = (world.check("one", "exit 0"), world.check("two", "exit 0"));
+    world.declare(&format!(
+        "{}{}",
+        table(
+            "note",
+            "one",
+            &one,
+            "cacheable = true\ncache_inputs = ['terms']"
+        ),
+        table("note", "two", &two, "cacheable = true"),
+    ));
+    unreadable(&world.path("terms"));
+    for _ in 0..2 {
+        assert_eq!(world.export("note", &json!("fine"), &[]).0, 0);
+    }
+    assert_eq!([world.runs("one"), world.runs("two")], [2, 2]);
+    assert_eq!(world.cached(), 0);
+
+    // A check's executable: one that can be run but not read.
+    let world = World::new("unreadable-executable");
+    let runner = world.path("runner");
+    std::fs::copy("/bin/sh", &runner).unwrap();
+    let (one, two) = (world.check("one", "exit 0"), world.check("two", "exit 0"));
+    world.declare(&format!(
+        "[[domains.priv.export.note]]\nname = 'one'\ncommand = ['{}', '{}']\ncacheable = true\n{}",
+        runner.display(),
+        one.display(),
+        table("note", "two", &two, "cacheable = true"),
+    ));
+    std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o111)).unwrap();
+    assert!(
+        std::fs::read(&runner).is_err(),
+        "this journey cannot run as a superuser"
+    );
+    for _ in 0..2 {
+        assert_eq!(world.export("note", &json!("fine"), &[]).0, 0);
+    }
+    assert_eq!([world.runs("one"), world.runs("two")], [2, 2]);
+    assert_eq!(world.cached(), 0);
+
+    // The sealed content of a session `history_ids` names.
+    let world = World::new("unreadable-session");
+    let (one, two) = (world.check("one", "exit 0"), world.check("two", "exit 0"));
+    world.declare(&format!(
+        "{}{}",
+        table("note", "one", &one, "cacheable = true"),
+        table("note", "two", &two, "cacheable = true"),
+    ));
+    world.seal("named", "a session");
+    world.seal("later", "another session");
+    let sealed = |id: &str| world.root().join("history/history").join(id);
+    unreadable(&sealed("named"));
+    for _ in 0..2 {
+        assert_eq!(world.export("note", &json!("fine"), &["named"]).0, 0);
+    }
+    assert_eq!([world.runs("one"), world.runs("two")], [2, 2]);
+    assert_eq!(world.cached(), 0);
+
+    // A pass cached while its session could be read is not reused once the
+    // session cannot be.
+    for _ in 0..2 {
+        assert_eq!(world.export("note", &json!("fine"), &["later"]).0, 0);
+    }
+    assert_eq!([world.runs("one"), world.runs("two")], [3, 3]);
+    assert_eq!(world.cached(), 1);
+    unreadable(&sealed("later"));
+    assert_eq!(world.export("note", &json!("fine"), &["later"]).0, 0);
+    assert_eq!([world.runs("one"), world.runs("two")], [4, 4]);
+    assert_eq!(world.cached(), 1);
+}
+
+#[test]
+fn a_cached_pass_answers_only_its_own_content_and_kind() {
+    let world = World::new("bound");
+    let scan = world.check("scan", r#"case "$input" in *reject*) exit 1;; esac"#);
+    let kind = world.check("kind", r#"[ "$ONEHARNESS_EXPORT_KIND" = accepted ]"#);
+    world.declare(&format!(
+        "{}{}{}",
+        table("note", "scan", &scan, "cacheable = true"),
+        table("accepted", "kind", &kind, "cacheable = true"),
+        table("refused", "kind", &kind, "cacheable = true"),
+    ));
+
+    assert_eq!(world.export("note", &json!({"text": "fine"}), &[]).0, 0);
+    assert_eq!(world.export("note", &json!({"text": "fine"}), &[]).0, 0);
+    assert_eq!(world.runs("scan"), 1);
+    // Other content is not the cached pass's: the unchanged check runs.
+    assert_eq!(world.export("note", &json!({"text": "reject"}), &[]).0, 1);
+    assert_eq!(world.runs("scan"), 2);
+
+    // Two kinds declaring the same check are two policies.
+    let content = json!({"text": "same"});
+    assert_eq!(world.export("accepted", &content, &[]).0, 0);
+    assert_eq!(world.export("accepted", &content, &[]).0, 0);
+    assert_eq!(world.runs("kind"), 1);
+    assert_eq!(world.export("refused", &content, &[]).0, 1);
+    assert_eq!(world.runs("kind"), 2);
+}

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 mod boundary;
 mod exec;
 mod export;
-pub use boundary::{guard_executable, guarded};
+pub use boundary::{guarded, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
 const LIVE_ENV: &str = "_ONEHARNESS_DOMAIN_LIVE";

@@ -119,18 +119,11 @@ pub fn denies(payload: &Value, domains: &[Guarded], own: Option<&str>) -> bool {
     })
 }
 
-/// The command a harness's pre-tool hook runs to ask the guard.
-#[must_use]
-pub fn guard_command(exe: &str, format: &str) -> String {
-    format!("{exe} domain guard --format {format}")
-}
-
 /// Claude Code's per-run settings holding a process inside `own` out of every
 /// other declared domain: a `Read` and an `Edit` deny for each guarded path
-/// and everything beneath it, and the guard as a `PreToolUse` hook. `None`
-/// when no other domain is declared.
+/// and everything beneath it, and the guard as a `PreToolUse` hook.
 #[must_use]
-pub fn claude_settings(domains: &[Guarded], own: Option<&str>, guard: &str) -> Option<Value> {
+pub fn claude_settings(domains: &[Guarded], own: Option<&str>, guard: &str) -> Value {
     let mut deny = Vec::new();
     for path in others(domains, own).flat_map(|domain| &domain.paths) {
         // Claude Code spells an absolute filesystem path `//<path>`.
@@ -140,26 +133,21 @@ pub fn claude_settings(domains: &[Guarded], own: Option<&str>, guard: &str) -> O
             deny.push(format!("{tool}({rooted}/**)"));
         }
     }
-    others(domains, own).next()?;
-    Some(json!({
+    json!({
         "permissions": { "deny": deny },
         "hooks": hooks::render(
             &HookSpec::command(guard),
             HookShape::Nested { event: "PreToolUse", with_timeout: false },
         ),
-    }))
+    })
 }
 
 /// The Codex exec-policy statements of the same isolation: each keyring
 /// lookup command forbidden, and each [`PATH_READERS`] executable forbidden
-/// from taking a guarded path as its first argument. Empty when no other
-/// domain is declared. A path holding a control character has no Starlark
-/// literal and is left to the guard.
+/// from taking a guarded path as its first argument. A path holding a control
+/// character has no Starlark literal and is left to the guard.
 #[must_use]
 pub fn codex_rules(domains: &[Guarded], own: Option<&str>) -> String {
-    if others(domains, own).next().is_none() {
-        return String::new();
-    }
     let literal = |text: &str| Value::String(text.to_string()).to_string();
     let mut rules = String::from("\n# Confidentiality domain boundary.\n");
     for lookup in [
@@ -276,7 +264,7 @@ mod tests {
     #[test]
     fn each_harness_is_handed_every_other_domains_paths_and_none_of_its_own() {
         let domains = domains();
-        let settings = claude_settings(&domains, Some("a"), "oh domain guard").unwrap();
+        let settings = claude_settings(&domains, Some("a"), "oh domain guard");
         assert_eq!(
             settings["permissions"]["deny"],
             json!([
@@ -294,9 +282,6 @@ mod tests {
         assert!(rules.contains("\"/d/a-2\"], decision=\"forbidden\""));
         assert!(!rules.contains("\"/d/a\""));
         assert!(rules.contains("prefix_rule(pattern=[\"secret-tool\"], decision=\"forbidden\")"));
-        let one = &domains[..1];
-        assert_eq!(claude_settings(one, Some("a"), "g"), None);
-        assert_eq!(codex_rules(one, Some("a")), "");
         let merged = codex_hooks(
             Some(
                 &json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]}}),

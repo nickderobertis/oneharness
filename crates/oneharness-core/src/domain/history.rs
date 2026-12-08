@@ -154,6 +154,44 @@ fn version_at_least(version: &str, minimum: &str) -> bool {
     }
 }
 
+/// The oldest version whose reader understands every gated field `event`
+/// carries, or `None` when it carries none. The one statement of an event's
+/// gates: the writers stamp a line from it ([`event_line_schema_version`]), a
+/// closing record raises its own version by it, and both readers
+/// ([`HistoryEventLine::valid`], [`HistoryRecord::complete`]) refuse a line
+/// declared older than it — so a producer cannot emit what its reader rejects.
+pub(crate) fn event_gate(event: &ActionEvent) -> Option<&'static str> {
+    newest([
+        (event.category.is_some() || event.chars.is_some()).then_some(FIRST_DOMAIN_SCHEMA_VERSION),
+        event
+            .timing_source
+            .is_some()
+            .then_some(OBSERVED_TIMING_SCHEMA_VERSION),
+    ])
+}
+
+/// The newest [`event_gate`] over a run's events.
+pub(crate) fn events_gate(events: &[ActionEvent]) -> Option<&'static str> {
+    newest(events.iter().map(event_gate))
+}
+
+/// The version an event line carrying `event` declares: `floor` (what its
+/// writer stamps on an ungated event), raised to whatever the event's own
+/// fields require.
+pub(crate) fn event_line_schema_version(event: &ActionEvent, floor: &'static str) -> &'static str {
+    newest([Some(floor), event_gate(event)]).unwrap_or(floor)
+}
+
+/// The newest of several version gates; `None` when none applies.
+pub(crate) fn newest(
+    gates: impl IntoIterator<Item = Option<&'static str>>,
+) -> Option<&'static str> {
+    gates
+        .into_iter()
+        .flatten()
+        .max_by_key(|version| version_rank(version))
+}
+
 /// The legacy record contract accepted by the migration reader.
 pub const LEGACY_SCHEMA_VERSION: &str = "0.1";
 const PREVIOUS_SCHEMA_VERSION: &str = "0.2";
@@ -507,10 +545,8 @@ pub struct HistoryEventLine {
 impl HistoryEventLine {
     pub(crate) fn valid(&self) -> bool {
         version_rank(&self.schema_version).is_some()
-            && ((self.event.category.is_none() && self.event.chars.is_none())
-                || version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION))
-            && (self.event.timing_source.is_none()
-                || version_at_least(&self.schema_version, OBSERVED_TIMING_SCHEMA_VERSION))
+            && event_gate(&self.event)
+                .is_none_or(|gate| version_at_least(&self.schema_version, gate))
             && identity_fields_valid(
                 &self.harness,
                 self.variant.as_deref(),
@@ -1549,9 +1585,12 @@ impl HistoryRecord {
             // carries several gated shapes the newest of their gates wins — a
             // `model_mismatch` refusal (v1.8) beside a `work` reading (v1.7)
             // must not be declared at the older of the two.
-            schema_version: [
+            schema_version: newest([
                 (r.domain.is_some() || r.text_chars.is_some())
                     .then_some(FIRST_DOMAIN_SCHEMA_VERSION),
+                // A record is read back with its events, so what they carry
+                // gates it exactly as its own fields do.
+                r.events.as_deref().and_then(events_gate),
                 (!r.skills.is_empty()).then_some(FIRST_REQUIRED_SKILLS_SCHEMA_VERSION),
                 r.observed_model
                     .is_some()
@@ -1568,10 +1607,7 @@ impl HistoryRecord {
                     Some(crate::domain::report::ExecutionTelemetry::StdoutObserved { .. })
                 )
                 .then_some(OBSERVED_TIMING_SCHEMA_VERSION),
-            ]
-            .into_iter()
-            .flatten()
-            .max_by_key(|version| version_rank(version))
+            ])
             .unwrap_or(PREVIOUS_CURRENT_SCHEMA_VERSION)
             .to_string(),
             history_id,
@@ -1636,6 +1672,17 @@ impl HistoryRecord {
         self
     }
 
+    /// Raise this record's declared version to `gate` when it is newer: the
+    /// events a run streamed before closing are read back with this record,
+    /// and gate it like the ones its result still carries.
+    #[must_use]
+    pub(crate) fn readable_from(mut self, gate: Option<&'static str>) -> Self {
+        if let Some(gate) = gate.filter(|gate| !version_at_least(&self.schema_version, gate)) {
+            self.schema_version = gate.to_string();
+        }
+        self
+    }
+
     pub(crate) fn complete(&self) -> bool {
         if self
             .domain
@@ -1644,11 +1691,11 @@ impl HistoryRecord {
         {
             return false;
         }
-        if self.events.as_ref().is_some_and(|events| {
-            events
-                .iter()
-                .any(|event| event.category.is_some() || event.chars.is_some())
-        }) && !version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION)
+        if self
+            .events
+            .as_deref()
+            .and_then(events_gate)
+            .is_some_and(|gate| !version_at_least(&self.schema_version, gate))
         {
             return false;
         }

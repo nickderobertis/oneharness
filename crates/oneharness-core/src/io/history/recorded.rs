@@ -740,7 +740,11 @@ impl RecordedSession {
         }
         self.state.turns[turn].next_event = event.index + 1;
         let line = HistoryEventLine {
-            schema_version: history::PREVIOUS_CURRENT_SCHEMA_VERSION.to_string(),
+            schema_version: history::event_line_schema_version(
+                &event,
+                history::PREVIOUS_CURRENT_SCHEMA_VERSION,
+            )
+            .to_string(),
             run_id,
             harness: self.harness.base().to_string(),
             variant: None,

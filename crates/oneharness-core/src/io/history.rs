@@ -133,6 +133,11 @@ pub struct HistoryWriter {
     /// pointer is best-effort, and a file that refuses once is said once.
     pointer_warned: AtomicBool,
     sealed_failed: AtomicBool,
+    /// The newest version gate among the events each open run has streamed.
+    /// Its closing record is read back with those events, so it must declare
+    /// a version that reads them even when the result it closes with no
+    /// longer carries them. One entry per run still open, dropped at close.
+    streamed_gates: std::sync::Mutex<std::collections::BTreeMap<HistoryId, &'static str>>,
 }
 
 #[derive(Debug)]
@@ -190,6 +195,7 @@ impl HistoryWriter {
             pointer_file: None,
             pointer_warned: AtomicBool::new(false),
             sealed_failed: AtomicBool::new(false),
+            streamed_gates: Default::default(),
         })
     }
 
@@ -417,14 +423,25 @@ impl HistoryWriter {
         let (base, variant) = harness
             .split_once(':')
             .map_or((harness, None), |(base, variant)| (base, Some(variant)));
+        if let Some(gate) = history::event_gate(&event) {
+            let mut gates = self
+                .streamed_gates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let newest = history::newest([gates.get(&run_id).copied(), Some(gate)]);
+            gates.insert(run_id, newest.unwrap_or(gate));
+        }
         let line = HistoryEventLine {
-            schema_version: if self.sealed.is_some() {
-                history::FIRST_DOMAIN_SCHEMA_VERSION
-            } else if event.timing_source.is_some() {
-                history::EVENT_SCHEMA_VERSION
-            } else {
-                history::PREVIOUS_CURRENT_SCHEMA_VERSION
-            }
+            schema_version: history::event_line_schema_version(
+                &event,
+                if self.sealed.is_some() {
+                    history::FIRST_DOMAIN_SCHEMA_VERSION
+                } else if event.timing_source.is_some() {
+                    history::EVENT_SCHEMA_VERSION
+                } else {
+                    history::PREVIOUS_CURRENT_SCHEMA_VERSION
+                },
+            )
             .to_string(),
             run_id,
             harness: base.to_string(),
@@ -499,6 +516,7 @@ impl HistoryWriter {
             pointer_file: None,
             pointer_warned: AtomicBool::new(false),
             sealed_failed: AtomicBool::new(false),
+            streamed_gates: Default::default(),
         })
     }
 
@@ -573,6 +591,12 @@ impl HistoryWriter {
             run_prompt,
             result,
         );
+        let streamed = self
+            .streamed_gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&run_id);
+        let record = record.readable_from(streamed);
         let run = HistoryRunRecord::from_record(&record);
         if !record.complete() || !run.valid() {
             return Err(std::io::Error::new(
@@ -589,11 +613,14 @@ impl HistoryWriter {
         let mut entries = Vec::with_capacity(lines.len() + 1);
         for event in lines {
             let line = HistoryEventLine {
-                schema_version: if self.sealed.is_some() {
-                    history::FIRST_DOMAIN_SCHEMA_VERSION
-                } else {
-                    history::EVENT_SCHEMA_VERSION
-                }
+                schema_version: history::event_line_schema_version(
+                    &event,
+                    if self.sealed.is_some() {
+                        history::FIRST_DOMAIN_SCHEMA_VERSION
+                    } else {
+                        history::EVENT_SCHEMA_VERSION
+                    },
+                )
                 .to_string(),
                 run_id: run.history_id,
                 harness: run.harness.clone(),
@@ -1009,7 +1036,11 @@ fn migrate_file(dir: &Path, path: &Path) -> Result<MigrationSummary, OneharnessE
                 append_json_line(
                     &mut output,
                     &HistoryLine::Event(HistoryEventLine {
-                        schema_version: history::EVENT_SCHEMA_VERSION.to_string(),
+                        schema_version: history::event_line_schema_version(
+                            event,
+                            history::EVENT_SCHEMA_VERSION,
+                        )
+                        .to_string(),
                         run_id: record.history_id,
                         harness: record.harness.clone(),
                         variant: record.variant.clone(),

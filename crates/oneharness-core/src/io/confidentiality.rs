@@ -395,6 +395,9 @@ impl LiveArea {
         let existing =
             fs::read_to_string(self.path.join("history-ids")).map_err(|_| DomainError::Io)?;
         // llmlint: ignore-end[boundary_inputs_validated]
+        if existing.lines().any(|line| !safe(line)) {
+            return Err(DomainError::Invalid);
+        }
         if !existing.lines().any(|line| line == id) {
             writeln!(file, "{id}").map_err(|_| DomainError::Io)?;
         }
@@ -853,6 +856,8 @@ mod tests {
         let ledger = live.path().join("history-ids");
         fs::write(&ledger, "../escape\n").unwrap();
         assert!(live.history_ids().is_err());
+        assert!(live.append_history_id("next").is_err());
+        assert_eq!(fs::read_to_string(&ledger).unwrap(), "../escape\n");
         fs::remove_file(&ledger).unwrap();
         symlink(&outside, &ledger).unwrap();
         assert!(live.history_ids().is_err());

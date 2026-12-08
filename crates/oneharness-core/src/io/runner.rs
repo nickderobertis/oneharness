@@ -1693,6 +1693,33 @@ mod billing_tests {
         }
     }
     #[test]
+    fn cancellation_during_initialize_withholds_prompt_and_keeps_billing_classification() {
+        let cancel = CancelToken::new();
+        let job = Job {
+            argv: vec!["sh".into(), "-c".into(),
+                "read -r init; printf 'handshake-pending\\n'; read -r prompt; printf '%s' \"$prompt\"".into()],
+            cwd: None, env: vec![ClaudeBillingGate::ApiKey.environment()],
+            env_remove: vec![], timeout: Duration::from_secs(2),
+            stdin: Some("synthetic-secret-prompt\n".into()),
+        };
+        let mut observed = false;
+        let capture = run_job_streaming_cancellable(&job, &cancel, |line| {
+            if line == "handshake-pending" {
+                observed = true;
+                cancel.cancel();
+            }
+            StreamStep::Continue
+        });
+        assert!(
+            observed,
+            "cancellation happened before the handshake was pending"
+        );
+        assert_eq!(capture.status, Status::Nonzero);
+        assert_eq!(capture.error.as_deref(), Some("billing"));
+        assert!(!capture.stdout.contains("synthetic-secret-prompt"));
+    }
+
+    #[test]
     fn initialized_billing_hands_prompt_and_interrupt_to_controlled_stdin() {
         use crate::domain::control::{ControlRequest, ControlShape};
         let handle = ControlHandle::new(ControlShape::ClaudeControlRequest);

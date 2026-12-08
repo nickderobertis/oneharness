@@ -195,6 +195,14 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
         !input.exists(),
         "unsealed run unexpectedly initialized billing"
     );
+    std::fs::write(&path, text.replacen("billing = \"subscription\"", "", 1)).unwrap();
+    let output = command.output().unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["status"], "ok");
+    assert!(
+        !input.exists(),
+        "a domain without a billing policy unexpectedly initialized billing"
+    );
 }
 
 #[test]

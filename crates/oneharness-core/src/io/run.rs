@@ -1708,12 +1708,10 @@ fn run_inner(
             if let Some(Ok(env)) = &billing_env {
                 job_env.extend(env.iter().cloned());
             }
-            if let Some(sealed) = sealed.filter(|_| spec.id == "claude-code") {
-                let billing = sealed
-                    .domain
-                    .declaration()
-                    .billing
-                    .unwrap_or(crate::domain::config::Billing::Subscription);
+            if let Some(billing) = sealed
+                .filter(|_| spec.id == "claude-code")
+                .and_then(|sealed| sealed.domain.declaration().billing)
+            {
                 job_env.push(runner::ClaudeBillingGate::from(billing).environment());
             }
             let mut env_remove = cfg

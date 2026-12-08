@@ -137,11 +137,13 @@ pub struct OverlayTimings {
 /// report's `supports_required_skills`. The new enum value is why the bump
 /// matters.
 ///
+/// `0.18` adds each result's `skills_invoked`.
+///
 /// `0.4` added the `config` report's `stream` field (the layered `--stream`
 /// value, with its provenance).
-/// `0.18` adds confidentiality-domain identity and content counts, tool
+/// `0.19` adds confidentiality-domain identity and content counts, tool
 /// categories, and the non-fallback `billing` refusal.
-pub const SCHEMA_VERSION: &str = "0.18";
+pub const SCHEMA_VERSION: &str = "0.19";
 
 /// One required skill as a run delivered it ([`RunResult::skills`]).
 ///
@@ -709,6 +711,18 @@ pub struct RunResult {
     /// events were found. Lets a consumer tell "harness doesn't support it" from
     /// "no tools were used."
     pub events_source: Option<String>,
+    /// The skills the agent invoked during the run, each by the `name` its
+    /// `SKILL.md` front matter declares, in order of first invocation and at
+    /// most once; `[]` when the run's transcript was read and shows none.
+    /// `null` when the run carries no transcript oneharness reads
+    /// (`events_source` is `null`), or when no skill-invocation shape is
+    /// recognized for the harness. Where neither the transcript nor the
+    /// `SKILL.md` it points at yields that `name`, the string is the name of
+    /// the skill's directory, which the Agent Skills rule makes the same name.
+    /// Added in report schema `0.18`.
+    #[serde(default)]
+    // llmlint: ignore[invalid_states_unrepresentable] The contract this field ships under fixes it as `Option<Vec<String>>`, and a name is whatever a skill's own `SKILL.md` declares, which oneharness reports and does not police; `io::skill_invocation` never yields an empty one.
+    pub skills_invoked: Option<Vec<String>>,
     /// Structured-output run only: the JSON value extracted from the final
     /// answer and validated against the requested schema. `null` when no schema
     /// was requested, or when no JSON value could be extracted. Carries the
@@ -1477,6 +1491,7 @@ mod tests {
             session_id: None,
             events: None,
             events_source: None,
+            skills_invoked: None,
             structured: None,
             schema_valid: None,
             schema_attempts: None,

@@ -2685,6 +2685,17 @@
               "$ref": "#/$defs/SkillDelivery"
             }
           },
+          "skills_invoked": {
+            "description": "The skills the agent invoked during the run, each by the `name` its\n`SKILL.md` front matter declares, in order of first invocation and at\nmost once; `[]` when the run's transcript was read and shows none.\n`null` when the run carries no transcript oneharness reads\n(`events_source` is `null`), or when no skill-invocation shape is\nrecognized for the harness. Where neither the transcript nor the\n`SKILL.md` it points at yields that `name`, the string is the name of\nthe skill's directory, which the Agent Skills rule makes the same name.\nAdded in report schema `0.18`.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "default": null,
+            "items": {
+              "type": "string"
+            }
+          },
           "status": {
             "$ref": "#/$defs/Status"
           },
@@ -2786,6 +2797,7 @@
           "session_id",
           "events",
           "events_source",
+          "skills_invoked",
           "structured",
           "schema_valid",
           "schema_attempts",
@@ -4274,6 +4286,17 @@
               "$ref": "#/$defs/SkillDelivery"
             }
           },
+          "skills_invoked": {
+            "description": "The skills the agent invoked during the run, each by the `name` its\n`SKILL.md` front matter declares, in order of first invocation and at\nmost once; `[]` when the run's transcript was read and shows none.\n`null` when the run carries no transcript oneharness reads\n(`events_source` is `null`), or when no skill-invocation shape is\nrecognized for the harness. Where neither the transcript nor the\n`SKILL.md` it points at yields that `name`, the string is the name of\nthe skill's directory, which the Agent Skills rule makes the same name.\nAdded in report schema `0.18`.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "default": null,
+            "items": {
+              "type": "string"
+            }
+          },
           "status": {
             "$ref": "#/$defs/Status"
           },
@@ -4375,6 +4398,7 @@
           "session_id",
           "events",
           "events_source",
+          "skills_invoked",
           "structured",
           "schema_valid",
           "schema_attempts",

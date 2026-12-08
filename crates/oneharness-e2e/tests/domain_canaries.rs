@@ -78,8 +78,10 @@ cleared_domains = ["hidden"]
         "{\"type\":\"system\",\"subtype\":\"init\",\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"session_id\":\"session-canary\"}\n",
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"call-canary\",\"name\":\"tool-name-canary\",\"input\":{\"value\":\"tool-input-canary\"}}]}}\n",
         "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"call-canary\",\"content\":\"tool-output-canary\"}]}}\n",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"skill-call\",\"name\":\"Skill\",\"input\":{\"skill\":\"skill-name-canary\"}}]}}\n",
         "{\"type\":\"result\",\"result\":\"reply-canary\",\"session_id\":\"session-canary\"}\n");
     let canaries = [
+        "skill-name-canary",
         "prompt-canary",
         "reply-canary",
         "session-canary",

@@ -59,6 +59,7 @@ pub fn result(full: &RunResult) -> RunResult {
     shaped.overlay_env.clear();
     shaped.diagnostics.clear();
     shaped.skills.clear();
+    shaped.skills_invoked = None;
     shaped.events = full
         .events
         .as_ref()

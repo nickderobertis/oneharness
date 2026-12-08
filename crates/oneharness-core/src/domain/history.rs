@@ -3139,6 +3139,7 @@ mod tests {
             session_id: Some("abc-123".to_string()),
             events: None,
             events_source: None,
+            skills_invoked: None,
             structured: None,
             schema_valid: None,
             schema_attempts: None,

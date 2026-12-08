@@ -613,6 +613,18 @@ export interface RunResult {
    * skills, or a candidate that never ran. Added in report schema `0.17`.
    */
   skills?: SkillDelivery[] | undefined;
+  /**
+   * The skills the agent invoked during the run, each by the `name` its
+   * `SKILL.md` front matter declares, in order of first invocation and at
+   * most once; `[]` when the run's transcript was read and shows none.
+   * `null` when the run carries no transcript oneharness reads
+   * (`events_source` is `null`), or when no skill-invocation shape is
+   * recognized for the harness. Where neither the transcript nor the
+   * `SKILL.md` it points at yields that `name`, the string is the name of
+   * the skill's directory, which the Agent Skills rule makes the same name.
+   * Added in report schema `0.18`.
+   */
+  skills_invoked: string[] | null;
   status: Status;
   /**
    * Raw captured stderr (empty for skipped/planned).

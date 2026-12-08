@@ -2468,6 +2468,15 @@ mod tests {
         }
         assert!(document.contains("macOS sealed\nwrites were not measured"));
         assert!(include_str!("../../../../docs/contract.md").contains(DOMAIN_NAME_PATTERN));
+        let contract = include_str!("../../../../docs/contract.md");
+        assert!(contract.contains(&format!(
+            "index schema **{}**",
+            crate::domain::history_index::INDEX_SCHEMA_VERSION
+        )));
+        assert!(contract.contains(&format!(
+            "pointer schema **{}**",
+            crate::domain::history::POINTER_SCHEMA_VERSION
+        )));
     }
 
     #[test]

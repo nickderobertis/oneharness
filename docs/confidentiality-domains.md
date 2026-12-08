@@ -193,9 +193,12 @@ input names:
   keyring entry and the lookup names that domain's keyring service and no
   other domain's.
 
-A payload it cannot parse, or a configuration it cannot load, is denied: the
-guard never waves through a call it could not check. The deny's reason names
-no path, domain or command.
+A payload that is not a hook payload carrying a tool's input object, a
+configuration it cannot load, or a declared root, key or `protect` path that is
+not absolute is denied: the guard never waves through a call it could not
+check. A root or key held by an environment variable that is unset where the
+guard runs names no path there, so only that domain's other paths are guarded.
+The deny's reason names no path, domain or command.
 
 Isolation is per target domain. While any domain is declared, every
 `oneharness run`, whether outside every domain or sealed in another, is handed
@@ -215,6 +218,8 @@ own, plus the guard hook:
   call. The overlay's hooks file never reaches the real home. Where a Codex
   run cannot be given an overlay (off Linux, no state directory, a login in
   the OS keyring), the rules and guard are withheld with a warning on stderr.
+  A hooks file of the home's own that cannot be read as JSON stops the run
+  before the turn starts, since the overlay would otherwise drop it.
 
 The guard reloads exactly the configuration files the run loaded (they ride
 its command line), because a sealed child's relocated home discovers none of

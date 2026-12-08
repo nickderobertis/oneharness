@@ -513,14 +513,14 @@ fn a_cached_pass_follows_every_kind_of_input_its_key_covers() {
     std::fs::write(world.path("named-by-env"), "allowed\n").unwrap();
     std::os::unix::fs::symlink("first-target", world.path("terms/link")).unwrap();
     // One check found on PATH, one by a path relative to the domain root.
-    let on_path = world.check("bin/path-check", "exit 0");
-    let relative = world.check("root/relative-check", "exit 0");
-    world.declare(&format!(
+    world.check("bin/path-check", "exit 0");
+    world.check("root/relative-check", "exit 0");
+    world.declare(
         "[[domains.priv.export.note]]\nname = 'on-path'\ncommand = ['path-check']\n\
-         cacheable = true\ncache_inputs = ['terms', {{ path_from = 'TERMS_FILE' }}]\n\
+         cacheable = true\ncache_inputs = ['terms', { path_from = 'TERMS_FILE' }]\n\
          [[domains.priv.export.note]]\nname = 'relative'\ncommand = ['./relative-check']\n\
-         cacheable = true\n"
-    ));
+         cacheable = true\n",
+    );
     let path = format!(
         "{}:{}",
         world.path("bin").display(),

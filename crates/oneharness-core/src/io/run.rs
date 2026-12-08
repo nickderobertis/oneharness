@@ -703,6 +703,7 @@ pub fn run_supervised(
             domain,
             live,
             ownership,
+            history_ids: Default::default(),
         })
     } else {
         None
@@ -714,7 +715,12 @@ pub fn run_supervised(
     let outcome = run_inner(&routed, controls, supervisor, sealed.as_ref(), loaded);
     if let Some(sealed) = sealed {
         let archived = (|| -> Result<(), OneharnessError> {
-            for id in sealed.live.history_ids().map_err(|_| sealed_error())? {
+            for id in sealed
+                .history_ids
+                .lock()
+                .map_err(|_| sealed_error())?
+                .iter()
+            {
                 let full = match &outcome {
                     Ok(outcome) => {
                         serde_json::json!({"type":"run-outcome", "report":outcome.report, "root":sealed.domain.root(), "live":sealed.live.path(), "session":args.session})
@@ -728,11 +734,11 @@ pub fn run_supervised(
                 sealed
                     .domain
                     .store()
-                    .and_then(|store| store.put("history", &id, &bytes))
+                    .and_then(|store| store.put("history", id, &bytes))
                     .map_err(|_| sealed_error())?;
                 sealed
                     .domain
-                    .seal_live(&sealed.live, &id)
+                    .seal_live(&sealed.live, id)
                     .map_err(|_| sealed_error())?;
             }
             Ok(())
@@ -758,6 +764,7 @@ struct SealedRun {
     domain: crate::io::confidentiality::Domain,
     live: crate::io::confidentiality::LiveArea,
     ownership: LiveOwnership,
+    history_ids: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 enum LiveOwnership {
@@ -3287,7 +3294,16 @@ fn open_history_writer(
     } else {
         HistoryWriter::open(&dir, project_start, &name, labels)
     } {
-        Ok(writer) => Ok(Some(writer.with_pointer_file(pointer_file))),
+        Ok(writer) => {
+            if let Some(sealed) = sealed {
+                return Ok(Some(
+                    writer
+                        .with_run_ids(sealed.history_ids.clone())
+                        .with_pointer_file(pointer_file),
+                ));
+            }
+            Ok(Some(writer.with_pointer_file(pointer_file)))
+        }
         Err(_) if sealed.is_some() => Err(sealed_error()),
         Err(err) => {
             eprintln!(

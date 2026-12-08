@@ -917,7 +917,7 @@ pub(crate) fn valid_domain_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn validate(config: &FileConfig) -> Result<(), String> {
+pub(crate) fn validate(config: &FileConfig) -> Result<(), String> {
     for (name, declaration) in &config.domains {
         if !valid_domain_name(name) {
             return Err(format!(

@@ -130,6 +130,12 @@ impl Domain {
     }
     pub fn new(name: String, declaration: DomainDeclaration) -> Result<Self> {
         let name = DomainName::try_from(name).map_err(|_| DomainError::Invalid)?;
+        let mut config = crate::domain::config::FileConfig::default();
+        config.domains.insert(name.to_string(), declaration.clone());
+        crate::domain::config::validate(&config).map_err(|_| DomainError::Invalid)?;
+        if declaration.protect.iter().any(|path| !path.is_absolute()) {
+            return Err(DomainError::Invalid);
+        }
         let root = match (&declaration.root, &declaration.root_from) {
             (Some(root), None) => PathBuf::from(root),
             (None, Some(var)) => PathBuf::from(std::env::var_os(var).ok_or(DomainError::Invalid)?),
@@ -516,6 +522,9 @@ impl DomainStore {
         session
             .read_to_string(&mut records)
             .map_err(|_| DomainError::Io)?;
+        if records.is_empty() {
+            return Err(DomainError::Authentication);
+        }
         let cipher = XChaCha20Poly1305::new((&self.key.0).into());
         let mut result = vec![];
         for line in records.lines() {
@@ -578,6 +587,39 @@ mod tests {
         let valid: SealedRef =
             serde_json::from_value(serde_json::json!("private:session/id")).unwrap();
         assert_eq!(valid.to_string(), "private:session/id");
+    }
+
+    #[test]
+    fn constructor_validates_directly_deserialized_policy() {
+        let scratch = ScratchDir::new("domain-direct-policy").unwrap();
+        let declaration = serde_json::to_value(domain(&scratch).declaration()).unwrap();
+        for (field, value) in [
+            (
+                "key",
+                serde_json::json!({"keyring":{"service":"","account":"account"}}),
+            ),
+            ("key", serde_json::json!({"file_from":"invalid-variable"})),
+            ("root_from", serde_json::json!("invalid-variable")),
+            ("protect", serde_json::json!(["relative"])),
+            ("export", serde_json::json!({"bad_kind":[]})),
+            (
+                "export",
+                serde_json::json!({"result":[{"name":"check","command":[],"timeout_secs":300}]}),
+            ),
+        ] {
+            let mut invalid = declaration.clone();
+            invalid[field] = value;
+            if field == "root_from" {
+                invalid.as_object_mut().unwrap().remove("root");
+            }
+            let invalid: DomainDeclaration = serde_json::from_value(invalid).unwrap();
+            assert!(Domain::new("private".into(), invalid).is_err(), "{field}");
+        }
+        assert!(Domain::new(
+            "private".into(),
+            serde_json::from_value(declaration).unwrap()
+        )
+        .is_ok());
     }
 
     #[cfg(unix)]
@@ -719,6 +761,11 @@ mod tests {
         assert!(live.harness_dir("../escape").is_err());
         assert!(domain.open_live("../escape").is_err());
         fs::write(live.tmp().join("native.jsonl"), "native-output-canary").unwrap();
+        #[cfg(unix)]
+        {
+            fs::write(scratch.join("outside"), "linked-content-canary").unwrap();
+            std::os::unix::fs::symlink(scratch.join("outside"), live.tmp().join("linked")).unwrap();
+        }
         domain.seal_live(&live, "session").unwrap();
         let key: [u8; 32] = fs::read(scratch.join("key")).unwrap().try_into().unwrap();
         let decrypted = crate::io::history::read_sealed_session(
@@ -728,9 +775,9 @@ mod tests {
             "library-reader",
         )
         .unwrap();
-        assert!(String::from_utf8(decrypted)
-            .unwrap()
-            .contains("native-output-canary"));
+        let decrypted = String::from_utf8(decrypted).unwrap();
+        assert!(decrypted.contains("native-output-canary"));
+        assert!(!decrypted.contains("linked-content-canary"));
         let path = live.path().to_owned();
         drop(inherited);
         assert!(path.exists());
@@ -784,14 +831,14 @@ mod tests {
         let store = domain.store().unwrap();
         let reference = store.put("history", "id", b"original").unwrap();
         let path = domain.root().join("history/history/id");
-        for bytes in [b"{broken".as_slice(), b"[[0],[1,2,3]]"] {
+        for bytes in [b"{broken".as_slice(), b"[[0],[1,2,3]]", b""] {
             fs::write(&path, bytes).unwrap();
             assert!(matches!(
                 store.get(&reference, "corruption-reader"),
                 Err(DomainError::Authentication)
             ));
         }
-        assert_eq!(store.audit().unwrap().len(), 2);
+        assert_eq!(store.audit().unwrap().len(), 3);
     }
     #[test]
     fn live_close_reports_directory_replacement_and_allows_recovery() {

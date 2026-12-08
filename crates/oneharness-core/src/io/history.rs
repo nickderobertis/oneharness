@@ -109,6 +109,7 @@ pub fn resolve_dir(configured: Option<&str>) -> Option<PathBuf> {
 /// It holds nothing whose size depends on the store: no parsed index and no
 /// set of indexed ids, for any part of its life.
 pub struct HistoryWriter {
+    run_ids: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     sealed: Option<(
         crate::io::confidentiality::DomainStore,
         crate::io::confidentiality::DomainName,
@@ -172,6 +173,7 @@ impl HistoryWriter {
             .to_string();
         Ok(Self {
             sealed: Some((store, policy.identity().clone(), live)),
+            run_ids: Default::default(),
             relative_path: index::SessionPath::new(&slug, &session)
                 .ok_or_else(|| std::io::Error::other("invalid domain history identity"))?,
             dir: dir.try_into().map_err(invalid)?,
@@ -218,6 +220,14 @@ impl HistoryWriter {
         Ok(())
     }
 
+    pub(crate) fn with_run_ids(
+        mut self,
+        ids: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> Self {
+        self.run_ids = ids;
+        self
+    }
+
     /// Mint the id shared by a live run's incremental event lines and closing run line.
     pub fn begin_run(&self) -> HistoryId {
         HistoryId::from_uuid(uuid::Uuid::now_v7())
@@ -260,6 +270,10 @@ impl HistoryWriter {
                 std::io::Error::other("sealed history ledger write failed")
             })?;
         }
+        self.run_ids
+            .lock()
+            .map_err(|_| std::io::Error::other("history id tracking failed"))?
+            .push(run_id.to_string());
         let mut line = HistoryLine::RunStarted(history::HistoryRunStarted {
             domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: if self.sealed.is_some() {
@@ -449,6 +463,7 @@ impl HistoryWriter {
         };
         Ok(HistoryWriter {
             sealed: None,
+            run_ids: Default::default(),
             relative_path,
             dir: dir.try_into().map_err(address_error)?,
             path,

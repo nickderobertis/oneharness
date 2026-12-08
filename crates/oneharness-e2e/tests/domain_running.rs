@@ -187,6 +187,21 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
                 oneharness_core::domain::report::Status::Cancelled
             );
         }
+        for id in &ids {
+            let reference = format!("hidden:history/{id}").parse().unwrap();
+            let bytes = domain
+                .store()
+                .unwrap()
+                .get(&reference, "completed-journey")
+                .unwrap();
+            let text = String::from_utf8(bytes).unwrap();
+            let outcomes = text
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter(|line| line["type"] == "run-outcome")
+                .count();
+            assert_eq!(outcomes, 1, "each history id gets only its own run outcome");
+        }
         assert_eq!(live.history_ids().unwrap(), ledger);
         assert!(live.path().exists());
     });

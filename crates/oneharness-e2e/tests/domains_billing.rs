@@ -534,6 +534,8 @@ fn interactive_billing_refuses_misleading_http_authorities_and_escaped_keys() {
         ("http://remote.invalid/v1/models", "synthetic-key"),
         ("http://127.0.0.1:1/v1/models", "invalid\"key"),
         ("http://127.0.0.1:1/v1/models", "invalid\\key"),
+        ("http://127.0.0.1:1/v1/models", ""),
+        ("http://127.0.0.1:1/v1/models", "invalid\nkey"),
     ]
     .iter()
     .enumerate()

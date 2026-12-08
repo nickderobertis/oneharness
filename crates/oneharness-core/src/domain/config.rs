@@ -25,6 +25,9 @@ use crate::domain::report::OutputFormat;
 /// Default of two same-candidate retries after a zero-work Codex overload refusal.
 pub const SERVER_OVERLOADED_MAX_RETRIES_DEFAULT: u32 = 2;
 
+/// Domain names are portable opaque-reference prefixes.
+pub const DOMAIN_NAME_PATTERN: &str = "[a-z0-9-]+";
+
 /// Where a controlled (`--control`) Codex dispatch's turn runs: the
 /// `app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.
 ///
@@ -863,7 +866,9 @@ fn validate(config: &FileConfig) -> Result<(), String> {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         {
-            return Err(format!("invalid domain name `{name}`"));
+            return Err(format!(
+                "invalid `[domains.{name}]` name; expected {DOMAIN_NAME_PATTERN}"
+            ));
         }
         if declaration.root.is_some() == declaration.root_from.is_some() {
             return Err(format!(
@@ -2462,6 +2467,7 @@ mod tests {
             );
         }
         assert!(document.contains("macOS sealed\nwrites were not measured"));
+        assert!(include_str!("../../../../docs/contract.md").contains(DOMAIN_NAME_PATTERN));
     }
 
     #[test]
@@ -2490,6 +2496,7 @@ cache_inputs = ["terms", { path_from = "TERMS" }]
             Some("secret")
         );
         for invalid in [
+            base.replace("domains.secret", "domains.Invalid"),
             base.replace("custom-kind", "Invalid"),
             base.replace("command = [\"checker\"]", "command = []"),
             base.replace(

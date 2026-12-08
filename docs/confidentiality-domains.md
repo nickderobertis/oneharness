@@ -1,6 +1,6 @@
 # Confidentiality domains
 
-A named `domain` seals a configuration. `ONEHARNESS_DOMAIN` applies the same
+A named `domain` seals a configuration. Domain names match `[a-z0-9-]+`. `ONEHARNESS_DOMAIN` applies the same
 selection to nested calls. Configuration and `extends` retain their normal
 layering. The report schema is 0.18 and history schema is 1.14. Without a domain,
 behavior is unchanged apart from schema versions.

@@ -75,6 +75,7 @@
         "{workspaceRoot}/README.md",
         "{workspaceRoot}/docs/history-index.md",
         "{workspaceRoot}/docs/confidentiality-domains.md",
+        "{workspaceRoot}/docs/contract.md",
         "{workspaceRoot}/docs/harness-usage.md",
         "{workspaceRoot}/docs/sdk-parity.md",
         "{workspaceRoot}/justfile",

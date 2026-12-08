@@ -1,0 +1,543 @@
+//! Domain journeys for the boundary against agents outside a domain: the
+//! `oneharness domain guard` hook over real hook payloads, and the deny rules
+//! and guard a real `oneharness run` hands each harness's process.
+//!
+//! The harness process is the repository's mock harness at the existing
+//! `--bin` seam, since the paid, authenticated CLIs cannot run in the
+//! deterministic gate; everything else is the built binary and real files.
+#![cfg(unix)]
+
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(name)
+}
+
+/// The `initialize` account a sealed `api-key` run accepts.
+const VERIFIED_ACCOUNT: &str =
+    r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
+
+/// Two declared domains, `alpha` and `beta`, each with a root, a key file and
+/// a `protect` path, and a second config declaring two keyring-keyed domains.
+struct World {
+    dir: ScratchDir,
+}
+
+impl World {
+    fn new(tag: &str) -> World {
+        let dir = ScratchDir::new(&format!("domain-guard-{tag}")).unwrap();
+        let world = World { dir };
+        for sub in ["project", "state", "home", "codex-home/rules"] {
+            std::fs::create_dir_all(world.path(sub)).unwrap();
+        }
+        std::fs::write(
+            world.path("codex-home/auth.json"),
+            "{\"auth_mode\":\"apikey\"}\n",
+        )
+        .unwrap();
+        std::fs::write(world.path("user.toml"), "").unwrap();
+        let mock = binary("oneharness-mock-harness");
+        std::fs::write(
+            world.config(),
+            format!(
+                r#"
+[domains.alpha]
+root = '{alpha}'
+key = {{ file = '{alpha_key}' }}
+protect = ['{alpha_protect}']
+billing = "api-key"
+[domains.beta]
+root = '{beta}'
+key = {{ file = '{beta_key}' }}
+protect = ['{beta_protect}']
+[harness.claude-code.variant.cleared]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["alpha"]
+env = {{ ANTHROPIC_API_KEY = "variant-key" }}
+[harness.codex.variant.cleared]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["alpha"]
+[env]
+LLVM_PROFILE_FILE = '{profile}'
+"#,
+                alpha = world.s("alpha"),
+                alpha_key = world.s("alpha.key"),
+                alpha_protect = world.s("alpha-protected"),
+                beta = world.s("beta"),
+                beta_key = world.s("beta.key"),
+                beta_protect = world.s("beta-protected"),
+                mock = mock.display(),
+                profile = world.s("killed-mock-%p.profraw"),
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            world.path("keyrings.toml"),
+            format!(
+                "[domains.alpha]\nroot = '{}'\nkey = {{ keyring = {{ service = 'svc-alpha', account = 'a' }} }}\n\
+                 [domains.beta]\nroot = '{}'\nkey = {{ keyring = {{ service = 'svc-beta', account = 'b' }} }}\n",
+                world.s("alpha"),
+                world.s("beta")
+            ),
+        )
+        .unwrap();
+        let initialized = world
+            .cli()
+            .args(["domain", "init", "alpha", "--json", "--config"])
+            .arg(world.config())
+            .output()
+            .unwrap();
+        assert!(initialized.status.success(), "{initialized:?}");
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn s(&self, name: &str) -> String {
+        self.path(name).display().to_string()
+    }
+
+    fn config(&self) -> PathBuf {
+        self.path("oneharness.toml")
+    }
+
+    fn cli(&self) -> Command {
+        let mut command = Command::new(binary("oneharness"));
+        for (key, _) in std::env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") || key == "CODEX_HOME" {
+                command.env_remove(&*key);
+            }
+        }
+        command
+            .env_remove("ANTHROPIC_API_KEY")
+            .env("ONEHARNESS_CONFIG", self.path("user.toml"))
+            .env("HOME", self.path("home"))
+            .env("XDG_STATE_HOME", self.path("state"))
+            .env("CODEX_HOME", self.path("codex-home"))
+            .current_dir(self.path("project"));
+        command
+    }
+
+    /// The guard's stdout for `payload`, asked in `format` under `config` from
+    /// a process inside `own` (or outside every domain).
+    fn guard(&self, config: &str, format: &str, own: Option<&str>, payload: &Value) -> String {
+        let mut command = self.cli();
+        command
+            .args(["domain", "guard", "--format", format, "--config"])
+            .arg(self.path(config));
+        if let Some(own) = own {
+            command.env("ONEHARNESS_DOMAIN", own);
+        }
+        let output = piped(&mut command, &payload.to_string());
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// `oneharness run` of `harness`, the mock standing in for its process.
+    fn run(&self, harness: &str, envs: &[(&str, &str)], extra: &[&str]) -> Output {
+        let id = harness.split(':').next().unwrap();
+        self.cli()
+            .args([
+                "run",
+                "--harness",
+                harness,
+                "--prompt",
+                "work",
+                "--format",
+                "json",
+            ])
+            .args(["--timeout", "30", "--config"])
+            .arg(self.config())
+            .arg("--cwd")
+            .arg(self.path("project"))
+            .arg("--bin")
+            .arg(format!(
+                "{id}={}",
+                binary("oneharness-mock-harness").display()
+            ))
+            .args(extra)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap()
+    }
+}
+
+fn piped(command: &mut Command, stdin: &str) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn shell_call(command: &str) -> Value {
+    json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}})
+}
+
+/// Whether `stdout` is the deny both Claude Code and Codex read: nested under
+/// `hookSpecificOutput`, with a reason that names nothing.
+fn denied(stdout: &str, world: &World) -> bool {
+    if stdout.is_empty() {
+        return false;
+    }
+    let verdict: Value = serde_json::from_str(stdout).unwrap();
+    let nested = &verdict["hookSpecificOutput"];
+    assert_eq!(nested["hookEventName"], "PreToolUse");
+    assert_eq!(nested["permissionDecision"], "deny");
+    let reason = nested["permissionDecisionReason"].as_str().unwrap();
+    for named in ["alpha", "beta", "svc-", &world.s("")] {
+        assert!(!reason.contains(named), "the deny names {named}: {reason}");
+    }
+    true
+}
+
+#[test]
+fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
+    let world = World::new("verb");
+    for format in ["claude-code", "codex"] {
+        let asked = |own: Option<&str>, payload: &Value| {
+            denied(
+                &world.guard("oneharness.toml", format, own, payload),
+                &world,
+            )
+        };
+        // A root, a key file and a `protect` path, by any tool input field.
+        let beta = [
+            shell_call(&format!("cat {}/history/session", world.s("beta"))),
+            json!({"tool_name": "Read", "tool_input": {"file_path": world.s("beta.key")}}),
+            json!({"tool_name": "Glob", "tool_input": {"path": world.s("beta-protected"), "pattern": "**"}}),
+        ];
+        let alpha = [
+            shell_call(&format!("ls {}", world.s("alpha"))),
+            json!({"tool_name": "Read", "tool_input": {"file_path": world.s("alpha.key")}}),
+            json!({"tool_name": "Edit", "tool_input": {"file_path": format!("{}/notes", world.s("alpha-protected"))}}),
+        ];
+        for payload in beta.iter().chain(&alpha) {
+            assert!(asked(None, payload), "{format} outside: {payload}");
+        }
+        // Inside alpha: alpha's own are allowed, beta's are not.
+        for payload in &alpha {
+            assert!(
+                !asked(Some("alpha"), payload),
+                "{format} inside alpha: {payload}"
+            );
+        }
+        for payload in &beta {
+            assert!(
+                asked(Some("alpha"), payload),
+                "{format} inside alpha: {payload}"
+            );
+        }
+        // A call naming no domain passes wherever it is made, and a payload
+        // the guard cannot read is denied rather than waved through.
+        let unrelated = shell_call(&format!("ls {}", world.s("project")));
+        assert!(!asked(None, &unrelated) && !asked(Some("alpha"), &unrelated));
+        let mut unreadable = world.cli();
+        unreadable
+            .args(["domain", "guard", "--format", format, "--config"])
+            .arg(world.config());
+        let output = piped(&mut unreadable, "not a hook payload");
+        assert!(denied(&String::from_utf8(output.stdout).unwrap(), &world));
+
+        // A keyring lookup passes only inside the domain whose service it names.
+        let keyring = |own: Option<&str>, command: &str| {
+            denied(
+                &world.guard("keyrings.toml", format, own, &shell_call(command)),
+                &world,
+            )
+        };
+        for lookup in [
+            "secret-tool lookup service svc-alpha account a",
+            "security find-generic-password -s svc-alpha -w",
+            "cmdkey /list:svc-alpha",
+        ] {
+            assert!(keyring(None, lookup), "{format} outside: {lookup}");
+            assert!(
+                !keyring(Some("alpha"), lookup),
+                "{format} inside alpha: {lookup}"
+            );
+            assert!(
+                keyring(Some("beta"), lookup),
+                "{format} inside beta: {lookup}"
+            );
+        }
+        assert!(keyring(
+            Some("alpha"),
+            "secret-tool lookup service svc-beta account b"
+        ));
+    }
+}
+
+/// The `Read` and `Edit` denies Claude Code's settings carry for `path`.
+fn claude_denies(path: &str) -> Vec<String> {
+    let rooted = format!("//{}", path.trim_start_matches('/'));
+    ["Read", "Edit"]
+        .iter()
+        .flat_map(|tool| [format!("{tool}({rooted})"), format!("{tool}({rooted}/**)")])
+        .collect()
+}
+
+#[test]
+fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own() {
+    let world = World::new("claude");
+    let record = world.path("settings.json");
+    let settings = |output: &Output| -> Value {
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap()
+    };
+    let denies = |settings: &Value, name: &str| {
+        let listed: Vec<String> =
+            serde_json::from_value(settings["permissions"]["deny"].clone()).unwrap();
+        ["", ".key", "-protected"]
+            .iter()
+            .flat_map(|suffix| claude_denies(&world.s(&format!("{name}{suffix}"))))
+            .all(|rule| listed.contains(&rule))
+    };
+
+    // Outside every domain: both domains are denied, and the guard registered.
+    let outside = settings(&world.run(
+        "claude-code",
+        &[("MOCK_SETTINGS_RECORD", record.to_str().unwrap())],
+        &[],
+    ));
+    assert!(
+        denies(&outside, "alpha") && denies(&outside, "beta"),
+        "{outside}"
+    );
+    let hook = outside["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        hook.contains("domain guard") && hook.ends_with("--format claude-code"),
+        "{hook}"
+    );
+    // The registered command, run as a harness runs a hook, denies the call.
+    let mut registered = Command::new("sh");
+    registered
+        .args(["-c", &hook])
+        .current_dir(world.path("home"));
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("ONEHARNESS_") {
+            registered.env_remove(key);
+        }
+    }
+    let answered = piped(
+        &mut registered,
+        &shell_call(&format!("cat {}/x", world.s("beta"))).to_string(),
+    );
+    assert!(
+        denied(&String::from_utf8_lossy(&answered.stdout), &world),
+        "{answered:?}"
+    );
+    // The per-run file is the run's alone: nothing of it is left behind.
+    let after = world.run("claude-code", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
+    assert!(after.status.success());
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    let file = argv
+        .lines()
+        .skip_while(|arg| *arg != "--settings")
+        .nth(1)
+        .unwrap();
+    assert!(
+        !std::path::Path::new(file).exists(),
+        "{file} outlived its run"
+    );
+
+    // A mocked run's own hook rides the same settings file as the guard.
+    let spied = settings(&world.run(
+        "claude-code",
+        &[("MOCK_SETTINGS_RECORD", record.to_str().unwrap())],
+        &["--spy-file", &world.s("spy.jsonl")],
+    ));
+    let hooks: Vec<String> = spied["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["hooks"][0]["command"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(hooks.len(), 2, "{hooks:?}");
+    assert!(hooks.iter().any(|hook| hook.contains(" mock claude-code")));
+    assert!(hooks.iter().any(|hook| hook.contains("domain guard")));
+    assert!(denies(&spied, "beta"));
+
+    // Sealed in alpha: beta's paths and the guard, and none of alpha's.
+    let sealed = settings(&world.run(
+        "claude-code:cleared",
+        &[
+            ("ONEHARNESS_DOMAIN", "alpha"),
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            ("MOCK_SETTINGS_RECORD", record.to_str().unwrap()),
+        ],
+        &[],
+    ));
+    assert!(denies(&sealed, "beta"), "{sealed}");
+    assert!(
+        !sealed["permissions"]["deny"]
+            .to_string()
+            .contains(&world.s("alpha")),
+        "{sealed}"
+    );
+    assert!(sealed["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("domain guard"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_own() {
+    use oneharness_core::domain::config::FileConfig;
+    use oneharness_core::io::confidentiality::RunIsolation;
+
+    let world = World::new("codex");
+    let user_hooks =
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"users-own-hook"}]}]}}"#;
+    std::fs::write(world.path("codex-home/hooks.json"), user_hooks).unwrap();
+    let snapshot = world.path("home-snapshot");
+    let output = world.run(
+        "codex",
+        &[
+            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &[],
+    );
+    assert!(output.status.success(), "{output:?}");
+    // What the run overlay's home held while the harness ran.
+    let home: Value = std::fs::read_to_string(&snapshot)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|taken| taken["home"].as_str().unwrap().contains("run-overlay"))
+        .expect("the harness ran on a run overlay");
+    let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
+        .as_str()
+        .unwrap();
+    for name in ["alpha", "beta"] {
+        for suffix in ["", ".key", "-protected"] {
+            let path = world.s(&format!("{name}{suffix}"));
+            assert!(
+                rules.contains(&format!("\"{path}\"], decision=\"forbidden\")")),
+                "{path} is not forbidden in:\n{rules}"
+            );
+        }
+    }
+    assert!(rules.contains("prefix_rule(pattern=[\"secret-tool\"], decision=\"forbidden\")"));
+    let hooks: Value =
+        serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
+    let commands: Vec<&str> = hooks["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["hooks"][0]["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert_eq!(commands[0], "users-own-hook");
+    assert!(commands[1].contains("domain guard") && commands[1].ends_with("--format codex"));
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(
+        argv.contains("features.hooks=true\n") && argv.contains("--dangerously-bypass-hook-trust")
+    );
+    // The overlay is gone, and the real home keeps its own hooks file as it was.
+    assert_eq!(
+        std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
+        user_hooks
+    );
+    assert_eq!(
+        std::fs::read_dir(world.path("state/oneharness/run-overlays")).map_or(0, Iterator::count),
+        0
+    );
+    // A home with no hooks file of its own gains none from the run's.
+    std::fs::remove_file(world.path("codex-home/hooks.json")).unwrap();
+    assert!(world.run("codex", &[], &[]).status.success());
+    assert!(!world.path("codex-home/hooks.json").exists());
+
+    // Sealed in alpha, Codex is refused `billing` before anything spawns (its
+    // credential check is not this change's), so nothing is handed to a
+    // process here. What a Codex run in alpha is handed is read through the
+    // plan the run engine itself builds its overlay from.
+    std::fs::remove_file(world.path("argv")).unwrap();
+    let sealed = world.run(
+        "codex:cleared",
+        &[
+            ("ONEHARNESS_DOMAIN", "alpha"),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &[],
+    );
+    let report: Value = serde_json::from_slice(&sealed.stdout).unwrap();
+    assert_eq!(report["results"][0]["failure_kind"], "billing", "{report}");
+    assert!(!world.path("argv").exists());
+    let config: FileConfig =
+        toml::from_str(&std::fs::read_to_string(world.config()).unwrap()).unwrap();
+    let plan = RunIsolation::plan(&config, Some("alpha"), &[world.config()]).unwrap();
+    let (rules, hooks) = (plan.codex_rules(), plan.codex_hooks(None).to_string());
+    for suffix in ["", ".key", "-protected"] {
+        let beta = world.s(&format!("beta{suffix}"));
+        assert!(
+            rules.contains(&format!("\"{beta}\"], decision=\"forbidden\")")),
+            "{rules}"
+        );
+    }
+    assert!(!rules.contains(&world.s("alpha")), "{rules}");
+    assert!(
+        hooks.contains("domain guard") && hooks.contains("--format codex"),
+        "{hooks}"
+    );
+    assert!(
+        hooks.contains(&world.config().display().to_string()),
+        "{hooks}"
+    );
+}
+
+#[test]
+fn a_run_with_no_other_domain_declared_is_handed_nothing() {
+    let world = World::new("none");
+    // Only alpha is declared, and the run is sealed inside it.
+    let config = std::fs::read_to_string(world.config()).unwrap();
+    let beta = config.find("[domains.beta]").unwrap();
+    let harness = config
+        .find("[harness.claude-code.variant.cleared]")
+        .unwrap();
+    std::fs::write(
+        world.config(),
+        format!("{}{}", &config[..beta], &config[harness..]),
+    )
+    .unwrap();
+    let output = world.run(
+        "claude-code:cleared",
+        &[
+            ("ONEHARNESS_DOMAIN", "alpha"),
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &[],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(!argv.lines().any(|arg| arg == "--settings"), "{argv}");
+}

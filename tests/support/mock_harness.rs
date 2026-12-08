@@ -109,6 +109,9 @@
 //!   MOCK_SYSTEM_FILE_RECORD records the native system file (its flag, appending
 //!                   or replacing, its path and contents) before control starts,
 //!                   without reading stdin a controlled turn holds open.
+//!   MOCK_SETTINGS_RECORD records what the file after `--settings` held while
+//!                   the harness ran (a per-run file the run removes), on a
+//!                   sealed turn too, without reading stdin.
 //!   MOCK_CRUSH_HTTP_LOG serves the Crush Unix HTTP protocol and logs requests.
 //!   MOCK_CRUSH_STORE  act like crush's session store in DIR (or the argv's
 //!                   `-D`/`--data-dir`): a `run` records its turn there with
@@ -3051,6 +3054,18 @@ fn record_system_file(argv: &[String]) {
     }
 }
 
+/// MOCK_SETTINGS_RECORD: what the per-run `--settings` file held while the harness ran.
+fn record_settings_file(argv: &[String]) {
+    if let Ok(record) = std::env::var("MOCK_SETTINGS_RECORD") {
+        let settings = argv
+            .windows(2)
+            .find(|pair| pair[0] == "--settings")
+            .and_then(|pair| std::fs::read_to_string(&pair[1]).ok())
+            .unwrap_or_default();
+        std::fs::write(record, settings).expect("record the settings delivery");
+    }
+}
+
 /// Hold the end of an interrupted turn until the file MOCK_INTERRUPT_GATE
 /// names exists: `true` once it did, for the caller to log `GATE_OPENED`, and
 /// `false` when no gate was asked for. A gate that never opens ends the
@@ -3230,6 +3245,7 @@ pub fn run() -> ! {
         }
 
         record_system_file(&std::env::args().skip(1).collect::<Vec<_>>());
+        record_settings_file(&std::env::args().skip(1).collect::<Vec<_>>());
         let stdin = std::io::stdin();
         let mut lines = std::io::BufRead::lines(stdin.lock());
         if let Some(Ok(line)) = lines.next() {
@@ -3308,6 +3324,7 @@ pub fn run() -> ! {
     }
 
     record_system_file(&argv);
+    record_settings_file(&argv);
     #[cfg(unix)]
     if let Ok(log) = std::env::var("MOCK_CRUSH_HTTP_LOG") {
         run_crush_http_server(&log, &argv);

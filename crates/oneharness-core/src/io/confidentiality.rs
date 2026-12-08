@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+mod boundary;
+mod exec;
+mod export;
+pub use boundary::{guard_executable, guarded};
+pub use exec::{ExecError, ExecOutcome};
+pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
 const LIVE_ENV: &str = "_ONEHARNESS_DOMAIN_LIVE";
 
 /// Errors deliberately carry no underlying filesystem or provider diagnostics.

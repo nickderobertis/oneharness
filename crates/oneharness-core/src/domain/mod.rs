@@ -48,3 +48,4 @@ pub mod sync;
 pub mod usage;
 
 pub mod billing;
+pub mod boundary;

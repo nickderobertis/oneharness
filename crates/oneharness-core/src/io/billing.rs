@@ -41,6 +41,41 @@ pub fn prepare(
     prepare_in(domain, &identity, live, check, &project, &[])
 }
 
+/// The environment every process sealed in `live` runs with, whatever it is:
+/// the domain and its area, and temporary, home and XDG directories inside
+/// the area, each created here. A harness adds its own configuration
+/// directory and credential ([`prepare`]); [`SCRUBBED_ENV`] is removed beside.
+pub fn sealed_environment(
+    live: &LiveArea,
+) -> Result<Vec<(String, String)>, crate::io::confidentiality::DomainError> {
+    let mut env = live.child_env();
+    let tmp = live.child_directory(&["tmp"])?;
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        env.push((name.into(), tmp.to_string_lossy().into_owned()));
+    }
+    let home_id = uuid::Uuid::now_v7().to_string();
+    let home = live.child_directory(&["homes", &home_id])?;
+    for name in ["HOME", "USERPROFILE"] {
+        env.push((name.into(), home.to_string_lossy().into_owned()));
+    }
+    for (name, directory) in [("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")] {
+        let path = live.child_directory(&["homes", &home_id, directory])?;
+        env.push((name.into(), path.to_string_lossy().into_owned()));
+    }
+    for kind in ["CACHE", "CONFIG", "DATA", "STATE"] {
+        let path = live.child_directory(&[&format!("xdg-{}", kind.to_ascii_lowercase())])?;
+        env.push((
+            format!("XDG_{kind}_HOME"),
+            path.to_string_lossy().into_owned(),
+        ));
+    }
+    env.push((
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+        "1".into(),
+    ));
+    Ok(env)
+}
+
 /// How a cleared variant's credential is verified before its prompt leaves.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CredentialCheck {
@@ -94,37 +129,7 @@ pub(crate) fn prepare_in(
     let config = live
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
-    let mut env = live.child_env();
-    let tmp = live.child_directory(&["tmp"]).map_err(|_| BillingFailure)?;
-    for name in ["TMPDIR", "TMP", "TEMP"] {
-        env.push((name.into(), tmp.to_string_lossy().into_owned()));
-    }
-    let home_id = uuid::Uuid::now_v7().to_string();
-    let home = live
-        .child_directory(&["homes", &home_id])
-        .map_err(|_| BillingFailure)?;
-    for name in ["HOME", "USERPROFILE"] {
-        env.push((name.into(), home.to_string_lossy().into_owned()));
-    }
-    for (name, directory) in [("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")] {
-        let path = live
-            .child_directory(&["homes", &home_id, directory])
-            .map_err(|_| BillingFailure)?;
-        env.push((name.into(), path.to_string_lossy().into_owned()));
-    }
-    for kind in ["CACHE", "CONFIG", "DATA", "STATE"] {
-        let path = live
-            .child_directory(&[&format!("xdg-{}", kind.to_ascii_lowercase())])
-            .map_err(|_| BillingFailure)?;
-        env.push((
-            format!("XDG_{kind}_HOME"),
-            path.to_string_lossy().into_owned(),
-        ));
-    }
-    env.push((
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
-        "1".into(),
-    ));
+    let mut env = sealed_environment(live).map_err(|_| BillingFailure)?;
     if harness == "claude-code" {
         env.push((
             "CLAUDE_CONFIG_DIR".into(),

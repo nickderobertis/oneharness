@@ -1,11 +1,29 @@
-//! Administrative operations over a configured confidentiality domain.
-use crate::cli::{DomainArgs, DomainCommand};
+//! Administrative operations over a configured confidentiality domain, and
+//! its boundary: export checks, the guard hook, and `exec`.
+use crate::cli::{DomainArgs, DomainCommand, DomainExecArgs, DomainExportArgs, DomainGuardArgs};
 use crate::commands::{print_json, print_text};
+use oneharness_core::domain::config::FileConfig;
+use oneharness_core::domain::{boundary, gate, harness};
 use oneharness_core::errors::OneharnessError;
-use oneharness_core::io::{confidentiality::Domain, config};
-use std::path::PathBuf;
+use oneharness_core::io::confidentiality::{
+    self, Domain, ExecError, ExecOutcome, ExportOutcome, ExportRequest,
+};
+use oneharness_core::io::config;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 pub(crate) fn error() -> OneharnessError {
     OneharnessError::EnvConfigInvalid("confidentiality domain operation failed".into())
+}
+/// Every configuration layer folded, without resolving a sealed chain:
+/// administration must work before a sealed role's chain has been provisioned.
+fn merged(files: &[PathBuf], no_config: bool) -> Result<FileConfig, OneharnessError> {
+    let cwd = std::env::current_dir().map_err(|_| error())?;
+    let layers = config::load_layers(files, no_config, &cwd)?;
+    Ok(layers
+        .into_iter()
+        .fold(Default::default(), |merged, (_, layer)| {
+            oneharness_core::domain::config::merge(merged, layer)
+        }))
 }
 /// The domain `name` as the layered configuration declares it. `no_config` is
 /// the caller's own `--no-config`: no file is read, so no domain is declared
@@ -15,20 +33,16 @@ pub(crate) fn load(
     files: &[PathBuf],
     no_config: bool,
 ) -> Result<Domain, OneharnessError> {
-    // Administration must work before a sealed role's chain has been provisioned.
-    let cwd = std::env::current_dir().map_err(|_| error())?;
-    let layers = config::load_layers(files, no_config, &cwd)?;
-    let config = layers
-        .into_iter()
-        .fold(Default::default(), |merged, (_, layer)| {
-            oneharness_core::domain::config::merge(merged, layer)
-        });
+    let config = merged(files, no_config)?;
     let declaration = config.domains.get(name).ok_or_else(error)?.clone();
     Domain::new(name.into(), declaration).map_err(|_| error())
 }
 pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
     let named = match &args.command {
         DomainCommand::Init(a) | DomainCommand::Show(a) | DomainCommand::Audit(a) => a,
+        DomainCommand::Export(args) => return export(args),
+        DomainCommand::Guard(args) => return guard(args),
+        DomainCommand::Exec(args) => return exec(args),
     };
     let domain = load(&named.name, &named.config, false)?;
     let value = match &args.command {
@@ -37,7 +51,7 @@ pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
             serde_json::json!({"domain":domain.name(),"initialized":true})
         }
         DomainCommand::Show(_) => serde_json::to_value(domain.declaration())?,
-        DomainCommand::Audit(_) => serde_json::to_value(
+        _ => serde_json::to_value(
             domain
                 .store()
                 .map_err(|_| error())?
@@ -51,4 +65,126 @@ pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
         print_text(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
     }
     Ok(0)
+}
+
+/// The `--input` document. Its content is the domain's, so a document that
+/// does not parse is refused without quoting any of it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportInput {
+    content: serde_json::Value,
+    #[serde(default)]
+    history_ids: Vec<String>,
+}
+
+fn export(args: &DomainExportArgs) -> Result<i32, OneharnessError> {
+    let domain = load(&args.domain, &args.config, false)?;
+    let mut text = String::new();
+    if args.input == Path::new("-") {
+        std::io::stdin().read_to_string(&mut text)
+    } else {
+        std::fs::File::open(&args.input).and_then(|mut file| file.read_to_string(&mut text))
+    }
+    .map_err(|_| error())?;
+    let input: ExportInput = serde_json::from_str(&text).map_err(|_| {
+        OneharnessError::EnvConfigInvalid(
+            "the export input is not a JSON object holding `content` and optional `history_ids`"
+                .into(),
+        )
+    })?;
+    let mut history_ids = input.history_ids;
+    if args.live_history {
+        let live = domain
+            .inherited_live()
+            .map_err(|_| error())?
+            .ok_or_else(|| {
+                OneharnessError::EnvConfigInvalid(
+                    "`--live-history` needs a live area of this domain to inherit".into(),
+                )
+            })?;
+        history_ids.extend(live.history_ids().map_err(|_| error())?);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    history_ids.retain(|id| seen.insert(id.clone()));
+    let verdict = domain
+        .export(ExportRequest {
+            kind: args.kind.clone(),
+            content: input.content,
+            history_ids,
+        })
+        .map_err(|_| error())?;
+    if args.json {
+        print_json(&verdict, false)?;
+    } else {
+        let mut lines = format!(
+            "{}\n",
+            serde_json::to_value(verdict.verdict)?
+                .as_str()
+                .unwrap_or_default()
+        );
+        for check in &verdict.checks {
+            lines.push_str(&format!(
+                "  {}: {}\n",
+                check.name,
+                serde_json::to_value(check.verdict)?
+                    .as_str()
+                    .unwrap_or_default()
+            ));
+        }
+        print_text(&lines)?;
+    }
+    Ok(match verdict.verdict {
+        ExportOutcome::Pass => 0,
+        ExportOutcome::Fail => 1,
+    })
+}
+
+/// Deny on anything this cannot decide: a payload that is not JSON, or a
+/// configuration that does not load, is a call nobody checked.
+fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
+    let shape = harness::by_id(args.format.harness_id())
+        .and_then(|spec| spec.gate_deny)
+        .ok_or_else(error)?;
+    let mut payload = String::new();
+    let decided = std::io::stdin()
+        .read_to_string(&mut payload)
+        .ok()
+        .and_then(|_| serde_json::from_str::<serde_json::Value>(&payload).ok())
+        .zip(merged(&args.config, false).ok())
+        .map(|(payload, config)| {
+            let own = std::env::var("ONEHARNESS_DOMAIN").ok();
+            boundary::denies(&payload, &confidentiality::guarded(&config), own.as_deref())
+        });
+    if decided != Some(false) {
+        print_text(&format!(
+            "{}\n",
+            gate::render_deny(shape, boundary::DENY_REASON)
+        ))?;
+    }
+    Ok(0)
+}
+
+fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
+    let mut config = merged(&args.config, false)?;
+    if !config.domains.contains_key(&args.name) {
+        return Err(error());
+    }
+    config.domain = Some(args.name.clone());
+    let domain = Domain::from_config(&config)
+        .map_err(|_| error())?
+        .ok_or_else(error)?;
+    // A stop asked of this process ends the command, and the area is closed
+    // behind it, instead of ending this process with the area left open.
+    oneharness_core::io::cancel::install_signal_cancel().map_err(|_| error())?;
+    match domain.exec(args.harness.as_deref(), &args.command) {
+        Ok(ExecOutcome::Exited(code)) => Ok(code),
+        Ok(_) => {
+            eprintln!("oneharness: billing: the command was not started");
+            Ok(1)
+        }
+        Err(ExecError::NotCleared) => Err(OneharnessError::EnvConfigInvalid(
+            "`--harness` takes only a variant this domain clears on its billing".into(),
+        )),
+        Err(_) => Err(error()),
+    }
 }

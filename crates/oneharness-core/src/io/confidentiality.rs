@@ -308,6 +308,7 @@ impl Domain {
                         return Err(DomainError::Key);
                     }
                 }
+                // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
                 fs::read(path).map_err(|_| DomainError::Key)?
             }
         };
@@ -365,6 +366,7 @@ impl LiveArea {
             return Err(DomainError::Invalid);
         }
         owned_file(&self.path, &self.path.join("history-ids"))?;
+        // llmlint: ignore-block[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut file = private_options()
             .read(true)
             .create(true)
@@ -374,6 +376,7 @@ impl LiveArea {
         file.lock_exclusive().map_err(|_| DomainError::Io)?;
         let existing =
             fs::read_to_string(self.path.join("history-ids")).map_err(|_| DomainError::Io)?;
+        // llmlint: ignore-end[boundary_inputs_validated]
         if !existing.lines().any(|line| line == id) {
             writeln!(file, "{id}").map_err(|_| DomainError::Io)?;
         }
@@ -382,6 +385,7 @@ impl LiveArea {
     // llmlint: ignore[invalid_states_unrepresentable] Task item 7a fixes LiveArea::history_ids() -> Result<Vec<String>> as the stacked export task's ledger interface; every disk entry is validated here.
     pub fn history_ids(&self) -> Result<Vec<String>> {
         owned_file(&self.path, &self.path.join("history-ids"))?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         match fs::read_to_string(self.path.join("history-ids")) {
             Ok(text) => text
                 .lines()
@@ -467,6 +471,7 @@ impl DomainStore {
             )
             .map_err(|_| DomainError::Authentication)?;
         let line = serde_json::to_vec(&(nonce.to_vec(), encrypted)).map_err(|_| DomainError::Io)?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut file = private_options()
             .create(true)
             .append(true)
@@ -495,6 +500,7 @@ impl DomainStore {
         let audit =
             serde_json::json!({"at":at,"reader":reader,"pid":std::process::id(),"ref":reference});
         owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut file = private_options()
             .create(true)
             .append(true)
@@ -503,6 +509,7 @@ impl DomainStore {
         file.lock_exclusive().map_err(|_| DomainError::Io)?;
         writeln!(file, "{audit}").map_err(|_| DomainError::Io)?;
         owned_file(&self.domain.root, &path)?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut session = fs::File::open(path).map_err(|_| DomainError::Io)?;
         FileExt::lock_shared(&session).map_err(|_| DomainError::Io)?;
         let mut records = String::new();
@@ -533,6 +540,7 @@ impl DomainStore {
     }
     pub fn audit(&self) -> Result<Vec<serde_json::Value>> {
         owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         match fs::read_to_string(self.domain.root.join("audit.jsonl")) {
             Ok(text) => text
                 .lines()

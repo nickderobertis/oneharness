@@ -611,3 +611,44 @@ fn interrupt_refuses_invalid_file_configuration_without_domain_environment() {
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("relative-root-canary"));
 }
+
+#[test]
+fn sealed_run_without_resolvable_history_refuses_before_spawn_and_recovers() {
+    let scratch = ScratchDir::new("sealed-history-no-home").unwrap();
+    let path = config(&scratch, "opencode");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"api-key\"", "\"subscription\"");
+    std::fs::write(&path, text).unwrap();
+    let spawned = scratch.join("spawned");
+    let mut command = Command::new(bin("oneharness"));
+    command
+        .args(["run", "--config"])
+        .arg(&path)
+        .args(["--prompt", "synthetic-no-history"])
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env_remove("ONEHARNESS_HISTORY_DIR")
+        .env_remove("HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("LOCALAPPDATA")
+        .env_remove("APPDATA")
+        .env_remove("USERPROFILE")
+        .env("MOCK_ARGV_FILE", &spawned);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!spawned.exists());
+    assert_eq!(
+        std::fs::read_dir(scratch.join("domain/live"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let recovered = command
+        .env("XDG_STATE_HOME", scratch.join("state"))
+        .env("LOCALAPPDATA", scratch.join("state"))
+        .output()
+        .unwrap();
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert!(spawned.exists());
+}

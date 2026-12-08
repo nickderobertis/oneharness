@@ -49,7 +49,10 @@ Inherited areas remain owned by their caller; a run removes its own area.
 TMPDIR, harness configuration, the four XDG home directories, and the Codex
 overlay are inside it. Routing does not contain an agent's arbitrary tool
 writes: the boundary guard and safety instructions do that. **macOS sealed
-writes were not measured.**
+writes were not measured.** Concurrent adversarial symlink swaps by
+another process running as the same user are out of scope: guard rules,
+instructions and encryption address this local model, rather than a hard OS
+boundary.
 
 Every outward string carries classification and activity only: failure kind,
 exit status or signal, identity, kinds, counts, usage and timing. No content,

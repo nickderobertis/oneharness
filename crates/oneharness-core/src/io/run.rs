@@ -3259,6 +3259,9 @@ fn open_history_writer(
         .map(|p| p.display().to_string())
         .or_else(|| cfg.history_dir.clone());
     let Some(dir) = history::resolve_dir(configured.as_deref()) else {
+        if sealed.is_some() {
+            return Err(sealed_error());
+        }
         eprintln!(
             "oneharness: warning: history is enabled but no history directory could be resolved \
              (pass --history-dir, set `history_dir`, or ONEHARNESS_HISTORY_DIR); \

@@ -1293,3 +1293,37 @@ fn domain_administration_uses_the_library_store() {
     assert!(domain.init().is_err());
     assert!(domain.store().unwrap().audit().unwrap().is_empty());
 }
+
+// capability: domainExport
+#[cfg(unix)]
+#[test]
+fn a_consumer_exports_content_through_a_domains_checks_in_process() {
+    use oneharness_core::io::confidentiality::{
+        CheckOutcome, Domain, ExportOutcome, ExportRequest,
+    };
+    let dir = scratch("domain-export");
+    let config = config::parse(&format!(
+        "[domains.hidden]\nroot = '{}'\nkey = {{file = '{}'}}\n\
+         [[domains.hidden.export.note]]\nname = 'reads-stdin'\n\
+         command = ['sh', '-c', 'grep -q \"\\\"kind\\\":\\\"note\\\"\"']\n",
+        dir.join("sealed").display(),
+        dir.join("key").display()
+    ))
+    .unwrap();
+    let domain = Domain::new("hidden".into(), config.domains["hidden"].clone()).unwrap();
+    domain.init().unwrap();
+    let request = |kind: &str| ExportRequest {
+        kind: kind.into(),
+        content: serde_json::json!({"text": "fine"}),
+        history_ids: Vec::new(),
+    };
+    // The verdict is the whole of what `domain export --json` prints.
+    let passed = domain.export(request("note")).unwrap();
+    assert_eq!(passed.verdict, ExportOutcome::Pass);
+    assert_eq!(passed.checks.len(), 1);
+    assert_eq!(passed.checks[0].name, "reads-stdin");
+    assert_eq!(passed.checks[0].verdict, CheckOutcome::Pass);
+    let undeclared = domain.export(request("other")).unwrap();
+    assert_eq!(undeclared.verdict, ExportOutcome::Fail);
+    assert!(undeclared.checks.is_empty());
+}

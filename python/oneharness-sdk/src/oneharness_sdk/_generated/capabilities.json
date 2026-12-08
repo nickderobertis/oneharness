@@ -210,6 +210,50 @@
     "stdout": "json",
     "uncovered": []
   },
+  "domainExport": {
+    "always": [
+      "--json",
+      "--input",
+      "-"
+    ],
+    "argv": [
+      "domain",
+      "export"
+    ],
+    "bindings": [
+      {
+        "flag": "--domain",
+        "kind": "value",
+        "option": "domain",
+        "unless": null
+      },
+      {
+        "flag": "--kind",
+        "kind": "value",
+        "option": "kind",
+        "unless": null
+      },
+      {
+        "flag": "--live-history",
+        "kind": "switch",
+        "option": "liveHistory",
+        "unless": null
+      },
+      {
+        "flag": "--config",
+        "kind": "repeated",
+        "option": "config",
+        "unless": null
+      }
+    ],
+    "method": "domainExport",
+    "options": "domain_export_options",
+    "output": "export_verdict",
+    "rust": "oneharness_core::io::confidentiality::Domain::export",
+    "stdin": true,
+    "stdout": "json",
+    "uncovered": []
+  },
   "domainInit": {
     "always": [
       "--json"

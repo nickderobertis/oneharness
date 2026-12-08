@@ -107,6 +107,7 @@ POPULATED: dict[str, Any] = {
     "bins": {"codex": "/bin/codex"},
     "check": True,
     "config": ["/nowhere/defaults.toml", "/nowhere/oneharness.toml"],
+    "content": {"text": "fine"},
     "control": True,
     "cwd": "/nowhere",
     "denyIfContains": "rm -rf",
@@ -124,13 +125,16 @@ POPULATED: dict[str, Any] = {
     "harnesses": ["codex"],
     "history": True,
     "historyDir": "/nowhere/history",
+    "historyIds": ["0198f0d0-7b31-7000-8000-000000000001"],
     "historyLabels": {"run": "sdk"},
     "historyName": "session",
     "historyPointerFile": "/nowhere/pointers.jsonl",
     "images": ["/nowhere/frame.png"],
     "input": "do this instead",
+    "kind": "note",
     "labels": {"run": "sdk"},
     "last": False,
+    "liveHistory": True,
     "maxParallel": 2,
     "mockHarnesses": ["codex"],
     "mockRules": "/nowhere/rules.json",
@@ -142,8 +146,6 @@ POPULATED: dict[str, Any] = {
     "noHistory": False,
     "noMcp": True,
     "noSkills": True,
-    "replaceSystem": True,
-    "requireSkills": ["deploy", "lint"],
     "outputDir": "/nowhere/out",
     "outputFormat": "json",
     "passthrough": ["--verbose"],
@@ -155,7 +157,9 @@ POPULATED: dict[str, Any] = {
     "promptFiles": ["/nowhere/prompt.txt"],
     "reason": "policy",
     "reasoning": "high",
+    "replaceSystem": True,
     "requireAvailable": True,
+    "requireSkills": ["deploy", "lint"],
     "resume": "prior-session",
     "rules": "/nowhere/rules.json",
     "runMode": "parallel",
@@ -228,6 +232,60 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await client.domain_init(options)
             self.assertEqual(await client.domain_audit(options), [])
+
+            # Export: a check that passes unless the content it reads on stdin
+            # holds `reject`, and prints what the verdict must never carry.
+            check = directory / "check.sh"
+            check.write_text(
+                "#!/bin/sh\ninput=$(cat)\necho check-output-marker\n"
+                'case "$input" in *reject*) exit 1;; esac\n',
+                encoding="utf-8",
+            )
+            check.chmod(0o755)
+            config.write_text(
+                f"[domains.hidden]\nroot = '{root}'\nkey = {{ file = '{directory / 'key'}' }}\n"
+                f"[[domains.hidden.export.note]]\nname = 'scan'\ncommand = ['{check}']\n",
+                encoding="utf-8",
+            )
+            exported = await client.domain_export(
+                {
+                    "domain": "hidden",
+                    "kind": "note",
+                    "content": {"text": "fine"},
+                    "config": [str(config)],
+                }
+            )
+            self.assertEqual(
+                exported, {"verdict": "pass", "checks": [{"name": "scan", "verdict": "pass"}]}
+            )
+            # A fail is the answer, with the check's output nowhere in it.
+            failed = await client.domain_export(
+                {
+                    "domain": "hidden",
+                    "kind": "note",
+                    "content": ["reject"],
+                    "history_ids": ["an-id"],
+                    "config": [str(config)],
+                }
+            )
+            self.assertEqual(
+                failed, {"verdict": "fail", "checks": [{"name": "scan", "verdict": "fail"}]}
+            )
+            undeclared = await client.domain_export(
+                {"domain": "hidden", "kind": "undeclared", "content": 1, "config": [str(config)]}
+            )
+            self.assertEqual(undeclared, {"verdict": "fail", "checks": []})
+            # An error is neither verdict: outside a live area there is no ledger.
+            with self.assertRaisesRegex(OneHarnessProcessError, "needs a live area of this domain"):
+                await client.domain_export(
+                    {
+                        "domain": "hidden",
+                        "kind": "note",
+                        "content": 1,
+                        "live_history": True,
+                        "config": [str(config)],
+                    }
+                )
             config.write_text(
                 f"domain = 'hidden'\n[domains.hidden]\nroot = '{root}'\nbilling = 'api-key'\nkey = {{file = '{directory / 'key'}'}}\n"
                 "[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",

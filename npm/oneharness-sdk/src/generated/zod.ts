@@ -68,9 +68,11 @@ import type {
   ExportCheck,
   KeyringDeclaration,
 } from "./domain-declaration.js";
+import type { DomainExportOptions } from "./domain-export-options.js";
 import type { DomainHistoryLookup } from "./domain-history-lookup.js";
 import type { DomainInitReport } from "./domain-init-report.js";
 import type { DomainOptions } from "./domain-options.js";
+import type { CheckOutcome, CheckVerdict, ExportOutcome, ExportVerdict } from "./export-verdict.js";
 import type { GateOptions } from "./gate-options.js";
 import type { HistoryRecord } from "./history.js";
 import type { HistoryClearOptions } from "./history-clear-options.js";
@@ -217,6 +219,16 @@ export const CacheInputSchema: z.ZodType<CacheInput> = z.union([
     path_from: z.string().refine((value) => value !== undefined, { message: "Required" }),
   }),
 ]);
+
+export const CheckOutcomeSchema: z.ZodType<CheckOutcome> = z.union([
+  z.union([z.literal("pass"), z.literal("fail")]),
+  z.literal("error"),
+]);
+
+export const CheckVerdictSchema: z.ZodType<CheckVerdict> = z.strictObject({
+  name: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  verdict: z.lazy(() => CheckOutcomeSchema).refine((value) => value !== undefined, { message: "Required" }),
+});
 
 export const CompactOptionsSchema: z.ZodType<CompactOptions> = z.strictObject({
   bins: z.record(z.string(), z.string()).optional(),
@@ -413,6 +425,18 @@ export const DomainDeclarationSchema: z.ZodType<DomainDeclaration> = z.strictObj
   root_from: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
 });
 
+export const DomainExportOptionsSchema: z.ZodType<DomainExportOptions> = z.strictObject({
+  config: z.array(z.string()).optional(),
+  content: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
+  domain: z
+    .string()
+    .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
+    .refine((value) => value !== undefined, { message: "Required" }),
+  historyIds: z.array(z.string()).optional(),
+  kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  liveHistory: z.boolean().optional(),
+});
+
 export const DomainHistoryLookupSchema: z.ZodType<DomainHistoryLookup> = z.strictObject({
   config: z.array(z.string()).optional(),
   domain: z
@@ -515,6 +539,13 @@ export const ExportCheckSchema: z.ZodType<ExportCheck> = z.strictObject({
     .int()
     .gte(0)
     .refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const ExportOutcomeSchema: z.ZodType<ExportOutcome> = z.union([z.literal("pass"), z.literal("fail")]);
+
+export const ExportVerdictSchema: z.ZodType<ExportVerdict> = z.strictObject({
+  checks: z.array(z.lazy(() => CheckVerdictSchema)).refine((value) => value !== undefined, { message: "Required" }),
+  verdict: z.lazy(() => ExportOutcomeSchema).refine((value) => value !== undefined, { message: "Required" }),
 });
 
 export const FailureKindSchema: z.ZodType<FailureKind> = z.union([

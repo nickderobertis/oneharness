@@ -153,6 +153,43 @@ export const CAPABILITIES = {
 		],
 		uncovered: [],
 	},
+	domainExport: {
+		method: "domainExport",
+		argv: ["domain", "export"],
+		options: "domain_export_options",
+		output: "export_verdict",
+		stdout: "json",
+		stdin: true,
+		rust: "oneharness_core::io::confidentiality::Domain::export",
+		always: ["--json", "--input", "-"],
+		bindings: [
+			{
+				option: "domain",
+				flag: "--domain",
+				kind: "value",
+				unless: null,
+			},
+			{
+				option: "kind",
+				flag: "--kind",
+				kind: "value",
+				unless: null,
+			},
+			{
+				option: "liveHistory",
+				flag: "--live-history",
+				kind: "switch",
+				unless: null,
+			},
+			{
+				option: "config",
+				flag: "--config",
+				kind: "repeated",
+				unless: null,
+			},
+		],
+		uncovered: [],
+	},
 	run: {
 		method: "run",
 		argv: ["run"],

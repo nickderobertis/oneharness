@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Union
 
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / "python" / "oneharness-sdk" / "src" / "oneharness_sdk" / "_generated"
@@ -23,6 +23,7 @@ OUTPUT = ROOT / "python" / "oneharness-sdk" / "src" / "oneharness_sdk" / "_gener
 INPUT_ROOTS = (
     "domain_options",
     "domain_history_lookup",
+    "domain_export_options",
     "run_options",
     "history_lookup",
     "history_list_options",
@@ -50,6 +51,7 @@ INPUT_ROOTS = (
 TYPED_DICTS = (
     ("DomainOptions", "domain_options"),
     ("DomainHistoryLookup", "domain_history_lookup"),
+    ("DomainExportOptions", "domain_export_options"),
     ("RunOptions", "run_options"),
     ("HistoryListOptions", "history_list_options"),
     ("HistoryWatchOptions", "history_watch_options"),
@@ -147,8 +149,13 @@ def property_map(node: Any, result: dict[str, str]) -> None:
         property_map(value, result)
 
 
-def type_expression(schema: dict[str, Any]) -> str:
+def type_expression(schema: Union[dict[str, Any], bool]) -> str:
     """Render the useful subset needed by strict SDK input TypedDicts."""
+    if schema is True:
+        # A bare `true` subschema takes any JSON: the caller's own content.
+        return "Any"
+    if not isinstance(schema, dict):
+        raise RuntimeError(f"unsupported input schema {schema!r}")
     if "$ref" in schema:
         name = schema["$ref"].rsplit("/", 1)[-1]
         return "dict[str, str]" if name == "HistoryLabels" else "str"
@@ -335,6 +342,7 @@ def types_module(bundle: dict[str, Any]) -> str:
     for name, root in [
         ("DomainInitReport", "domain_init_report"),
         ("DomainDeclaration", "domain_declaration"),
+        ("ExportVerdict", "export_verdict"),
     ]:
         lines.extend(("", "", *output_types(name, bundle[root])))
     lines.extend(

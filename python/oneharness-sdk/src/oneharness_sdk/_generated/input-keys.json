@@ -25,6 +25,14 @@
     "no_config": "noConfig",
     "require_available": "requireAvailable"
   },
+  "domain_export_options": {
+    "config": "config",
+    "content": "content",
+    "domain": "domain",
+    "history_ids": "historyIds",
+    "kind": "kind",
+    "live_history": "liveHistory"
+  },
   "domain_history_lookup": {
     "config": "config",
     "domain": "domain",

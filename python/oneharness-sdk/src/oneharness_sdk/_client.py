@@ -7,7 +7,7 @@ import builtins
 import json
 import os
 import shutil
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any, Optional, TypedDict, cast, overload
@@ -25,9 +25,11 @@ from ._generated_types import (
     DetectOptions,
     DomainAuditRecord,
     DomainDeclaration,
+    DomainExportOptions,
     DomainHistoryLookup,
     DomainInitReport,
     DomainOptions,
+    ExportVerdict,
     GateOptions,
     HarnessInfo,
     HistoryClearOptions,
@@ -353,8 +355,9 @@ class OneHarness:
         cwd: Optional[str] = None,
         accept_json_on_nonzero: bool = False,
         history: bool = False,
+        stdin: Optional[str] = None,
     ) -> Any:
-        returncode, stdout_bytes, stderr = await self._output(args, cwd=cwd)
+        returncode, stdout_bytes, stderr = await self._output(args, cwd=cwd, stdin=stdin)
         if returncode != 0 and not accept_json_on_nonzero:
             raise _process_error(returncode, stderr, history=history)
         try:
@@ -387,6 +390,7 @@ class OneHarness:
         history: bool = False,
         options_label: Optional[str] = None,
         contract_label: Optional[str] = None,
+        stdin: Optional[Callable[[dict[str, Any]], str]] = None,
     ) -> Any:
         """Validate options, render the capability's argv, invoke, validate stdout.
 
@@ -404,6 +408,8 @@ class OneHarness:
             cwd=cast("Optional[str]", parsed.get("cwd")),
             accept_json_on_nonzero=accept_json_on_nonzero,
             history=history,
+            # The document a verb reads from stdin, built from its validated options.
+            stdin=stdin(parsed) if stdin is not None else None,
         )
         return _validate(
             output_root, value, contract_label or f"invalid oneharness {verb} contract"
@@ -557,6 +563,29 @@ class OneHarness:
         return cast(
             "builtins.list[DomainAuditRecord]",
             await self._call("domainAudit", options, "domain_options", "domain_audit"),
+        )
+
+    async def domain_export(self, options: DomainExportOptions) -> ExportVerdict:
+        """Ask a domain's checks whether content may leave it.
+
+        A ``fail`` is an answer, not an exception: the CLI exits non-zero and
+        still prints the verdict, which names each check and its outcome and
+        nothing of what a check printed. The content rides stdin, so it is on
+        no argv.
+        """
+        # cast: `_call` validates the generated `export_verdict` contract.
+        return cast(
+            "ExportVerdict",
+            await self._call(
+                "domainExport",
+                options,
+                "domain_export_options",
+                "export_verdict",
+                accept_json_on_nonzero=True,
+                stdin=lambda parsed: json.dumps(
+                    {"content": parsed["content"], "history_ids": parsed.get("history_ids", [])}
+                ),
+            ),
         )
 
     async def config(self, options: Optional[ConfigOptions] = None) -> ConfigReport:

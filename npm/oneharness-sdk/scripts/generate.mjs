@@ -88,6 +88,17 @@ const CONTRACT_MODULES = Object.freeze([
 		type: "DomainAudit",
 		output: true,
 	},
+	{
+		module: "domain-export-options",
+		key: "domain_export_options",
+		type: "DomainExportOptions",
+	},
+	{
+		module: "export-verdict",
+		key: "export_verdict",
+		type: "ExportVerdict",
+		output: true,
+	},
 	{ module: "contracts", key: "run_report", type: "RunReport", output: true },
 	{
 		module: "run-stream-envelope",

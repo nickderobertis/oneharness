@@ -15,6 +15,8 @@ import {
 	type DetectReport,
 	DetectReportSchema,
 	DomainAuditSchema,
+	DomainExportOptionsSchema,
+	ExportVerdictSchema,
 	FallbackReportSchema,
 	GateOptionsSchema,
 	type HarnessInfo,
@@ -276,7 +278,10 @@ function populate(
 				// frame must carry no `error`. Emitting one would build a
 				// document the contract refuses on purpose.
 				if (child === false) continue;
-				value[name] = populate(child as JsonSchema, scope);
+				// `true` is how a field takes any JSON at all: an export's
+				// `content` is the caller's own, so any value populates it.
+				value[name] =
+					child === true ? name : populate(child as JsonSchema, scope);
 				// Populating optional domain fields needs the newest history reader.
 				if (
 					name === "schema_version" &&
@@ -413,6 +418,8 @@ describe("OneHarness", () => {
 			history_stream_envelope: HistoryStreamEnvelopeSchema,
 			run_stream_envelope: RunStreamEnvelopeSchema,
 			domain_audit: DomainAuditSchema,
+			export_verdict: ExportVerdictSchema,
+			domain_export_options: DomainExportOptionsSchema,
 		};
 		expect(contractMatrix.cases.length).toBeGreaterThan(0);
 		for (const fixture of contractMatrix.cases) {
@@ -510,6 +517,48 @@ describe("OneHarness", () => {
 			"confidentiality domain operation failed",
 		);
 		expect(await client.domainAudit(options)).toEqual([]);
+
+		// Export: a check that passes unless the content it reads on stdin holds
+		// `reject`, and prints what the verdict must never carry.
+		const check = resolve(directory, "check.sh");
+		await writeFile(
+			check,
+			'#!/bin/sh\ninput=$(cat)\necho check-output-marker\ncase "$input" in *reject*) exit 1;; esac\n',
+			{ mode: 0o755 },
+		);
+		await writeFile(
+			config,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n[[domains.hidden.export.note]]\nname = 'scan'\ncommand = ['${check}']\n`,
+		);
+		const request = { domain: "hidden", kind: "note", config: [config] };
+		expect(
+			await client.domainExport({ ...request, content: { text: "fine" } }),
+		).toEqual({
+			verdict: "pass",
+			checks: [{ name: "scan", verdict: "pass" }],
+		});
+		// A fail is the answer, with the check's output nowhere in it.
+		expect(
+			await client.domainExport({
+				...request,
+				content: ["reject"],
+				historyIds: ["an-id"],
+			}),
+		).toEqual({
+			verdict: "fail",
+			checks: [{ name: "scan", verdict: "fail" }],
+		});
+		expect(
+			await client.domainExport({ ...request, kind: "undeclared", content: 1 }),
+		).toEqual({ verdict: "fail", checks: [] });
+		// An error is neither verdict: outside a live area there is no ledger.
+		await expect(
+			client.domainExport({ ...request, content: 1, liveHistory: true }),
+		).rejects.toThrow("needs a live area of this domain");
+		await expect(
+			// @ts-expect-error -- the contract requires `content`; this proves the runtime refusal.
+			client.domainExport(request),
+		).rejects.toThrow("invalid oneharness domain export options");
 		const unavailable = new OneHarness({
 			executable: resolve(directory, "missing-cli"),
 		});

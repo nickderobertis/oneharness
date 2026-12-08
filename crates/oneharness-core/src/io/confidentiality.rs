@@ -111,6 +111,10 @@ pub struct Domain {
     root: PathBuf,
     declaration: DomainDeclaration,
     variants: std::collections::BTreeMap<HarnessIdentity, VariantConfig>,
+    /// The resolved config's environment layers (`[env]`, each
+    /// `[harness.<id>]`'s `env` and variants), which a sealed credential is
+    /// selected through exactly as an unsealed run's environment is.
+    environment: crate::domain::config::FileConfig,
 }
 impl Domain {
     pub fn from_config(config: &crate::domain::config::FileConfig) -> Result<Option<Self>> {
@@ -122,21 +126,28 @@ impl Domain {
             .get(name)
             .ok_or(DomainError::Invalid)?
             .clone();
+        let environment = crate::domain::config::FileConfig {
+            env: config.env.clone(),
+            harness: config.harness.clone(),
+            ..Default::default()
+        };
         Ok(Some(
-            Self::new(name.clone(), declaration)?.with_variants(
-                config
-                    .harness
-                    .iter()
-                    .flat_map(|(harness, settings)| {
-                        settings.variant.iter().map(move |(name, variant)| {
-                            format!("{harness}:{name}")
-                                .parse::<HarnessIdentity>()
-                                .map(|identity| (identity, variant.clone()))
-                                .map_err(|_| DomainError::Invalid)
+            Self::new(name.clone(), declaration)?
+                .with_environment(environment)
+                .with_variants(
+                    config
+                        .harness
+                        .iter()
+                        .flat_map(|(harness, settings)| {
+                            settings.variant.iter().map(move |(name, variant)| {
+                                format!("{harness}:{name}")
+                                    .parse::<HarnessIdentity>()
+                                    .map(|identity| (identity, variant.clone()))
+                                    .map_err(|_| DomainError::Invalid)
+                            })
                         })
-                    })
-                    .collect::<Result<_>>()?,
-            ),
+                        .collect::<Result<_>>()?,
+                ),
         ))
     }
     pub fn new(name: String, declaration: DomainDeclaration) -> Result<Self> {
@@ -160,7 +171,16 @@ impl Domain {
             root,
             declaration,
             variants: Default::default(),
+            environment: Default::default(),
         })
+    }
+    fn with_environment(mut self, environment: crate::domain::config::FileConfig) -> Self {
+        self.environment = environment;
+        self
+    }
+    /// The config layers a cleared variant's environment is selected from.
+    pub(crate) fn environment(&self) -> &crate::domain::config::FileConfig {
+        &self.environment
     }
     fn with_variants(
         mut self,
@@ -468,6 +488,53 @@ impl LiveArea {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
             Err(_) => Err(DomainError::Io),
         }
+    }
+    /// Record that the run serving control session `session` in this area
+    /// writes sealed history `id`, replacing what an earlier run of that
+    /// session recorded. A run records it before its harness spawns, so an
+    /// interrupt of one session is archived under that session's run and no
+    /// other sharing the area.
+    // llmlint: ignore[invalid_states_unrepresentable] The id is the ledger's string history id (task item 7a) and the session a caller's free-form name; both are validated here before any path is built.
+    pub fn bind_session_history(&self, session: &str, id: &str) -> Result<()> {
+        if !safe(id) {
+            return Err(DomainError::Invalid);
+        }
+        let path = self.session_history_path(session)?;
+        owned_file(&self.path, &path)?;
+        // llmlint: ignore-block[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
+        let mut file = private_options()
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|_| DomainError::Io)?;
+        file.lock_exclusive().map_err(|_| DomainError::Io)?;
+        // llmlint: ignore-end[boundary_inputs_validated]
+        file.set_len(0).map_err(|_| DomainError::Io)?;
+        writeln!(file, "{id}").map_err(|_| DomainError::Io)
+    }
+    /// The sealed history id of the run last serving control session
+    /// `session` in this area, or `None` when no run of it began here.
+    // llmlint: ignore[invalid_states_unrepresentable] Mirrors the ledger's string history ids (task item 7a); the disk entry is validated here.
+    pub fn session_history(&self, session: &str) -> Result<Option<String>> {
+        let path = self.session_history_path(session)?;
+        owned_file(&self.path, &path)?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
+        match fs::File::open(&path).and_then(read_shared) {
+            Ok(text) => {
+                let id = text.trim_end_matches(['\r', '\n']);
+                if safe(id) {
+                    Ok(Some(id.to_owned()))
+                } else {
+                    Err(DomainError::Invalid)
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(DomainError::Io),
+        }
+    }
+    fn session_history_path(&self, session: &str) -> Result<PathBuf> {
+        let key = crate::domain::control::sealed_session_key(session);
+        Ok(self.child_directory(&["session-history"])?.join(key))
     }
 }
 
@@ -934,6 +1001,32 @@ mod tests {
         fs::remove_file(&ledger).unwrap();
         live.append_history_id("id").unwrap();
         assert_eq!(live.history_ids().unwrap(), ["id"]);
+        // A session's record names the run last serving it, and is held to
+        // the ledger's rules: no malformed id in or out, no link followed.
+        assert_eq!(live.session_history("a session").unwrap(), None);
+        assert!(live.bind_session_history("a session", "../escape").is_err());
+        live.bind_session_history("a session", "id").unwrap();
+        live.bind_session_history("another", "other").unwrap();
+        live.bind_session_history("a session", "later").unwrap();
+        assert_eq!(
+            live.session_history("a session").unwrap().as_deref(),
+            Some("later")
+        );
+        assert_eq!(
+            live.session_history("another").unwrap().as_deref(),
+            Some("other")
+        );
+        let record = live
+            .path()
+            .join("session-history")
+            .join(crate::domain::control::sealed_session_key("a session"));
+        fs::write(&record, "../escape\n").unwrap();
+        assert!(live.session_history("a session").is_err());
+        fs::remove_file(&record).unwrap();
+        symlink(&outside, &record).unwrap();
+        assert!(live.session_history("a session").is_err());
+        assert!(live.bind_session_history("a session", "id").is_err());
+        fs::remove_file(&record).unwrap();
         live.close().unwrap();
     }
     #[test]

@@ -110,6 +110,9 @@ pub fn resolve_dir(configured: Option<&str>) -> Option<PathBuf> {
 /// set of indexed ids, for any part of its life.
 pub struct HistoryWriter {
     run_ids: std::sync::Arc<std::sync::Mutex<Vec<HistoryId>>>,
+    /// The control session a sealed run serves, when it serves one: each
+    /// harness run it begins is recorded as that session's in the live area.
+    control_session: Option<String>,
     sealed: Option<(
         crate::io::confidentiality::DomainStore,
         crate::io::confidentiality::DomainName,
@@ -174,6 +177,7 @@ impl HistoryWriter {
         Ok(Self {
             sealed: Some((store, policy.identity().clone(), live)),
             run_ids: Default::default(),
+            control_session: None,
             relative_path: index::SessionPath::new(&slug, &session)
                 .ok_or_else(|| std::io::Error::other("invalid domain history identity"))?,
             dir: dir.try_into().map_err(invalid)?,
@@ -218,6 +222,14 @@ impl HistoryWriter {
             })?;
         }
         Ok(())
+    }
+
+    /// Name the control session this sealed run serves, so an interrupt of it
+    /// is archived under this run and not another sharing its live area.
+    // llmlint: ignore[invalid_states_unrepresentable] A session name is the caller's free-form `--session` string everywhere it is carried; the live area validates the key it derives.
+    pub(crate) fn with_control_session(mut self, session: Option<String>) -> Self {
+        self.control_session = session;
+        self
     }
 
     pub(crate) fn with_run_ids(
@@ -269,6 +281,13 @@ impl HistoryWriter {
                 self.sealed_failed.store(true, Ordering::Relaxed);
                 std::io::Error::other("sealed history ledger write failed")
             })?;
+            if let Some(session) = &self.control_session {
+                live.bind_session_history(session, &run_id.to_string())
+                    .map_err(|_| {
+                        self.sealed_failed.store(true, Ordering::Relaxed);
+                        std::io::Error::other("sealed history ledger write failed")
+                    })?;
+            }
         }
         self.run_ids
             .lock()
@@ -464,6 +483,7 @@ impl HistoryWriter {
         Ok(HistoryWriter {
             sealed: None,
             run_ids: Default::default(),
+            control_session: None,
             relative_path,
             dir: dir.try_into().map_err(address_error)?,
             path,

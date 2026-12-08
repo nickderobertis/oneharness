@@ -1297,7 +1297,14 @@ fn run_inner(
         let spec = *spec;
         let jobs_before = jobs.len();
         let billing_env = sealed.map(|sealed| {
-            crate::domain::billing::prepare(&sealed.domain, selected_id, &sealed.live, false)
+            crate::io::billing::prepare_in(
+                &sealed.domain,
+                selected_id,
+                &sealed.live,
+                false,
+                &project_start,
+                &cli_env,
+            )
         });
         // THIS candidate's control mechanism, not the run's: every one of them
         // can serve the turn, so each is planned for the delivery and output
@@ -1885,7 +1892,7 @@ fn run_inner(
     if let (Some(listener), Some(sealed)) = (&control_listener, sealed) {
         listener.handle_ref().seal_with(
             sealed.domain.store().map_err(|_| sealed_error())?,
-            sealed.live.clone(),
+            sealed.history_ids.clone(),
         );
     }
     // Everything the sequential driver needs to bind a candidate's mechanism as
@@ -3306,6 +3313,7 @@ fn open_history_writer(
                 return Ok(Some(
                     writer
                         .with_run_ids(sealed.history_ids.clone())
+                        .with_control_session(args.session.clone().filter(|_| args.control))
                         .with_pointer_file(pointer_file),
                 ));
             }

@@ -462,3 +462,150 @@ fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
         "the interrupt CLI seals each request it sent: {evidence:?}"
     );
 }
+
+/// The `interrupt` lines of a sealed session, decrypted by the real CLI.
+#[cfg(unix)]
+fn interrupt_lines(sealed: &Sealed, id: &str) -> Vec<Value> {
+    sealed
+        .decrypt(id)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["type"] == "interrupt")
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupt_is_sealed_under_its_own_session_among_several_sharing_a_live_area() {
+    use oneharness_core::io::confidentiality::Domain;
+    use std::process::Stdio;
+    let scratch = ScratchDir::new("sm").unwrap();
+    let sealed = sealed(&scratch);
+    let config =
+        oneharness_core::domain::config::parse(&std::fs::read_to_string(&sealed.config).unwrap())
+            .unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    // One supervisor's area, inherited by two concurrent sessions and by
+    // every interrupt sent to either.
+    let live = domain.open_live("s").unwrap();
+    let sealed_cli = || {
+        let mut command = cli();
+        command
+            .envs(live.child_env())
+            .env("ONEHARNESS_CONFIG", &sealed.config)
+            .current_dir(&*scratch);
+        command
+    };
+    let start = |session: &str| {
+        let turn_log = scratch.join(format!("{session}.log"));
+        let run = sealed_cli()
+            .args(["run", "--control", "--session", session, "--cwd"])
+            .arg(&*scratch)
+            .args(["--prompt", "prompt-canary", "--format", "json"])
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+            .env("MOCK_TURN_LOG", &turn_log)
+            .env("MOCK_TURN_HOLD", "1")
+            .env(
+                "MOCK_STDOUT",
+                r#"{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY","session_id":"session-canary"}"#,
+            )
+            .env(
+                "MOCK_TURN_RESULT",
+                r#"{"type":"result","subtype":"success","session_id":"session-canary","result":"reply-canary"}"#,
+            )
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        wait_until("the sealed turn to start", || {
+            std::fs::read_to_string(&turn_log).is_ok_and(|log| log.contains("prompt-canary"))
+        });
+        run
+    };
+    let interrupt = |session: &str, input: &str| {
+        sealed_cli()
+            .args(["interrupt", "--session", session, "--format", "json"])
+            .args(["--input", input])
+            .output()
+            .unwrap()
+    };
+
+    // `first` starts before `second`, so the area's ledger ends in `second`'s
+    // id while `first` is the session interrupted.
+    let first = start("first");
+    let first_id = live.history_ids().unwrap();
+    assert_eq!(first_id.len(), 1, "{first_id:?}");
+    let second = start("second");
+    let ids = live.history_ids().unwrap();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_eq!(ids[0], first_id[0]);
+
+    let delivered = interrupt("first", "redirect-first-canary");
+    assert!(
+        delivered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&delivered.stderr)
+    );
+    assert!(first.wait_with_output().unwrap().status.success());
+    // Both sides of the interrupt — the run's own evidence and the frames the
+    // CLI exchanged — are in `first`'s record; `second`'s holds neither.
+    let own = interrupt_lines(&sealed, &ids[0]);
+    assert!(
+        own.iter().any(|line| line.get("evidence").is_some()),
+        "the run sealed no interrupt evidence under its own session: {own:?}"
+    );
+    assert_eq!(
+        own.iter()
+            .filter(|line| line.get("raw_response").is_some())
+            .count(),
+        1,
+        "{own:?}"
+    );
+    assert!(
+        own.iter()
+            .all(|line| line.to_string().contains("redirect-first-canary")),
+        "{own:?}"
+    );
+    let other = interrupt_lines(&sealed, &ids[1]);
+    assert!(
+        other.is_empty(),
+        "another session holds the interrupt: {other:?}"
+    );
+
+    // A session no run began in this area has no record to hold an
+    // interrupt: it is refused outright, and nothing is written anywhere.
+    let unknown = interrupt("nobody", "redirect-nobody-canary");
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&unknown.stderr).contains("canary"));
+    assert_eq!(interrupt_lines(&sealed, &ids[0]).len(), own.len());
+    assert!(interrupt_lines(&sealed, &ids[1]).is_empty());
+
+    // The other session is still running and still its own: its interrupt
+    // lands in its record and adds nothing to the first's.
+    let delivered = interrupt("second", "redirect-second-canary");
+    assert!(
+        delivered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&delivered.stderr)
+    );
+    assert!(second.wait_with_output().unwrap().status.success());
+    let other = interrupt_lines(&sealed, &ids[1]);
+    assert_eq!(
+        other
+            .iter()
+            .filter(|line| line.get("raw_response").is_some())
+            .count(),
+        1,
+        "{other:?}"
+    );
+    assert!(
+        other
+            .iter()
+            .all(|line| line.to_string().contains("redirect-second-canary")),
+        "{other:?}"
+    );
+    assert_eq!(interrupt_lines(&sealed, &ids[0]).len(), own.len());
+    live.close().unwrap();
+}

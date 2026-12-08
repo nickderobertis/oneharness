@@ -595,6 +595,134 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
     }
 }
 
+/// One sealed turn over `config`, with `shape` adding to the command: the
+/// report, and the `ANTHROPIC_API_KEY` the harness child was started with.
+fn sealed_turn_key(
+    scratch: &Path,
+    config: &Path,
+    shape: impl FnOnce(&mut Command),
+) -> (Value, Option<String>) {
+    let record = scratch.join("environment.json");
+    let mut command = Command::new(bin("oneharness"));
+    command
+        .args(["run", "--config"])
+        .arg(config)
+        .args(["--prompt", "synthetic-prompt", "--format", "json"])
+        .args(["--timeout", "5"])
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
+        .env("ANTHROPIC_API_KEY", "ambient-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .env("MOCK_BILLING_ENV_FILE", &record)
+        .env("MOCK_BILLING_ENV_NAMES", "ANTHROPIC_API_KEY")
+        .env(
+            "MOCK_STDOUT",
+            "{\"type\":\"result\",\"result\":\"synthetic-reply\"}",
+        );
+    shape(&mut command);
+    let output = command.output().unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    let key = std::fs::read(record).ok().and_then(|bytes| {
+        serde_json::from_slice::<Value>(&bytes).unwrap()["ANTHROPIC_API_KEY"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    (report, key)
+}
+
+#[test]
+fn sealed_credential_is_selected_through_every_layer_an_unsealed_run_reads() {
+    // Each layer beats the ones before it, the ambient key included: `[env]`,
+    // `[harness.<id>.env]`, the variant's own `env`, then `--env`.
+    let layers = [
+        ("[env]", "top-key"),
+        ("[harness.claude-code.env]", "harness-key"),
+        ("[harness.claude-code.variant.api-key.env]", "variant-key"),
+    ];
+    for depth in 0..=layers.len() + 1 {
+        let scratch = ScratchDir::new(&format!("billing-layer-{depth}")).unwrap();
+        let path = config(&scratch, "claude-code");
+        // The fixture ends inside its own `[env]` table, so the first layer's
+        // key joins it rather than opening the table a second time.
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        for (table, key) in layers.iter().take(depth) {
+            if *table != "[env]" {
+                text.push_str(&format!("{table}\n"));
+            }
+            text.push_str(&format!("ANTHROPIC_API_KEY = '{key}'\n"));
+        }
+        std::fs::write(&path, text).unwrap();
+        let explicit = depth > layers.len();
+        let (report, key) = sealed_turn_key(&scratch, &path, |command| {
+            if explicit {
+                command.args(["--env", "ANTHROPIC_API_KEY=explicit-key"]);
+            }
+        });
+        let expected = match depth {
+            0 => "ambient-key",
+            depth if explicit => {
+                let _ = depth;
+                "explicit-key"
+            }
+            depth => layers[depth - 1].1,
+        };
+        assert_eq!(report["results"][0]["status"], "ok", "{depth}: {report}");
+        assert_eq!(key.as_deref(), Some(expected), "{depth}: {report}");
+    }
+}
+
+#[test]
+fn sealed_env_file_resolves_against_the_run_cwd_and_a_missing_one_refuses() {
+    // The key file is named relative to the project the run is pointed at; the
+    // process itself sits in another directory holding a decoy of that name.
+    let write_key = |dir: &Path, key: &str| {
+        std::fs::create_dir_all(dir.join("keys")).unwrap();
+        let file = dir.join("keys").join("cleared.env");
+        std::fs::write(&file, format!("ANTHROPIC_API_KEY={key}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    };
+    for present in [true, false] {
+        let scratch = ScratchDir::new(&format!("billing-env-file-{present}")).unwrap();
+        let path = config(&scratch, "claude-code");
+        let text = std::fs::read_to_string(&path).unwrap().replace(
+            "[harness.claude-code.variant.api-key]\n",
+            "[harness.claude-code.variant.api-key]\nenv_file = 'keys/cleared.env'\n",
+        );
+        std::fs::write(&path, text).unwrap();
+        let (project, elsewhere) = (scratch.join("project"), scratch.join("elsewhere"));
+        std::fs::create_dir_all(&project).unwrap();
+        write_key(&elsewhere, "decoy-key");
+        if present {
+            write_key(&project, "project-key");
+        }
+        let (report, key) = sealed_turn_key(&scratch, &path, |command| {
+            command
+                .arg("--cwd")
+                .arg(&project)
+                .current_dir(&elsewhere)
+                .env_remove("ANTHROPIC_API_KEY");
+        });
+        if present {
+            assert_eq!(report["results"][0]["status"], "ok", "{report}");
+            assert_eq!(key.as_deref(), Some("project-key"), "{report}");
+        } else {
+            // No key where the run was pointed: the turn stops `billing`,
+            // nothing is spawned, and the next entry is not tried.
+            assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+            assert_eq!(report["results"][0]["failure_kind"], "billing", "{report}");
+            assert_eq!(key, None, "{report}");
+            assert!(!scratch.join("later-spawned").exists());
+            assert!(!report.to_string().contains("cleared.env"), "{report}");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn sealed_interrupt_cli_encrypts_socket_frames() {
@@ -614,6 +742,7 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
         let domain = Domain::from_config(&config).unwrap().unwrap();
         let live = domain.open_live("turn").unwrap();
         live.append_history_id("cli-interrupt").unwrap();
+        live.bind_session_history("s", "cli-interrupt").unwrap();
         if blocked {
             std::fs::create_dir_all(domain.root().join("history/history/cli-interrupt")).unwrap();
         }

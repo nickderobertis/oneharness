@@ -42,6 +42,13 @@ own check.
 `domain::billing::prepare` returns child environment for a cleared variant;
 interactive Claude sessions use a prompt-less Anthropic `GET /v1/models`
 check, with `ONEHARNESS_ANTHROPIC_KEY_CHECK_URL` as its test seam.
+The Anthropic key a sealed run checks and hands its child is selected through
+the layers an unsealed child's environment is: `[env]`, then
+`[harness.<id>.env]`, then the cleared variant's `env_file`, `env` and
+`env_from`, then the run's `--env`, the last one naming it winning and the
+ambient `ANTHROPIC_API_KEY` used only when none does. A relative `env_file`
+resolves against the run's `--cwd` (for `prepare` itself, the process
+directory), and one that cannot be read ends the turn `billing`.
 
 Every harness starts with a fresh login-free configuration directory. Child
 environments remove `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
@@ -95,6 +102,11 @@ Before spawn, each run appends its sealed history id to the live area's ledger.
 `LiveArea::history_ids` returns these ids, once each. Sessions append encrypted
 lines as events arrive, so a running session can be read through domain history.
 The boundary's live-history export reads this ledger.
+A `--control` run also records, beside the ledger and before its harness
+spawns, which history id its session is writing. An interrupt is sealed under
+the session it addressed (the run's own evidence and the frames `oneharness
+interrupt` exchanged), never under another session sharing the area;
+interrupting a session no run began in the area is refused with exit 2.
 
 `oneharness domain init NAME` creates a private root (0700) and file key
 (0600) or keyring entry, refusing overwrite. `domain show NAME` shows the

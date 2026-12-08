@@ -29,6 +29,23 @@ pub fn prepare(
     live: &LiveArea,
     interactive: bool,
 ) -> Result<Vec<(String, String)>, BillingFailure> {
+    let project = std::env::current_dir().map_err(|_| BillingFailure)?;
+    prepare_in(domain, variant, live, interactive, &project, &[])
+}
+
+/// [`prepare`] for a caller that knows the run's project directory and its
+/// explicit environment: a relative `env_file` resolves against `project`
+/// (a run's `--cwd`, not the process directory), and `explicit` (a run's
+/// `--env`) beats every config layer, as it does for an unsealed child.
+// llmlint: ignore[invalid_states_unrepresentable] Same frozen selector and flag as `prepare`, which this is the body of; the selector and clearance are validated below.
+pub(crate) fn prepare_in(
+    domain: &Domain,
+    variant: &str,
+    live: &LiveArea,
+    interactive: bool,
+    project: &std::path::Path,
+    explicit: &[(String, String)],
+) -> Result<Vec<(String, String)>, BillingFailure> {
     let (harness, name) = variant.split_once(':').ok_or(BillingFailure)?;
     domain.live_at(live.path()).map_err(|_| BillingFailure)?;
     if harness.is_empty()
@@ -97,19 +114,12 @@ pub fn prepare(
             config.to_string_lossy().into_owned(),
         ));
         if api_key {
-            let mut identity = crate::domain::config::FileConfig::default();
-            identity
-                .harness
-                .entry(harness.to_string())
-                .or_default()
-                .variant
-                .insert(
-                    name.parse().map_err(|_| BillingFailure)?,
-                    configured.clone(),
-                );
-            let cwd = std::env::current_dir().map_err(|_| BillingFailure)?;
-            let selected = crate::io::identity::variant_environment(&identity, variant, &cwd)
-                .map_err(|_| BillingFailure)?;
+            // The layering an unsealed child gets: `[env]`, `[harness.<id>.env]`,
+            // the variant's own sources, then the explicit environment.
+            let mut selected =
+                crate::io::identity::variant_environment(domain.environment(), variant, project)
+                    .map_err(|_| BillingFailure)?;
+            selected.extend(explicit.iter().cloned());
             let key = selected
                 .into_iter()
                 .rev()

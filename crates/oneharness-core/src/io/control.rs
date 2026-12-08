@@ -789,6 +789,10 @@ pub(crate) enum Binding {
     PooledServer(HttpShape),
 }
 
+/// The sealed history ids one run has begun, in order, shared with the
+/// writer that mints them: the last is the candidate serving the turn.
+pub type RunHistoryIds = std::sync::Arc<Mutex<Vec<crate::domain::history::HistoryId>>>;
+
 /// Shared, thread-safe access to a run's control mechanism plus the audit trail
 /// of everything it served (which the report echoes).
 ///
@@ -808,12 +812,7 @@ pub(crate) enum Binding {
 /// The guarded state is a stdin handle and an append-only log, neither of which
 /// a panic can leave half-updated in a way a later write would misread.
 pub struct ControlHandle {
-    sealed: Mutex<
-        Option<(
-            crate::io::confidentiality::DomainStore,
-            crate::io::confidentiality::LiveArea,
-        )>,
-    >,
+    sealed: Mutex<Option<(crate::io::confidentiality::DomainStore, RunHistoryIds)>>,
     /// The mechanism the report names: the last one bound, or — before any
     /// candidate has taken the turn — the one the chain would start on.
     reported: Mutex<ControlShape>,
@@ -1913,28 +1912,32 @@ impl ControlHandle {
         self.wait_written(&ticket, WaitPolicy::UntilWritten)
     }
 
-    /// Attach encrypted interrupt evidence to the live area’s current history id.
+    /// Attach encrypted interrupt evidence to this run's own sealed history:
+    /// `run_ids` is the run's list of the history ids it has begun, the last
+    /// of which is the candidate serving the turn. Never another run's, however
+    /// many share the live area.
     pub fn seal_with(
         &self,
         store: crate::io::confidentiality::DomainStore,
-        live: crate::io::confidentiality::LiveArea,
+        run_ids: RunHistoryIds,
     ) {
         *self
             .sealed
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((store, live));
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((store, run_ids));
     }
 
     fn seal_interrupt(&self, evidence: serde_json::Value) -> io::Result<()> {
-        if let Some((store, live)) = &*self
+        if let Some((store, run_ids)) = &*self
             .sealed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
         {
-            let id = live
-                .history_ids()
-                .map_err(|_| io::Error::other("domain operation failed"))?
-                .pop()
+            let id = run_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .last()
+                .map(ToString::to_string)
                 .ok_or_else(|| io::Error::other("domain operation failed"))?;
             let mut bytes =
                 serde_json::to_vec(&serde_json::json!({"type":"interrupt","evidence":evidence}))?;
@@ -4940,7 +4943,11 @@ mod sealed_interrupt_tests {
             let domain =
                 Domain::new("synthetic".into(), config.domains["synthetic"].clone()).unwrap();
             let live = domain.open_live("turn").unwrap();
-            live.append_history_id("control-history").unwrap();
+            // This run's own id, and a later one another run sharing the area
+            // appended: the ledger's last entry is not this handle's.
+            let own = crate::domain::history::HistoryId::from_uuid(uuid::Uuid::now_v7());
+            live.append_history_id(&own.to_string()).unwrap();
+            live.append_history_id("another-run").unwrap();
             let store = domain.store_with(DomainKey::from_bytes([7; 32])).unwrap();
             let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             server.set_nonblocking(true).unwrap();
@@ -4995,7 +5002,9 @@ mod sealed_interrupt_tests {
                 "synthetic-session",
             );
             let mut listener = bind_sealed(&path, ControlShape::OpencodeHttp).unwrap();
-            listener.handle_ref().seal_with(store.clone(), live.clone());
+            listener
+                .handle_ref()
+                .seal_with(store.clone(), std::sync::Arc::new(Mutex::new(vec![own])));
             listener
                 .handle_ref()
                 .bind(Binding::PooledServer(HttpShape::Opencode));
@@ -5011,10 +5020,19 @@ mod sealed_interrupt_tests {
             if status != 0 {
                 let plain = store
                     .get(
-                        &"synthetic:history/control-history".parse().unwrap(),
+                        &format!("synthetic:history/{own}").parse().unwrap(),
                         "interrupt-test",
                     )
                     .unwrap();
+                assert!(
+                    store
+                        .get(
+                            &"synthetic:history/another-run".parse().unwrap(),
+                            "interrupt-test",
+                        )
+                        .is_err(),
+                    "the evidence went to another run's record"
+                );
                 assert!(String::from_utf8(plain)
                     .unwrap()
                     .contains("synthetic-interrupt-body-canary"));

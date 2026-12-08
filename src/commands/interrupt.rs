@@ -99,10 +99,12 @@ fn run_inner(args: &InterruptArgs, sealed: Option<SealedContext>) -> Result<i32,
         }
     });
     if let Some((domain, live)) = sealed {
+        // The run serving THIS session recorded its history id in the area;
+        // an area shared by several sessions holds one record each. A session
+        // no run began here has no record to hold the evidence, and is refused.
         let id = live
-            .history_ids()
+            .session_history(&args.session)
             .map_err(|_| crate::commands::domain::error())?
-            .pop()
             .ok_or_else(crate::commands::domain::error)?;
         let mut evidence = serde_json::to_vec(
             &serde_json::json!({"type":"interrupt","request":request,"response":response,"raw_response":raw_response}),

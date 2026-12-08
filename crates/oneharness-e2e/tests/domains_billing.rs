@@ -602,9 +602,12 @@ fn sealed_child_gets_only_isolated_paths_and_scrubbed_authentication() {
     for name in scrubbed {
         assert!(env.get(name).is_none(), "{name}");
     }
+    // An inherited area is named by its resolved path, which is the spelled
+    // one only where no temp root is a symlink (macOS's `/tmp` is).
+    let resolved = live.path().canonicalize().unwrap();
     for name in paths {
         assert!(
-            Path::new(env[name].as_str().unwrap()).starts_with(live.path()),
+            Path::new(env[name].as_str().unwrap()).starts_with(&resolved),
             "{name}"
         );
     }
@@ -749,8 +752,10 @@ fn sealed_codex_subscription_overlay_is_live_owned_and_removed_after_run() {
         .filter(|home| home.to_string_lossy().contains("run-overlay"))
         .collect();
     assert!(!homes.is_empty(), "{snapshots}");
+    // The run names its inherited area by its resolved path.
+    let resolved = live.path().canonicalize().unwrap();
     for home in homes {
-        assert!(home.starts_with(live.path()), "{}", home.display());
+        assert!(home.starts_with(&resolved), "{}", home.display());
         assert!(!home.exists(), "overlay home was not removed");
     }
     assert!(live.path().exists());

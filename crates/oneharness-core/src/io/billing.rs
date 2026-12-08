@@ -16,6 +16,10 @@ pub const SCRUBBED_ENV: [&str; 8] = [
     "OPENAI_BASE_URL",
 ];
 
+/// The harnesses whose sealed credential this crate decides: every other
+/// registered harness is refused `billing` before anything spawns.
+pub const CREDENTIAL_CHECKED_HARNESSES: [&str; 2] = ["claude-code", "codex"];
+
 /// Prepare a cleared variant's isolated environment. Errors carry classification only.
 // llmlint: ignore[invalid_states_unrepresentable] Task item 3 freezes billing::prepare(domain, variant: &str, live, interactive: bool) for the stacked boundary and Codex tasks; this boundary validates the selector and clearance.
 pub fn prepare(
@@ -46,6 +50,13 @@ pub fn prepare(
             .billing
             .is_some_and(|billing| configured.billing != Some(billing))
     {
+        return Err(BillingFailure);
+    }
+    // A sealed run may only start on a credential this crate can verify.
+    // Claude Code's is checked by its handshake (or the key check when
+    // interactive) and Codex's refusal is decided just below; no other
+    // harness has a verifier, so none may spawn, whatever the domain bills.
+    if !CREDENTIAL_CHECKED_HARNESSES.contains(&harness) {
         return Err(BillingFailure);
     }
     let api_key = domain.declaration().billing == Some(Billing::ApiKey);

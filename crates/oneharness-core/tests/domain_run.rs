@@ -41,15 +41,26 @@ fn library_full_content_and_inherited_live_ledger() {
     let scratch = ScratchDir::new("domain-library").unwrap();
     let root = scratch.join("private");
     let script = scratch.join("harness");
-    std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"reply-canary\"}}'\nprintf '%s\\n' 'stderr-canary' >&2\n").unwrap();
-    let mut script_text = std::fs::read_to_string(&script).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"step_start\",\"part\":{\"type\":\"step-start\"}}'\n", 1);
-    script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"running\",\"input\":{\"value\":\"input-canary\"},\"time\":{\"start\":1}}}}'\n");
-    script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"completed\",\"time\":{\"start\":1,\"end\":2},\"input\":{\"value\":\"input-canary\"},\"output\":\"output-canary\"}}}'\n");
-    script_text.push_str("printf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\",\"tokens\":{\"input\":1,\"output\":1}}}'\n");
-    script_text = script_text.replacen("#!/bin/sh\n", "#!/bin/sh\nif [ -n \"$OH_DOMAIN_SPAWN_MARKER\" ]; then : > \"$OH_DOMAIN_SPAWN_MARKER\"; fi\n", 1);
-    std::fs::write(&script, script_text).unwrap();
+    // A sealed run starts only on a verified credential, so the stand-in
+    // answers Claude Code's `initialize` request before it takes the prompt.
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
+IFS= read -r request
+id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"request_id\":\"$id\",\"subtype\":\"success\",\"response\":{\"account\":{\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"apiProvider\":\"firstParty\",\"tokenSource\":\"none\"}}}}"
+IFS= read -r prompt
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-id","name":"tool-canary","input":{"value":"input-canary"}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-id","content":"output-canary"}]}}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"reply-canary"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","result":"reply-canary"}'
+printf '%s\n' 'stderr-canary' >&2
+"#,
+    )
+    .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let config = format!("domain = 'hidden'\nharnesses = ['opencode:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
+    let config = format!("domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
     let config_path = scratch.join("oneharness.toml");
     std::fs::write(&config_path, &config).unwrap();
     let parsed: FileConfig = toml::from_str(&config).unwrap();
@@ -70,6 +81,7 @@ fn library_full_content_and_inherited_live_ledger() {
     child
         .envs(live.child_env())
         .env("OH_DOMAIN_LIBRARY_CHILD", "1")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
         .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
         .env("OH_DOMAIN_LIBRARY_BIN", &script)
         .current_dir(&*scratch);
@@ -111,6 +123,7 @@ fn library_full_content_and_inherited_live_ledger() {
             .env_remove(&inherited_key)
             .env("ONEHARNESS_DOMAIN", "hidden")
             .env("OH_DOMAIN_LIBRARY_CHILD", mode)
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
             .env("OH_DOMAIN_LIBRARY_BIN", &script)
             .env("OH_DOMAIN_LIBRARY_INHERITED_KEY", &inherited_key)
@@ -152,7 +165,7 @@ fn child_journey() {
             prompt: vec!["ledger-prompt-canary".into()],
             stream: Some(true),
             bin: vec![format!(
-                "opencode={}",
+                "claude-code={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(domain.root().parent().unwrap().join("shared")),
@@ -183,7 +196,7 @@ fn child_journey() {
             stream: Some(true),
             events: true,
             bin: vec![format!(
-                "opencode={}",
+                "claude-code={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(domain.root().parent().unwrap().join("shared")),
@@ -320,7 +333,7 @@ fn child_journey() {
             stream: Some(true),
             events: true,
             bin: vec![format!(
-                "opencode={}",
+                "claude-code={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(live.path().join("shared")),
@@ -632,20 +645,31 @@ fn opening_wire_fields_match_schema_and_sealed_prompt_omission() {
 fn billing_prepare_validates_selectors_clearance_and_live_ownership() {
     use oneharness_core::domain::{billing::prepare, config::parse};
     let scratch = ScratchDir::new("prepare-boundary").unwrap();
+    // Every registered harness but the two whose credential this crate
+    // decides, read from the registry so a new one is refused by default.
+    let unverified: Vec<&str> = oneharness_core::domain::harness::all()
+        .iter()
+        .map(|spec| spec.id)
+        .filter(|id| !oneharness_core::io::billing::CREDENTIAL_CHECKED_HARNESSES.contains(id))
+        .collect();
+    assert_eq!(
+        unverified,
+        ["opencode", "goose", "qwen", "crush", "copilot", "cursor"]
+    );
     let config = format!(
-        "domain = 'hidden'\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n[harness.opencode.variant.uncleared]\nbilling = 'subscription'\n",
-        scratch.join("hidden").to_string_lossy(), scratch.join("key").to_string_lossy());
+        "domain = 'hidden'\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.claude-code.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n[harness.claude-code.variant.uncleared]\nbilling = 'subscription'\n{}",
+        scratch.join("hidden").to_string_lossy(), scratch.join("key").to_string_lossy(), unverified.iter().map(|id| format!("[harness.{id}.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n")).collect::<String>());
     let domain = Domain::from_config(&parse(&config).unwrap())
         .unwrap()
         .unwrap();
     let live = domain.open_live("turn").unwrap();
     for selector in [
-        "opencode",
+        "claude-code",
         ":cleared",
-        "opencode:",
-        "open/code:cleared",
-        "opencode:missing",
-        "opencode:uncleared",
+        "claude-code:",
+        "claude/code:cleared",
+        "claude-code:missing",
+        "claude-code:uncleared",
     ] {
         assert!(
             prepare(&domain, selector, &live, false).is_err(),
@@ -660,8 +684,20 @@ fn billing_prepare_validates_selectors_clearance_and_live_ownership() {
         .unwrap()
         .unwrap();
     let foreign = other.open_live("turn").unwrap();
-    assert!(prepare(&domain, "opencode:cleared", &foreign, false).is_err());
-    assert!(prepare(&domain, "opencode:cleared", &live, false).is_ok());
+    assert!(prepare(&domain, "claude-code:cleared", &foreign, false).is_err());
+    assert!(prepare(&domain, "claude-code:cleared", &live, false).is_ok());
+    // A cleared variant of a harness with no credential verifier is refused
+    // whichever way it would be launched, and leaves no directory behind.
+    let before = std::fs::read_dir(live.path()).unwrap().count();
+    for id in &unverified {
+        for interactive in [false, true] {
+            assert!(
+                prepare(&domain, &format!("{id}:cleared"), &live, interactive).is_err(),
+                "{id}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read_dir(live.path()).unwrap().count(), before);
     foreign.close().unwrap();
     live.close().unwrap();
 }

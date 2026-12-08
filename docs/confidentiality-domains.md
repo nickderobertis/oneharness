@@ -32,6 +32,11 @@ falls through. Sealed Claude subscription turns also initialize before sending a
 prompt and refuse API-key credential evidence; ordinary unsealed turns keep
 their existing behavior. Sealed Codex API-key turns are refused before spawn until the
 separate Codex authentication integration replaces that refusal.
+Only a harness whose credential oneharness can verify runs sealed. OpenCode,
+Goose, Qwen, Crush, Copilot and Cursor have no verifier, so a sealed run of any
+of them ends `billing` before any process is spawned, whatever billing the
+domain declares, and never falls through to a later chain entry;
+`domain::billing::prepare` refuses the same variants.
 `domain::billing::prepare` returns child environment for a cleared variant;
 interactive Claude sessions use a prompt-less Anthropic `GET /v1/models`
 check, with `ONEHARNESS_ANTHROPIC_KEY_CHECK_URL` as its test seam.

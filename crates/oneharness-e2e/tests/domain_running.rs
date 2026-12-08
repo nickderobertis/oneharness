@@ -29,7 +29,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
     let root = scratch.join("private");
     let config_path = scratch.join("oneharness.toml");
     let config = format!(
-        "domain = 'hidden'\nharnesses = ['opencode:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n",
+        "domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
         root.to_string_lossy(), root.join("key").to_string_lossy()
     );
     std::fs::write(&config_path, &config).unwrap();
@@ -47,6 +47,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         .args(["--exact", test_name, "--nocapture"])
         .envs(live.child_env())
         .env("OH_DOMAIN_RUNNING_CONFIG", &config_path)
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
         .current_dir(&*scratch)
         .output()
         .unwrap();
@@ -103,14 +104,16 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
     let domain = Domain::from_config(&config).unwrap().unwrap();
     let live = domain.inherited_live().unwrap().unwrap();
     let cancel = CancelToken::new();
+    // Claude Code's stream, since only a verified credential may run sealed.
     let transcript = concat!(
-        "{\"type\":\"tool_use\",\"part\":{\"id\":\"running-tool\",\"type\":\"tool\",\"tool\":\"read\",\"state\":{\"status\":\"completed\",\"input\":{},\"output\":\"running-event-canary\"}}}\n"
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"running-tool\",\"name\":\"Read\",\"input\":{}}]}}\n",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"running-tool\",\"content\":\"running-event-canary\"}]}}"
     );
     std::thread::scope(|scope| {
         let _guard = CancelOnDrop(cancel.clone());
         let mut handles = Vec::new();
         let mut ids = Vec::new();
-        for turn in 0..2 {
+        for _ in 0..2 {
             let (ready, observed) = mpsc::channel();
             let request = RunRequest {
                 config: vec![config_path.into()],
@@ -118,14 +121,18 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
                 stream: Some(true),
                 events: true,
                 timeout: Some(10),
-                bin: vec![format!("opencode={}", mock.display())],
+                bin: vec![format!("claude-code={}", mock.display())],
                 history_dir: Some(live.path().join("shared")),
                 env: vec![
-                    "MOCK_PRESERVE_STDOUT=1".into(),
+                    r#"MOCK_BILLING_ACCOUNT={"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#.into(),
                     format!("MOCK_STDOUT={transcript}"),
+                    // Held open after its answer until the journey cancels it.
+                    "MOCK_SLEEP_MS=60000".into(),
+                    // Cancelled mid-sleep, it never flushes a coverage profile;
+                    // keep the truncated file out of the coverage merge.
                     format!(
-                        "MOCK_EXIT_MARK={}",
-                        live.path().join(format!("exit-{turn}")).display()
+                        "LLVM_PROFILE_FILE={}",
+                        live.path().join("killed-mock-%p.profraw").display()
                     ),
                 ],
                 ..Default::default()
@@ -214,9 +221,6 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
         }
         assert!(event_domains(&snapshot.join(".index.d")) >= 2);
         assert!(handles.iter().all(|handle| !handle.is_finished()));
-        for turn in 0..2 {
-            assert!(!live.path().join(format!("exit-{turn}")).exists());
-        }
         cancel.cancel();
         for handle in handles {
             let outcome = handle.join().unwrap();

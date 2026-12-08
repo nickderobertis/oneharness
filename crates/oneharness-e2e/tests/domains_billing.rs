@@ -14,6 +14,11 @@ fn bin(name: &str) -> PathBuf {
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// The `initialize` account a sealed `api-key` run accepts: the one credential
+/// this crate verifies, and so the only kind a sealed journey can run on.
+const VERIFIED_ACCOUNT: &str =
+    r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
+
 fn config(dir: &Path, harness: &str) -> PathBuf {
     let root = dir.join("domain");
     let key = dir.join("key");
@@ -231,6 +236,95 @@ fn sealed_codex_refuses_before_spawn() {
     assert_eq!(report["results"][0]["failure_kind"], "billing");
     assert!(!input.exists());
     assert!(!scratch.join("later-spawned").exists());
+}
+
+#[test]
+fn sealed_harnesses_without_a_credential_verifier_refuse_before_spawn() {
+    // Every registered harness but the two whose credential this crate
+    // decides, read from the registry so a harness added later is held to the
+    // same refusal. The chain's second entry is a verified Claude Code twin
+    // that would run: a billing refusal must never fall through to it.
+    let unverified: Vec<&str> = oneharness_core::domain::harness::all()
+        .iter()
+        .map(|spec| spec.id)
+        .filter(|id| !oneharness_core::io::billing::CREDENTIAL_CHECKED_HARNESSES.contains(id))
+        .collect();
+    assert_eq!(
+        unverified,
+        ["opencode", "goose", "qwen", "crush", "copilot", "cursor"]
+    );
+    for harness in unverified {
+        for billing in ["api-key", "subscription"] {
+            let scratch = ScratchDir::new("billing-unverified").unwrap();
+            let root = scratch.join("domain");
+            let key = scratch.join("key");
+            let path = scratch.join("oneharness.toml");
+            let mock = bin("oneharness-mock-harness");
+            std::fs::write(
+                &path,
+                format!(
+                    r#"
+domain = "synthetic"
+harnesses = ["{harness}:cleared", "claude-code:later"]
+[domains.synthetic]
+root = '{}'
+billing = "{billing}"
+key = {{ file = '{}' }}
+[harness.{harness}.variant.cleared]
+bin = '{}'
+billing = "{billing}"
+cleared_domains = ["synthetic"]
+[harness.claude-code.variant.later]
+bin = '{}'
+billing = "{billing}"
+cleared_domains = ["synthetic"]
+env = {{ MOCK_ARGV_FILE = '{}' }}
+"#,
+                    root.display(),
+                    key.display(),
+                    mock.display(),
+                    mock.display(),
+                    scratch.join("later-spawned").display()
+                ),
+            )
+            .unwrap();
+            std::fs::write(&key, [7u8; 32]).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let spawned = scratch.join("spawned");
+            let input = scratch.join("input");
+            let output = Command::new(bin("oneharness"))
+                .args(["run", "--config"])
+                .arg(&path)
+                .args(["--prompt", "synthetic-prompt", "--format", "json"])
+                .env_remove("ONEHARNESS_NO_CONFIG")
+                .env_remove("ONEHARNESS_DOMAIN")
+                .env("ANTHROPIC_API_KEY", "synthetic-key")
+                .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+                .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
+                .env("MOCK_ARGV_FILE", &spawned)
+                .env("MOCK_INPUT_FILE", &input)
+                .output()
+                .unwrap();
+            let label = format!("{harness} under {billing}: {output:?}");
+            assert!(!output.status.success(), "{label}");
+            let report: Value = serde_json::from_slice(&output.stdout).expect(&label);
+            let results = report["results"].as_array().expect(&label);
+            assert_eq!(results.len(), 1, "{label}");
+            assert_eq!(results[0]["failure_kind"], "billing", "{label}");
+            assert_eq!(results[0]["harness"], harness, "{label}");
+            assert!(!spawned.exists(), "{label}");
+            assert!(!input.exists(), "{label}");
+            assert!(!scratch.join("later-spawned").exists(), "{label}");
+            assert!(
+                !String::from_utf8_lossy(&output.stdout).contains("synthetic-prompt"),
+                "{label}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -676,11 +770,7 @@ fn interactive_billing_refuses_misleading_http_authorities_and_escaped_keys() {
 #[test]
 fn sealed_shared_history_open_failure_refuses_before_spawn() {
     let scratch = ScratchDir::new("domain-shared-open-failure").unwrap();
-    let path = config(&scratch, "opencode");
-    let text = std::fs::read_to_string(&path)
-        .unwrap()
-        .replace("\"api-key\"", "\"subscription\"");
-    std::fs::write(&path, text).unwrap();
+    let path = config(&scratch, "claude-code");
     let blocked = scratch.join("shared-history");
     std::fs::write(&blocked, "not-a-directory").unwrap();
     let spawned = scratch.join("spawned");
@@ -690,6 +780,8 @@ fn sealed_shared_history_open_failure_refuses_before_spawn() {
         .args(["--prompt", "synthetic-open-failure", "--history-dir"])
         .arg(&blocked)
         .env_remove("ONEHARNESS_NO_CONFIG")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
         .env_remove("ONEHARNESS_DOMAIN")
         .env("MOCK_ARGV_FILE", &spawned)
         .output()
@@ -720,6 +812,8 @@ fn sealed_shared_history_open_failure_refuses_before_spawn() {
         .arg("--history-pointer-file")
         .arg(&pointer)
         .env_remove("ONEHARNESS_NO_CONFIG")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
         .env_remove("ONEHARNESS_DOMAIN")
         .output()
         .unwrap();
@@ -803,11 +897,7 @@ fn interrupt_refuses_invalid_file_configuration_without_domain_environment() {
 #[test]
 fn sealed_run_without_resolvable_history_refuses_before_spawn_and_recovers() {
     let scratch = ScratchDir::new("sealed-history-no-home").unwrap();
-    let path = config(&scratch, "opencode");
-    let text = std::fs::read_to_string(&path)
-        .unwrap()
-        .replace("\"api-key\"", "\"subscription\"");
-    std::fs::write(&path, text).unwrap();
+    let path = config(&scratch, "claude-code");
     let spawned = scratch.join("spawned");
     let mut command = Command::new(bin("oneharness"));
     command
@@ -815,6 +905,8 @@ fn sealed_run_without_resolvable_history_refuses_before_spawn_and_recovers() {
         .arg(&path)
         .args(["--prompt", "synthetic-no-history"])
         .env_remove("ONEHARNESS_NO_CONFIG")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
         .env_remove("ONEHARNESS_DOMAIN")
         .env_remove("ONEHARNESS_HISTORY_DIR")
         .env_remove("HOME")
@@ -890,7 +982,7 @@ fn interactive_billing_refuses_missing_http_client_and_seals_its_spawn_error() {
 fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
     use oneharness_core::io::confidentiality::Domain;
     let scratch = ScratchDir::new("billing-child-links").unwrap();
-    let path = config(&scratch, "opencode");
+    let path = config(&scratch, "claude-code");
     let parsed =
         oneharness_core::domain::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let domain = Domain::from_config(&parsed).unwrap().unwrap();
@@ -909,6 +1001,8 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
                 "5",
             ])
             .env_remove("ONEHARNESS_NO_CONFIG")
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
             .envs(live.child_env())
             .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
             .env("MOCK_ARGV_FILE", &spawned)
@@ -976,7 +1070,7 @@ fn native_transcript_billing_evidence_changes_the_runner_result() {
 #[test]
 fn sealed_index_append_failure_fails_the_run_and_recovers() {
     let scratch = ScratchDir::new("sealed-index-failure").unwrap();
-    let path = config(&scratch, "opencode");
+    let path = config(&scratch, "claude-code");
     let shared = scratch.join("shared");
     std::fs::create_dir(&shared).unwrap();
     let blocked = shared.join(".index.d");
@@ -994,9 +1088,13 @@ fn sealed_index_append_failure_fails_the_run_and_recovers() {
                 "--timeout",
                 "5",
             ])
-            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_NO_CONFIG").env("ANTHROPIC_API_KEY", "synthetic-key").env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
             .env_remove("ONEHARNESS_DOMAIN")
-            .env("MOCK_STDOUT", r#"{"type":"tool_use","part":{"id":"index-tool","type":"tool","tool":"read","state":{"status":"completed","input":{},"output":"index-output-canary"}}}"#)
+            .env("MOCK_STDOUT", concat!(
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"index-tool","name":"Read","input":{}}]}}"#,
+                "\n",
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"index-tool","content":"index-output-canary"}]}}"#
+            ))
             .env("ONEHARNESS_HISTORY_DIR", &shared)
             .output()
             .unwrap()

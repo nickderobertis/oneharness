@@ -88,7 +88,7 @@ impl Project {
         }
     }
 
-    fn skill_dir(&self, root: &str, dir: &str) -> PathBuf {
+    fn create_skill_dir(&self, root: &str, dir: &str) -> PathBuf {
         let skill = root
             .split('/')
             .fold(self.dir.path().to_path_buf(), |path, part| path.join(part))
@@ -98,7 +98,7 @@ impl Project {
     }
 
     fn skill_md(&self, root: &str, dir: &str, text: &str) {
-        std::fs::write(self.skill_dir(root, dir).join("SKILL.md"), text).unwrap();
+        std::fs::write(self.create_skill_dir(root, dir).join("SKILL.md"), text).unwrap();
     }
 
     fn skill(&self, root: &str, dir: &str, name: &str) {
@@ -298,7 +298,7 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
         ),
         (
             "number-and-escape",
-            "---\nname: 42\n---\nbody\n",
+            "---\nname: 0x2A\n---\nbody\n",
             "---\nname: \"led\\qger\"\n---\nbody\n",
         ),
         (
@@ -321,7 +321,7 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
     project.skill(".claude/skills", "tide-dir", "tide-table");
     std::fs::create_dir(
         project
-            .skill_dir(".claude/skills", "ledger-fmt")
+            .create_skill_dir(".claude/skills", "ledger-fmt")
             .join("SKILL.md"),
     )
     .unwrap();
@@ -385,7 +385,9 @@ fn a_claude_code_skill_block_naming_no_call_or_no_skill_is_not_reported() {
     project.skill(".claude/skills", "stray", "never-loaded");
     let stray = format!(
         "Base directory for this skill: {}",
-        project.skill_dir(".claude/skills", "stray").display()
+        project
+            .create_skill_dir(".claude/skills", "stray")
+            .display()
     );
     let transcript = [
         line("user", serde_json::json!({"type": "text", "text": stray.clone()})),
@@ -484,7 +486,7 @@ fn a_codex_skill_path_is_read_with_backslashes_or_quotes() {
     let project = Project::new("codex-path-spellings");
     project.skill("elsewhere/skills", "quoted", "quoted-on-disk");
     let quoted = project
-        .skill_dir("elsewhere/skills", "quoted")
+        .create_skill_dir("elsewhere/skills", "quoted")
         .join("SKILL.md");
     let transcript = [
         codex_command(

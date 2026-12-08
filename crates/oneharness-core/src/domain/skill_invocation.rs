@@ -144,8 +144,7 @@ fn string_scalar(value: &str) -> Option<String> {
             let not_a_string = plain
                 .starts_with(['[', '{', '|', '>', '&', '*', '!', '%', '@', '`', '#'])
                 || plain.contains(": ")
-                || plain.parse::<f64>().is_ok()
-                || ["null", "~", "true", "false"].contains(&plain.to_ascii_lowercase().as_str());
+                || is_yaml_non_string(plain);
             if not_a_string {
                 return None;
             }
@@ -153,6 +152,29 @@ fn string_scalar(value: &str) -> Option<String> {
         }
     };
     (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
+}
+
+/// Whether YAML's core schema reads the plain scalar `plain` as a null, a
+/// boolean or a number (decimal, octal, hexadecimal, float, infinity or
+/// not-a-number), and so not as a string.
+fn is_yaml_non_string(plain: &str) -> bool {
+    let lower = plain.to_ascii_lowercase();
+    let unsigned = lower.strip_prefix(['+', '-']).unwrap_or(&lower);
+    let radix = |prefix: &str, radix: u32| {
+        lower
+            .strip_prefix(prefix)
+            .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_digit(radix)))
+    };
+    let decimal = unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        && unsigned
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | '+' | '-'))
+        && unsigned.parse::<f64>().is_ok();
+    ["null", "~", "true", "false", ".nan"].contains(&lower.as_str())
+        || unsigned == ".inf"
+        || radix("0o", 8)
+        || radix("0x", 16)
+        || decimal
 }
 
 /// The decoded contents of a YAML quoted scalar whose opening `quote` was just
@@ -638,6 +660,18 @@ mod tests {
             ("---\nname: v2-skill\n---\n", Some("v2-skill")),
             ("---\nname: 123\n---\n", None),
             ("---\nname: 1.5\n---\n", None),
+            ("---\nname: -7\n---\n", None),
+            ("---\nname: 6.02e+23\n---\n", None),
+            ("---\nname: .5\n---\n", None),
+            ("---\nname: 0x10\n---\n", None),
+            ("---\nname: 0o17\n---\n", None),
+            ("---\nname: -.inf\n---\n", None),
+            ("---\nname: .NaN\n---\n", None),
+            ("---\nname: nan\n---\n", Some("nan")),
+            ("---\nname: infinity\n---\n", Some("infinity")),
+            ("---\nname: 0xcafe-skill\n---\n", Some("0xcafe-skill")),
+            ("---\nname: 3d-print\n---\n", Some("3d-print")),
+            ("---\nname: 1.2.3\n---\n", Some("1.2.3")),
             ("---\nname: True\n---\n", None),
             ("---\nname: null\n---\n", None),
             ("---\nname: ~\n---\n", None),

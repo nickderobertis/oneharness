@@ -215,6 +215,29 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
         "MOCK_STDOUT",
         r#"{"type":"result","result":"synthetic-reply"}"#,
     );
+    // The transcript the harness leaves behind is held to the same rule as
+    // its stream: a request routed on the key contradicts a subscription
+    // handshake, ends the turn `billing` and never reaches the later twin.
+    for (credential, agrees) in [("key", false), ("subscription", true)] {
+        let output = command
+            .env(
+                "MOCK_BILLING_TRANSCRIPT",
+                serde_json::json!({"type":"api-request-route", "credential":credential})
+                    .to_string(),
+            )
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result = &report["results"][0];
+        assert_eq!(report["results"].as_array().unwrap().len(), 1);
+        assert!(!scratch.join("later-spawned").exists());
+        if agrees {
+            assert_eq!(result["status"], "ok", "{credential}: {result}");
+        } else {
+            assert_eq!(result["failure_kind"], "billing", "{credential}: {result}");
+        }
+    }
+    command.env_remove("MOCK_BILLING_TRANSCRIPT");
 
     std::fs::write(&path, text.replace("domain = \"synthetic\"\n", "")).unwrap();
     std::fs::remove_file(&input).unwrap();

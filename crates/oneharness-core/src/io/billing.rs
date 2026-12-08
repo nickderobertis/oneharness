@@ -186,7 +186,22 @@ impl LiveArea {
     /// Refuse native transcript evidence contradicting the initialize gate.
     /// Never traverse links or return a file name or native diagnostic.
     pub fn claude_api_key_billing_valid(&self) -> Result<(), BillingFailure> {
-        fn visit(path: &std::path::Path) -> Result<(), BillingFailure> {
+        self.claude_billing_valid(Billing::ApiKey)
+    }
+    /// The same walk for whichever billing the domain declares: a transcript
+    /// route contradicting a `subscription` gate is refused like one
+    /// contradicting an `api-key` gate.
+    pub fn claude_billing_valid(&self, billing: Billing) -> Result<(), BillingFailure> {
+        let agrees: fn(&serde_json::Value) -> bool = match billing {
+            Billing::ApiKey => crate::domain::billing::claude_route_does_not_contradict_api_key,
+            Billing::Subscription => {
+                crate::domain::billing::claude_route_does_not_contradict_subscription
+            }
+        };
+        fn visit(
+            path: &std::path::Path,
+            agrees: fn(&serde_json::Value) -> bool,
+        ) -> Result<(), BillingFailure> {
             use std::io::BufRead;
             for entry in std::fs::read_dir(path).map_err(|_| BillingFailure)? {
                 let entry = entry.map_err(|_| BillingFailure)?;
@@ -195,7 +210,7 @@ impl LiveArea {
                     return Err(BillingFailure);
                 }
                 if kind.is_dir() {
-                    visit(&entry.path())?;
+                    visit(&entry.path(), agrees)?;
                 } else if entry
                     .path()
                     .extension()
@@ -209,8 +224,7 @@ impl LiveArea {
                         let line = line.map_err(|_| BillingFailure)?;
                         let event = serde_json::from_str::<serde_json::Value>(&line)
                             .map_err(|_| BillingFailure)?;
-                        if !crate::domain::billing::claude_route_does_not_contradict_api_key(&event)
-                        {
+                        if !agrees(&event) {
                             return Err(BillingFailure);
                         }
                     }
@@ -227,6 +241,6 @@ impl LiveArea {
         if kind.is_symlink() || !kind.is_dir() {
             return Err(BillingFailure);
         }
-        visit(&root)
+        visit(&root, agrees)
     }
 }

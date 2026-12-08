@@ -5014,7 +5014,7 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
         .collect()
 }
 
-/// End a sealed `api-key` Claude Code candidate `billing` when the native
+/// End a sealed Claude Code candidate of a domain declaring a billing `billing` when the native
 /// transcript it left contradicts the credential its handshake reported.
 ///
 /// The chain drivers call this before [`fallback_step`], because `billing`
@@ -5023,10 +5023,12 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
 /// candidate first.
 fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun>) {
     let Some(sealed) = sealed else { return };
+    let Some(billing) = sealed.domain.declaration().billing else {
+        return;
+    };
     if result.harness == "claude-code"
         && result.status != Status::Skipped
-        && sealed.domain.declaration().billing == Some(crate::domain::config::Billing::ApiKey)
-        && sealed.live.claude_api_key_billing_valid().is_err()
+        && sealed.live.claude_billing_valid(billing).is_err()
     {
         result.status = Status::Nonzero;
         result.failure_kind = Some(signals::FailureKind::Billing);

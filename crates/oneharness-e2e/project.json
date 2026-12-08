@@ -63,6 +63,7 @@
         "default",
         "^default",
         "rustTestRunner",
+        "{workspaceRoot}/crates/oneharness-core/tests/domain_run.rs",
         "{workspaceRoot}/README.md",
         "{workspaceRoot}/AGENTS.md",
         "{workspaceRoot}/CHANGELOG.md",

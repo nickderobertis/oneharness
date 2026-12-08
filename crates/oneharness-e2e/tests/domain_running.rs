@@ -175,9 +175,21 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
             .collect();
         assert!(lines.iter().any(|line| line["type"] == "event"));
         assert!(!lines.iter().any(|line| line["type"] == "run"));
+        let snapshot = live.path().join("reindex-snapshot");
+        let sessions = snapshot.join("domain-hidden");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let mut copied = 0;
+        for entry in std::fs::read_dir(live.path().join("shared/domain-hidden")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().extension().is_some_and(|ext| ext == "jsonl") {
+                std::fs::copy(entry.path(), sessions.join(entry.file_name())).unwrap();
+                copied += 1;
+            }
+        }
+        assert_eq!(copied, 2);
         let reindexed = std::process::Command::new(cli)
             .args(["history", "reindex", "--no-config", "--history-dir"])
-            .arg(live.path().join("shared"))
+            .arg(&snapshot)
             .output()
             .unwrap();
         assert!(reindexed.status.success(), "{reindexed:?}");
@@ -200,7 +212,7 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
             }
             events
         }
-        assert!(event_domains(&live.path().join("shared/.index.d")) >= 2);
+        assert!(event_domains(&snapshot.join(".index.d")) >= 2);
         assert!(handles.iter().all(|handle| !handle.is_finished()));
         for turn in 0..2 {
             assert!(!live.path().join(format!("exit-{turn}")).exists());

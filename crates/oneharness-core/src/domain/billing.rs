@@ -17,7 +17,8 @@ pub use crate::io::billing::prepare;
 // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 and Spike evidence prescribe the captured Claude initialize accounts as the protocol source; domains_billing replays those captures through the real runner gate.
 pub fn claude_account_is_api_key(response: &Value) -> bool {
     let account = &response["response"]["response"]["account"];
-    account["apiKeySource"] == "ANTHROPIC_API_KEY"
+    response["response"]["subtype"] == "success"
+        && account["apiKeySource"] == "ANTHROPIC_API_KEY"
         && account["apiProvider"] == "firstParty"
         && (account.get("tokenSource").is_none() || account["tokenSource"] == "none")
 }

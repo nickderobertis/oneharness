@@ -1574,7 +1574,7 @@ mod billing_tests {
 
     fn handshake(account: serde_json::Value, buffered: bool) -> Capture {
         let response = serde_json::json!({"type":"control_response", "response":{
-            "request_id":"oneharness-billing", "response":{"account":account}}});
+            "request_id":"oneharness-billing", "subtype":"success", "response":{"account":account}}});
         // The real pipe boundary blocks for initialization, then blocks again
         // for the user frame. Only the positive account may release that frame.
         let script = format!(
@@ -1615,5 +1615,73 @@ mod billing_tests {
             assert_eq!(capture.status, Status::Ok);
             assert!(capture.stdout.contains("synthetic-secret-prompt"));
         }
+    }
+    #[test]
+    fn initialized_billing_hands_prompt_and_interrupt_to_controlled_stdin() {
+        use crate::domain::control::{ControlRequest, ControlShape};
+        let handle = ControlHandle::new(ControlShape::ClaudeControlRequest);
+        handle.bind(crate::io::control::Binding::Stdin);
+        let response = serde_json::json!({"type":"control_response", "response":{
+            "request_id":"oneharness-billing", "subtype":"success",
+            "response":{"account":{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}}}});
+        let script = format!("read -r init; printf '%s\\n' '{response}'; read -r prompt; printf '%s\\n' \"$prompt\"; read -r interrupt; printf '%s\\n' \"$interrupt\"");
+        let job = Job {
+            argv: vec!["sh".into(), "-c".into(), script],
+            cwd: None,
+            env: vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+            env_remove: vec![],
+            timeout: Duration::from_secs(2),
+            stdin: None,
+        };
+        let input = ControlledInput {
+            handle: &handle,
+            prompt: "controlled-secret".into(),
+            app_server: None,
+        };
+        let mut interrupted = false;
+        let capture = run_job_streaming_controlled(&job, Some(&input), |line| {
+            if line.contains("controlled-secret") {
+                let response = handle.serve(&ControlRequest::interrupt());
+                assert_eq!(serde_json::to_value(response).unwrap()["ok"], true);
+                interrupted = true;
+            }
+            StreamStep::Continue
+        });
+        assert!(interrupted);
+        assert_eq!(capture.status, Status::Ok);
+        assert!(capture.stdout.contains("controlled-secret"));
+        assert!(capture.stdout.contains("interrupt"));
+    }
+
+    #[test]
+    fn missing_initialize_response_reaches_billing_deadline_without_prompt() {
+        let job = Job {
+            argv: vec!["sh".into(), "-c".into(), "read -r init; sleep 30".into()],
+            cwd: None,
+            env: vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+            env_remove: vec![],
+            timeout: Duration::ZERO,
+            stdin: Some("withheld-secret".into()),
+        };
+        let capture = run_job_streaming(&job, |_| StreamStep::Continue);
+        assert_eq!(capture.error.as_deref(), Some("billing"));
+        assert!(capture.duration_ms.unwrap() >= 10_000);
+        assert!(!capture.stdout.contains("withheld-secret"));
+    }
+
+    #[test]
+    fn failed_initialize_with_positive_account_never_releases_prompt() {
+        let response = serde_json::json!({"type":"control_response", "response":{
+            "request_id":"oneharness-billing", "subtype":"error",
+            "response":{"account":{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}}}});
+        let job = Job {
+            argv: vec!["sh".into(), "-c".into(),
+                format!("read -r init; printf '%s\\n' '{response}'; read -r prompt; printf '%s\\n' \"$prompt\"")],
+            cwd:None, env:vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+            env_remove:vec![], timeout:Duration::from_secs(2), stdin:Some("withheld-secret".into()),
+        };
+        let capture = run_job_streaming(&job, |_| StreamStep::Continue);
+        assert_eq!(capture.error.as_deref(), Some("billing"));
+        assert!(!capture.stdout.contains("withheld-secret"));
     }
 }

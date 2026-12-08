@@ -249,6 +249,8 @@ impl<'de> Deserialize<'de> for HistoryLine {
 pub struct HistoryRunStarted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    #[schemars(regex(pattern = crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN))]
     pub domain: Option<String>,
     pub schema_version: RunStartedSchemaVersion,
     pub history_id: HistoryId,
@@ -468,6 +470,8 @@ fn opening_harness_schema(_: &mut SchemaGenerator) -> Schema {
 pub struct RunBegun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    #[schemars(regex(pattern = crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN))]
     pub domain: Option<String>,
     #[schemars(schema_with = "opening_harness_schema")]
     pub harness_id: HarnessIdentity,
@@ -522,6 +526,8 @@ pub struct HistoryRunRecord {
     pub text_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    #[schemars(regex(pattern = crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN))]
     pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] Keep the established string version representation used by every serialized contract and required by legacy history migration; deserialization validates it before exposing a current record.
     pub schema_version: String,
@@ -586,6 +592,13 @@ pub struct HistoryRunRecord {
 
 impl HistoryRunRecord {
     pub(crate) fn valid(&self) -> bool {
+        if self
+            .domain
+            .as_deref()
+            .is_some_and(|name| !crate::domain::config::valid_domain_name(name))
+        {
+            return false;
+        }
         if version_rank(&self.schema_version).is_none() {
             return false;
         }
@@ -1234,6 +1247,8 @@ pub struct HistoryRecord {
     pub text_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    #[schemars(regex(pattern = crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN))]
     pub domain: Option<String>,
     pub schema_version: String,
     /// Globally unique, time-ordered record id. This is also the cursor accepted
@@ -1622,6 +1637,13 @@ impl HistoryRecord {
     }
 
     pub(crate) fn complete(&self) -> bool {
+        if self
+            .domain
+            .as_deref()
+            .is_some_and(|name| !crate::domain::config::valid_domain_name(name))
+        {
+            return false;
+        }
         if self.events.as_ref().is_some_and(|events| {
             events
                 .iter()
@@ -2254,6 +2276,8 @@ impl<'de> Deserialize<'de> for HistoryRecord {
 #[derive(Deserialize)]
 struct HistoryRecordWire {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    // llmlint: ignore[invalid_states_unrepresentable] The wire field mirrors the fixed public Option<String> in task item 5; the shared deserializer validates identity before materialization.
     domain: Option<String>,
     #[serde(default)]
     text_chars: Option<u64>,
@@ -2413,6 +2437,8 @@ pub struct HistoryPointerError(String);
 pub struct HistoryPointer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
+    #[serde(deserialize_with = "crate::domain::config::deserialize_domain_name")]
+    #[schemars(regex(pattern = crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN))]
     pub domain: Option<String>,
     /// [`POINTER_SCHEMA_VERSION`]; a reader accepts any `1.<minor>`.
     schema_version: String,

@@ -163,6 +163,26 @@ test("generated optional properties remain exact-optional compatible", () => {
 	);
 });
 
+test("generated nested optional fields and array elements stay exact-optional compatible", () => {
+	expect(
+		exactOptionalProperties(
+			"interface Nested {\n  env?: {\n    name?: string;\n  };\n  rows?: {\n    count?: number;\n  }[];\n}\n",
+		),
+	).toBe(
+		"interface Nested {\n  env?: {\n    name?: string | undefined;\n  } | undefined;\n  rows?: {\n    count?: number | undefined;\n  }[] | undefined;\n}\n",
+	);
+});
+
+test("multiline optional array unions terminate before the next field", () => {
+	expect(
+		exactOptionalProperties(
+			"interface Nested {\n  rows?:\n    | {\n        count?: number;\n      }[]\n    | null;\n  next?: string;\n}\n",
+		),
+	).toBe(
+		"interface Nested {\n  rows?:\n    | {\n        count?: number | undefined;\n      }[]\n    | null | undefined;\n  next?: string | undefined;\n}\n",
+	);
+});
+
 test("TypeScript generation preserves unconstrained JSON values", () => {
 	const unconstrained = { description: "any JSON value" };
 	const transformed = typescriptSchema({

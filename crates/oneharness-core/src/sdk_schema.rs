@@ -261,11 +261,30 @@ fn add_domain_conditions(value: &mut serde_json::Value) {
         serde_json::Value::Array(values) => values.iter_mut().for_each(add_domain_conditions),
         serde_json::Value::Object(object) => {
             object.values_mut().for_each(add_domain_conditions);
+            // Every containing history line already requires its version.
+            // Repeat that invariant on partial gates to keep generated optional
+            // enum properties consistent with Zod under exactOptionalPropertyTypes.
+            if object
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|properties| properties.contains_key("schema_version"))
+            {
+                if let Some(required) = object
+                    .entry("required")
+                    .or_insert_with(|| serde_json::json!([]))
+                    .as_array_mut()
+                {
+                    if !required.iter().any(|value| value == "schema_version") {
+                        required.push(serde_json::json!("schema_version"));
+                    }
+                }
+            }
             let gated = object
                 .get("properties")
                 .and_then(serde_json::Value::as_object)
                 .is_some_and(|p| {
                     p.contains_key("schema_version")
+                        && !p.contains_key("started")
                         && (p.contains_key("history_id") || p.contains_key("run_id"))
                 });
             if gated {
@@ -391,6 +410,22 @@ fn add_history_line_conditions(value: &mut serde_json::Value) {
                     crate::domain::history::FIRST_RUN_STARTED_SCHEMA_VERSION,
                     crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,
                 ]);
+                let mut ordinary = serde_json::Value::Object(object.clone());
+                ordinary["properties"]["domain"] = serde_json::json!({"type":"null"});
+                ordinary["required"]
+                    .as_array_mut()
+                    .expect("opening schema required fields")
+                    .push(serde_json::json!("prompt"));
+                let mut sealed = serde_json::Value::Object(object.clone());
+                sealed["properties"]["schema_version"] =
+                    versions_schema(&[crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION]);
+                sealed["properties"]["domain"] = serde_json::json!({"type":"string","pattern":crate::domain::config::DOMAIN_NAME_SCHEMA_PATTERN});
+                sealed["required"]
+                    .as_array_mut()
+                    .expect("opening schema required fields")
+                    .push(serde_json::json!("domain"));
+                object.clear();
+                object.insert("anyOf".into(), serde_json::json!([ordinary, sealed]));
                 return;
             }
             if properties.contains_key("run_id") && properties.contains_key("event") {
@@ -809,75 +844,45 @@ fn cancelled_version_gate() -> serde_json::Value {
 /// a kind added with one, changes both validators from one edit rather than
 /// leaving the SDK a version looser than the reader it describes.
 ///
-/// Each sub-gate's allowed list carries `null` alongside the kinds it does not
-/// gate, because `failure_kind` is optional: an unclassified record must satisfy
-/// that branch without having to fall back on the version one.
+/// Group versions with identical allowed kinds instead of intersecting one
+/// binary union per introduction (which grows TypeScript unions exponentially).
 fn failure_kind_version_gate() -> serde_json::Value {
-    let mut gates: Vec<serde_json::Value> = Vec::new();
-    for version in gated_versions() {
-        let gated: Vec<serde_json::Value> = FailureKind::ALL
-            .into_iter()
-            .filter(|kind| gated_failure_kind_version(Some(*kind)) == Some(version))
-            .map(failure_kind_value)
-            .collect();
-        let mut others: Vec<_> = failure_kind_values()
-            .into_iter()
-            .filter(|value| !gated.contains(value))
-            .collect();
-        others.push(serde_json::Value::Null);
-        gates.push(serde_json::json!({
-            "anyOf": [
-                {
-                    "type": "object",
-                    "properties": {"failure_kind": {"enum": others}}
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "schema_version": versions_schema(&versions_from(version))
-                    }
-                }
-            ]
-        }));
+    let mut groups: Vec<(Vec<serde_json::Value>, Vec<&str>)> = Vec::new();
+    for version in crate::domain::history::READABLE_SCHEMA_VERSIONS {
+        let mut allowed = vec![serde_json::Value::Null];
+        allowed.extend(
+            FailureKind::ALL
+                .into_iter()
+                .filter(|kind| {
+                    gated_failure_kind_version(Some(*kind))
+                        .is_none_or(|minimum| versions_from(minimum).contains(&version))
+                })
+                .map(failure_kind_value),
+        );
+        if let Some((_, versions)) = groups.iter_mut().find(|(kinds, _)| *kinds == allowed) {
+            versions.push(version);
+        } else {
+            groups.push((allowed, vec![version]));
+        }
     }
-    serde_json::json!({"allOf": gates})
-}
-
-/// Every version that introduced a gated failure kind, oldest first and each
-/// named once — read off [`FailureKind::ALL`] so the list cannot drift from the
-/// gates themselves.
-fn gated_versions() -> Vec<&'static str> {
-    let gated: Vec<&'static str> = FailureKind::ALL
+    let branches: Vec<_> = groups
         .into_iter()
-        .filter_map(|kind| gated_failure_kind_version(Some(kind)))
+        .map(|(allowed, versions)| {
+            serde_json::json!({
+                "type":"object", "properties":{
+                    "schema_version": versions_schema(&versions),
+                    "failure_kind":{"enum":allowed}
+                }
+            })
+        })
         .collect();
-    // Every readable version, oldest first, kept only where a kind arrived —
-    // so the order is the history contract's own and each version appears once.
-    versions_from(FIRST_EVENT_SCHEMA_VERSION)
-        .into_iter()
-        .filter(|version| gated.contains(version))
-        .collect()
+    serde_json::json!({"anyOf":branches})
 }
 
 /// One kind as its serialized wire token.
 fn failure_kind_value(kind: FailureKind) -> serde_json::Value {
     // llmlint: ignore[no_panics_on_recoverable_errors] Schema generation is a build-time codegen boundary like every sibling transformation here; a `FailureKind` that no longer serializes to its wire token is a generator invariant, and emitting a gate that accepts the value at any version would ship an SDK looser than the reader it describes.
     serde_json::to_value(kind).expect("FailureKind serializes to its wire token")
-}
-
-/// Every [`FailureKind`] as its serialized wire token, read out of the enum's own
-/// generated schema so no list here can drift from the kinds a record can carry —
-/// the [`status_values`] rule, applied to the other gated enum.
-fn failure_kind_values() -> Vec<serde_json::Value> {
-    // llmlint: ignore[no_panics_on_recoverable_errors] Schema generation is a build-time codegen boundary like every sibling transformation in this module; a `FailureKind` that no longer renders as a union of serialized consts is a generator invariant a caller cannot recover from, and emitting an empty list would ship an SDK that silently accepts anything.
-    let rendered =
-        serde_json::to_value(schema_for!(FailureKind)).expect("FailureKind schema serializes");
-    rendered["oneOf"]
-        .as_array()
-        .expect("FailureKind renders as a union of serialized consts")
-        .iter()
-        .map(|variant| variant["const"].clone())
-        .collect()
 }
 
 fn set_history_identity_version(

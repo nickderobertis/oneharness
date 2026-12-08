@@ -27,6 +27,7 @@ pub const SERVER_OVERLOADED_MAX_RETRIES_DEFAULT: u32 = 2;
 
 /// Domain names are portable opaque-reference prefixes.
 pub const DOMAIN_NAME_PATTERN: &str = "[a-z0-9-]+";
+pub(crate) const DOMAIN_NAME_SCHEMA_PATTERN: &str = r"^[a-z0-9-]+(?![\s\S])";
 
 /// Where a controlled (`--control`) Codex dispatch's turn runs: the
 /// `app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.
@@ -525,6 +526,7 @@ pub enum DomainKeyDeclaration {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
+// llmlint: ignore[invalid_states_unrepresentable] Task item 1 fixes the public keyring service/account strings; configuration parsing rejects empty values before constructing a domain.
 pub struct KeyringDeclaration {
     pub service: String,
     pub account: String,
@@ -871,7 +873,44 @@ fn refuse_codex_launch_keys_elsewhere(id: &str, h: &HarnessConfig) -> Result<(),
 }
 
 /// The shared grammar for configured domain identities.
-pub fn valid_domain_name(name: &str) -> bool {
+#[derive(Clone, Debug)]
+pub(crate) struct DomainName(String);
+impl std::ops::Deref for DomainName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Display for DomainName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl TryFrom<String> for DomainName {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if crate::domain::config::valid_domain_name(&value) {
+            Ok(Self(value))
+        } else {
+            Err("invalid domain identity")
+        }
+    }
+}
+
+pub(crate) fn deserialize_domain_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    if value
+        .as_deref()
+        .is_some_and(|name| !valid_domain_name(name))
+    {
+        return Err(serde::de::Error::custom("invalid domain identity"));
+    }
+    Ok(value)
+}
+
+pub(crate) fn valid_domain_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
@@ -2483,6 +2522,44 @@ mod tests {
                 "missing domain contract field {field}"
             );
         }
+        let scrubbed_section = document
+            .split_once("environments remove ")
+            .unwrap()
+            .1
+            .split_once(", and set ")
+            .unwrap()
+            .0;
+        let variables = regex::Regex::new(r"`([A-Z_]+)`").unwrap();
+        let documented: std::collections::BTreeSet<_> = variables
+            .captures_iter(scrubbed_section)
+            .map(|capture| capture[1].to_owned())
+            .collect();
+        let expected = crate::io::billing::SCRUBBED_ENV
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(documented, expected);
+        let category_section = document
+            .split_once("Tool categories are ")
+            .unwrap()
+            .1
+            .split_once('.')
+            .unwrap()
+            .0
+            .replace('\n', " ")
+            .replace(" and ", ", ");
+        let documented: std::collections::BTreeSet<_> =
+            category_section.split(',').map(str::trim).collect();
+        let categories =
+            serde_json::to_value(schemars::schema_for!(crate::domain::events::ToolCategory))
+                .unwrap();
+        let expected = categories["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(documented, expected);
         for version in [
             crate::domain::report::SCHEMA_VERSION,
             crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,

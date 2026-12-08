@@ -77,6 +77,20 @@ fn domains_config_layers_env_twins_and_unsealed_selection() {
         serde_json::json!(["claude-code:k", "codex:k"])
     );
     assert_eq!(report["domain_replacements"].as_array().unwrap().len(), 4);
+    let text = Command::new(bin("oneharness"))
+        .args(["config", "--config"])
+        .arg(&role)
+        .args(["--format", "text"])
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("domains.synthetic.root:"), "{text}");
+    assert!(text.contains("domain_replacements:"), "{text}");
+    assert!(text.contains("claude-code:k"), "{text}");
+
     std::fs::write(&role, "extends = 'parent.toml'").unwrap();
     let output = call(&role, Some("synthetic"), "config");
     let sealed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -279,4 +293,103 @@ cache_inputs = ["rules", {path_from = "DOMAIN_TEST_RULES"}]
             .code(),
         Some(2)
     );
+}
+
+#[test]
+fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
+    let scratch = ScratchDir::new("domain-invalid-policy-fields").unwrap();
+    let path = scratch.join("oneharness.toml");
+    let base = format!(
+        "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        scratch.join("private").to_string_lossy(),
+        scratch.join("key").to_string_lossy()
+    );
+    let export = "\n[[domains.synthetic.export.review]]\nname = 'check'\ncommand = ['checker']\n";
+    let invalid = [
+        base.replace("root =", "root_from ="),
+        base.replace("key = {file =", "key = {file_from ="),
+        base.replace(
+            &format!(
+                "key = {{file = {:?}}}",
+                scratch.join("key").to_string_lossy()
+            ),
+            "key = {keyring = {service = '', account = 'a'}}",
+        ),
+        base.replace(
+            &format!(
+                "key = {{file = {:?}}}",
+                scratch.join("key").to_string_lossy()
+            ),
+            "key = {keyring = {service = 's', account = ''}}",
+        ),
+        format!("{base}{export}cache_inputs = ['']"),
+        format!("{base}{export}cache_inputs = [\"\\u0000\"]"),
+        format!("{base}{export}cache_inputs = [{{path_from = 'bad-var'}}]"),
+        format!("{base}{}", export.replace("name = 'check'", "name = ''")),
+        format!(
+            "{base}{}",
+            export.replace("command = ['checker']", "command = ['']")
+        ),
+        format!("{base}{export}timeout_secs = 0"),
+        format!("{base}\n[harness.claude-code.variant.k]\ncleared_domains = ['Bad_domain']"),
+    ];
+    for (index, invalid) in invalid.iter().enumerate() {
+        std::fs::write(&path, invalid).unwrap();
+        let output = call(&path, None, "config");
+        assert_eq!(output.status.code(), Some(2), "case {index}: {output:?}");
+    }
+    std::fs::write(&path, format!("{base}{export}cache_inputs = ['rules']")).unwrap();
+    assert!(call(&path, None, "config").status.success());
+}
+
+#[test]
+fn sealed_all_resolves_every_registry_entry_and_refuses_missing_clearance() {
+    let scratch = ScratchDir::new("sealed-all-twins").unwrap();
+    let path = scratch.join("oneharness.toml");
+    let mut text = format!("domain = 'synthetic'\n[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n",
+                           scratch.join("private").to_string_lossy(),scratch.join("key").to_string_lossy());
+    for harness in oneharness_core::domain::harness::all() {
+        text.push_str(&format!("[harness.{}.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['synthetic']\n",harness.id));
+    }
+    std::fs::write(&path, &text).unwrap();
+    let parsed = oneharness_core::domain::config::parse(&text).unwrap();
+    oneharness_core::io::confidentiality::Domain::from_config(&parsed)
+        .unwrap()
+        .unwrap()
+        .init()
+        .unwrap();
+    // A print-command selection still resolves the real CLI override before any spawn.
+    let invoke = || {
+        Command::new(bin("oneharness"))
+            .args(["run", "--config"])
+            .arg(&path)
+            .args([
+                "--all",
+                "--print-command",
+                "--prompt",
+                "synthetic-all",
+                "--format",
+                "json",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .output()
+            .unwrap()
+    };
+    let output = invoke();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["results"].as_array().unwrap().len(),
+        oneharness_core::domain::harness::all().len()
+    );
+    for result in report["results"].as_array().unwrap() {
+        assert!(result["harness_id"].as_str().unwrap().ends_with(":cleared"));
+    }
+    std::fs::write(
+        &path,
+        text.replacen("cleared_domains = ['synthetic']", "cleared_domains = []", 1),
+    )
+    .unwrap();
+    assert_eq!(invoke().status.code(), Some(2));
 }

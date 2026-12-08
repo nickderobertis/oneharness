@@ -111,7 +111,7 @@ pub fn resolve_dir(configured: Option<&str>) -> Option<PathBuf> {
 pub struct HistoryWriter {
     sealed: Option<(
         crate::io::confidentiality::DomainStore,
-        String,
+        crate::io::confidentiality::DomainName,
         crate::io::confidentiality::LiveArea,
     )>,
     dir: history::AbsoluteHistoryDir,
@@ -171,7 +171,7 @@ impl HistoryWriter {
             .display()
             .to_string();
         Ok(Self {
-            sealed: Some((store, domain.to_owned(), live)),
+            sealed: Some((store, policy.identity().clone(), live)),
             relative_path: index::SessionPath::new(&slug, &session)
                 .ok_or_else(|| std::io::Error::other("invalid domain history identity"))?,
             dir: dir.try_into().map_err(invalid)?,
@@ -184,6 +184,17 @@ impl HistoryWriter {
             pointer_file: None,
             pointer_warned: AtomicBool::new(false),
             sealed_failed: AtomicBool::new(false),
+        })
+    }
+
+    fn checked_write<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        result.map_err(|error| {
+            if self.sealed.is_some() {
+                self.sealed_failed.store(true, Ordering::Relaxed);
+                std::io::Error::other("sealed history write failed")
+            } else {
+                error
+            }
         })
     }
 
@@ -250,7 +261,7 @@ impl HistoryWriter {
             })?;
         }
         let mut line = HistoryLine::RunStarted(history::HistoryRunStarted {
-            domain: self.sealed.as_ref().map(|(_, name, _)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: if self.sealed.is_some() {
                 history::RunStartedSchemaVersion::Domain
             } else {
@@ -289,7 +300,7 @@ impl HistoryWriter {
                 .map_err(|error| {
                     std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
                 })?;
-                pointer.domain = self.sealed.as_ref().map(|(_, name, _)| name.clone());
+                pointer.domain = self.sealed.as_ref().map(|(_, name, _)| name.to_string());
                 append_pointer_line(pointer_file, &pointer)
             });
             if let Err(err) = written {
@@ -316,7 +327,7 @@ impl HistoryWriter {
         history_id: HistoryId,
     ) -> history::RunBegun {
         history::RunBegun {
-            domain: self.sealed.as_ref().map(|(_, name, _)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             harness_id: harness_id.clone(),
             history_id,
             history_dir: self.dir.clone(),
@@ -390,7 +401,10 @@ impl HistoryWriter {
         if self.sealed.is_some() {
             line.event = crate::domain::shape::event(&line.event);
         }
-        let span = SessionFile::open(&self.path)?.append(&HistoryLine::Event(line.clone()))?;
+        let span = self.checked_write(
+            SessionFile::open(&self.path)
+                .and_then(|mut file| file.append(&HistoryLine::Event(line.clone()))),
+        )?;
         let index_error = self.append_index(&self.event_entry(&line, span)).err();
         Ok(EventAppendOutcome { index_error })
     }
@@ -532,7 +546,7 @@ impl HistoryWriter {
             lines.retain(|event| !persisted.contains(&event.index));
         }
         lines.sort_by_key(|event| event.index);
-        let mut file = SessionFile::open(&self.path)?;
+        let mut file = self.checked_write(SessionFile::open(&self.path))?;
         let mut entries = Vec::with_capacity(lines.len() + 1);
         for event in lines {
             let line = HistoryEventLine {
@@ -549,11 +563,11 @@ impl HistoryWriter {
                 event,
                 session_name: Some(self.name.clone()),
             };
-            let span = file.append(&HistoryLine::Event(line.clone()))?;
+            let span = self.checked_write(file.append(&HistoryLine::Event(line.clone())))?;
             entries.push(self.event_entry(&line, span));
         }
         let run_entry = RunIndexEntry {
-            domain: self.sealed.as_ref().map(|(_, name, _)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             history_id: run.history_id,
             session_path: self.relative_path.clone(),
@@ -567,7 +581,7 @@ impl HistoryWriter {
             })?,
             span: None,
         };
-        let span = file.append(&HistoryLine::Run(run))?;
+        let span = self.checked_write(file.append(&HistoryLine::Run(run)))?;
         entries.push(HistoryIndexEntry::Run(RunIndexEntry {
             span: Some(span),
             ..run_entry
@@ -580,7 +594,7 @@ impl HistoryWriter {
 
     fn event_entry(&self, line: &HistoryEventLine, span: LineSpan) -> HistoryIndexEntry {
         HistoryIndexEntry::Event(EventIndexEntry {
-            domain: self.sealed.as_ref().map(|(_, name, _)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             run_id: line.run_id,
             event_index: line.event.index,
@@ -598,7 +612,7 @@ impl HistoryWriter {
     /// Append one entry to the segment its id's date names — the only index
     /// file a recording run ever touches.
     fn append_index(&self, entry: &HistoryIndexEntry) -> std::io::Result<()> {
-        append_index_entry(&self.dir, entry, Some(today()))
+        self.checked_write(append_index_entry(&self.dir, entry, Some(today())))
     }
 }
 
@@ -2869,12 +2883,11 @@ fn parse_lines(path: &Path, text: &str) -> Vec<HistoryLine> {
 /// Decrypt a domain session with a caller-held key and audit the reader label.
 pub fn read_sealed_session(
     domain: &crate::io::confidentiality::Domain,
-    id: &str,
+    reference: &crate::io::confidentiality::SealedRef,
     key: crate::io::confidentiality::DomainKey,
     reader: &str,
 ) -> Result<Vec<u8>, crate::io::confidentiality::DomainError> {
-    let reference = format!("{}:history/{id}", domain.name()).parse()?;
-    domain.store_with(key)?.get(&reference, reader)
+    domain.store_with(key)?.get(reference, reader)
 }
 
 #[cfg(test)]

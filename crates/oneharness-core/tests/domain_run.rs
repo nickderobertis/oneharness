@@ -83,7 +83,7 @@ fn library_full_content_and_inherited_live_ledger() {
     assert_eq!(live.history_ids().unwrap().len(), 2);
     let inherited_key = live.child_env()[1].0.clone();
     live.close().unwrap();
-    for mode in ["owned", "invalid", "archive-failure"] {
+    for mode in ["owned", "invalid", "archive-failure", "event-failure"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args([
             "--exact",
@@ -151,9 +151,19 @@ fn child_journey() {
             domain: &'a Domain,
             observed: bool,
             remove_key: bool,
+            block_events: bool,
         }
         impl EventSink for OwnedSink<'_> {
-            fn run_began(&mut self, _: &RunBegun) -> SinkStep {
+            fn run_began(&mut self, begun: &RunBegun) -> SinkStep {
+                if self.block_events {
+                    let file = begun
+                        .history_dir
+                        .as_path()
+                        .join(begun.history_project.as_str())
+                        .join(format!("{}.jsonl", begun.history_session));
+                    std::fs::remove_file(&file).unwrap();
+                    std::fs::create_dir(&file).unwrap();
+                }
                 assert_eq!(
                     std::fs::read_dir(self.domain.root().join("live"))
                         .unwrap()
@@ -177,10 +187,12 @@ fn child_journey() {
         }
         let archival_failure =
             std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "archive-failure";
+        let event_failure = std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "event-failure";
         let mut sink = OwnedSink {
             domain: &domain,
             observed: false,
             remove_key: archival_failure,
+            block_events: event_failure,
         };
         let outcome = run::run(
             &request,
@@ -192,6 +204,8 @@ fn child_journey() {
         assert!(sink.observed);
         if archival_failure {
             std::fs::rename(domain.root().join("held-key"), domain.root().join("key")).unwrap();
+            assert!(outcome.is_err());
+        } else if event_failure {
             assert!(outcome.is_err());
         } else {
             assert_eq!(outcome.unwrap().exit_code, 0);
@@ -246,6 +260,18 @@ fn child_journey() {
         assert!(full.contains("tool-canary"));
         assert!(full.contains("input-canary"));
         assert!(full.contains("output-canary"));
+        let mut result_wire = serde_json::to_value(&outcome.report.results[0]).unwrap();
+        assert!(
+            serde_json::from_value::<oneharness_core::domain::report::RunResult>(
+                result_wire.clone()
+            )
+            .is_ok()
+        );
+        result_wire["domain"] = serde_json::json!("invalid/domain");
+        assert!(
+            serde_json::from_value::<oneharness_core::domain::report::RunResult>(result_wire)
+                .is_err()
+        );
         assert!(!serde_json::to_string(&shape::report(&outcome.report))
             .unwrap()
             .contains("canary"));

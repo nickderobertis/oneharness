@@ -1,5 +1,7 @@
 //! Domain-owned plaintext lifetimes and authenticated, audited encrypted storage.
+pub(crate) use crate::domain::config::DomainName;
 use crate::domain::config::{DomainDeclaration, DomainKeyDeclaration, VariantConfig};
+use crate::domain::harness::HarnessIdentity;
 use chacha20poly1305::{
     aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
     XChaCha20Poly1305, XNonce,
@@ -93,29 +95,11 @@ fn private_options() -> OpenOptions {
 }
 
 #[derive(Clone, Debug)]
-struct DomainName(String);
-impl std::fmt::Display for DomainName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-impl TryFrom<String> for DomainName {
-    type Error = DomainError;
-    fn try_from(value: String) -> Result<Self> {
-        if crate::domain::config::valid_domain_name(&value) {
-            Ok(Self(value))
-        } else {
-            Err(DomainError::Invalid)
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
 pub struct Domain {
     name: DomainName,
     root: PathBuf,
     declaration: DomainDeclaration,
-    variants: std::collections::BTreeMap<String, VariantConfig>,
+    variants: std::collections::BTreeMap<HarnessIdentity, VariantConfig>,
 }
 impl Domain {
     pub fn from_config(config: &crate::domain::config::FileConfig) -> Result<Option<Self>> {
@@ -134,15 +118,18 @@ impl Domain {
                     .iter()
                     .flat_map(|(harness, settings)| {
                         settings.variant.iter().map(move |(name, variant)| {
-                            (format!("{harness}:{name}"), variant.clone())
+                            format!("{harness}:{name}")
+                                .parse::<HarnessIdentity>()
+                                .map(|identity| (identity, variant.clone()))
+                                .map_err(|_| DomainError::Invalid)
                         })
                     })
-                    .collect(),
+                    .collect::<Result<_>>()?,
             ),
         ))
     }
     pub fn new(name: String, declaration: DomainDeclaration) -> Result<Self> {
-        let name = DomainName::try_from(name)?;
+        let name = DomainName::try_from(name).map_err(|_| DomainError::Invalid)?;
         let root = match (&declaration.root, &declaration.root_from) {
             (Some(root), None) => PathBuf::from(root),
             (None, Some(var)) => PathBuf::from(std::env::var_os(var).ok_or(DomainError::Invalid)?),
@@ -158,18 +145,23 @@ impl Domain {
             variants: Default::default(),
         })
     }
-    pub fn with_variants(
+    fn with_variants(
         mut self,
-        variants: std::collections::BTreeMap<String, VariantConfig>,
+        variants: std::collections::BTreeMap<HarnessIdentity, VariantConfig>,
     ) -> Self {
         self.variants = variants;
         self
     }
     pub fn variant(&self, name: &str) -> Option<&VariantConfig> {
-        self.variants.get(name)
+        name.parse::<HarnessIdentity>()
+            .ok()
+            .and_then(|identity| self.variants.get(&identity))
+    }
+    pub(crate) fn identity(&self) -> &DomainName {
+        &self.name
     }
     pub fn name(&self) -> &str {
-        &self.name.0
+        &self.name
     }
     pub fn root(&self) -> &Path {
         &self.root
@@ -177,6 +169,7 @@ impl Domain {
     pub fn declaration(&self) -> &DomainDeclaration {
         &self.declaration
     }
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 4 freezes Domain::open_live(id: &str); this public boundary validates the caller identifier before creating any path.
     pub fn open_live(&self, id: &str) -> Result<LiveArea> {
         if !safe(id) {
             return Err(DomainError::Invalid);
@@ -346,6 +339,7 @@ impl LiveArea {
     pub fn work_dir(&self) -> PathBuf {
         self.path.join("work")
     }
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 4 fixes LiveArea::harness_dir(harness_id) for the billing and stacked exec callers; this string input is validated before constructing the directory.
     pub fn harness_dir(&self, harness_id: &str) -> Result<PathBuf> {
         if !safe(harness_id) {
             return Err(DomainError::Invalid);
@@ -358,7 +352,7 @@ impl LiveArea {
     }
     pub fn child_env(&self) -> Vec<(String, String)> {
         vec![
-            ("ONEHARNESS_DOMAIN".into(), self.name.0.clone()),
+            ("ONEHARNESS_DOMAIN".into(), self.name.to_string()),
             (LIVE_ENV.into(), self.path.to_string_lossy().into_owned()),
         ]
     }
@@ -487,7 +481,7 @@ impl DomainStore {
     fn path(&self, reference: &SealedRef) -> Result<PathBuf> {
         let parsed: SealedRef = reference.0.parse()?;
         let (domain, rest) = parsed.0.split_once(':').ok_or(DomainError::Invalid)?;
-        if domain != self.domain.name.0 {
+        if domain != self.domain.name() {
             return Err(DomainError::Invalid);
         }
         Ok(self.domain.root.join("history").join(rest))
@@ -721,7 +715,7 @@ mod tests {
         let key: [u8; 32] = fs::read(scratch.join("key")).unwrap().try_into().unwrap();
         let decrypted = crate::io::history::read_sealed_session(
             &domain,
-            "session",
+            &"private:history/session".parse().unwrap(),
             DomainKey::from_bytes(key),
             "library-reader",
         )
@@ -773,5 +767,22 @@ mod tests {
         live.append_history_id("id").unwrap();
         assert_eq!(live.history_ids().unwrap(), ["id"]);
         live.close().unwrap();
+    }
+    #[test]
+    fn malformed_ciphertext_and_nonce_are_refused_and_audited() {
+        let scratch = ScratchDir::new("domain-corrupt-ciphertext").unwrap();
+        let domain = domain(&scratch);
+        domain.init().unwrap();
+        let store = domain.store().unwrap();
+        let reference = store.put("history", "id", b"original").unwrap();
+        let path = domain.root().join("history/history/id");
+        for bytes in [b"{broken".as_slice(), b"[[0],[1,2,3]]"] {
+            fs::write(&path, bytes).unwrap();
+            assert!(matches!(
+                store.get(&reference, "corruption-reader"),
+                Err(DomainError::Authentication)
+            ));
+        }
+        assert_eq!(store.audit().unwrap().len(), 2);
     }
 }

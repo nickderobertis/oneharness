@@ -679,32 +679,20 @@ pub fn run_supervised(
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let loaded = config_io::load(&args.config, args.no_config, &project)?;
-    let sealed = if let Some(name) = &loaded.config.domain {
-        let declaration = loaded
-            .config
-            .domains
-            .get(name)
-            .cloned()
-            .ok_or_else(sealed_error)?;
-        let variants = loaded
-            .config
-            .harness
-            .iter()
-            .flat_map(|(harness, config)| {
-                config.variant.iter().map(move |(name, variant)| {
-                    (format!("{harness}:{}", name.as_str()), variant.clone())
-                })
-            })
-            .collect();
-        let domain = crate::io::confidentiality::Domain::new(name.clone(), declaration)
+    let sealed = if loaded.config.domain.is_some() {
+        let domain = crate::io::confidentiality::Domain::from_config(&loaded.config)
             .map_err(|_| sealed_error())?
-            .with_variants(variants);
+            .ok_or_else(sealed_error)?;
         domain
             .store()
             .and_then(|store| store.put("preflight", &uuid::Uuid::now_v7().to_string(), b""))
             .map_err(|_| sealed_error())?;
         let inherited = domain.inherited_live().map_err(|_| sealed_error())?;
-        let owned = inherited.is_none();
+        let ownership = if inherited.is_none() {
+            LiveOwnership::Owned
+        } else {
+            LiveOwnership::Inherited
+        };
         let live = match inherited {
             Some(live) => live,
             None => domain
@@ -714,7 +702,7 @@ pub fn run_supervised(
         Some(SealedRun {
             domain,
             live,
-            owned,
+            ownership,
         })
     } else {
         None
@@ -749,7 +737,7 @@ pub fn run_supervised(
             }
             Ok(())
         })();
-        let closed = if sealed.owned {
+        let closed = if matches!(sealed.ownership, LiveOwnership::Owned) {
             sealed.live.close().map_err(|_| sealed_error())
         } else {
             Ok(())
@@ -769,7 +757,12 @@ fn sealed_error() -> OneharnessError {
 struct SealedRun {
     domain: crate::io::confidentiality::Domain,
     live: crate::io::confidentiality::LiveArea,
-    owned: bool,
+    ownership: LiveOwnership,
+}
+
+enum LiveOwnership {
+    Owned,
+    Inherited,
 }
 
 fn run_inner(

@@ -90,10 +90,10 @@ pub fn report(full: &RunReport) -> RunReport {
 /// Shape the hook recorder's terminal history line through the same boundary.
 pub(crate) fn history_run(
     full: &super::history::HistoryRunRecord,
-    domain: &str,
+    domain: &super::config::DomainName,
 ) -> super::history::HistoryRunRecord {
     let mut shaped = full.clone();
-    shaped.domain = Some(domain.into());
+    shaped.domain = Some(domain.to_string());
     shaped.schema_version = super::history::FIRST_DOMAIN_SCHEMA_VERSION.into();
     shaped.text_chars = Some(full.text_chars.unwrap_or_else(|| {
         full.text

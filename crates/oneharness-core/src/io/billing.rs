@@ -137,6 +137,7 @@ pub fn prepare(
 fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure> {
     use crate::io::runner::{run_job, Job};
     use std::time::Duration;
+    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the prompt-less GET /v1/models preflight; https://platform.claude.com/docs/en/api/models/list is the provider source, and domains_billing observes the real HTTP request without a credentialed live probe.
     let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.anthropic.com/v1/models".into());
     let authority = url
@@ -159,6 +160,7 @@ fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure>
         argv: vec!["curl".into(), "--disable".into(), "--silent".into(), "--max-time".into(), "10".into(),
             "--write-out".into(), "\n%{http_code}".into(), "--config".into(), "-".into()],
         cwd: None, env: vec![], env_remove: vec![], timeout: Duration::from_secs(12),
+        // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the API-key preflight; x-api-key and anthropic-version are documented at https://platform.claude.com/docs/en/api/overview and the pinned 2023-06-01 version at https://platform.claude.com/docs/en/api/versioning; the local HTTP journey verifies the request.
         stdin: Some(format!("url = \"{url}\"\nheader = \"x-api-key: {key}\"\nheader = \"anthropic-version: 2023-06-01\"\n")),
     };
     let capture = run_job(&job);

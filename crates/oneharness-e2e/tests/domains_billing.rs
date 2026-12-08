@@ -140,7 +140,7 @@ fn interactive_billing_child() {
     use oneharness_core::domain::{billing::prepare, config::parse};
     use oneharness_core::io::confidentiality::Domain;
     let config_path = std::env::var("BILLING_TEST_CONFIG").unwrap();
-    let text = std::fs::read_to_string(config_path).unwrap()
+    let mut text = std::fs::read_to_string(config_path).unwrap()
         + r#"
 [harness.claude-code.variant.api-key.env_from]
 ANTHROPIC_API_KEY = "BILLING_VARIANT_KEY"
@@ -151,9 +151,19 @@ cleared_domains = ["synthetic"]
 billing = "api-key"
 cleared_domains = ["synthetic"]
 "#;
+    if std::env::var_os("BILLING_TEST_UNSET_KEY").is_some() {
+        text = text.replace(
+            "[harness.claude-code.variant.api-key]",
+            "[harness.claude-code.variant.api-key]\nunset_env = ['ANTHROPIC_API_KEY']",
+        );
+    }
     let config = parse(&text).unwrap();
     let domain = Domain::from_config(&config).unwrap().unwrap();
     let live = domain.open_live("interactive").unwrap();
+    if std::env::var_os("BILLING_TEST_BLOCK_EVIDENCE").is_some() {
+        std::fs::create_dir_all(domain.root().join("history")).unwrap();
+        std::fs::write(domain.root().join("history/billing"), "blocked").unwrap();
+    }
     let result = prepare(&domain, "claude-code:api-key", &live, true);
     if std::env::var_os("BILLING_TEST_SUCCESS").is_some() {
         let env = result.unwrap();
@@ -215,13 +225,14 @@ cleared_domains = ["synthetic"]
 fn interactive_billing_checks_key_before_launch_and_fails_closed() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    for status in [200, 302, 401, 0, -1] {
+    for status in [200, 302, 401, 0, -1, -2, -3] {
         let scratch = ScratchDir::new(&format!("interactive-billing-{status}")).unwrap();
         let config = config(&scratch, "claude-code");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let server = if status > 0 {
+        let server = if status > 0 || status == -3 {
             Some(std::thread::spawn(move || {
+                let status = if status == -3 { 200 } else { status };
                 listener.set_nonblocking(true).unwrap();
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 loop {
@@ -271,6 +282,12 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
             child
                 .env("ANTHROPIC_API_KEY", "wrong-ambient-key")
                 .env("BILLING_VARIANT_KEY", "synthetic-key");
+        }
+        if status == -2 {
+            child.env("BILLING_TEST_UNSET_KEY", "1");
+        }
+        if status == -3 {
+            child.env("BILLING_TEST_BLOCK_EVIDENCE", "1");
         }
         if status == 200 {
             child.env("BILLING_TEST_SUCCESS", "1");
@@ -507,4 +524,90 @@ fn sealed_shared_history_open_failure_refuses_before_spawn() {
     );
     assert!(!outward.contains("synthetic-open-failure"));
     assert!(!outward.contains(blocked.to_str().unwrap()));
+    let pointer = scratch.join("pointer-directory");
+    std::fs::create_dir(&pointer).unwrap();
+    let continued = Command::new(bin("oneharness"))
+        .args(["run", "--config"])
+        .arg(&path)
+        .args(["--prompt", "synthetic-pointer", "--history-dir"])
+        .arg(scratch.join("working-history"))
+        .arg("--history-pointer-file")
+        .arg(&pointer)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .output()
+        .unwrap();
+    assert!(continued.status.success(), "{continued:?}");
+    let warning = String::from_utf8(continued.stderr).unwrap();
+    assert!(warning.contains("sealed history pointer write failed"));
+    assert!(!warning.contains(pointer.to_str().unwrap()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sealed_codex_subscription_overlay_is_live_owned_and_removed_after_run() {
+    use oneharness_core::io::confidentiality::Domain;
+    let scratch = ScratchDir::new("sealed-codex-overlay").unwrap();
+    let path = config(&scratch, "codex");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"api-key\"", "\"subscription\"");
+    let text = format!(
+        "allowed_tools = ['Bash({}:*)']\n{text}",
+        bin("oneharness-mock-harness").display()
+    );
+    std::fs::write(&path, &text).unwrap();
+    let parsed = oneharness_core::domain::config::parse(&text).unwrap();
+    let domain = Domain::from_config(&parsed).unwrap().unwrap();
+    let live = domain.open_live("overlay").unwrap();
+    let snapshot = live.path().join("snapshot.jsonl");
+    let output = Command::new(bin("oneharness"))
+        .args(["run", "--config"])
+        .arg(&path)
+        .args([
+            "--mode",
+            "read-only",
+            "--prompt",
+            "synthetic-overlay",
+            "--timeout",
+            "5",
+        ])
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .envs(live.child_env())
+        .env("MOCK_HOME_SNAPSHOT", &snapshot)
+        .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let snapshots = std::fs::read_to_string(&snapshot).unwrap();
+    let homes: Vec<PathBuf> = snapshots
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter_map(|value| value["home"].as_str().map(PathBuf::from))
+        .filter(|home| home.to_string_lossy().contains("run-overlay"))
+        .collect();
+    assert!(!homes.is_empty(), "{snapshots}");
+    for home in homes {
+        assert!(home.starts_with(live.path()), "{}", home.display());
+        assert!(!home.exists(), "overlay home was not removed");
+    }
+    assert!(live.path().exists());
+    live.close().unwrap();
+}
+
+#[test]
+fn interrupt_refuses_invalid_file_configuration_without_domain_environment() {
+    let scratch = ScratchDir::new("interrupt-invalid-policy").unwrap();
+    std::fs::write(scratch.join("oneharness.toml"), "domain = 'hidden'\n[domains.hidden]\nroot = 'relative-root-canary'\nkey = {file = '/synthetic/key'}\n").unwrap();
+    let output = Command::new(bin("oneharness"))
+        .args(["interrupt", "--session", "synthetic-session", "--cwd"])
+        .arg(&*scratch)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("relative-root-canary"));
 }

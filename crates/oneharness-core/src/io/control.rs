@@ -4651,7 +4651,7 @@ mod sealed_interrupt_tests {
 
     #[test]
     fn socket_interrupts_seal_http_bodies_and_shape_refusals() {
-        for status in [200, 500] {
+        for status in [200, 500, 0] {
             let scratch = ScratchDir::new(&format!("sealed-control-{status}")).unwrap();
             let config = crate::domain::config::parse(&format!(
                 "[domains.synthetic]\nroot = '{}'\nkey = {{file = '{}'}}\n",
@@ -4670,7 +4670,10 @@ mod sealed_interrupt_tests {
             let thread = std::thread::spawn(move || {
                 for (code, body) in [
                     (200, "{\"id\":\"synthetic-session\"}"),
-                    (status, "synthetic-interrupt-body-canary"),
+                    (
+                        if status == 0 { 200 } else { status },
+                        "synthetic-interrupt-body-canary",
+                    ),
                 ] {
                     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
                     let mut stream = loop {
@@ -4711,20 +4714,30 @@ mod sealed_interrupt_tests {
                 .handle_ref()
                 .bind(Binding::PooledServer(HttpShape::Opencode));
             listener.handle_ref().begin_http_turn(turn);
+            if status == 0 {
+                std::fs::write(domain.root().join("history/history"), "blocked").unwrap();
+            }
             let response = send(&path, &ControlRequest::interrupt());
             assert_eq!(response.is_ok(), status == 200);
             assert!(!serde_json::to_string(&response)
                 .unwrap()
                 .contains("synthetic-interrupt-body-canary"));
-            let plain = store
-                .get(
-                    &"synthetic:history/control-history".parse().unwrap(),
-                    "interrupt-test",
-                )
-                .unwrap();
-            assert!(String::from_utf8(plain)
-                .unwrap()
-                .contains("synthetic-interrupt-body-canary"));
+            if status != 0 {
+                let plain = store
+                    .get(
+                        &"synthetic:history/control-history".parse().unwrap(),
+                        "interrupt-test",
+                    )
+                    .unwrap();
+                assert!(String::from_utf8(plain)
+                    .unwrap()
+                    .contains("synthetic-interrupt-body-canary"));
+            } else {
+                assert_eq!(
+                    serde_json::to_value(&response).unwrap()["error"],
+                    "interrupt refused"
+                );
+            }
             listener.finish();
             thread.join().unwrap();
             live.close().unwrap();

@@ -858,9 +858,41 @@ export const HistoryLabelsSchema: z.ZodType<HistoryLabels> = z.record(
 );
 
 export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
-  z.intersection(
+  z.union([
     z.looseObject({
-      domain: z.union([z.string(), z.null()]).optional(),
+      domain: z.null().optional(),
+      harness_id: z
+        .string()
+        .regex(
+          new RegExp(
+            "^(claude-code|codex|opencode|goose|qwen|crush|copilot|cursor)(:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "u",
+          ),
+        )
+        .refine((value) => !new RegExp("[^A-Za-z0-9:_-]", "u").test(value), {
+          message: "Invalid string: must not contain [^A-Za-z0-9:_-]",
+        })
+        .refine((value) => value !== undefined, { message: "Required" }),
+      history_id: z
+        .string()
+        .min(36)
+        .regex(
+          new RegExp("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$", "u"),
+        )
+        .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
+        .refine((value) => value !== undefined, { message: "Required" }),
+      prompt: z.string().refine((value) => value !== undefined, { message: "Required" }),
+      schema_version: z
+        .union([z.literal("1.11"), z.literal("1.14")])
+        .refine((value) => value !== undefined, { message: "Required" }),
+      started: z.lazy(() => UtcInstantSchema).refine((value) => value !== undefined, { message: "Required" }),
+      type: z.literal("run-started").refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      domain: z
+        .string()
+        .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
+        .refine((value) => value !== undefined, { message: "Required" }),
       harness_id: z
         .string()
         .regex(
@@ -882,39 +914,11 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
         .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" })
         .refine((value) => value !== undefined, { message: "Required" }),
       prompt: z.string().optional(),
-      schema_version: z
-        .union([z.literal("1.11"), z.literal("1.14")])
-        .refine((value) => value !== undefined, { message: "Required" }),
+      schema_version: z.literal("1.14").refine((value) => value !== undefined, { message: "Required" }),
       started: z.lazy(() => UtcInstantSchema).refine((value) => value !== undefined, { message: "Required" }),
       type: z.literal("run-started").refine((value) => value !== undefined, { message: "Required" }),
     }),
-    z.union([
-      z.looseObject({
-        schema_version: z.literal("1.14").optional(),
-      }),
-      z.looseObject({
-        domain: z.null().optional(),
-        event: z
-          .looseObject({
-            category: z.null().optional(),
-            chars: z.null().optional(),
-          })
-          .optional(),
-        events: z
-          .union([
-            z.array(
-              z.looseObject({
-                category: z.null().optional(),
-                chars: z.null().optional(),
-              }),
-            ),
-            z.null(),
-          ])
-          .optional(),
-        text_chars: z.null().optional(),
-      }),
-    ]),
-  ),
+  ]),
   z.union([
     z.intersection(
       z.looseObject({
@@ -1067,7 +1071,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
               z.union([
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .int()
                       .gte(0)
@@ -1199,7 +1205,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                 ),
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .int()
                       .gte(0)
@@ -1339,7 +1347,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                 ),
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .int()
                       .gte(0)
@@ -1461,7 +1471,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                 ),
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .union([z.int().gte(0), z.null()])
                       .refine((value) => value !== undefined, { message: "Required" }),
@@ -1589,7 +1601,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                 ),
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .int()
                       .gte(0)
@@ -1718,7 +1732,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                 ),
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .union([z.int().gte(0), z.null()])
                       .refine((value) => value !== undefined, { message: "Required" }),
@@ -1861,7 +1877,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.13"),
                         z.literal("1.14"),
                       ])
-                      .optional(),
+                      .refine((value) => value !== undefined, { message: "Required" }),
                   }),
                   z.union([
                     z.looseObject({
@@ -1900,7 +1916,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                     z.literal("1.13"),
                     z.literal("1.14"),
                   ])
-                  .optional(),
+                  .refine((value) => value !== undefined, { message: "Required" }),
                 status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
                 work: z
                   .union([z.literal("done"), z.literal("none")])
@@ -1924,7 +1940,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   z.literal("1.13"),
                   z.literal("1.14"),
                 ])
-                .optional(),
+                .refine((value) => value !== undefined, { message: "Required" }),
             }),
           ]),
         ),
@@ -1933,7 +1949,9 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
             skills: z.never().optional(),
           }),
           z.looseObject({
-            schema_version: z.union([z.literal("1.13"), z.literal("1.14")]).optional(),
+            schema_version: z
+              .union([z.literal("1.13"), z.literal("1.14")])
+              .refine((value) => value !== undefined, { message: "Required" }),
             skills: z.array(z.looseObject({})).refine((value) => value !== undefined, { message: "Required" }),
           }),
         ]),
@@ -1966,235 +1984,158 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
               z.literal("1.13"),
               z.literal("1.14"),
             ])
-            .optional(),
+            .refine((value) => value !== undefined, { message: "Required" }),
         }),
       ]),
     ),
-    z.intersection(
-      z.intersection(
-        z.intersection(
-          z.intersection(
-            z.intersection(
-              z.intersection(
-                z.union([
-                  z.looseObject({
-                    failure_kind: z
-                      .union([
-                        z.literal("billing"),
-                        z.literal("auth"),
-                        z.literal("rate_limit"),
-                        z.literal("model_not_found"),
-                        z.literal("quota"),
-                        z.literal("tool_deferred"),
-                        z.literal("untrusted_directory"),
-                        z.literal("input_too_large"),
-                        z.literal("model_mismatch"),
-                        z.literal("server_overloaded"),
-                        z.literal("app_server_lost"),
-                        z.literal("unsupported_input"),
-                        z.literal(null),
-                      ])
-                      .optional(),
-                  }),
-                  z.looseObject({
-                    schema_version: z
-                      .union([
-                        z.literal("1.5"),
-                        z.literal("1.6"),
-                        z.literal("1.7"),
-                        z.literal("1.8"),
-                        z.literal("1.9"),
-                        z.literal("1.10"),
-                        z.literal("1.11"),
-                        z.literal("1.12"),
-                        z.literal("1.13"),
-                        z.literal("1.14"),
-                      ])
-                      .optional(),
-                  }),
-                ]),
-                z.union([
-                  z.looseObject({
-                    failure_kind: z
-                      .union([
-                        z.literal("billing"),
-                        z.literal("auth"),
-                        z.literal("rate_limit"),
-                        z.literal("model_not_found"),
-                        z.literal("quota"),
-                        z.literal("session_not_found"),
-                        z.literal("tool_deferred"),
-                        z.literal("model_mismatch"),
-                        z.literal("server_overloaded"),
-                        z.literal("app_server_lost"),
-                        z.literal("unsupported_input"),
-                        z.literal(null),
-                      ])
-                      .optional(),
-                  }),
-                  z.looseObject({
-                    schema_version: z
-                      .union([
-                        z.literal("1.6"),
-                        z.literal("1.7"),
-                        z.literal("1.8"),
-                        z.literal("1.9"),
-                        z.literal("1.10"),
-                        z.literal("1.11"),
-                        z.literal("1.12"),
-                        z.literal("1.13"),
-                        z.literal("1.14"),
-                      ])
-                      .optional(),
-                  }),
-                ]),
-              ),
-              z.union([
-                z.looseObject({
-                  failure_kind: z
-                    .union([
-                      z.literal("billing"),
-                      z.literal("auth"),
-                      z.literal("rate_limit"),
-                      z.literal("model_not_found"),
-                      z.literal("quota"),
-                      z.literal("session_not_found"),
-                      z.literal("tool_deferred"),
-                      z.literal("untrusted_directory"),
-                      z.literal("input_too_large"),
-                      z.literal("server_overloaded"),
-                      z.literal("app_server_lost"),
-                      z.literal("unsupported_input"),
-                      z.literal(null),
-                    ])
-                    .optional(),
-                }),
-                z.looseObject({
-                  schema_version: z
-                    .union([
-                      z.literal("1.8"),
-                      z.literal("1.9"),
-                      z.literal("1.10"),
-                      z.literal("1.11"),
-                      z.literal("1.12"),
-                      z.literal("1.13"),
-                      z.literal("1.14"),
-                    ])
-                    .optional(),
-                }),
-              ]),
-            ),
-            z.union([
-              z.looseObject({
-                failure_kind: z
-                  .union([
-                    z.literal("billing"),
-                    z.literal("auth"),
-                    z.literal("rate_limit"),
-                    z.literal("model_not_found"),
-                    z.literal("quota"),
-                    z.literal("session_not_found"),
-                    z.literal("tool_deferred"),
-                    z.literal("untrusted_directory"),
-                    z.literal("input_too_large"),
-                    z.literal("model_mismatch"),
-                    z.literal("app_server_lost"),
-                    z.literal("unsupported_input"),
-                    z.literal(null),
-                  ])
-                  .optional(),
-              }),
-              z.looseObject({
-                schema_version: z
-                  .union([
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                    z.literal("1.13"),
-                    z.literal("1.14"),
-                  ])
-                  .optional(),
-              }),
-            ]),
-          ),
-          z.union([
-            z.looseObject({
-              failure_kind: z
-                .union([
-                  z.literal("billing"),
-                  z.literal("auth"),
-                  z.literal("rate_limit"),
-                  z.literal("model_not_found"),
-                  z.literal("quota"),
-                  z.literal("session_not_found"),
-                  z.literal("tool_deferred"),
-                  z.literal("untrusted_directory"),
-                  z.literal("input_too_large"),
-                  z.literal("model_mismatch"),
-                  z.literal("server_overloaded"),
-                  z.literal("unsupported_input"),
-                  z.literal(null),
-                ])
-                .optional(),
-            }),
-            z.looseObject({
-              schema_version: z
-                .union([z.literal("1.10"), z.literal("1.11"), z.literal("1.12"), z.literal("1.13"), z.literal("1.14")])
-                .optional(),
-            }),
-          ]),
-        ),
-        z.union([
-          z.looseObject({
-            failure_kind: z
-              .union([
-                z.literal("billing"),
-                z.literal("auth"),
-                z.literal("rate_limit"),
-                z.literal("model_not_found"),
-                z.literal("quota"),
-                z.literal("session_not_found"),
-                z.literal("tool_deferred"),
-                z.literal("untrusted_directory"),
-                z.literal("input_too_large"),
-                z.literal("model_mismatch"),
-                z.literal("server_overloaded"),
-                z.literal("app_server_lost"),
-                z.literal(null),
-              ])
-              .optional(),
-          }),
-          z.looseObject({
-            schema_version: z.union([z.literal("1.12"), z.literal("1.13"), z.literal("1.14")]).optional(),
-          }),
-        ]),
-      ),
-      z.union([
-        z.looseObject({
-          failure_kind: z
-            .union([
-              z.literal("auth"),
-              z.literal("rate_limit"),
-              z.literal("model_not_found"),
-              z.literal("quota"),
-              z.literal("session_not_found"),
-              z.literal("tool_deferred"),
-              z.literal("untrusted_directory"),
-              z.literal("input_too_large"),
-              z.literal("model_mismatch"),
-              z.literal("server_overloaded"),
-              z.literal("app_server_lost"),
-              z.literal("unsupported_input"),
-              z.literal(null),
-            ])
-            .optional(),
-        }),
-        z.looseObject({
-          schema_version: z.literal("1.14").optional(),
-        }),
-      ]),
-    ),
+    z.union([
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("tool_deferred"),
+          ])
+          .optional(),
+        schema_version: z
+          .union([z.literal("1.0"), z.literal("1.1"), z.literal("1.2"), z.literal("1.3"), z.literal("1.4")])
+          .refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+          ])
+          .optional(),
+        schema_version: z.literal("1.5").refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+          ])
+          .optional(),
+        schema_version: z
+          .union([z.literal("1.6"), z.literal("1.7")])
+          .refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+            z.literal("model_mismatch"),
+          ])
+          .optional(),
+        schema_version: z.literal("1.8").refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+            z.literal("model_mismatch"),
+            z.literal("server_overloaded"),
+          ])
+          .optional(),
+        schema_version: z.literal("1.9").refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+            z.literal("model_mismatch"),
+            z.literal("server_overloaded"),
+            z.literal("app_server_lost"),
+          ])
+          .optional(),
+        schema_version: z
+          .union([z.literal("1.10"), z.literal("1.11")])
+          .refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+            z.literal("model_mismatch"),
+            z.literal("server_overloaded"),
+            z.literal("app_server_lost"),
+            z.literal("unsupported_input"),
+          ])
+          .optional(),
+        schema_version: z
+          .union([z.literal("1.12"), z.literal("1.13")])
+          .refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("billing"),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+            z.literal("model_mismatch"),
+            z.literal("server_overloaded"),
+            z.literal("app_server_lost"),
+            z.literal("unsupported_input"),
+          ])
+          .optional(),
+        schema_version: z.literal("1.14").refine((value) => value !== undefined, { message: "Required" }),
+      }),
+    ]),
   ),
 ]) as unknown as z.ZodType<HistoryLine>;
 
@@ -2257,7 +2198,7 @@ export const HistoryMigrateReportSchema: z.ZodType<HistoryMigrateReport> = z.loo
 });
 
 export const HistoryPointerSchema: z.ZodType<HistoryPointer> = z.looseObject({
-  domain: z.union([z.string(), z.null()]).optional(),
+  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
   harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
   harness_id: z.string().refine((value) => value !== undefined, { message: "Required" }),
   history_dir: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -2305,7 +2246,9 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               z.intersection(
                 z.intersection(
                   z.looseObject({
-                    domain: z.union([z.string(), z.null()]).optional(),
+                    domain: z
+                      .union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()])
+                      .optional(),
                     duration_ms: z
                       .int()
                       .gte(0)
@@ -2621,7 +2564,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .int()
                     .gte(0)
@@ -2832,7 +2775,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .union([z.int().gte(0), z.null()])
                     .refine((value) => value !== undefined, { message: "Required" }),
@@ -2973,7 +2916,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .int()
                     .gte(0)
@@ -3093,7 +3036,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .union([z.int().gte(0), z.null()])
                     .refine((value) => value !== undefined, { message: "Required" }),
@@ -3217,7 +3160,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .int()
                     .gte(0)
@@ -3344,7 +3287,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .union([z.int().gte(0), z.null()])
                     .refine((value) => value !== undefined, { message: "Required" }),
@@ -3464,7 +3407,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .union([z.int().gte(0), z.null()])
                     .refine((value) => value !== undefined, { message: "Required" }),
@@ -3596,7 +3539,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
               ),
               z.intersection(
                 z.looseObject({
-                  domain: z.union([z.string(), z.null()]).optional(),
+                  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
                   duration_ms: z
                     .union([z.int().gte(0), z.null()])
                     .refine((value) => value !== undefined, { message: "Required" }),
@@ -3737,7 +3680,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                       z.literal("1.13"),
                       z.literal("1.14"),
                     ])
-                    .optional(),
+                    .refine((value) => value !== undefined, { message: "Required" }),
                 }),
                 z.union([
                   z.looseObject({
@@ -3776,7 +3719,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                   z.literal("1.13"),
                   z.literal("1.14"),
                 ])
-                .optional(),
+                .refine((value) => value !== undefined, { message: "Required" }),
               status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
               work: z
                 .union([z.literal("done"), z.literal("none")])
@@ -3800,7 +3743,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 z.literal("1.13"),
                 z.literal("1.14"),
               ])
-              .optional(),
+              .refine((value) => value !== undefined, { message: "Required" }),
           }),
         ]),
       ),
@@ -3809,7 +3752,9 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
           skills: z.never().optional(),
         }),
         z.looseObject({
-          schema_version: z.union([z.literal("1.13"), z.literal("1.14")]).optional(),
+          schema_version: z
+            .union([z.literal("1.13"), z.literal("1.14")])
+            .refine((value) => value !== undefined, { message: "Required" }),
           skills: z.array(z.looseObject({})).refine((value) => value !== undefined, { message: "Required" }),
         }),
       ]),
@@ -3842,235 +3787,158 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
             z.literal("1.13"),
             z.literal("1.14"),
           ])
-          .optional(),
+          .refine((value) => value !== undefined, { message: "Required" }),
       }),
     ]),
   ),
-  z.intersection(
-    z.intersection(
-      z.intersection(
-        z.intersection(
-          z.intersection(
-            z.intersection(
-              z.union([
-                z.looseObject({
-                  failure_kind: z
-                    .union([
-                      z.literal("billing"),
-                      z.literal("auth"),
-                      z.literal("rate_limit"),
-                      z.literal("model_not_found"),
-                      z.literal("quota"),
-                      z.literal("tool_deferred"),
-                      z.literal("untrusted_directory"),
-                      z.literal("input_too_large"),
-                      z.literal("model_mismatch"),
-                      z.literal("server_overloaded"),
-                      z.literal("app_server_lost"),
-                      z.literal("unsupported_input"),
-                      z.literal(null),
-                    ])
-                    .optional(),
-                }),
-                z.looseObject({
-                  schema_version: z
-                    .union([
-                      z.literal("1.5"),
-                      z.literal("1.6"),
-                      z.literal("1.7"),
-                      z.literal("1.8"),
-                      z.literal("1.9"),
-                      z.literal("1.10"),
-                      z.literal("1.11"),
-                      z.literal("1.12"),
-                      z.literal("1.13"),
-                      z.literal("1.14"),
-                    ])
-                    .optional(),
-                }),
-              ]),
-              z.union([
-                z.looseObject({
-                  failure_kind: z
-                    .union([
-                      z.literal("billing"),
-                      z.literal("auth"),
-                      z.literal("rate_limit"),
-                      z.literal("model_not_found"),
-                      z.literal("quota"),
-                      z.literal("session_not_found"),
-                      z.literal("tool_deferred"),
-                      z.literal("model_mismatch"),
-                      z.literal("server_overloaded"),
-                      z.literal("app_server_lost"),
-                      z.literal("unsupported_input"),
-                      z.literal(null),
-                    ])
-                    .optional(),
-                }),
-                z.looseObject({
-                  schema_version: z
-                    .union([
-                      z.literal("1.6"),
-                      z.literal("1.7"),
-                      z.literal("1.8"),
-                      z.literal("1.9"),
-                      z.literal("1.10"),
-                      z.literal("1.11"),
-                      z.literal("1.12"),
-                      z.literal("1.13"),
-                      z.literal("1.14"),
-                    ])
-                    .optional(),
-                }),
-              ]),
-            ),
-            z.union([
-              z.looseObject({
-                failure_kind: z
-                  .union([
-                    z.literal("billing"),
-                    z.literal("auth"),
-                    z.literal("rate_limit"),
-                    z.literal("model_not_found"),
-                    z.literal("quota"),
-                    z.literal("session_not_found"),
-                    z.literal("tool_deferred"),
-                    z.literal("untrusted_directory"),
-                    z.literal("input_too_large"),
-                    z.literal("server_overloaded"),
-                    z.literal("app_server_lost"),
-                    z.literal("unsupported_input"),
-                    z.literal(null),
-                  ])
-                  .optional(),
-              }),
-              z.looseObject({
-                schema_version: z
-                  .union([
-                    z.literal("1.8"),
-                    z.literal("1.9"),
-                    z.literal("1.10"),
-                    z.literal("1.11"),
-                    z.literal("1.12"),
-                    z.literal("1.13"),
-                    z.literal("1.14"),
-                  ])
-                  .optional(),
-              }),
-            ]),
-          ),
-          z.union([
-            z.looseObject({
-              failure_kind: z
-                .union([
-                  z.literal("billing"),
-                  z.literal("auth"),
-                  z.literal("rate_limit"),
-                  z.literal("model_not_found"),
-                  z.literal("quota"),
-                  z.literal("session_not_found"),
-                  z.literal("tool_deferred"),
-                  z.literal("untrusted_directory"),
-                  z.literal("input_too_large"),
-                  z.literal("model_mismatch"),
-                  z.literal("app_server_lost"),
-                  z.literal("unsupported_input"),
-                  z.literal(null),
-                ])
-                .optional(),
-            }),
-            z.looseObject({
-              schema_version: z
-                .union([
-                  z.literal("1.9"),
-                  z.literal("1.10"),
-                  z.literal("1.11"),
-                  z.literal("1.12"),
-                  z.literal("1.13"),
-                  z.literal("1.14"),
-                ])
-                .optional(),
-            }),
-          ]),
-        ),
-        z.union([
-          z.looseObject({
-            failure_kind: z
-              .union([
-                z.literal("billing"),
-                z.literal("auth"),
-                z.literal("rate_limit"),
-                z.literal("model_not_found"),
-                z.literal("quota"),
-                z.literal("session_not_found"),
-                z.literal("tool_deferred"),
-                z.literal("untrusted_directory"),
-                z.literal("input_too_large"),
-                z.literal("model_mismatch"),
-                z.literal("server_overloaded"),
-                z.literal("unsupported_input"),
-                z.literal(null),
-              ])
-              .optional(),
-          }),
-          z.looseObject({
-            schema_version: z
-              .union([z.literal("1.10"), z.literal("1.11"), z.literal("1.12"), z.literal("1.13"), z.literal("1.14")])
-              .optional(),
-          }),
-        ]),
-      ),
-      z.union([
-        z.looseObject({
-          failure_kind: z
-            .union([
-              z.literal("billing"),
-              z.literal("auth"),
-              z.literal("rate_limit"),
-              z.literal("model_not_found"),
-              z.literal("quota"),
-              z.literal("session_not_found"),
-              z.literal("tool_deferred"),
-              z.literal("untrusted_directory"),
-              z.literal("input_too_large"),
-              z.literal("model_mismatch"),
-              z.literal("server_overloaded"),
-              z.literal("app_server_lost"),
-              z.literal(null),
-            ])
-            .optional(),
-        }),
-        z.looseObject({
-          schema_version: z.union([z.literal("1.12"), z.literal("1.13"), z.literal("1.14")]).optional(),
-        }),
-      ]),
-    ),
-    z.union([
-      z.looseObject({
-        failure_kind: z
-          .union([
-            z.literal("auth"),
-            z.literal("rate_limit"),
-            z.literal("model_not_found"),
-            z.literal("quota"),
-            z.literal("session_not_found"),
-            z.literal("tool_deferred"),
-            z.literal("untrusted_directory"),
-            z.literal("input_too_large"),
-            z.literal("model_mismatch"),
-            z.literal("server_overloaded"),
-            z.literal("app_server_lost"),
-            z.literal("unsupported_input"),
-            z.literal(null),
-          ])
-          .optional(),
-      }),
-      z.looseObject({
-        schema_version: z.literal("1.14").optional(),
-      }),
-    ]),
-  ),
+  z.union([
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("tool_deferred"),
+        ])
+        .optional(),
+      schema_version: z
+        .union([z.literal("1.0"), z.literal("1.1"), z.literal("1.2"), z.literal("1.3"), z.literal("1.4")])
+        .refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+        ])
+        .optional(),
+      schema_version: z.literal("1.5").refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+        ])
+        .optional(),
+      schema_version: z
+        .union([z.literal("1.6"), z.literal("1.7")])
+        .refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+          z.literal("model_mismatch"),
+        ])
+        .optional(),
+      schema_version: z.literal("1.8").refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+          z.literal("model_mismatch"),
+          z.literal("server_overloaded"),
+        ])
+        .optional(),
+      schema_version: z.literal("1.9").refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+          z.literal("model_mismatch"),
+          z.literal("server_overloaded"),
+          z.literal("app_server_lost"),
+        ])
+        .optional(),
+      schema_version: z
+        .union([z.literal("1.10"), z.literal("1.11")])
+        .refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+          z.literal("model_mismatch"),
+          z.literal("server_overloaded"),
+          z.literal("app_server_lost"),
+          z.literal("unsupported_input"),
+        ])
+        .optional(),
+      schema_version: z
+        .union([z.literal("1.12"), z.literal("1.13")])
+        .refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("billing"),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+          z.literal("model_mismatch"),
+          z.literal("server_overloaded"),
+          z.literal("app_server_lost"),
+          z.literal("unsupported_input"),
+        ])
+        .optional(),
+      schema_version: z.literal("1.14").refine((value) => value !== undefined, { message: "Required" }),
+    }),
+  ]),
 ) as unknown as z.ZodType<HistoryRecord>;
 
 export const HistoryReindexOptionsSchema: z.ZodType<HistoryReindexOptions> = z.strictObject({
@@ -4515,7 +4383,7 @@ export const RunResultSchema: z.ZodType<RunResult> = z.looseObject({
   calls: z.union([z.array(z.lazy(() => UsageSchema)), z.null()]).optional(),
   command: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   diagnostics: z.array(z.lazy(() => DiagnosticSchema)).optional(),
-  domain: z.union([z.string(), z.null()]).optional(),
+  domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
   duration_ms: z.union([z.int().gte(0), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   error: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   events: z
@@ -4563,7 +4431,7 @@ export const RunResultSchema: z.ZodType<RunResult> = z.looseObject({
 
 export const RunStreamEnvelopeSchema: z.ZodType<RunStreamEnvelope> = z.union([
   z.looseObject({
-    domain: z.union([z.string(), z.null()]).optional(),
+    domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
     harness_id: z
       .string()
       .regex(

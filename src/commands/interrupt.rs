@@ -123,7 +123,7 @@ fn sealed_context(cwd: &std::path::Path) -> Result<Option<SealedContext>, Onehar
         Err(_) if std::env::var_os("ONEHARNESS_DOMAIN").is_some() => {
             return Err(crate::commands::domain::error())
         }
-        Err(_) => return Ok(None),
+        Err(_) => return Err(crate::commands::domain::error()),
     };
     let Some(domain) = oneharness_core::io::confidentiality::Domain::from_config(&loaded.config)
         .map_err(|_| crate::commands::domain::error())?

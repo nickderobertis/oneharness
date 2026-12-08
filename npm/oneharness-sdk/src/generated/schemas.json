@@ -2537,7 +2537,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "duration_ms": {
             "description": "Wall-clock duration of the run; `null` when not executed.",
@@ -3127,7 +3128,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "harness_id": {
             "type": "string",
@@ -4138,7 +4140,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "duration_ms": {
             "description": "Wall-clock duration of the run; `null` when not executed.",
@@ -5505,16 +5508,13 @@
       {
         "allOf": [
           {
-            "description": "The complete prompt persisted before a candidate starts, including runs that\nnever reach their closing record.",
-            "allOf": [
+            "anyOf": [
               {
+                "description": "The complete prompt persisted before a candidate starts, including runs that\nnever reach their closing record.",
                 "type": "object",
                 "properties": {
                   "domain": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": "null"
                   },
                   "harness_id": {
                     "type": "string",
@@ -5552,61 +5552,55 @@
                   "history_id",
                   "harness_id",
                   "started",
-                  "type"
+                  "type",
+                  "prompt"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.14"
-                        ]
-                      }
-                    }
+                "description": "The complete prompt persisted before a candidate starts, including runs that\nnever reach their closing record.",
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "domain": {
-                        "type": "null"
-                      },
-                      "event": {
-                        "type": "object",
-                        "properties": {
-                          "category": {
-                            "type": "null"
-                          },
-                          "chars": {
-                            "type": "null"
-                          }
-                        }
-                      },
-                      "events": {
-                        "type": [
-                          "array",
-                          "null"
-                        ],
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "category": {
-                              "type": "null"
-                            },
-                            "chars": {
-                              "type": "null"
-                            }
-                          }
-                        }
-                      },
-                      "text_chars": {
-                        "type": "null"
-                      }
-                    }
+                  "harness_id": {
+                    "type": "string",
+                    "not": {
+                      "pattern": "[^A-Za-z0-9:_-]"
+                    },
+                    "pattern": "^(claude-code|codex|opencode|goose|qwen|crush|copilot|cursor)(:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$"
+                  },
+                  "history_id": {
+                    "type": "string",
+                    "maxLength": 36,
+                    "minLength": 36,
+                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.14"
+                    ]
+                  },
+                  "started": {
+                    "$ref": "#/$defs/UtcInstant"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "run-started"
                   }
+                },
+                "required": [
+                  "schema_version",
+                  "history_id",
+                  "harness_id",
+                  "started",
+                  "type",
+                  "domain"
                 ]
               }
             ]
@@ -5925,7 +5919,8 @@
                           }
                         },
                         "required": [
-                          "error"
+                          "error",
+                          "schema_version"
                         ]
                       },
                       {
@@ -6007,7 +6002,8 @@
                           }
                         },
                         "required": [
-                          "work"
+                          "work",
+                          "schema_version"
                         ]
                       }
                     ]
@@ -6044,7 +6040,8 @@
                       }
                     },
                     "required": [
-                      "observed_model"
+                      "observed_model",
+                      "schema_version"
                     ]
                   }
                 ]
@@ -6075,7 +6072,8 @@
                       }
                     },
                     "required": [
-                      "skills"
+                      "skills",
+                      "schema_version"
                     ]
                   }
                 ]
@@ -6117,302 +6115,246 @@
                           "1.14"
                         ]
                       }
-                    }
+                    },
+                    "required": [
+                      "schema_version"
+                    ]
                   }
                 ]
               },
               {
-                "allOf": [
+                "anyOf": [
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "billing",
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "tool_deferred",
-                              "untrusted_directory",
-                              "input_too_large",
-                              "model_mismatch",
-                              "server_overloaded",
-                              "app_server_lost",
-                              "unsupported_input",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "tool_deferred"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.5",
-                              "1.6",
-                              "1.7",
-                              "1.8",
-                              "1.9",
-                              "1.10",
-                              "1.11",
-                              "1.12",
-                              "1.13",
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.0",
+                          "1.1",
+                          "1.2",
+                          "1.3",
+                          "1.4"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   },
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "billing",
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "session_not_found",
-                              "tool_deferred",
-                              "model_mismatch",
-                              "server_overloaded",
-                              "app_server_lost",
-                              "unsupported_input",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.6",
-                              "1.7",
-                              "1.8",
-                              "1.9",
-                              "1.10",
-                              "1.11",
-                              "1.12",
-                              "1.13",
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.5"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   },
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "billing",
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "session_not_found",
-                              "tool_deferred",
-                              "untrusted_directory",
-                              "input_too_large",
-                              "server_overloaded",
-                              "app_server_lost",
-                              "unsupported_input",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.8",
-                              "1.9",
-                              "1.10",
-                              "1.11",
-                              "1.12",
-                              "1.13",
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.6",
+                          "1.7"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   },
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "billing",
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "session_not_found",
-                              "tool_deferred",
-                              "untrusted_directory",
-                              "input_too_large",
-                              "model_mismatch",
-                              "app_server_lost",
-                              "unsupported_input",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large",
+                          "model_mismatch"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.9",
-                              "1.10",
-                              "1.11",
-                              "1.12",
-                              "1.13",
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.8"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   },
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "billing",
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "session_not_found",
-                              "tool_deferred",
-                              "untrusted_directory",
-                              "input_too_large",
-                              "model_mismatch",
-                              "server_overloaded",
-                              "unsupported_input",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large",
+                          "model_mismatch",
+                          "server_overloaded"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.10",
-                              "1.11",
-                              "1.12",
-                              "1.13",
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.9"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   },
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "billing",
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "session_not_found",
-                              "tool_deferred",
-                              "untrusted_directory",
-                              "input_too_large",
-                              "model_mismatch",
-                              "server_overloaded",
-                              "app_server_lost",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large",
+                          "model_mismatch",
+                          "server_overloaded",
+                          "app_server_lost"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.12",
-                              "1.13",
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.10",
+                          "1.11"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   },
                   {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "failure_kind": {
-                            "enum": [
-                              "auth",
-                              "rate_limit",
-                              "model_not_found",
-                              "quota",
-                              "session_not_found",
-                              "tool_deferred",
-                              "untrusted_directory",
-                              "input_too_large",
-                              "model_mismatch",
-                              "server_overloaded",
-                              "app_server_lost",
-                              "unsupported_input",
-                              null
-                            ]
-                          }
-                        }
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large",
+                          "model_mismatch",
+                          "server_overloaded",
+                          "app_server_lost",
+                          "unsupported_input"
+                        ]
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "schema_version": {
-                            "type": "string",
-                            "enum": [
-                              "1.14"
-                            ]
-                          }
-                        }
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.12",
+                          "1.13"
+                        ]
                       }
+                    },
+                    "required": [
+                      "schema_version"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "billing",
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large",
+                          "model_mismatch",
+                          "server_overloaded",
+                          "app_server_lost",
+                          "unsupported_input"
+                        ]
+                      },
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.14"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "schema_version"
                     ]
                   }
                 ]
@@ -6431,7 +6373,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                           },
                           "duration_ms": {
                             "type": "integer",
@@ -6717,7 +6660,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                           },
                           "duration_ms": {
                             "type": "integer",
@@ -7009,7 +6953,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                           },
                           "duration_ms": {
                             "type": "integer",
@@ -7274,7 +7219,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                           },
                           "duration_ms": {
                             "type": [
@@ -7548,7 +7494,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                           },
                           "duration_ms": {
                             "type": "integer",
@@ -7825,7 +7772,8 @@
                             "type": [
                               "string",
                               "null"
-                            ]
+                            ],
+                            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                           },
                           "duration_ms": {
                             "type": [
@@ -8561,7 +8509,8 @@
                   }
                 },
                 "required": [
-                  "error"
+                  "error",
+                  "schema_version"
                 ]
               },
               {
@@ -8643,7 +8592,8 @@
                   }
                 },
                 "required": [
-                  "work"
+                  "work",
+                  "schema_version"
                 ]
               }
             ]
@@ -8680,7 +8630,8 @@
               }
             },
             "required": [
-              "observed_model"
+              "observed_model",
+              "schema_version"
             ]
           }
         ]
@@ -8711,7 +8662,8 @@
               }
             },
             "required": [
-              "skills"
+              "skills",
+              "schema_version"
             ]
           }
         ]
@@ -8753,302 +8705,246 @@
                   "1.14"
                 ]
               }
-            }
+            },
+            "required": [
+              "schema_version"
+            ]
           }
         ]
       },
       {
-        "allOf": [
+        "anyOf": [
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "billing",
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "tool_deferred",
-                      "untrusted_directory",
-                      "input_too_large",
-                      "model_mismatch",
-                      "server_overloaded",
-                      "app_server_lost",
-                      "unsupported_input",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "tool_deferred"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.5",
-                      "1.6",
-                      "1.7",
-                      "1.8",
-                      "1.9",
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.0",
+                  "1.1",
+                  "1.2",
+                  "1.3",
+                  "1.4"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
             ]
           },
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "billing",
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "session_not_found",
-                      "tool_deferred",
-                      "model_mismatch",
-                      "server_overloaded",
-                      "app_server_lost",
-                      "unsupported_input",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.6",
-                      "1.7",
-                      "1.8",
-                      "1.9",
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.5"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
             ]
           },
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "billing",
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "session_not_found",
-                      "tool_deferred",
-                      "untrusted_directory",
-                      "input_too_large",
-                      "server_overloaded",
-                      "app_server_lost",
-                      "unsupported_input",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.8",
-                      "1.9",
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.6",
+                  "1.7"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
             ]
           },
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "billing",
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "session_not_found",
-                      "tool_deferred",
-                      "untrusted_directory",
-                      "input_too_large",
-                      "model_mismatch",
-                      "app_server_lost",
-                      "unsupported_input",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large",
+                  "model_mismatch"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.9",
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.8"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
             ]
           },
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "billing",
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "session_not_found",
-                      "tool_deferred",
-                      "untrusted_directory",
-                      "input_too_large",
-                      "model_mismatch",
-                      "server_overloaded",
-                      "unsupported_input",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large",
+                  "model_mismatch",
+                  "server_overloaded"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.10",
-                      "1.11",
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.9"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
             ]
           },
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "billing",
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "session_not_found",
-                      "tool_deferred",
-                      "untrusted_directory",
-                      "input_too_large",
-                      "model_mismatch",
-                      "server_overloaded",
-                      "app_server_lost",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large",
+                  "model_mismatch",
+                  "server_overloaded",
+                  "app_server_lost"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.12",
-                      "1.13",
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.10",
+                  "1.11"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
             ]
           },
           {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "failure_kind": {
-                    "enum": [
-                      "auth",
-                      "rate_limit",
-                      "model_not_found",
-                      "quota",
-                      "session_not_found",
-                      "tool_deferred",
-                      "untrusted_directory",
-                      "input_too_large",
-                      "model_mismatch",
-                      "server_overloaded",
-                      "app_server_lost",
-                      "unsupported_input",
-                      null
-                    ]
-                  }
-                }
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large",
+                  "model_mismatch",
+                  "server_overloaded",
+                  "app_server_lost",
+                  "unsupported_input"
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "schema_version": {
-                    "type": "string",
-                    "enum": [
-                      "1.14"
-                    ]
-                  }
-                }
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.12",
+                  "1.13"
+                ]
               }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "billing",
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large",
+                  "model_mismatch",
+                  "server_overloaded",
+                  "app_server_lost",
+                  "unsupported_input"
+                ]
+              },
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.14"
+                ]
+              }
+            },
+            "required": [
+              "schema_version"
             ]
           }
         ]
@@ -9066,7 +8962,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -9705,7 +9602,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": "integer",
@@ -10186,7 +10084,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": [
@@ -10516,7 +10415,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": "integer",
@@ -10795,7 +10695,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": [
@@ -11081,7 +10982,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": "integer",
@@ -11372,7 +11274,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": [
@@ -11656,7 +11559,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": [
@@ -11984,7 +11888,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "pattern": "^[a-z0-9-]+(?![\\s\\S])"
               },
               "duration_ms": {
                 "type": [
@@ -13272,7 +13177,8 @@
                       }
                     },
                     "required": [
-                      "error"
+                      "error",
+                      "schema_version"
                     ]
                   },
                   {
@@ -13354,7 +13260,8 @@
                       }
                     },
                     "required": [
-                      "work"
+                      "work",
+                      "schema_version"
                     ]
                   }
                 ]
@@ -13391,7 +13298,8 @@
                   }
                 },
                 "required": [
-                  "observed_model"
+                  "observed_model",
+                  "schema_version"
                 ]
               }
             ]
@@ -13422,7 +13330,8 @@
                   }
                 },
                 "required": [
-                  "skills"
+                  "skills",
+                  "schema_version"
                 ]
               }
             ]
@@ -13464,302 +13373,246 @@
                       "1.14"
                     ]
                   }
-                }
+                },
+                "required": [
+                  "schema_version"
+                ]
               }
             ]
           },
           {
-            "allOf": [
+            "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "tool_deferred"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.5",
-                          "1.6",
-                          "1.7",
-                          "1.8",
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.0",
+                      "1.1",
+                      "1.2",
+                      "1.3",
+                      "1.4"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.6",
-                          "1.7",
-                          "1.8",
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.5"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.8",
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.6",
+                      "1.7"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.8"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.9"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.10",
+                      "1.11"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost",
+                      "unsupported_input"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.12",
+                      "1.13"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "billing",
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost",
+                      "unsupported_input"
+                    ]
+                  },
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.14"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version"
                 ]
               }
             ]
@@ -13777,7 +13630,8 @@
                         "type": [
                           "string",
                           "null"
-                        ]
+                        ],
+                        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                       },
                       "duration_ms": {
                         "type": "integer",
@@ -14416,7 +14270,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -14897,7 +14752,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -15227,7 +15083,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -15506,7 +15363,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -15792,7 +15650,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -16083,7 +15942,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -16367,7 +16227,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -16695,7 +16556,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -17494,7 +17356,8 @@
                       }
                     },
                     "required": [
-                      "error"
+                      "error",
+                      "schema_version"
                     ]
                   },
                   {
@@ -17576,7 +17439,8 @@
                       }
                     },
                     "required": [
-                      "work"
+                      "work",
+                      "schema_version"
                     ]
                   }
                 ]
@@ -17613,7 +17477,8 @@
                   }
                 },
                 "required": [
-                  "observed_model"
+                  "observed_model",
+                  "schema_version"
                 ]
               }
             ]
@@ -17644,7 +17509,8 @@
                   }
                 },
                 "required": [
-                  "skills"
+                  "skills",
+                  "schema_version"
                 ]
               }
             ]
@@ -17686,302 +17552,246 @@
                       "1.14"
                     ]
                   }
-                }
+                },
+                "required": [
+                  "schema_version"
+                ]
               }
             ]
           },
           {
-            "allOf": [
+            "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "tool_deferred"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.5",
-                          "1.6",
-                          "1.7",
-                          "1.8",
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.0",
+                      "1.1",
+                      "1.2",
+                      "1.3",
+                      "1.4"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.6",
-                          "1.7",
-                          "1.8",
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.5"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.8",
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.6",
+                      "1.7"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.9",
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.8"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.10",
-                          "1.11",
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.9"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "billing",
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.12",
-                          "1.13",
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.10",
+                      "1.11"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
                 ]
               },
               {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "failure_kind": {
-                        "enum": [
-                          "auth",
-                          "rate_limit",
-                          "model_not_found",
-                          "quota",
-                          "session_not_found",
-                          "tool_deferred",
-                          "untrusted_directory",
-                          "input_too_large",
-                          "model_mismatch",
-                          "server_overloaded",
-                          "app_server_lost",
-                          "unsupported_input",
-                          null
-                        ]
-                      }
-                    }
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost",
+                      "unsupported_input"
+                    ]
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "schema_version": {
-                        "type": "string",
-                        "enum": [
-                          "1.14"
-                        ]
-                      }
-                    }
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.12",
+                      "1.13"
+                    ]
                   }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "billing",
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost",
+                      "unsupported_input"
+                    ]
+                  },
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.14"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version"
                 ]
               }
             ]
@@ -17999,7 +17809,8 @@
                         "type": [
                           "string",
                           "null"
-                        ]
+                        ],
+                        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                       },
                       "duration_ms": {
                         "type": "integer",
@@ -18638,7 +18449,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -19119,7 +18931,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -19449,7 +19262,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -19728,7 +19542,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -20014,7 +19829,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": "integer",
@@ -20305,7 +20121,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -20589,7 +20406,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -20917,7 +20735,8 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[a-z0-9-]+(?![\\s\\S])"
                   },
                   "duration_ms": {
                     "type": [
@@ -25288,7 +25107,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "harness": {
             "description": "The harness id's base, e.g. `claude-code`.",

@@ -514,7 +514,10 @@ struct RecordedSession {
     state: SessionState,
     /// Held for the store's whole life: dropping it releases the lock.
     _lock: File,
-    sealed: Option<(crate::io::confidentiality::DomainStore, String)>,
+    sealed: Option<(
+        crate::io::confidentiality::DomainStore,
+        crate::io::confidentiality::DomainName,
+    )>,
 }
 
 impl RecordedSession {
@@ -537,7 +540,7 @@ impl RecordedSession {
                 SessionState::parse(std::str::from_utf8(&bytes).map_err(|_| sealed_error())?);
         }
         session.project = "sealed".into();
-        session.sealed = Some((store, domain.name().into()));
+        session.sealed = Some((store, domain.identity().clone()));
         Ok(session)
     }
     /// Take the record lock, then find the session's file (or plan where it
@@ -747,7 +750,7 @@ impl RecordedSession {
         };
         let span = self.append_line(&HistoryLine::Event(line.clone()))?;
         self.index(&HistoryIndexEntry::Event(EventIndexEntry {
-            domain: self.sealed.as_ref().map(|(_, name)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             run_id,
             event_index: line.event.index,
@@ -766,7 +769,7 @@ impl RecordedSession {
         let started = &self.state.turns[turn].started;
         let marked = with_mark(labels);
         let run = HistoryRunRecord {
-            domain: self.sealed.as_ref().map(|(_, name)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             text_chars: None,
             schema_version: history::PREVIOUS_CURRENT_SCHEMA_VERSION.to_string(),
             history_id: started.history_id,
@@ -801,7 +804,7 @@ impl RecordedSession {
             error: None,
         };
         let entry = RunIndexEntry {
-            domain: self.sealed.as_ref().map(|(_, name)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             schema_version: INDEX_SCHEMA_VERSION.to_string(),
             history_id: run.history_id,
             session_path: self.relative.clone(),
@@ -818,7 +821,7 @@ impl RecordedSession {
             labels: labels.clone(),
         };
         self.index(&HistoryIndexEntry::Run(RunIndexEntry {
-            domain: self.sealed.as_ref().map(|(_, name)| name.clone()),
+            domain: self.sealed.as_ref().map(|(_, name)| name.to_string()),
             span: Some(span),
             ..entry
         }))
@@ -838,7 +841,7 @@ impl RecordedSession {
             store
                 .put("history", self.session.as_str(), &full)
                 .map_err(|_| sealed_error())?;
-            value["domain"] = Value::String(name.clone());
+            value["domain"] = Value::String(name.to_string());
             match value["type"].as_str() {
                 Some("event") => {
                     value["schema_version"] =

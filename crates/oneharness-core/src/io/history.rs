@@ -1472,9 +1472,6 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
                 break;
             }
             Ok(HistoryLine::RunStarted(started)) => {
-                if first_run_date.is_none() {
-                    first_run_date = UtcDate::of_instant(&started.started);
-                }
                 session_domain = started.domain;
             }
             _ => (),

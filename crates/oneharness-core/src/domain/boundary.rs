@@ -8,6 +8,7 @@
 //! Isolation is per target domain: a process inside domain A is held out of
 //! every other declared domain exactly as a process outside all of them is.
 
+use crate::domain::config::DomainName;
 use crate::domain::hooks::{self, HookShape, HookSpec};
 use serde_json::{json, Value};
 
@@ -26,7 +27,7 @@ const PATH_READERS: [&str; 12] = [
 /// One declared domain as the boundary sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guarded {
-    pub name: String,
+    pub name: DomainName,
     /// The root, key file and `protect` paths, each in every spelling that
     /// names it (declared, canonical, home-relative).
     pub paths: Vec<String>,
@@ -41,7 +42,7 @@ pub fn others<'a>(
 ) -> impl Iterator<Item = &'a Guarded> {
     domains
         .iter()
-        .filter(move |domain| Some(domain.name.as_str()) != own)
+        .filter(move |domain| Some(&*domain.name) != own)
 }
 
 fn word_byte(byte: u8) -> bool {
@@ -88,21 +89,18 @@ fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
     }
 }
 
-/// Whether the tool call in hook `payload` crosses a boundary the calling
-/// process, inside `own` or outside every domain, is held behind: its input
+/// Whether a tool call with input `tool_input` crosses a boundary the calling
+/// process, inside `own` or outside every domain, is held behind: the input
 /// names a path of another declared domain, or runs a keyring lookup other
 /// than one naming the keyring service of `own` and no other domain's.
-///
-/// The input is the payload's `tool_input`; a payload without one is read
-/// whole, so a shape this does not know is still held to the same rule.
 #[must_use]
-pub fn denies(payload: &Value, domains: &[Guarded], own: Option<&str>) -> bool {
+pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&str>) -> bool {
     let mut texts = Vec::new();
-    strings(payload.get("tool_input").unwrap_or(payload), &mut texts);
+    strings(tool_input, &mut texts);
     let service = |domain: &'_ Guarded| domain.keyring_service.clone();
     let own_service = domains
         .iter()
-        .find(|domain| Some(domain.name.as_str()) == own)
+        .find(|domain| Some(&*domain.name) == own)
         .and_then(service);
     texts.into_iter().any(|text| {
         let path = others(domains, own)
@@ -195,15 +193,19 @@ pub fn codex_hooks(existing: Option<&Value>, guard: &str) -> Value {
 mod tests {
     use super::*;
 
+    fn name(name: &str) -> DomainName {
+        DomainName::try_from(name.to_string()).unwrap()
+    }
+
     fn domains() -> Vec<Guarded> {
         vec![
             Guarded {
-                name: "a".into(),
+                name: name("a"),
                 paths: vec!["/d/a".into(), "/keys/a".into()],
                 keyring_service: Some("svc-a".into()),
             },
             Guarded {
-                name: "a-2".into(),
+                name: name("a-2"),
                 paths: vec!["/d/a-2".into()],
                 keyring_service: Some("svc-a-2".into()),
             },
@@ -211,7 +213,7 @@ mod tests {
     }
 
     fn call(command: &str) -> Value {
-        json!({"tool_name": "Bash", "tool_input": {"command": command}})
+        json!({"command": command})
     }
 
     #[test]
@@ -229,10 +231,14 @@ mod tests {
         ] {
             assert_eq!(denies(&call(command), &domains, own), denied, "{command}");
         }
-        // A payload with no `tool_input` is read whole.
-        assert!(denies(&json!({"args": ["/d/a/key"]}), &domains, None));
+        // Every string of the input is read, however deep it sits.
+        assert!(denies(
+            &json!({"args": [{"path": "/d/a/key"}]}),
+            &domains,
+            None
+        ));
         assert!(!denies(
-            &json!({"tool_input": {"n": 1}, "cwd": "/d/a"}),
+            &json!({"count": 1, "flags": [true, null]}),
             &domains,
             None
         ));

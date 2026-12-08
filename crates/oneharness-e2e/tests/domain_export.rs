@@ -502,3 +502,96 @@ fn a_cached_pass_answers_only_its_own_content_and_kind() {
     assert_eq!(world.export("refused", &content, &[]).0, 1);
     assert_eq!(world.runs("kind"), 2);
 }
+
+#[test]
+fn a_cached_pass_follows_every_kind_of_input_its_key_covers() {
+    let world = World::new("inputs");
+    for directory in ["bin", "terms/nested"] {
+        std::fs::create_dir_all(world.path(directory)).unwrap();
+    }
+    std::fs::write(world.path("terms/nested/list"), "allowed\n").unwrap();
+    std::fs::write(world.path("named-by-env"), "allowed\n").unwrap();
+    std::os::unix::fs::symlink("first-target", world.path("terms/link")).unwrap();
+    // One check found on PATH, one by a path relative to the domain root.
+    let on_path = world.check("bin/path-check", "exit 0");
+    let relative = world.check("root/relative-check", "exit 0");
+    world.declare(&format!(
+        "[[domains.priv.export.note]]\nname = 'on-path'\ncommand = ['path-check']\n\
+         cacheable = true\ncache_inputs = ['terms', {{ path_from = 'TERMS_FILE' }}]\n\
+         [[domains.priv.export.note]]\nname = 'relative'\ncommand = ['./relative-check']\n\
+         cacheable = true\n"
+    ));
+    let path = format!(
+        "{}:{}",
+        world.path("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let export = |terms_file: Option<&str>| {
+        let file = world.path("input.json");
+        std::fs::write(&file, r#"{"content":"fine"}"#).unwrap();
+        let mut command = world.cli();
+        command
+            .args([
+                "domain", "export", "--domain", "priv", "--kind", "note", "--json",
+            ])
+            .arg("--input")
+            .arg(&file)
+            .arg("--config")
+            .arg(world.config())
+            .env("PATH", &path);
+        if let Some(terms_file) = terms_file {
+            command.env("TERMS_FILE", world.path(terms_file));
+        }
+        assert_eq!(command.output().unwrap().status.code(), Some(0));
+        world.runs("bin/path-check")
+    };
+    let named = Some("named-by-env");
+    assert_eq!(export(named), 1);
+    assert_eq!(export(named), 1);
+    assert_eq!(world.runs("root/relative-check"), 1);
+
+    // Each change below is to one input the key covers, and the unchanged
+    // repeat after it is answered from the pass that change cached.
+    let mut runs = 1;
+    let mut changed = |what: &str, change: &dyn Fn()| {
+        change();
+        runs += 1;
+        assert_eq!(export(named), runs, "{what}");
+        assert_eq!(export(named), runs, "{what}, repeated");
+    };
+    changed("a file nested in a directory input", &|| {
+        std::fs::write(world.path("terms/nested/list"), "changed\n").unwrap();
+    });
+    changed("a new entry in a directory input", &|| {
+        std::fs::write(world.path("terms/added"), "").unwrap();
+    });
+    changed("a link in a directory input", &|| {
+        std::fs::remove_file(world.path("terms/link")).unwrap();
+        std::os::unix::fs::symlink("second-target", world.path("terms/link")).unwrap();
+    });
+    changed("the file an environment variable names", &|| {
+        std::fs::write(world.path("named-by-env"), "changed\n").unwrap();
+    });
+    changed("the executable found on PATH", &|| {
+        world.check("bin/path-check", "exit 0 # changed");
+    });
+    changed("the executable relative to the domain root", &|| {
+        world.check("root/relative-check", "exit 0 # changed");
+    });
+
+    // A cached entry this domain's key did not write is no pass: the checks
+    // run again, and their pass is what the next repeat reuses.
+    let cache = world.root().join("history/export-cache");
+    for entry in std::fs::read_dir(&cache).unwrap() {
+        std::fs::write(entry.unwrap().path(), "[[0],[0]]\n").unwrap();
+    }
+    runs += 1;
+    assert_eq!(export(named), runs);
+
+    // An input variable that is unset names nothing to read: no pass is
+    // cached, and none is reused.
+    let cached = world.cached();
+    assert_eq!(export(None), runs + 1);
+    assert_eq!(export(None), runs + 2);
+    assert_eq!(world.cached(), cached);
+}

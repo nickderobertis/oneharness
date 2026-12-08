@@ -821,14 +821,19 @@ fn run_inner(
     // own: the deny rules and guard hook each harness below is handed.
     let isolation = crate::io::confidentiality::RunIsolation::plan(
         cfg,
-        sealed.map(|sealed| sealed.domain.name()),
+        sealed.map(|sealed| sealed.domain.identity()),
         &loaded
             .files
             .iter()
             .filter(|file| file.as_str() != crate::domain::config::ENV_SOURCE)
             .map(PathBuf::from)
             .collect::<Vec<_>>(),
-    );
+    )
+    .map_err(|_| {
+        OneharnessError::EnvConfigInvalid(
+            "a declared domain's root, key and protect paths must be absolute".to_string(),
+        )
+    })?;
     // A granted run killed before it could remove its overlay (SIGKILL) left
     // the directory, and maybe its harness, behind with the owner lock
     // released. Every run that may spawn reclaims such orphans first; a live
@@ -1513,22 +1518,20 @@ fn run_inner(
         }
         // Codex takes the same isolation through a per-run overlay of its
         // home, which only some runs can be given.
-        #[cfg(target_os = "linux")]
         let codex_isolation = match isolation.as_ref().filter(|_| spec.id == "codex") {
             None => None,
-            Some(isolation) => match unit_grant.codex_home().map(Ok).unwrap_or_else(|| {
-                codex_overlay_home_for(
-                    cfg,
-                    spec,
-                    selected_id,
-                    mode,
-                    &project_start,
-                    args.cwd.as_deref(),
-                    &lean_delivery.env,
-                    &cli_env,
-                    &args.passthrough,
-                )
-            }) {
+            Some(isolation) => match codex_isolation_home(
+                &unit_grant,
+                cfg,
+                spec,
+                selected_id,
+                mode,
+                &project_start,
+                args.cwd.as_deref(),
+                &lean_delivery.env,
+                &cli_env,
+                &args.passthrough,
+            ) {
                 Ok(real_home) => Some((isolation, real_home)),
                 Err(reason) => {
                     eprintln!(
@@ -1540,13 +1543,7 @@ fn run_inner(
             },
         };
         #[cfg(not(target_os = "linux"))]
-        if isolation.is_some() && spec.id == "codex" {
-            eprintln!(
-                "oneharness: warning: {selected_id}: the confidentiality domain rules and guard \
-                 are withheld: {}",
-                grant::platform_withheld_reason().unwrap_or_default()
-            );
-        }
+        let _ = codex_isolation;
         #[cfg(target_os = "linux")]
         if codex_isolation.is_some() {
             // Codex loads a hooks file nobody has reviewed only when told to
@@ -6897,11 +6894,12 @@ fn codex_overlay_home_in(
     codex_overlay_home(home.as_deref(), &launch_args).map(std::path::Path::to_path_buf)
 }
 
-/// [`codex_overlay_home_in`] for a unit with no run-level grant, whose spawn
-/// environment nothing has assembled yet.
-#[cfg(target_os = "linux")]
+/// The real home a Codex unit's isolation overlay links into: its grant's
+/// when it has one, else the one its own spawn environment names. Off Linux
+/// no overlay is ever opened, and the platform's reason is why.
 #[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input of the unit's spawn environment or identity, read at the one call site in the unit loop, exactly as `plan_unit_grant` takes them.
-fn codex_overlay_home_for(
+fn codex_isolation_home(
+    unit_grant: &UnitGrant,
     cfg: &crate::domain::config::FileConfig,
     spec: &'static HarnessSpec,
     selected_id: &str,
@@ -6912,24 +6910,46 @@ fn codex_overlay_home_for(
     cli_env: &[(String, String)],
     passthrough: &[String],
 ) -> Result<PathBuf, String> {
-    let (env, env_remove) = unit_spawn_environment(
-        cfg,
-        spec,
-        selected_id,
-        mode,
-        project_start,
-        lean_env,
-        cli_env,
-    )
-    .map_err(|error| error.to_string())?;
-    codex_overlay_home_in(
-        cfg,
-        selected_id,
-        &env,
-        &env_remove,
-        cwd.unwrap_or(project_start),
-        passthrough,
-    )
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            unit_grant,
+            cfg,
+            spec,
+            mode,
+            project_start,
+            cwd,
+            lean_env,
+            cli_env,
+            passthrough,
+        );
+        let _ = selected_id;
+        Err(grant::platform_withheld_reason().unwrap_or_default())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(real_home) = unit_grant.codex_home() {
+            return Ok(real_home);
+        }
+        let (env, env_remove) = unit_spawn_environment(
+            cfg,
+            spec,
+            selected_id,
+            mode,
+            project_start,
+            lean_env,
+            cli_env,
+        )
+        .map_err(|error| error.to_string())?;
+        codex_overlay_home_in(
+            cfg,
+            selected_id,
+            &env,
+            &env_remove,
+            cwd.unwrap_or(project_start),
+            passthrough,
+        )
+    }
 }
 
 /// Every `-c` / `--config` override in a Codex argv, in order, as `(key,
@@ -7132,12 +7152,20 @@ fn open_codex_overlay(
     if let Some(isolation) = plan.isolation {
         // A hooks file the home already has that cannot be read is not
         // dropped: the overlay fails, as it does over an unreadable rule.
-        let existing = match std::fs::read_to_string(real_home.join("hooks.json")) {
+        let hooks = real_home.join("hooks.json");
+        let unreadable = |cause: String| {
+            failed(std::io::Error::other(format!(
+                "the Codex home's own `{}` could not be read as JSON ({cause}), so the overlay \
+                 cannot carry its hooks beside the confidentiality domain guard",
+                hooks.display()
+            )))
+        };
+        let existing = match std::fs::read_to_string(&hooks) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(failed(error)),
+            Err(error) => return Err(unreadable(error.to_string())),
             Ok(text) => Some(
                 serde_json::from_str::<serde_json::Value>(&text)
-                    .map_err(|error| failed(std::io::Error::other(error)))?,
+                    .map_err(|error| unreadable(error.to_string()))?,
             ),
         };
         overlay

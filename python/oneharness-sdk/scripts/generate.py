@@ -155,7 +155,10 @@ def type_expression(schema: dict[str, Any] | bool) -> str:
         # A bare `true` subschema takes any JSON: the caller's own content.
         return "Any"
     if not isinstance(schema, dict):
-        raise RuntimeError(f"unsupported input schema {schema!r}")
+        raise RuntimeError(
+            f"unsupported input schema {schema!r}; extend type_expression for it and rerun "
+            "just python-sdk-generate"
+        )
     if "$ref" in schema:
         name = schema["$ref"].rsplit("/", 1)[-1]
         return "dict[str, str]" if name == "HistoryLabels" else "str"

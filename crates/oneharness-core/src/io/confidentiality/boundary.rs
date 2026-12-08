@@ -1,14 +1,16 @@
 //! Resolving the declared domains' guarded paths, and the guard's own command.
+use super::{DomainError, Result};
 use crate::domain::boundary::Guarded;
-use crate::domain::config::{DomainKeyDeclaration, FileConfig};
+use crate::domain::config::{DomainKeyDeclaration, DomainName, FileConfig};
 use std::path::{Path, PathBuf};
 
 /// Every declared domain's guarded paths, in each spelling that names them.
 ///
 /// A root or key held by an environment variable that is unset here names no
-/// path this process could guard; a domain's other paths still are.
-#[must_use]
-pub fn guarded(config: &FileConfig) -> Vec<Guarded> {
+/// path this process could guard; a domain's other paths still are. A root,
+/// key or `protect` path that is not absolute is refused: a path the guard
+/// cannot place is a domain it would silently leave open.
+pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     config
         .domains
@@ -37,19 +39,21 @@ pub fn guarded(config: &FileConfig) -> Vec<Guarded> {
                 .into_iter()
                 .chain(key)
                 .chain(declaration.protect.iter().cloned())
-                .filter(|path| path.is_absolute())
             {
+                if !path.is_absolute() {
+                    return Err(DomainError::Invalid);
+                }
                 for spelling in spellings(&path, home.as_deref()) {
                     if !paths.contains(&spelling) {
                         paths.push(spelling);
                     }
                 }
             }
-            Guarded {
-                name: name.clone(),
+            Ok(Guarded {
+                name: DomainName::try_from(name.clone()).map_err(|_| DomainError::Invalid)?,
                 paths,
                 keyring_service,
-            }
+            })
         })
         .collect()
 }
@@ -107,7 +111,7 @@ fn shell_word(word: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct RunIsolation {
     domains: Vec<Guarded>,
-    own: Option<String>,
+    own: Option<DomainName>,
     /// The guard's command line up to its `--format` value.
     guard: String,
 }
@@ -117,10 +121,22 @@ impl RunIsolation {
     /// domain), or `None` when no other domain is declared. `config_files`
     /// are the files `config` was loaded from: the guard reloads exactly
     /// those, since a sealed child's relocated home discovers none of them.
-    #[must_use]
-    pub fn plan(config: &FileConfig, own: Option<&str>, config_files: &[PathBuf]) -> Option<Self> {
-        let domains = guarded(config);
-        crate::domain::boundary::others(&domains, own).next()?;
+    ///
+    /// # Errors
+    ///
+    /// A declared domain names a path [`guarded`] refuses.
+    pub fn plan(
+        config: &FileConfig,
+        own: Option<&DomainName>,
+        config_files: &[PathBuf],
+    ) -> Result<Option<Self>> {
+        let domains = guarded(config)?;
+        if crate::domain::boundary::others(&domains, own.map(|own| &**own))
+            .next()
+            .is_none()
+        {
+            return Ok(None);
+        }
         let mut guard = format!("{} domain guard", shell_word(&guard_executable()));
         for file in config_files {
             let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
@@ -130,11 +146,11 @@ impl RunIsolation {
             ));
         }
         guard.push_str(" --format");
-        Some(Self {
+        Ok(Some(Self {
             domains,
-            own: own.map(str::to_string),
+            own: own.cloned(),
             guard,
-        })
+        }))
     }
 
     /// Claude Code's per-run `--settings` document.

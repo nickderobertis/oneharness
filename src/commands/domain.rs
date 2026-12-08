@@ -139,8 +139,9 @@ fn export(args: &DomainExportArgs) -> Result<i32, OneharnessError> {
     })
 }
 
-/// Deny on anything this cannot decide: a payload that is not JSON, or a
-/// configuration that does not load, is a call nobody checked.
+/// Deny on anything this cannot decide: a payload that is not a hook payload
+/// carrying a tool's input, or a configuration that does not load or names a
+/// path the guard cannot place, is a call nobody checked.
 fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
     let shape = harness::by_id(args.format.harness_id())
         .and_then(|spec| spec.gate_deny)
@@ -150,10 +151,20 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
         .read_to_string(&mut payload)
         .ok()
         .and_then(|_| serde_json::from_str::<serde_json::Value>(&payload).ok())
-        .zip(merged(&args.config, false).ok())
-        .map(|(payload, config)| {
+        .and_then(|payload| {
+            payload
+                .get("tool_input")
+                .filter(|input| input.is_object())
+                .cloned()
+        })
+        .zip(
+            merged(&args.config, false)
+                .ok()
+                .and_then(|config| confidentiality::guarded(&config).ok()),
+        )
+        .map(|(tool_input, domains)| {
             let own = std::env::var("ONEHARNESS_DOMAIN").ok();
-            boundary::denies(&payload, &confidentiality::guarded(&config), own.as_deref())
+            boundary::denies(&tool_input, &domains, own.as_deref())
         });
     if decided != Some(false) {
         print_text(&format!(

@@ -1146,6 +1146,37 @@ mod tests {
     }
 
     #[test]
+    fn a_reclaimed_orphan_returns_what_codex_wrote_and_never_the_runs_own_hooks() {
+        let root = ScratchDir::new("run-overlay-test-orphan-hooks").unwrap();
+        let real = root.join("real");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("hooks.json"), "the user's own").unwrap();
+        // A second entry, so the overlay holds a link that vouches for `real`.
+        fs::write(real.join("auth.json"), "{}").unwrap();
+        let overlays = root.join("overlays");
+        let mut overlay = RunOverlay::create_in(&overlays).unwrap();
+        let home = overlay.codex_home(&real, "# run\n").unwrap();
+        overlay.codex_hooks("the run's own").unwrap();
+        fs::write(home.join("written-by-codex"), "kept").unwrap();
+        let dir = overlay.path().to_path_buf();
+        // A run killed before it could clean up: its lock is released, and
+        // nothing of its own ran on the way out.
+        FileExt::unlock(&overlay._lock).unwrap();
+        std::mem::forget(overlay);
+
+        assert_eq!(reclaim_under(&overlays), [dir.clone()]);
+        assert!(!dir.exists());
+        assert_eq!(
+            fs::read_to_string(real.join("hooks.json")).unwrap(),
+            "the user's own"
+        );
+        assert_eq!(
+            fs::read_to_string(real.join("written-by-codex")).unwrap(),
+            "kept"
+        );
+    }
+
+    #[test]
     fn only_an_overlay_whose_owner_is_gone_is_reclaimed() {
         let root = ScratchDir::new("run-overlay-test-root").unwrap();
         let live = root.join(format!("{PREFIX}{TAG}live"));

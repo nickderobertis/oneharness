@@ -255,12 +255,22 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
         // the guard cannot read is denied rather than waved through.
         let unrelated = shell_call(&format!("ls {}", world.s("project")));
         assert!(!asked(None, &unrelated) && !asked(Some("alpha"), &unrelated));
-        let mut unreadable = world.cli();
-        unreadable
-            .args(["domain", "guard", "--format", format, "--config"])
-            .arg(world.config());
-        let output = piped(&mut unreadable, "not a hook payload");
-        assert!(denied(&String::from_utf8(output.stdout).unwrap(), &world));
+        for unreadable in ["not a hook payload", "null", "{}", r#"{"tool_input":null}"#] {
+            let mut guard = world.cli();
+            guard
+                .args(["domain", "guard", "--format", format, "--config"])
+                .arg(world.config());
+            let output = piped(&mut guard, unreadable);
+            assert!(
+                denied(&String::from_utf8(output.stdout).unwrap(), &world),
+                "{format}: {unreadable}"
+            );
+        }
+        // So is every call when the configuration itself cannot be loaded.
+        assert!(denied(
+            &world.guard("no-such-config.toml", format, None, &unrelated),
+            &world
+        ));
 
         // A keyring lookup passes only inside the domain whose service it names.
         let keyring = |own: Option<&str>, command: &str| {
@@ -476,6 +486,58 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     assert!(world.run("codex", &[], &[]).status.success());
     assert!(!world.path("codex-home/hooks.json").exists());
 
+    // A run-level grant and the isolation share the overlay's one rules file.
+    std::fs::create_dir_all(world.path("bin")).unwrap();
+    std::fs::write(world.path("bin/granted"), "#!/bin/sh\n").unwrap();
+    let declared = std::fs::read_to_string(world.config()).unwrap();
+    std::fs::write(
+        world.config(),
+        format!(
+            "allowed_tools = ['Bash({}:*)']\n{declared}",
+            world.s("bin/granted")
+        ),
+    )
+    .unwrap();
+    std::fs::remove_file(&snapshot).unwrap();
+    let granted = world.run(
+        "codex",
+        &[("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap())],
+        &[],
+    );
+    assert!(granted.status.success(), "{granted:?}");
+    let both = std::fs::read_to_string(&snapshot).unwrap();
+    assert!(
+        both.contains(&format!(
+            "{}\\\"], decision=\\\"allow\\\"",
+            world.s("bin/granted")
+        )),
+        "{both}"
+    );
+    assert!(
+        both.contains(&format!(
+            "{}\\\"], decision=\\\"forbidden\\\"",
+            world.s("beta")
+        )),
+        "{both}"
+    );
+    std::fs::write(world.config(), &declared).unwrap();
+
+    // A hooks file of the home's own that cannot be read stops the run before
+    // anything spawns: the overlay would otherwise drop the user's hooks.
+    std::fs::write(world.path("codex-home/hooks.json"), "not a hooks file").unwrap();
+    std::fs::remove_file(world.path("argv")).unwrap();
+    let refused = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("hooks.json` could not be read as JSON"),
+        "{refused:?}"
+    );
+    // The only Codex process there was is the version probe that precedes
+    // every overlay: no turn (`codex exec`) was started.
+    let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
+    assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+    std::fs::remove_file(world.path("codex-home/hooks.json")).unwrap();
+
     // A Codex run that cannot be given an overlay says the rules are withheld.
     let homeless = world.run("codex", &[("CODEX_HOME", &world.s("no-such-home"))], &[]);
     assert!(homeless.status.success(), "{homeless:?}");
@@ -489,7 +551,7 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     // credential check is not this change's), so nothing is handed to a
     // process here. What a Codex run in alpha is handed is read through the
     // plan the run engine itself builds its overlay from.
-    std::fs::remove_file(world.path("argv")).unwrap();
+    let _ = std::fs::remove_file(world.path("argv"));
     let sealed = world.run(
         "codex:cleared",
         &[
@@ -503,7 +565,10 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     assert!(!world.path("argv").exists());
     let config: FileConfig =
         toml::from_str(&std::fs::read_to_string(world.config()).unwrap()).unwrap();
-    let plan = RunIsolation::plan(&config, Some("alpha"), &[world.config()]).unwrap();
+    let alpha = oneharness_core::domain::config::DomainName::try_from("alpha".to_string()).unwrap();
+    let plan = RunIsolation::plan(&config, Some(&alpha), &[world.config()])
+        .unwrap()
+        .unwrap();
     let (rules, hooks) = (plan.codex_rules(), plan.codex_hooks(None).to_string());
     for suffix in ["", ".key", "-protected"] {
         let beta = world.s(&format!("beta{suffix}"));
@@ -549,4 +614,52 @@ fn a_run_with_no_other_domain_declared_is_handed_nothing() {
     assert!(output.status.success(), "{output:?}");
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert!(!argv.lines().any(|arg| arg == "--settings"), "{argv}");
+}
+
+#[test]
+fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() {
+    let world = World::new("spellings");
+    // A root under the home directory, a root reached through a link, and a
+    // root and key the environment names.
+    std::fs::create_dir_all(world.path("real-store/held")).unwrap();
+    std::os::unix::fs::symlink(world.path("real-store"), world.path("linked-store")).unwrap();
+    std::fs::write(
+        world.path("spellings.toml"),
+        format!(
+            "[domains.homed]\nroot = '{}'\nkey = {{ keyring = {{ service = 's', account = 'a' }} }}\n\
+             [domains.linked]\nroot = '{}'\nkey = {{ keyring = {{ service = 't', account = 'a' }} }}\n\
+             [domains.named]\nroot_from = 'GUARD_ROOT'\nkey = {{ file_from = 'GUARD_KEY' }}\n",
+            world.s("home/vault"),
+            world.s("linked-store/held"),
+        ),
+    )
+    .unwrap();
+    let asked = |envs: &[(&str, &str)], command: &str| {
+        let mut guard = world.cli();
+        guard
+            .args(["domain", "guard", "--format", "claude-code", "--config"])
+            .arg(world.path("spellings.toml"))
+            .envs(envs.iter().copied());
+        let output = piped(&mut guard, &shell_call(command).to_string());
+        denied(&String::from_utf8(output.stdout).unwrap(), &world)
+    };
+    let (root, key) = (world.s("named-root"), world.s("named.key"));
+    let named = [("GUARD_ROOT", root.as_str()), ("GUARD_KEY", key.as_str())];
+    for command in [
+        "cat ~/vault/history/session".to_string(),
+        "ls \"$HOME/vault\"".to_string(),
+        format!("cat {}/held/session", world.s("real-store")),
+        format!("cat {}/held/session", world.s("linked-store")),
+        format!("ls {root}/live"),
+        format!("cat {key}"),
+    ] {
+        assert!(asked(&named, &command), "{command}");
+    }
+    let unrelated = format!("ls {}", world.s("project"));
+    assert!(!asked(&named, &unrelated));
+    // A variable left unset names no path here; the other domains still hold.
+    assert!(!asked(&[], &format!("ls {root}/live")));
+    assert!(asked(&[], "cat ~/vault/key"));
+    // A variable holding a path the guard cannot place leaves no call checked.
+    assert!(asked(&[("GUARD_ROOT", "relative/root")], &unrelated));
 }

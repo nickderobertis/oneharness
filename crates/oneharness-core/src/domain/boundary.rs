@@ -16,13 +16,32 @@ use serde_json::{json, Value};
 /// is an outward string, held to classification alone.
 pub const DENY_REASON: &str = "blocked by a confidentiality domain boundary";
 
-/// The executables a Codex rule forbids from taking a guarded path as their
+/// The file commands a Codex rule forbids from taking a guarded path as their
 /// first argument. A `prefix_rule` matches whole leading tokens only, so this
 /// stops the plain spelling and nothing more; `domain guard` is what matches a
 /// path anywhere in a call.
-const PATH_READERS: [&str; 12] = [
+const PATH_COMMANDS: [&str; 12] = [
     "cat", "ls", "head", "tail", "less", "cp", "mv", "rm", "grep", "find", "tar", "cd",
 ];
+
+/// One spelling of a guarded path: never empty, and free of control
+/// characters, so it is something a tool input can name and a rule can quote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardedPath(String);
+
+impl GuardedPath {
+    /// `spelling` as a guarded path, or `None` when it is not one.
+    #[must_use]
+    pub fn new(spelling: &str) -> Option<Self> {
+        (!spelling.is_empty() && !spelling.chars().any(char::is_control))
+            .then(|| Self(spelling.to_string()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// One declared domain as the boundary sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +49,7 @@ pub struct Guarded {
     pub name: DomainName,
     /// The root, key file and `protect` paths, each in every spelling that
     /// names it (declared, canonical, home-relative).
-    pub paths: Vec<String>,
+    pub paths: Vec<GuardedPath>,
     /// The keyring service holding the key, when the key is a keyring entry.
     pub keyring_service: Option<String>,
 }
@@ -38,11 +57,11 @@ pub struct Guarded {
 /// The domains a process inside `own` (or outside every domain) is held out of.
 pub fn others<'a>(
     domains: &'a [Guarded],
-    own: Option<&'a str>,
+    own: Option<&'a DomainName>,
 ) -> impl Iterator<Item = &'a Guarded> {
     domains
         .iter()
-        .filter(move |domain| Some(&*domain.name) != own)
+        .filter(move |domain| Some(&domain.name) != own)
 }
 
 fn word_byte(byte: u8) -> bool {
@@ -51,13 +70,13 @@ fn word_byte(byte: u8) -> bool {
 
 /// Whether `text` names `path` or anything beneath it: the path followed by
 /// the end of a word, so `/d/phi` is not named by `/d/phi-2`.
-fn names_path(text: &str, path: &str) -> bool {
-    !path.is_empty()
-        && text.match_indices(path).any(|(start, _)| {
-            text.as_bytes()
-                .get(start + path.len())
-                .is_none_or(|next| !word_byte(*next))
-        })
+fn names_path(text: &str, path: &GuardedPath) -> bool {
+    let path = path.as_str();
+    text.match_indices(path).any(|(start, _)| {
+        text.as_bytes()
+            .get(start + path.len())
+            .is_none_or(|next| !word_byte(*next))
+    })
 }
 
 /// Whether `text` holds `word` as a whole word.
@@ -94,13 +113,13 @@ fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
 /// names a path of another declared domain, or runs a keyring lookup other
 /// than one naming the keyring service of `own` and no other domain's.
 #[must_use]
-pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&str>) -> bool {
+pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
     let mut texts = Vec::new();
     strings(tool_input, &mut texts);
     let service = |domain: &'_ Guarded| domain.keyring_service.clone();
     let own_service = domains
         .iter()
-        .find(|domain| Some(&*domain.name) == own)
+        .find(|domain| Some(&domain.name) == own)
         .and_then(service);
     texts.into_iter().any(|text| {
         let path = others(domains, own)
@@ -121,11 +140,14 @@ pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&str>) -> boo
 /// other declared domain: a `Read` and an `Edit` deny for each guarded path
 /// and everything beneath it, and the guard as a `PreToolUse` hook.
 #[must_use]
-pub fn claude_settings(domains: &[Guarded], own: Option<&str>, guard: &str) -> Value {
+pub fn claude_settings(domains: &[Guarded], own: Option<&DomainName>, guard: &str) -> Value {
     let mut deny = Vec::new();
     for path in others(domains, own).flat_map(|domain| &domain.paths) {
         // Claude Code spells an absolute filesystem path `//<path>`.
-        let rooted = format!("//{}", path.replace('\\', "/").trim_start_matches('/'));
+        let rooted = format!(
+            "//{}",
+            path.as_str().replace('\\', "/").trim_start_matches('/')
+        );
         for tool in ["Read", "Edit"] {
             deny.push(format!("{tool}({rooted})"));
             deny.push(format!("{tool}({rooted}/**)"));
@@ -141,11 +163,11 @@ pub fn claude_settings(domains: &[Guarded], own: Option<&str>, guard: &str) -> V
 }
 
 /// The Codex exec-policy statements of the same isolation: each keyring
-/// lookup command forbidden, and each [`PATH_READERS`] executable forbidden
-/// from taking a guarded path as its first argument. A path holding a control
-/// character has no Starlark literal and is left to the guard.
+/// lookup command forbidden, and each [`PATH_COMMANDS`] executable forbidden
+/// from taking a guarded path as its first argument. A [`GuardedPath`] holds
+/// no control character, so its JSON string literal is a Starlark one too.
 #[must_use]
-pub fn codex_rules(domains: &[Guarded], own: Option<&str>) -> String {
+pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
     let literal = |text: &str| Value::String(text.to_string()).to_string();
     let mut rules = String::from("\n# Confidentiality domain boundary.\n");
     for lookup in [
@@ -159,15 +181,15 @@ pub fn codex_rules(domains: &[Guarded], own: Option<&str>) -> String {
             pattern.join(", ")
         ));
     }
-    let readers: Vec<String> = PATH_READERS.iter().map(|reader| literal(reader)).collect();
+    let commands: Vec<String> = PATH_COMMANDS
+        .iter()
+        .map(|command| literal(command))
+        .collect();
     for path in others(domains, own).flat_map(|domain| &domain.paths) {
-        if path.chars().any(char::is_control) {
-            continue;
-        }
         rules.push_str(&format!(
             "prefix_rule(pattern=[[{}], {}], decision=\"forbidden\")\n",
-            readers.join(", "),
-            literal(path)
+            commands.join(", "),
+            literal(path.as_str())
         ));
     }
     rules
@@ -197,16 +219,23 @@ mod tests {
         DomainName::try_from(name.to_string()).unwrap()
     }
 
+    fn paths(spellings: &[&str]) -> Vec<GuardedPath> {
+        spellings
+            .iter()
+            .map(|spelling| GuardedPath::new(spelling).unwrap())
+            .collect()
+    }
+
     fn domains() -> Vec<Guarded> {
         vec![
             Guarded {
                 name: name("a"),
-                paths: vec!["/d/a".into(), "/keys/a".into()],
+                paths: paths(&["/d/a", "/keys/a"]),
                 keyring_service: Some("svc-a".into()),
             },
             Guarded {
                 name: name("a-2"),
-                paths: vec!["/d/a-2".into()],
+                paths: paths(&["/d/a-2"]),
                 keyring_service: Some("svc-a-2".into()),
             },
         ]
@@ -229,7 +258,15 @@ mod tests {
             ("ls /d/a-2/live", Some("a"), true),
             ("ls /d/about", None, false),
         ] {
-            assert_eq!(denies(&call(command), &domains, own), denied, "{command}");
+            assert_eq!(
+                denies(&call(command), &domains, own.map(name).as_ref()),
+                denied,
+                "{command}"
+            );
+        }
+        // A guarded path is one a tool input can name and a rule can quote.
+        for refused in ["", "/d/a\n", "/d/\u{7}a"] {
+            assert_eq!(GuardedPath::new(refused), None, "{refused:?}");
         }
         // Every string of the input is read, however deep it sits.
         assert!(denies(
@@ -263,14 +300,18 @@ mod tests {
             ("cmdkey.exe /list", Some("a"), true),
             ("echo my-secret-tool-notes", None, false),
         ] {
-            assert_eq!(denies(&call(command), &domains, own), denied, "{command}");
+            assert_eq!(
+                denies(&call(command), &domains, own.map(name).as_ref()),
+                denied,
+                "{command}"
+            );
         }
     }
 
     #[test]
     fn each_harness_is_handed_every_other_domains_paths_and_none_of_its_own() {
         let domains = domains();
-        let settings = claude_settings(&domains, Some("a"), "oh domain guard");
+        let settings = claude_settings(&domains, Some(&name("a")), "oh domain guard");
         assert_eq!(
             settings["permissions"]["deny"],
             json!([
@@ -284,7 +325,7 @@ mod tests {
             settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
             "oh domain guard"
         );
-        let rules = codex_rules(&domains, Some("a"));
+        let rules = codex_rules(&domains, Some(&name("a")));
         assert!(rules.contains("\"/d/a-2\"], decision=\"forbidden\""));
         assert!(!rules.contains("\"/d/a\""));
         assert!(rules.contains("prefix_rule(pattern=[\"secret-tool\"], decision=\"forbidden\")"));

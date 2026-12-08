@@ -377,6 +377,61 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         "{file} outlived its run"
     );
 
+    // A configuration path a shell would split or expand reaches the guard
+    // whole: the registered command quotes it.
+    let spaced = world.path("a dir/it's here");
+    std::fs::create_dir_all(&spaced).unwrap();
+    std::fs::copy(world.config(), spaced.join("oneharness.toml")).unwrap();
+    let quoted = world
+        .cli()
+        .args([
+            "run",
+            "--harness",
+            "claude-code",
+            "--prompt",
+            "work",
+            "--format",
+            "json",
+        ])
+        .arg("--config")
+        .arg(spaced.join("oneharness.toml"))
+        .arg("--cwd")
+        .arg(world.path("project"))
+        .arg("--bin")
+        .arg(format!(
+            "claude-code={}",
+            binary("oneharness-mock-harness").display()
+        ))
+        .env("MOCK_SETTINGS_RECORD", &record)
+        .output()
+        .unwrap();
+    let quoted = settings(&quoted);
+    let mut registered = Command::new("sh");
+    registered
+        .args([
+            "-c",
+            quoted["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap(),
+        ])
+        .current_dir(world.path("home"));
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("ONEHARNESS_") {
+            registered.env_remove(key);
+        }
+    }
+    for (command, expected) in [
+        (format!("cat {}/x", world.s("beta")), true),
+        (format!("ls {}", world.s("project")), false),
+    ] {
+        let answered = piped(&mut registered, &shell_call(&command).to_string());
+        assert_eq!(
+            denied(&String::from_utf8_lossy(&answered.stdout), &world),
+            expected,
+            "{command}: {answered:?}"
+        );
+    }
+
     // A mocked run's own hook rides the same settings file as the guard.
     let spied = settings(&world.run(
         "claude-code",
@@ -524,18 +579,21 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
 
     // A hooks file of the home's own that cannot be read stops the run before
     // anything spawns: the overlay would otherwise drop the user's hooks.
-    std::fs::write(world.path("codex-home/hooks.json"), "not a hooks file").unwrap();
-    std::fs::remove_file(world.path("argv")).unwrap();
-    let refused = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
-    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("hooks.json` could not be read as JSON"),
-        "{refused:?}"
-    );
-    // The only Codex process there was is the version probe that precedes
-    // every overlay: no turn (`codex exec`) was started.
-    let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
-    assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+    for unreadable in ["not a hooks file", "[]", r#"{"hooks":{"PreToolUse":{}}}"#] {
+        std::fs::write(world.path("codex-home/hooks.json"), unreadable).unwrap();
+        let _ = std::fs::remove_file(world.path("argv"));
+        let refused = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
+        assert_eq!(refused.status.code(), Some(2), "{unreadable}: {refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("hooks.json` could not be read as JSON"),
+            "{unreadable}: {refused:?}"
+        );
+        // The only Codex process there was is the version probe that precedes
+        // every overlay: no turn (`codex exec`) was started.
+        let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
+        assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+    }
     std::fs::remove_file(world.path("codex-home/hooks.json")).unwrap();
 
     // A Codex run that cannot be given an overlay says the rules are withheld.
@@ -661,5 +719,10 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert!(!asked(&[], &format!("ls {root}/live")));
     assert!(asked(&[], "cat ~/vault/key"));
     // A variable holding a path the guard cannot place leaves no call checked.
-    assert!(asked(&[("GUARD_ROOT", "relative/root")], &unrelated));
+    for unplaceable in ["relative/root", "/a/root\nwith a line break"] {
+        assert!(
+            asked(&[("GUARD_ROOT", unplaceable)], &unrelated),
+            "{unplaceable:?}"
+        );
+    }
 }

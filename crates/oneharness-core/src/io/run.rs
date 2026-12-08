@@ -7165,7 +7165,22 @@ fn open_codex_overlay(
             Err(error) => return Err(unreadable(error.to_string())),
             Ok(text) => Some(
                 serde_json::from_str::<serde_json::Value>(&text)
-                    .map_err(|error| unreadable(error.to_string()))?,
+                    .map_err(|error| unreadable(error.to_string()))
+                    .and_then(|document| {
+                        // Merging over any other shape would replace what is
+                        // there instead of joining it.
+                        let groups = document.get("hooks").map(|hooks| {
+                            hooks.is_object()
+                                && hooks
+                                    .get("PreToolUse")
+                                    .is_none_or(serde_json::Value::is_array)
+                        });
+                        if document.is_object() && groups != Some(false) {
+                            Ok(document)
+                        } else {
+                            Err(unreadable("it is not a hooks document".to_string()))
+                        }
+                    })?,
             ),
         };
         overlay

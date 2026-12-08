@@ -2,7 +2,7 @@
 //! its boundary: export checks, the guard hook, and `exec`.
 use crate::cli::{DomainArgs, DomainCommand, DomainExecArgs, DomainExportArgs, DomainGuardArgs};
 use crate::commands::{print_json, print_text};
-use oneharness_core::domain::config::FileConfig;
+use oneharness_core::domain::config::{DomainName, FileConfig, SealedId};
 use oneharness_core::domain::{boundary, gate, harness};
 use oneharness_core::errors::OneharnessError;
 use oneharness_core::io::confidentiality::{
@@ -74,7 +74,7 @@ pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
 struct ExportInput {
     content: serde_json::Value,
     #[serde(default)]
-    history_ids: Vec<String>,
+    history_ids: Vec<SealedId>,
 }
 
 fn export(args: &DomainExportArgs) -> Result<i32, OneharnessError> {
@@ -92,7 +92,7 @@ fn export(args: &DomainExportArgs) -> Result<i32, OneharnessError> {
                 .into(),
         )
     })?;
-    let mut history_ids = input.history_ids;
+    let mut history_ids: Vec<String> = input.history_ids.into_iter().map(String::from).collect();
     if args.live_history {
         let live = domain
             .inherited_live()
@@ -163,8 +163,11 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
                 .and_then(|config| confidentiality::guarded(&config).ok()),
         )
         .map(|(tool_input, domains)| {
-            let own = std::env::var("ONEHARNESS_DOMAIN").ok();
-            boundary::denies(&tool_input, &domains, own.as_deref())
+            // A value that is no domain name is inside no domain.
+            let own = std::env::var("ONEHARNESS_DOMAIN")
+                .ok()
+                .and_then(|name| DomainName::try_from(name).ok());
+            boundary::denies(&tool_input, &domains, own.as_ref())
         });
     if decided != Some(false) {
         print_text(&format!(

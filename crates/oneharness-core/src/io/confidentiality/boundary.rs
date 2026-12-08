@@ -1,6 +1,6 @@
 //! Resolving the declared domains' guarded paths, and the guard's own command.
 use super::{DomainError, Result};
-use crate::domain::boundary::Guarded;
+use crate::domain::boundary::{Guarded, GuardedPath};
 use crate::domain::config::{DomainKeyDeclaration, DomainName, FileConfig};
 use std::path::{Path, PathBuf};
 
@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 ///
 /// A root or key held by an environment variable that is unset here names no
 /// path this process could guard; a domain's other paths still are. A root,
-/// key or `protect` path that is not absolute is refused: a path the guard
-/// cannot place is a domain it would silently leave open.
+/// key or `protect` path that is not absolute, or holds a control character,
+/// is refused: a path the guard cannot place is a domain it would silently
+/// leave open.
 pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     config
@@ -44,6 +45,7 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
                     return Err(DomainError::Invalid);
                 }
                 for spelling in spellings(&path, home.as_deref()) {
+                    let spelling = GuardedPath::new(&spelling).ok_or(DomainError::Invalid)?;
                     if !paths.contains(&spelling) {
                         paths.push(spelling);
                     }
@@ -77,19 +79,21 @@ fn spellings(path: &Path, home: Option<&Path>) -> Vec<String> {
     spelled
 }
 
-/// The oneharness executable a per-run guard hook runs: this process when it
-/// is the CLI, else the `oneharness` on `PATH` (a library embedder's own
-/// executable has no `domain guard`), else the bare name for the hook's own
-/// shell to resolve.
-fn guard_executable() -> String {
-    let cli = std::env::current_exe().ok().filter(|exe| {
-        exe.file_stem()
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("oneharness"))
-    });
-    cli.or_else(|| which::which("oneharness").ok()).map_or_else(
-        || "oneharness".into(),
-        |exe| exe.to_string_lossy().into_owned(),
-    )
+/// The oneharness executable a per-run guard hook runs: `current` (this
+/// process) when it is the CLI, else the `oneharness` that `on_path` finds (a
+/// library embedder's own executable has no `domain guard`), else the bare
+/// name for the hook's own shell to resolve.
+fn guard_executable(current: Option<PathBuf>, on_path: impl FnOnce() -> Option<PathBuf>) -> String {
+    current
+        .filter(|exe| {
+            exe.file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("oneharness"))
+        })
+        .or_else(on_path)
+        .map_or_else(
+            || "oneharness".into(),
+            |exe| exe.to_string_lossy().into_owned(),
+        )
 }
 
 /// `word` as one POSIX shell word: a harness runs its hook command through a shell.
@@ -131,13 +135,16 @@ impl RunIsolation {
         config_files: &[PathBuf],
     ) -> Result<Option<Self>> {
         let domains = guarded(config)?;
-        if crate::domain::boundary::others(&domains, own.map(|own| &**own))
+        if crate::domain::boundary::others(&domains, own)
             .next()
             .is_none()
         {
             return Ok(None);
         }
-        let mut guard = format!("{} domain guard", shell_word(&guard_executable()));
+        let executable = guard_executable(std::env::current_exe().ok(), || {
+            which::which("oneharness").ok()
+        });
+        let mut guard = format!("{} domain guard", shell_word(&executable));
         for file in config_files {
             let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
             guard.push_str(&format!(
@@ -158,7 +165,7 @@ impl RunIsolation {
     pub fn claude_settings(&self) -> serde_json::Value {
         crate::domain::boundary::claude_settings(
             &self.domains,
-            self.own.as_deref(),
+            self.own.as_ref(),
             &format!("{} claude-code", self.guard),
         )
     }
@@ -166,12 +173,38 @@ impl RunIsolation {
     /// The statements joining a Codex run's per-run overlay rules file.
     #[must_use]
     pub fn codex_rules(&self) -> String {
-        crate::domain::boundary::codex_rules(&self.domains, self.own.as_deref())
+        crate::domain::boundary::codex_rules(&self.domains, self.own.as_ref())
     }
 
     /// The overlay home's `hooks.json`, over the real home's own (`existing`).
     #[must_use]
     pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {
         crate::domain::boundary::codex_hooks(existing, &format!("{} codex", self.guard))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guard_runs_the_cli_and_never_an_embedders_own_executable() {
+        let cli = PathBuf::from("/opt/bin/oneharness");
+        let found = || Some(PathBuf::from("/usr/bin/oneharness"));
+        assert_eq!(guard_executable(Some(cli), found), "/opt/bin/oneharness");
+        // An embedder's executable has no `domain guard`: the CLI on PATH is
+        // what its runs register, and the bare name where there is none.
+        let embedder = || Some(PathBuf::from("/opt/bin/orchestrator"));
+        assert_eq!(guard_executable(embedder(), found), "/usr/bin/oneharness");
+        assert_eq!(guard_executable(embedder(), || None), "oneharness");
+        assert_eq!(guard_executable(None, || None), "oneharness");
+    }
+
+    #[test]
+    fn a_hook_word_is_quoted_whenever_a_shell_would_split_or_expand_it() {
+        assert_eq!(shell_word("/opt/bin/oneharness"), "/opt/bin/oneharness");
+        assert_eq!(shell_word("C:\\bin\\oh.exe"), "C:/bin/oh.exe");
+        assert_eq!(shell_word("/a dir/it's $HOME"), r"'/a dir/it'\''s $HOME'");
+        assert_eq!(shell_word(""), "''");
     }
 }

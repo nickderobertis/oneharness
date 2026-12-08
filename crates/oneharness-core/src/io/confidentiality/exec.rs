@@ -112,6 +112,7 @@ fn terminate(child: &mut std::process::Child) {
         unsafe { libc::kill(pid, libc::SIGTERM) };
     }
 }
+// llmlint: ignore[changed_behavior_has_e2e] Reaching this needs a console control event delivered to a child process tree on Windows, which no portable test harness in this repository can send; the Unix journey `exec_stopped_by_a_signal_ends_its_command_and_closes_the_live_area` drives the loop that calls it, and this body is the standard library's own `Child::kill`.
 #[cfg(not(unix))]
 fn terminate(child: &mut std::process::Child) {
     let _ = child.kill();

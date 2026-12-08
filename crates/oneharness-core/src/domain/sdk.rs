@@ -462,6 +462,8 @@ pub struct RunOptions {
 #[serde(untagged)]
 #[schemars(rename = "HistoryLookup")]
 pub enum HistoryLookup {
+    /// Decrypt a named domain archive.
+    Domain(DomainHistoryLookup),
     /// Select the most recent session.
     Last(HistoryLookupByLast),
     /// Select the session named by `session`.
@@ -473,10 +475,6 @@ pub enum HistoryLookup {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename = "HistoryLookupByLast")]
 pub struct HistoryLookupByLast {
-    /// Decrypt a session from this confidentiality domain.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "crate::domain::config::DomainName")]
-    pub domain: Option<crate::domain::config::DomainName>,
     /// Select the most recent session. Only `true` selects, so this variant
     /// accepts no other value.
     pub last: LiteralTrue,
@@ -523,10 +521,6 @@ pub struct HistoryLookupByLast {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename = "HistoryLookupBySession")]
 pub struct HistoryLookupBySession {
-    /// Decrypt a session from this confidentiality domain.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "crate::domain::config::DomainName")]
-    pub domain: Option<crate::domain::config::DomainName>,
     /// The oneharness-derived session name recorded by `run --history`. This is
     /// the name that selects, so it must be non-empty.
     pub session: NonEmptyString,
@@ -1260,7 +1254,6 @@ mod tests {
     #[test]
     fn history_lookup_optional_fields_round_trip_and_are_omitted_when_absent() {
         let lookup = HistoryLookup::Session(HistoryLookupBySession {
-            domain: None,
             session: non_empty("node-session"),
             last: None,
             project: None,
@@ -1287,25 +1280,24 @@ mod tests {
 
     #[test]
     fn history_lookup_domain_round_trips_and_refuses_malformed_names() {
-        for selector in [
-            serde_json::json!({"session":"session"}),
-            serde_json::json!({"last":true}),
+        let value = serde_json::json!({"domain":"synthetic","session":"session"});
+        let parsed: HistoryLookup = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+        for invalid in ["", "Uppercase", "space name", "../escape"] {
+            let value = serde_json::json!({"domain":invalid,"session":"session"});
+            assert!(serde_json::from_value::<HistoryLookup>(value).is_err());
+        }
+        for value in [
+            serde_json::json!({"domain":"synthetic","last":true}),
+            serde_json::json!({"domain":"synthetic","session":"session","last":true}),
         ] {
-            let mut value = selector.clone();
-            value["domain"] = serde_json::json!("synthetic");
-            let parsed: HistoryLookup = serde_json::from_value(value.clone()).unwrap();
-            assert_eq!(serde_json::to_value(parsed).unwrap(), value);
-            for invalid in ["", "Uppercase", "space name", "../escape"] {
-                value["domain"] = serde_json::json!(invalid);
-                assert!(serde_json::from_value::<HistoryLookup>(value.clone()).is_err());
-            }
+            assert!(serde_json::from_value::<HistoryLookup>(value).is_err());
         }
     }
 
     #[test]
     fn history_lookup_by_last_round_trips_without_a_session() {
         let lookup = HistoryLookup::Last(HistoryLookupByLast {
-            domain: None,
             last: LiteralTrue,
             session: None,
             project: Some("oneharness".to_string()),
@@ -1347,7 +1339,6 @@ mod tests {
             serde_json::from_value::<HistoryLookup>(serde_json::json!({ "session": "x" }))
                 .expect("a named session selects"),
             HistoryLookup::Session(HistoryLookupBySession {
-                domain: None,
                 session: non_empty("x"),
                 last: None,
                 project: None,
@@ -1363,7 +1354,6 @@ mod tests {
             serde_json::from_value::<HistoryLookup>(serde_json::json!({ "last": true }))
                 .expect("the last session selects"),
             HistoryLookup::Last(HistoryLookupByLast {
-                domain: None,
                 last: LiteralTrue,
                 session: None,
                 project: None,
@@ -1388,7 +1378,6 @@ mod tests {
             )
             .expect("last selects even when a name is present"),
             HistoryLookup::Last(HistoryLookupByLast {
-                domain: None,
                 last: LiteralTrue,
                 session: Some("x".to_string()),
                 project: None,
@@ -1408,7 +1397,6 @@ mod tests {
             )
             .expect("an explicit `last: false` selects the name"),
             HistoryLookup::Session(HistoryLookupBySession {
-                domain: None,
                 session: non_empty("x"),
                 last: Some(false),
                 project: None,
@@ -1432,7 +1420,6 @@ mod tests {
             )
             .expect("an unselected name is unconstrained"),
             HistoryLookup::Last(HistoryLookupByLast {
-                domain: None,
                 last: LiteralTrue,
                 session: Some(String::new()),
                 project: None,
@@ -1485,14 +1472,19 @@ mod tests {
         let document = schema.as_value();
         assert_eq!(
             document["anyOf"].as_array().map(Vec::len),
-            Some(2),
-            "a lookup selects a session in exactly two ways"
+            Some(3),
+            "a lookup selects a sealed archive, the last session, or a named session"
         );
 
-        // `Last` is first, so a consumer matching the union in order gives
+        let sealed = union_variant(document, 0);
+        assert_eq!(sealed["required"], serde_json::json!(["domain", "session"]));
+        assert_eq!(sealed["additionalProperties"], false);
+        assert!(sealed["properties"].get("last").is_none());
+
+        // `Last` precedes ordinary named lookups, so consumers give
         // `last: true` the priority it has always had over a name. The name it
         // carries never selects, so it stays unconstrained.
-        let by_last = union_variant(document, 0);
+        let by_last = union_variant(document, 1);
         assert_eq!(by_last["additionalProperties"], serde_json::json!(false));
         assert_eq!(by_last["required"], serde_json::json!(["last"]));
         assert_eq!(by_last["properties"]["last"]["const"], true);
@@ -1501,7 +1493,7 @@ mod tests {
 
         // Only the name that selects is constrained, and `last` stays an
         // ordinary boolean so a caller holding one can pass it through.
-        let by_session = union_variant(document, 1);
+        let by_session = union_variant(document, 2);
         assert_eq!(by_session["additionalProperties"], serde_json::json!(false));
         assert_eq!(by_session["required"], serde_json::json!(["session"]));
         assert_eq!(by_session["properties"]["session"]["type"], "string");
@@ -1589,7 +1581,7 @@ pub struct DomainInitReport {
 }
 
 /// Read a sealed archive rather than the shared history display view.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DomainHistoryLookup {

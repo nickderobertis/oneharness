@@ -552,11 +552,15 @@ describe("OneHarness", () => {
 			env: { MOCK_STDOUT: '{"type":"result","result":"domain-sdk-reply"}' },
 			timeoutSeconds: 5,
 		});
-		const id = (
-			JSON.parse((await readFile(pointer, "utf8")).trim()) as {
-				history_id: string;
-			}
-		).history_id;
+		const id = (await runner.historyPointers({ file: pointer })).pointers[0]
+			?.history_id;
+		if (!id) throw new Error("sealed run wrote no history pointer");
+		const ordinary = await runner.history({
+			domain: undefined,
+			session: id,
+			historyDir: resolve(directory, "shared"),
+		});
+		expect(ordinary[0]?.history_id).toBe(id);
 		const archive = await runner.history({
 			domain: "hidden",
 			session: id,

@@ -2201,6 +2201,7 @@ export const HistoryListOptionsSchema: z.ZodType<HistoryListOptions> = z.strictO
 });
 
 export const HistoryLookupSchema: z.ZodType<HistoryLookup> = z.union([
+  z.lazy(() => DomainHistoryLookupSchema),
   z.lazy(() => HistoryLookupByLastSchema),
   z.lazy(() => HistoryLookupBySessionSchema),
 ]);
@@ -2209,7 +2210,6 @@ export const HistoryLookupByLastSchema: z.ZodType<HistoryLookupByLast> = z.stric
   all: z.boolean().optional(),
   allProjects: z.boolean().optional(),
   config: z.array(z.string()).optional(),
-  domain: z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")).optional(),
   historyDir: z.string().optional(),
   last: z.literal(true).refine((value) => value !== undefined, { message: "Required" }),
   noConfig: z.boolean().optional(),
@@ -2222,7 +2222,6 @@ export const HistoryLookupBySessionSchema: z.ZodType<HistoryLookupBySession> = z
   all: z.boolean().optional(),
   allProjects: z.boolean().optional(),
   config: z.array(z.string()).optional(),
-  domain: z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")).optional(),
   historyDir: z.string().optional(),
   last: z.boolean().optional(),
   noConfig: z.boolean().optional(),

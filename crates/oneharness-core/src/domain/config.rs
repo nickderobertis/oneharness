@@ -882,6 +882,7 @@ fn refuse_codex_launch_keys_elsewhere(id: &str, h: &HarnessConfig) -> Result<(),
 /// The shared grammar for configured domain identities.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[non_exhaustive]
 pub struct DomainName(String);
 impl From<DomainName> for String {
     fn from(name: DomainName) -> Self {

@@ -1033,7 +1033,7 @@ export class OneHarness {
 	): Promise<HistoryShowEntries>;
 	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string>;
 	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string> {
-		if (lookup.domain !== undefined) {
+		if ("domain" in lookup && lookup.domain !== undefined) {
 			const input = parseContract(
 				DomainHistoryLookupSchema,
 				lookup,
@@ -1049,9 +1049,15 @@ export class OneHarness {
 		// to "the most recent", and the manifest binds `session` with
 		// `unless: "last"` so the builder renders only `--last`. Rust, the
 		// generated Zod, and this call therefore agree by construction.
+		const ordinary =
+			"domain" in lookup
+				? Object.fromEntries(
+						Object.entries(lookup).filter(([key]) => key !== "domain"),
+					)
+				: lookup;
 		return await this.call(
 			"history",
-			lookup,
+			ordinary,
 			HistoryLookupSchema,
 			HistoryShowEntriesSchema,
 			{

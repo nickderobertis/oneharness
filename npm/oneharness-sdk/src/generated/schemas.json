@@ -5189,6 +5189,10 @@
     "description": "The session selector accepted by `OneHarness.history()` in the published Node\nSDK.\n\nA lookup must select a session, so the contract is a union of the only two\nways to do that: ask for the most recent one ([`HistoryLookupByLast`]), or\nname one ([`HistoryLookupBySession`]). A lookup that selects nothing — `{}`,\n`{\"session\": \"\"}`, or `{\"last\": false}` — matches neither variant and fails\nat the boundary, so `history()` never has to re-check for one.\n\nThe variants overlap on purpose, and the order is load-bearing: an untagged\nenum takes the first match, so `Last` coming first is what gives `last: true`\npriority over a name. `{\"session\": \"x\", \"last\": true}` satisfies *both*\nvariants and resolves to `Last`, selecting the most recent session rather\nthan `x`; `{\"session\": \"x\", \"last\": false}` fails `Last` and resolves to\n`Session`. That is exactly the reading of the `if (last) … else if (session)`\nrule this replaces, now decided by the union rather than re-derived after\nparsing. Zod resolves its generated union in the same order, so the Node SDK\nagrees with Rust by construction.\n\nBecause `Last` ignores the name it carries, that name is a plain `String`:\n`{\"session\": \"\", \"last\": true}` stays valid and still selects the most recent\nsession, as it always has. Only a name that actually selects has to be\nnon-empty.",
     "anyOf": [
       {
+        "description": "Decrypt a named domain archive.",
+        "$ref": "#/$defs/DomainHistoryLookup"
+      },
+      {
         "description": "Select the most recent session.",
         "$ref": "#/$defs/HistoryLookupByLast"
       },
@@ -5198,6 +5202,31 @@
       }
     ],
     "$defs": {
+      "DomainHistoryLookup": {
+        "description": "Read a sealed archive rather than the shared history display view.",
+        "type": "object",
+        "properties": {
+          "config": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "domain": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
+          },
+          "session": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "session"
+        ]
+      },
       "HistoryLookupByLast": {
         "description": "A [`HistoryLookup`] that selects the most recent session.",
         "type": "object",
@@ -5215,11 +5244,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "domain": {
-            "description": "Decrypt a session from this confidentiality domain.",
-            "type": "string",
-            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "historyDir": {
             "type": "string"
@@ -5274,11 +5298,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "domain": {
-            "description": "Decrypt a session from this confidentiality domain.",
-            "type": "string",
-            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "historyDir": {
             "type": "string"

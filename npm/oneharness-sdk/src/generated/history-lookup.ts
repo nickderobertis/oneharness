@@ -25,7 +25,7 @@
  * session, as it always has. Only a name that actually selects has to be
  * non-empty.
  */
-export type HistoryLookup = HistoryLookupByLast | HistoryLookupBySession;
+export type HistoryLookup = DomainHistoryLookup | HistoryLookupByLast | HistoryLookupBySession;
 /**
  * Which dates of the index a listing reads.
  *
@@ -50,6 +50,14 @@ export type HistoryWindow =
   | "allTime";
 
 /**
+ * Decrypt a named domain archive.
+ */
+export interface DomainHistoryLookup {
+  config?: string[] | undefined;
+  domain: string;
+  session: string;
+}
+/**
  * Select the most recent session.
  */
 export interface HistoryLookupByLast {
@@ -63,10 +71,6 @@ export interface HistoryLookupByLast {
    * user/project discovery; each later file overrides the earlier ones.
    */
   config?: string[] | undefined;
-  /**
-   * Decrypt a session from this confidentiality domain.
-   */
-  domain?: string | undefined;
   historyDir?: string | undefined;
   /**
    * Select the most recent session. Only `true` selects, so this variant
@@ -107,10 +111,6 @@ export interface HistoryLookupBySession {
    * user/project discovery; each later file overrides the earlier ones.
    */
   config?: string[] | undefined;
-  /**
-   * Decrypt a session from this confidentiality domain.
-   */
-  domain?: string | undefined;
   historyDir?: string | undefined;
   /**
    * Whether the most recent session was asked for instead. An ordinary

@@ -5136,6 +5136,31 @@
   },
   "history_lookup": {
     "$defs": {
+      "DomainHistoryLookup": {
+        "additionalProperties": false,
+        "description": "Read a sealed archive rather than the shared history display view.",
+        "properties": {
+          "config": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domain": {
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])",
+            "type": "string"
+          },
+          "session": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "session"
+        ],
+        "type": "object"
+      },
       "HistoryLookupByLast": {
         "additionalProperties": false,
         "description": "A [`HistoryLookup`] that selects the most recent session.",
@@ -5153,11 +5178,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "domain": {
-            "description": "Decrypt a session from this confidentiality domain.",
-            "pattern": "^[a-z0-9-]+(?![\\s\\S])",
-            "type": "string"
           },
           "history_dir": {
             "type": "string"
@@ -5212,11 +5232,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "domain": {
-            "description": "Decrypt a session from this confidentiality domain.",
-            "pattern": "^[a-z0-9-]+(?![\\s\\S])",
-            "type": "string"
           },
           "history_dir": {
             "type": "string"
@@ -5308,6 +5323,10 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
+      {
+        "$ref": "#/$defs/DomainHistoryLookup",
+        "description": "Decrypt a named domain archive."
+      },
       {
         "$ref": "#/$defs/HistoryLookupByLast",
         "description": "Select the most recent session."

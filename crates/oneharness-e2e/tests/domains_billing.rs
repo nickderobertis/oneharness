@@ -1267,6 +1267,31 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
         assert!(spawned.exists());
         std::fs::remove_file(&spawned).unwrap();
     }
+    // The area's own `tmp` and `work` are refused before the run plans
+    // anything: a prompt file is written through `tmp` ahead of the billing
+    // check, so the whole sealed operation fails rather than one candidate.
+    for name in ["tmp", "work"] {
+        let path = live.path().join(name);
+        std::fs::remove_dir_all(&path).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        let failed = run();
+        assert_eq!(failed.status.code(), Some(2), "{name}: {failed:?}");
+        assert!(failed.stdout.is_empty(), "{name}: {failed:?}");
+        assert!(!spawned.exists());
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(!stderr.contains("canary") && !stderr.contains(outside.to_str().unwrap()));
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(Domain::from_config(&parsed)
+            .unwrap()
+            .unwrap()
+            .live_at(live.path())
+            .is_err());
+        std::fs::remove_file(&path).unwrap();
+        let recovered = run();
+        assert!(recovered.status.success(), "{recovered:?}");
+        assert!(spawned.exists());
+        std::fs::remove_file(&spawned).unwrap();
+    }
     live.close().unwrap();
 }
 

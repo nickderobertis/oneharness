@@ -891,6 +891,18 @@ pub const SEALED_COMPONENT_PATTERN: &str = sealed_component_pattern!();
 pub(crate) const SEALED_COMPONENT_SCHEMA_PATTERN: &str =
     concat!("^", sealed_component_pattern!(), r"(?![\s\S])");
 
+/// A whole sealed reference, `<domain>:<kind>/<id>`, built from the two
+/// grammars above so a schema and `SealedRef`'s parser cannot disagree.
+pub(crate) const SEALED_REF_SCHEMA_PATTERN: &str = concat!(
+    "^",
+    domain_name_pattern!(),
+    ":",
+    sealed_component_pattern!(),
+    "/",
+    sealed_component_pattern!(),
+    r"(?![\s\S])"
+);
+
 pub(crate) fn valid_sealed_component(value: &str) -> bool {
     static PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     PATTERN

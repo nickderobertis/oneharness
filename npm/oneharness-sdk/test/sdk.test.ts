@@ -14,6 +14,7 @@ import {
 	DetectOptionsSchema,
 	type DetectReport,
 	DetectReportSchema,
+	DomainAuditSchema,
 	FallbackReportSchema,
 	GateOptionsSchema,
 	type HarnessInfo,
@@ -90,7 +91,8 @@ const contractMatrix = JSON.parse(
 			| "history_line"
 			| "history_record"
 			| "history_stream_envelope"
-			| "run_stream_envelope";
+			| "run_stream_envelope"
+			| "domain_audit";
 		accepted: boolean;
 		value: unknown;
 	}>;
@@ -182,6 +184,8 @@ const PATTERNED: Array<[RegExp, string]> = [
 	[/\{8\}-/u, "0198f0d0-7b31-7000-8000-000000000001"],
 	[/-02-29/u, "2026-09-29"],
 	[/\{64\}/u, "0".repeat(64)],
+	// A sealed reference, `<domain>:<kind>/<id>`.
+	[/\+:\[.*\]\+\//u, "a:a/a"],
 ];
 
 /**
@@ -408,6 +412,7 @@ describe("OneHarness", () => {
 			history_record: HistoryRecordSchema,
 			history_stream_envelope: HistoryStreamEnvelopeSchema,
 			run_stream_envelope: RunStreamEnvelopeSchema,
+			domain_audit: DomainAuditSchema,
 		};
 		expect(contractMatrix.cases.length).toBeGreaterThan(0);
 		for (const fixture of contractMatrix.cases) {

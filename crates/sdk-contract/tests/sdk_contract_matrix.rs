@@ -37,6 +37,10 @@ fn accepts(case: &Case) -> bool {
         "history_stream_envelope" => {
             serde_json::from_str::<HistoryStreamEnvelope>(&case.value.to_string()).is_ok()
         }
+        "domain_audit" => serde_json::from_value::<
+            Vec<oneharness_core::io::confidentiality::AuditRecord>,
+        >(case.value.clone())
+        .is_ok(),
         root => panic!("unknown SDK fixture root {root}"),
     }
 }

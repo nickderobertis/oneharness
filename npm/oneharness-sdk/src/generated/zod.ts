@@ -186,7 +186,10 @@ export const AuditRecordSchema: z.ZodType<AuditRecord> = z.strictObject({
     .gte(1)
     .refine((value) => value !== undefined, { message: "Required" }),
   reader: z.string().refine((value) => value !== undefined, { message: "Required" }),
-  ref: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  ref: z
+    .string()
+    .regex(new RegExp("^[a-z0-9-]+:[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(?![\\s\\S])", "u"))
+    .refine((value) => value !== undefined, { message: "Required" }),
 });
 
 export const AuthModeSchema: z.ZodType<AuthMode> = z.union([

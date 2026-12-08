@@ -209,10 +209,15 @@ impl Domain {
         if resolved.parent() != Some(base.as_path()) || !resolved.is_dir() {
             return Err(DomainError::Invalid);
         }
-        Ok(LiveArea {
+        let area = LiveArea {
             name: self.name.clone(),
             path: resolved,
-        })
+        };
+        // The area's own children are written through (prompt files, `TMPDIR`),
+        // so one replaced by a link would carry plaintext out of the area.
+        directory(&area.tmp())?;
+        directory(&area.work_dir())?;
+        Ok(area)
     }
     fn key_path(&self) -> Result<PathBuf> {
         let path = match &self.declaration.key {
@@ -347,7 +352,6 @@ pub struct AuditRecord {
     pub reader: String,
     pub pid: std::num::NonZeroU32,
     #[serde(rename = "ref")]
-    #[schemars(with = "String")]
     pub reference: SealedRef,
 }
 
@@ -464,6 +468,20 @@ impl TryFrom<String> for SealedRef {
 impl From<SealedRef> for String {
     fn from(value: SealedRef) -> Self {
         value.0
+    }
+}
+impl schemars::JsonSchema for SealedRef {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SealedRef".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": crate::domain::config::SEALED_REF_SCHEMA_PATTERN
+        })
     }
 }
 impl std::fmt::Display for SealedRef {

@@ -143,6 +143,21 @@ impl Project {
     /// document when `None`), read off `path`. `--events` asks for the
     /// transcript on the buffered path, as `--stream` already does.
     fn result(&self, harness: &str, transcript: Option<&str>, path: ReportPath) -> Value {
+        let (ended_ok, result) = self.run(harness, transcript, path, &[], &[]);
+        assert!(ended_ok, "{harness} {path:?}: {result}");
+        result
+    }
+
+    /// [`Project::result`] with further `run` arguments and mock settings,
+    /// and whether `oneharness` exited 0.
+    fn run(
+        &self,
+        harness: &str,
+        transcript: Option<&str>,
+        path: ReportPath,
+        args: &[&str],
+        mock_env: &[(&str, &str)],
+    ) -> (bool, Value) {
         let profiles = ProfileScratch::new();
         let mock = workspace_bin("oneharness-mock-harness");
         let mut cmd = Command::new(workspace_bin("oneharness"));
@@ -161,8 +176,8 @@ impl Project {
                 ReportPath::Buffered => "--events",
                 ReportPath::StreamResult => "--stream",
             });
+        cmd.args(args).envs(mock_env.iter().copied());
         let output = cmd.output().expect("run oneharness");
-        assert!(output.status.success(), "{harness} {path:?}: {output:?}");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let report = match path {
             ReportPath::Buffered => serde_json::from_str::<Value>(&stdout).expect("a JSON report"),
@@ -173,7 +188,7 @@ impl Project {
                 .map(|line| line["report"].clone())
                 .expect("a terminal result line"),
         };
-        report["results"][0].clone()
+        (output.status.success(), report["results"][0].clone())
     }
     // llmlint: ignore-end[e2e_not_mocked]
 }
@@ -496,6 +511,43 @@ fn a_codex_command_that_did_not_read_one_skills_file_is_not_reported() {
         project.skills_invoked("codex", &transcript),
         serde_json::json!(["shown"])
     );
+}
+
+/// A run stopped at its timeout keeps what its transcript had shown: the
+/// harness wrote the recording's first skill read and part of the next
+/// record, then hung.
+#[test]
+fn a_timed_out_run_reports_the_skills_its_partial_transcript_shows() {
+    let project = Project::new("codex-timeout");
+    let read = CODEX_SKILLS
+        .lines()
+        .find(|line| line.contains("item.completed") && line.contains("command_execution"))
+        .expect("the recording completes a command");
+    let transcript = format!("{read}\n{read}\n");
+    let first_write = (read.len() + 1 + read.len() / 2).to_string();
+    for path in BOTH_PATHS {
+        let (ended_ok, result) = project.run(
+            "codex",
+            Some(&transcript),
+            path,
+            &["--timeout", "1"],
+            &[
+                ("MOCK_STREAM_CHUNK_BYTES", first_write.as_str()),
+                ("MOCK_STREAM_DELAY_MS", "30000"),
+            ],
+        );
+        assert!(!ended_ok, "{path:?}: {result}");
+        assert_eq!(result["status"], "timeout", "{path:?}: {result}");
+        assert!(
+            !result["stdout"].as_str().unwrap().ends_with('\n'),
+            "{path:?}: the capture ends inside a record: {result}"
+        );
+        assert_eq!(
+            result["skills_invoked"],
+            serde_json::json!(["tide-table", "ledger-fmt"]),
+            "{path:?}"
+        );
+    }
 }
 
 /// A transcript oneharness read, of a turn that used tools and no skill, is

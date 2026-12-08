@@ -2237,6 +2237,7 @@ oh_events_assert() {
     fi
     invoked="; skills_invoked=$invoked"
   fi
+  # llmlint: ignore[tool_output_is_signal] This one line is the phase's verdict, the way every sibling oh_* phase in this library ends in PASS: a live run is read (and cited as proof) by that line, and here it quotes the skills_invoked value the run reported.
   note "PASS: $id surfaced $calls normalized tool_call event(s) via '$source' (marker present in event input/output$invoked)"
 }
 

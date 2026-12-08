@@ -25,13 +25,15 @@ use crate::domain::events::{ActionEvent, ToolCallStatus};
 pub enum SkillInvocationShape {
     /// A call of the harness's own `Skill` tool (Claude Code).
     SkillToolCall,
-    /// A shell command whose output shows the skill's `SKILL.md` (Codex).
-    SkillFileRead,
+    /// A shell command naming the skill's `SKILL.md` whose output shows a
+    /// skill's front matter (Codex).
+    SkillFileShown,
 }
 
 /// One skill invocation as a transcript shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillInvocation {
+    // llmlint: ignore-block[invalid_states_unrepresentable] Each field is a harness's own text carried verbatim from one transcript record to `io::skill_invocation`, which is its only reader: no rule holds for it beyond being non-blank, which both recognizers already require, and a path stays as the harness's shell spelled it because it may be another platform's.
     /// The name the harness identified the skill by: its directory's.
     pub identified_as: String,
     /// The `name` of the skill's front matter, when the transcript shows it.
@@ -39,6 +41,7 @@ pub struct SkillInvocation {
     /// The skill's `SKILL.md` as the transcript spells it, when it says where
     /// the skill lives; a relative one is relative to the run's directory.
     pub skill_md: Option<String>,
+    // llmlint: ignore-end[invalid_states_unrepresentable]
 }
 
 /// The file that makes a directory a skill.
@@ -60,7 +63,7 @@ pub fn invocations(
 ) -> Vec<SkillInvocation> {
     let seen = match shape {
         SkillInvocationShape::SkillToolCall => skill_tool_calls(stdout),
-        SkillInvocationShape::SkillFileRead => skill_file_reads(events),
+        SkillInvocationShape::SkillFileShown => skill_files_shown(events),
     };
     let mut skills: Vec<SkillInvocation> = Vec::new();
     for invocation in seen {
@@ -241,12 +244,15 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
 }
 
 /// Codex's shape: each `<dir>/SKILL.md` named by a completed command whose
-/// output shows a skill's front matter. The front matter is what tells a read
-/// from a command that only lists, edits or mentions the file, at the price of
-/// missing a read that skips the file's head. Each name the output shows is
+/// output shows a skill's front matter. That is how an agent loading a skill
+/// looks, and it stops short of proving the command read that file: telling a
+/// read from a command that prints front matter and only mentions the path
+/// would mean parsing shell. It does leave out a command that only lists,
+/// edits or mentions the file, at the price of missing a read that skips the
+/// file's head. Each name the output shows is
 /// attributed to a file only when it shows one per file named, in order, as
 /// `cat` of those files prints them.
-fn skill_file_reads(events: &[ActionEvent]) -> Vec<SkillInvocation> {
+fn skill_files_shown(events: &[ActionEvent]) -> Vec<SkillInvocation> {
     let mut found = Vec::new();
     for event in events {
         if event.kind != "tool_call"
@@ -267,13 +273,13 @@ fn skill_file_reads(events: &[ActionEvent]) -> Vec<SkillInvocation> {
         if shown.is_empty() {
             continue;
         }
-        let mut reads = skill_files_named(command);
-        if reads.len() == shown.len() {
-            for (read, name) in reads.iter_mut().zip(shown) {
-                read.declared_name = Some(name);
+        let mut named = skill_files_named(command);
+        if named.len() == shown.len() {
+            for (skill, name) in named.iter_mut().zip(shown) {
+                skill.declared_name = Some(name);
             }
         }
-        found.extend(reads);
+        found.extend(named);
     }
     found
 }
@@ -317,7 +323,7 @@ mod tests {
         let events = extract_events(transcript, OutputFormat::Json)
             .unwrap()
             .events;
-        invocations(SkillInvocationShape::SkillFileRead, transcript, &events)
+        invocations(SkillInvocationShape::SkillFileShown, transcript, &events)
     }
 
     fn claude(transcript: &str) -> Vec<SkillInvocation> {
@@ -449,7 +455,7 @@ mod tests {
     /// The recording reads both skills' files in one command, whose output
     /// shows both front matters in the order named, then `tide-dir`'s alone.
     #[test]
-    fn codex_skill_file_reads_are_one_entry_per_skill_with_the_name_its_output_shows() {
+    fn codex_skill_files_shown_are_one_entry_per_skill_with_the_name_its_output_shows() {
         assert_eq!(
             codex(CODEX),
             [
@@ -546,7 +552,7 @@ mod tests {
             .unwrap()
             .events;
         assert_eq!(
-            invocations(SkillInvocationShape::SkillFileRead, "", &events).len(),
+            invocations(SkillInvocationShape::SkillFileShown, "", &events).len(),
             1
         );
         let events = events
@@ -557,7 +563,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(
-            invocations(SkillInvocationShape::SkillFileRead, "", &events),
+            invocations(SkillInvocationShape::SkillFileShown, "", &events),
             []
         );
     }

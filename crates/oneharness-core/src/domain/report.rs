@@ -715,6 +715,7 @@ pub struct RunResult {
     /// the skill's directory, which the Agent Skills rule makes the same name.
     /// Added in report schema `0.18`.
     #[serde(default)]
+    // llmlint: ignore[invalid_states_unrepresentable] The contract this field ships under fixes it as `Option<Vec<String>>`, and a name is whatever a skill's own `SKILL.md` declares, which oneharness reports and does not police; `io::skill_invocation` never yields an empty one.
     pub skills_invoked: Option<Vec<String>>,
     /// Structured-output run only: the JSON value extracted from the final
     /// answer and validated against the requested schema. `null` when no schema

@@ -1112,7 +1112,7 @@ static REGISTRY: &[HarnessSpec] = &[
         // `thread.started.thread_id` session handle and the `command_execution`
         // transcript, so `--events` needs no format upgrade.
         events_format: None,
-        skill_invocation: Some(SkillInvocationShape::SkillFileRead),
+        skill_invocation: Some(SkillInvocationShape::SkillFileShown),
         telemetry: Some(TelemetrySpec {
             format: OutputFormat::Json,
             trace: TelemetryTrace::CodexJson,

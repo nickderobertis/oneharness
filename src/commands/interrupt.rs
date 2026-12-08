@@ -103,7 +103,9 @@ fn run_inner(args: &InterruptArgs, sealed: Option<SealedContext>) -> Result<i32,
         // an area shared by several sessions holds one record each. A session
         // no run began here has no record to hold the evidence, and is refused.
         let id = live
-            .session_history(&args.session)
+            .session_history(&oneharness_core::domain::control::SealedSessionKey::of(
+                &args.session,
+            ))
             .map_err(|_| crate::commands::domain::error())?
             .ok_or_else(crate::commands::domain::error)?;
         let mut evidence = serde_json::to_vec(

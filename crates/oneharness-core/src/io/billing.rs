@@ -29,24 +29,41 @@ pub fn prepare(
     live: &LiveArea,
     interactive: bool,
 ) -> Result<Vec<(String, String)>, BillingFailure> {
+    let identity = variant
+        .parse::<crate::domain::harness::HarnessIdentity>()
+        .map_err(|_| BillingFailure)?;
     let project = std::env::current_dir().map_err(|_| BillingFailure)?;
-    prepare_in(domain, variant, live, interactive, &project, &[])
+    let check = if interactive {
+        CredentialCheck::Request
+    } else {
+        CredentialCheck::Handshake
+    };
+    prepare_in(domain, &identity, live, check, &project, &[])
+}
+
+/// How a cleared variant's credential is verified before its prompt leaves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CredentialCheck {
+    /// By the harness's own prompt-less handshake, once it is spawned.
+    Handshake,
+    /// By a prompt-less provider request here, for a session with no handshake.
+    Request,
 }
 
 /// [`prepare`] for a caller that knows the run's project directory and its
 /// explicit environment: a relative `env_file` resolves against `project`
 /// (a run's `--cwd`, not the process directory), and `explicit` (a run's
 /// `--env`) beats every config layer, as it does for an unsealed child.
-// llmlint: ignore[invalid_states_unrepresentable] Same frozen selector and flag as `prepare`, which this is the body of; the selector and clearance are validated below.
 pub(crate) fn prepare_in(
     domain: &Domain,
-    variant: &str,
+    identity: &crate::domain::harness::HarnessIdentity,
     live: &LiveArea,
-    interactive: bool,
+    check: CredentialCheck,
     project: &std::path::Path,
     explicit: &[(String, String)],
 ) -> Result<Vec<(String, String)>, BillingFailure> {
-    let (harness, name) = variant.split_once(':').ok_or(BillingFailure)?;
+    let variant = identity.as_str();
+    let (harness, name) = (identity.base(), identity.variant().ok_or(BillingFailure)?);
     domain.live_at(live.path()).map_err(|_| BillingFailure)?;
     if harness.is_empty()
         || name.is_empty()
@@ -136,7 +153,7 @@ pub(crate) fn prepare_in(
             if key.is_empty() || key.contains(['\r', '\n']) {
                 return Err(BillingFailure);
             }
-            if interactive {
+            if check == CredentialCheck::Request {
                 check_anthropic_key(domain, &key)?;
             }
             env.push(("ANTHROPIC_API_KEY".into(), key));

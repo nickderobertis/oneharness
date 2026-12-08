@@ -1301,18 +1301,33 @@ pub fn sealed_socket_path(dir: &Path, name: &str) -> PathBuf {
     socket_path(dir, name).unwrap_or_else(|too_long| too_long.path().to_path_buf())
 }
 
-/// The name a sealed live area files session `name`'s serving run under: the
-/// socket's own identity for the session ([`socket_file_name`], at a fixed
+/// The name a sealed live area files one control session's serving run under:
+/// the socket's own identity for the session ([`socket_file_name`], at a fixed
 /// budget so no store depth changes it), without the suffix. Two names that
 /// would share a socket share a key, and nothing else does. Pure, and the same
-/// from the run that records it and the `oneharness interrupt` that reads it.
-#[must_use]
-pub fn sealed_session_key(name: &str) -> String {
-    const BUDGET: usize = 64;
-    let file = socket_file_name(name, BUDGET).unwrap_or_else(|| digest(&sanitize_name(name)));
-    file.strip_suffix(SOCKET_SUFFIX)
-        .unwrap_or(&file)
-        .to_string()
+/// from the run that records it and the `oneharness interrupt` that reads it;
+/// always a single portable file name, whatever the session is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedSessionKey(String);
+
+impl SealedSessionKey {
+    /// The key of session `name`.
+    #[must_use]
+    pub fn of(name: &str) -> Self {
+        const BUDGET: usize = 64;
+        let file = socket_file_name(name, BUDGET).unwrap_or_else(|| digest(&sanitize_name(name)));
+        Self(
+            file.strip_suffix(SOCKET_SUFFIX)
+                .unwrap_or(&file)
+                .to_string(),
+        )
+    }
+
+    /// The key as the file name it is.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Whether `path` can be bound as a unix-socket address on this platform — the
@@ -1995,22 +2010,24 @@ mod control_mode_parity {
 mod tests {
     #[test]
     fn a_sealed_session_key_is_one_safe_component_whatever_the_name() {
+        use super::SealedSessionKey;
         let long = "x".repeat(300);
         for name in ["w", "a session/with: parts", "", long.as_str()] {
-            let key = super::sealed_session_key(name);
+            let key = SealedSessionKey::of(name);
             assert!(
-                crate::domain::config::valid_sealed_component(&key) && key.len() <= 64,
+                crate::domain::config::valid_sealed_component(key.as_str())
+                    && key.as_str().len() <= 64,
                 "{name:?} -> {key:?}"
             );
-            assert_eq!(key, super::sealed_session_key(name));
+            assert_eq!(key, SealedSessionKey::of(name));
         }
         assert_ne!(
-            super::sealed_session_key(&long),
-            super::sealed_session_key(&format!("{long}y"))
+            SealedSessionKey::of(&long),
+            SealedSessionKey::of(&format!("{long}y"))
         );
         assert_ne!(
-            super::sealed_session_key("first"),
-            super::sealed_session_key("second")
+            SealedSessionKey::of("first"),
+            SealedSessionKey::of("second")
         );
     }
     #[test]

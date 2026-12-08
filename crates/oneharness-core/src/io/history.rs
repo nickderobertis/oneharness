@@ -112,7 +112,7 @@ pub struct HistoryWriter {
     run_ids: std::sync::Arc<std::sync::Mutex<Vec<HistoryId>>>,
     /// The control session a sealed run serves, when it serves one: each
     /// harness run it begins is recorded as that session's in the live area.
-    control_session: Option<String>,
+    control_session: Option<crate::domain::control::SealedSessionKey>,
     sealed: Option<(
         crate::io::confidentiality::DomainStore,
         crate::io::confidentiality::DomainName,
@@ -226,8 +226,10 @@ impl HistoryWriter {
 
     /// Name the control session this sealed run serves, so an interrupt of it
     /// is archived under this run and not another sharing its live area.
-    // llmlint: ignore[invalid_states_unrepresentable] A session name is the caller's free-form `--session` string everywhere it is carried; the live area validates the key it derives.
-    pub(crate) fn with_control_session(mut self, session: Option<String>) -> Self {
+    pub(crate) fn with_control_session(
+        mut self,
+        session: Option<crate::domain::control::SealedSessionKey>,
+    ) -> Self {
         self.control_session = session;
         self
     }
@@ -282,7 +284,9 @@ impl HistoryWriter {
                 std::io::Error::other("sealed history ledger write failed")
             })?;
             if let Some(session) = &self.control_session {
-                live.bind_session_history(session, &run_id.to_string())
+                crate::domain::config::SealedId::try_from(run_id.to_string())
+                    .map_err(|_| crate::io::confidentiality::DomainError::Invalid)
+                    .and_then(|id| live.bind_session_history(session, &id))
                     .map_err(|_| {
                         self.sealed_failed.store(true, Ordering::Relaxed);
                         std::io::Error::other("sealed history ledger write failed")

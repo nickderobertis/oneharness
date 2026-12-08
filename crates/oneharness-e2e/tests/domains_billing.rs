@@ -742,7 +742,11 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
         let domain = Domain::from_config(&config).unwrap().unwrap();
         let live = domain.open_live("turn").unwrap();
         live.append_history_id("cli-interrupt").unwrap();
-        live.bind_session_history("s", "cli-interrupt").unwrap();
+        live.bind_session_history(
+            &oneharness_core::domain::control::SealedSessionKey::of("s"),
+            &"cli-interrupt".to_string().try_into().unwrap(),
+        )
+        .unwrap();
         if blocked {
             std::fs::create_dir_all(domain.root().join("history/history/cli-interrupt")).unwrap();
         }

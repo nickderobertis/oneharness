@@ -1297,11 +1297,14 @@ fn run_inner(
         let spec = *spec;
         let jobs_before = jobs.len();
         let billing_env = sealed.map(|sealed| {
+            let identity = selected_id
+                .parse::<HarnessIdentity>()
+                .map_err(|_| crate::domain::billing::BillingFailure)?;
             crate::io::billing::prepare_in(
                 &sealed.domain,
-                selected_id,
+                &identity,
                 &sealed.live,
-                false,
+                crate::io::billing::CredentialCheck::Handshake,
                 &project_start,
                 &cli_env,
             )
@@ -3313,7 +3316,12 @@ fn open_history_writer(
                 return Ok(Some(
                     writer
                         .with_run_ids(sealed.history_ids.clone())
-                        .with_control_session(args.session.clone().filter(|_| args.control))
+                        .with_control_session(
+                            args.session
+                                .as_deref()
+                                .filter(|_| args.control)
+                                .map(control::SealedSessionKey::of),
+                        )
                         .with_pointer_file(pointer_file),
                 ));
             }

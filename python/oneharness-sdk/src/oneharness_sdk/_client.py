@@ -700,7 +700,10 @@ class OneHarness:
         has no record yet: it is an entry whose `type` is
         `incomplete`, carrying its `run_id`, `harness` and the `events` so far.
         """
-        if "domain" in lookup:
+        # The annotation is not the boundary: an untyped caller can pass anything,
+        # so only a mapping is asked which arm it is and the validator below
+        # refuses the rest.
+        if isinstance(lookup, Mapping) and "domain" in lookup:
             parsed = _input("domain_history_lookup", lookup, "invalid oneharness history options")
             return await self._invoke_text(_capability_arguments("history", parsed))
         # The `--last`-suppresses-a-name rule is declared, not re-derived here:

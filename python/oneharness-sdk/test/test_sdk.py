@@ -844,6 +844,11 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             await client.run(cast("Any", {"prompt": "typo", "harneses": ["codex"]}))
         with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):
             await client.history(cast("Any", {}))
+        # Not a mapping at all: refused by the same validator, never by the
+        # dispatch that asks a lookup which arm it is.
+        for shapeless in [None, 3, "session", ["domain"]]:
+            with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):
+                await client.history(cast("Any", shapeless))
         with self.assertRaisesRegex(ContractError, "invalid oneharness history list options"):
             await client.history_list(cast("Any", {"all_project": True}))
         # A `since` window is a real calendar date, as the CLI parses it, and a

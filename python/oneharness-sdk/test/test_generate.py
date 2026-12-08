@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -25,28 +26,6 @@ class GenerationTests(unittest.TestCase):
             cwd=ROOT,
             check=True,
         )
-
-    def test_missing_formatter_names_the_tool_and_repair_command(self) -> None:
-        """The real generator fails usefully when its pinned formatter is absent."""
-        env = os.environ.copy()
-        env["PATH"] = os.pathsep.join(
-            entry
-            for entry in env.get("PATH", "").split(os.pathsep)
-            if shutil.which("ruff", path=entry) is None
-        )
-        self.assertIsNone(shutil.which("ruff", path=env["PATH"]))
-        completed = subprocess.run(
-            [sys.executable, str(SDK / "scripts" / "generate.py"), "--check"],
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("could not start the Python formatter", completed.stderr)
-        self.assertIn("just bootstrap", completed.stderr)
-        self.assertIn("just python-sdk-generate", completed.stderr)
 
     def test_missing_generated_file_is_reported_as_stale(self) -> None:
         """A clean checkout missing one artifact must fail without recreating it."""
@@ -86,3 +65,32 @@ class GenerationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeneratorFailureTests(unittest.IsolatedAsyncioTestCase):
+    """Pin what the real generator says when its environment is incomplete."""
+
+    async def test_missing_formatter_names_the_tool_and_repair_command(self) -> None:
+        """The real generator fails usefully when its pinned formatter is absent."""
+        env = os.environ.copy()
+        env["PATH"] = os.pathsep.join(
+            entry
+            for entry in env.get("PATH", "").split(os.pathsep)
+            if shutil.which("ruff", path=entry) is None
+        )
+        self.assertIsNone(shutil.which("ruff", path=env["PATH"]))
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            str(SDK / "scripts" / "generate.py"),
+            "--check",
+            cwd=ROOT,
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, raw = await process.communicate()
+        stderr = raw.decode()
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("could not start the Python formatter", stderr)
+        self.assertIn("just bootstrap", stderr)
+        self.assertIn("just python-sdk-generate", stderr)

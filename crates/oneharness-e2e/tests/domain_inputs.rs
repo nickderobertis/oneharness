@@ -188,7 +188,10 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
     let pointers = std::fs::read_to_string(&sealed.pointer).unwrap();
     let pointer: Value = serde_json::from_str(pointers.lines().next().unwrap()).unwrap();
     let full = sealed.decrypt(pointer["history_id"].as_str().unwrap());
-    assert!(full.contains(path.to_str().unwrap()), "{full}");
+    // The record is JSON lines, so the path appears as JSON spells it: a
+    // Windows path's separators are escaped there.
+    let spelled = serde_json::to_string(path.to_str().unwrap()).unwrap();
+    assert!(full.contains(spelled.trim_matches('"')), "{full}");
     assert!(full.contains("prompt-canary"), "{full}");
 }
 

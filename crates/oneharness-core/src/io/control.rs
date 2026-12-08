@@ -4652,7 +4652,13 @@ mod sealed_interrupt_tests {
     #[test]
     fn socket_interrupts_seal_http_bodies_and_shape_refusals() {
         for status in [200, 500, 0] {
-            let scratch = ScratchDir::new(&format!("sealed-control-{status}")).unwrap();
+            // Under the canonical `/tmp`: this directory holds the control
+            // socket, and macOS's `$TMPDIR` overruns `sun_path` before a name.
+            let scratch = ScratchDir::under(
+                &std::fs::canonicalize("/tmp").unwrap(),
+                &format!("sealed-control-{status}"),
+            )
+            .unwrap();
             let config = crate::domain::config::parse(&format!(
                 "[domains.synthetic]\nroot = '{}'\nkey = {{file = '{}'}}\n",
                 scratch.join("domain").display(),

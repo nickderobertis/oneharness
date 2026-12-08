@@ -602,7 +602,10 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
     use oneharness_core::io::confidentiality::Domain;
     use std::io::{BufRead, Write};
     for (passes, blocked) in [(false, false), (true, false), (true, true)] {
-        let scratch = ScratchDir::new("int").unwrap();
+        // The socket is bound inside the live area, so every directory above it
+        // spends `sun_path`'s budget (104 bytes on macOS, whose `$TMPDIR` alone
+        // is half of it): a short store under the canonical `/tmp`.
+        let scratch = ScratchDir::under(&std::fs::canonicalize("/tmp").unwrap(), "int").unwrap();
         let config_path = config(&scratch, "claude-code");
         let config =
             oneharness_core::domain::config::parse(&std::fs::read_to_string(&config_path).unwrap())

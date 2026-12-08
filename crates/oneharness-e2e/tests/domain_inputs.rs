@@ -1,0 +1,330 @@
+//! What a sealed run is handed beside its prompt — a file-backed input, and a
+//! supervisor's interrupt — driven through the real binary over the mock harness.
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The `initialize` account a sealed `api-key` run accepts.
+const VERIFIED_ACCOUNT: &str =
+    r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn cli() -> Command {
+    let mut command = Command::new(binary("oneharness"));
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("ONEHARNESS_") {
+            command.env_remove(key);
+        }
+    }
+    command
+}
+
+fn files(path: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// One sealed Claude Code profile whose every shared place is inside `dir`.
+struct Sealed {
+    root: PathBuf,
+    shared: PathBuf,
+    pointer: PathBuf,
+    config: PathBuf,
+}
+
+fn sealed(dir: &Path) -> Sealed {
+    let sealed = Sealed {
+        root: dir.join("root-path-canary"),
+        shared: dir.join("shared"),
+        pointer: dir.join("shared").join("pointer"),
+        config: dir.join("oneharness.toml"),
+    };
+    let key = dir.join("key");
+    std::fs::write(&key, [5u8; 32]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    std::fs::write(
+        &sealed.config,
+        format!(
+            r#"
+domain = "hidden"
+harnesses = ["claude-code:cleared"]
+history_dir = '{}'
+history_pointer_file = '{}'
+[domains.hidden]
+root = '{}'
+key = {{ file = '{}' }}
+billing = "api-key"
+[harness.claude-code.variant.cleared]
+bin = '{}'
+billing = "api-key"
+cleared_domains = ["hidden"]
+"#,
+            sealed.shared.display(),
+            sealed.pointer.display(),
+            sealed.root.display(),
+            key.display(),
+            binary("oneharness-mock-harness").display()
+        ),
+    )
+    .unwrap();
+    sealed
+}
+
+impl Sealed {
+    /// The sealed session `id`, decrypted by the real CLI.
+    fn decrypt(&self, id: &str) -> String {
+        let output = cli()
+            .args(["history", "show", "--domain", "hidden", id, "--config"])
+            .arg(&self.config)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// No shared file, and nothing left in plaintext under the root, holds a canary.
+    fn assert_nothing_shared_holds(&self, dir: &Path, canaries: &[&str], except: &[&Path]) {
+        for path in files(dir) {
+            if except.contains(&path.as_path()) || path == self.config {
+                continue;
+            }
+            let content = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            for canary in canaries {
+                assert!(
+                    !content.contains(canary),
+                    "{} holds {canary}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
+    let scratch = ScratchDir::new("domain-file-input").unwrap();
+    let sealed = sealed(&scratch);
+    let record = scratch.join("system-file-record.json");
+    let host_tmp = scratch.join("host-tmp");
+    std::fs::create_dir_all(&host_tmp).unwrap();
+    let output = cli()
+        .args(["run", "--config"])
+        .arg(&sealed.config)
+        .args([
+            "--system",
+            "system-file-canary",
+            "--prompt",
+            "prompt-canary",
+        ])
+        .args(["--format", "json", "--timeout", "5"])
+        .env("TMPDIR", &host_tmp)
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .env("MOCK_SYSTEM_FILE_RECORD", &record)
+        .env(
+            "MOCK_STDOUT",
+            r#"{"type":"result","result":"reply-canary"}"#,
+        )
+        .output()
+        .unwrap();
+    let outward = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{outward}");
+    let canaries = ["system-file-canary", "prompt-canary", "reply-canary"];
+    for canary in canaries.iter().chain(&["root-path-canary"]) {
+        assert!(!outward.contains(canary), "CLI leaked {canary}: {outward}");
+    }
+
+    // The harness read the text from a file in the run's own live area…
+    let delivered: Value = serde_json::from_str(&std::fs::read_to_string(&record).unwrap())
+        .expect("the harness was handed a native system file");
+    assert_eq!(delivered["contents"], "system-file-canary");
+    let path = PathBuf::from(delivered["path"].as_str().unwrap());
+    let live = sealed.root.canonicalize().unwrap().join("live");
+    assert!(
+        path.starts_with(sealed.root.join("live")) || path.starts_with(&live),
+        "{} is outside the live area",
+        path.display()
+    );
+    assert_eq!(path.parent().unwrap().file_name().unwrap(), "tmp");
+    // …which is gone with the area once the run returns, leaving the host's
+    // temporary directory and every shared place without it.
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_dir(&live).unwrap().count(), 0);
+    assert_eq!(files(&host_tmp), Vec::<PathBuf>::new());
+    sealed.assert_nothing_shared_holds(&scratch, &canaries, &[&record]);
+
+    // Where the file was is itself a path under the root: only the domain
+    // record, read with the key, names it.
+    let pointers = std::fs::read_to_string(&sealed.pointer).unwrap();
+    let pointer: Value = serde_json::from_str(pointers.lines().next().unwrap()).unwrap();
+    let full = sealed.decrypt(pointer["history_id"].as_str().unwrap());
+    assert!(full.contains(path.to_str().unwrap()), "{full}");
+    assert!(full.contains("prompt-canary"), "{full}");
+}
+
+/// Wait for `condition`, as a supervisor would wait for a turn to be in flight.
+#[cfg(unix)]
+fn wait_until(label: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {label}");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
+    use oneharness_core::io::confidentiality::Domain;
+    use std::process::Stdio;
+    // The control socket is bound inside the live area, so every directory
+    // above it spends `sun_path`'s budget (104 bytes on macOS): a short store
+    // under the canonical `/tmp`, a one-letter area and a one-letter session.
+    let scratch = ScratchDir::under(&std::fs::canonicalize("/tmp").unwrap(), "si").unwrap();
+    let sealed = sealed(&scratch);
+    let config =
+        oneharness_core::domain::config::parse(&std::fs::read_to_string(&sealed.config).unwrap())
+            .unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    // The supervisor's area: the run and its interrupt both inherit it.
+    let live = domain.open_live("s").unwrap();
+    let turn_log = scratch.join("turn.log");
+    let sealed_cli = || {
+        let mut command = cli();
+        command
+            .envs(live.child_env())
+            .env("ONEHARNESS_CONFIG", &sealed.config)
+            .current_dir(&*scratch);
+        command
+    };
+
+    let run = sealed_cli()
+        .args(["run", "--control", "--session", "w", "--cwd"])
+        .arg(&*scratch)
+        .args(["--prompt", "prompt-canary", "--format", "json"])
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .env("MOCK_TURN_LOG", &turn_log)
+        .env("MOCK_TURN_HOLD", "1")
+        .env(
+            "MOCK_STDOUT",
+            r#"{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY","session_id":"session-canary"}"#,
+        )
+        .env(
+            "MOCK_TURN_RESULT",
+            r#"{"type":"result","subtype":"success","session_id":"session-canary","result":"reply-canary"}"#,
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The billing handshake passed and the turn is genuinely in flight.
+    wait_until("the sealed turn to start", || {
+        std::fs::read_to_string(&turn_log).is_ok_and(|log| log.contains("prompt-canary"))
+    });
+
+    let interrupt = |input: Option<&str>| {
+        let mut command = sealed_cli();
+        command.args(["interrupt", "--session", "w", "--format", "json"]);
+        if let Some(input) = input {
+            command.args(["--input", input]);
+        }
+        command.output().unwrap()
+    };
+    let delivered = interrupt(Some("redirect-canary"));
+    let output = run.wait_with_output().unwrap();
+    // Nobody is listening once the run has returned.
+    let refused = interrupt(None);
+
+    let canaries = [
+        "prompt-canary",
+        "redirect-canary",
+        "reply-canary",
+        "session-canary",
+    ];
+    let mut outward = String::new();
+    for output in [&delivered, &output, &refused] {
+        outward.push_str(&String::from_utf8_lossy(&output.stdout));
+        outward.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    for canary in canaries.iter().chain(&["root-path-canary"]) {
+        assert!(!outward.contains(canary), "CLI leaked {canary}: {outward}");
+    }
+    assert!(delivered.status.success(), "{outward}");
+    let answer: Value = serde_json::from_slice(&delivered.stdout).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["mechanism"], "claude-control-request");
+    assert!(output.status.success(), "{outward}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["domain"], "hidden", "{report}");
+    assert_eq!(refused.status.code(), Some(1), "{outward}");
+    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(answer["error"], "interrupt refused", "{answer}");
+
+    // The harness really received the control frame and the redirection.
+    let log = std::fs::read_to_string(&turn_log).unwrap();
+    assert!(
+        log.contains("INTERRUPTED") && log.contains("redirect-canary"),
+        "{log}"
+    );
+    // Plaintext lasts as long as the supervisor's area: once that closes,
+    // nothing shared and nothing under the root holds any of it.
+    let ids = live.history_ids().unwrap();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    live.close().unwrap();
+    sealed.assert_nothing_shared_holds(&scratch, &canaries, &[&turn_log]);
+
+    // The run attached sealing to its own control channel, and the interrupt
+    // CLI sealed its side: both read back, with the key, in the run's session.
+    let full = sealed.decrypt(&ids[0]);
+    for canary in canaries {
+        assert!(full.contains(canary), "decrypt missing {canary}: {full}");
+    }
+    let evidence: Vec<Value> = full
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["type"] == "interrupt")
+        .collect();
+    assert!(
+        evidence.iter().any(|line| line.get("evidence").is_some()),
+        "the run sealed no interrupt evidence: {evidence:?}"
+    );
+    assert_eq!(
+        evidence
+            .iter()
+            .filter(|line| line.get("raw_response").is_some())
+            .count(),
+        2,
+        "the interrupt CLI seals each request it sent: {evidence:?}"
+    );
+}

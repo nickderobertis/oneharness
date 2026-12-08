@@ -898,6 +898,7 @@ pub struct HistoryListArgs {
 pub struct HistoryShowArgs {
     /// Decrypt a session in this confidentiality domain (audited).
     #[arg(long)]
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes the domain CLI argument; the real configuration loader validates the identity and declaration before use.
     pub domain: Option<String>,
 
     /// The session id or name to show, or one record's history id (a UUID).
@@ -1708,6 +1709,7 @@ pub enum DomainCommand {
 }
 #[derive(Debug, Args)]
 pub struct DomainNamedArgs {
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes the domain CLI argument; the real configuration loader validates the identity and declaration before use.
     pub name: String,
     #[arg(long)]
     pub json: bool,

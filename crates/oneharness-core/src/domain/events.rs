@@ -51,6 +51,7 @@ use crate::domain::report::{OutputFormat, OutputObservation, Status};
 /// One normalized action a harness took, harness-agnostic so a single consumer
 /// assertion works across harnesses. Sealed events omit content-bearing fields.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+// llmlint: ignore[invalid_states_unrepresentable] Task item 5 requires category/chars on the existing public ActionEvent; shape::event is the single conversion and the wire-field test reconciles serialization with its derived schema.
 pub struct ActionEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<ToolCategory>,

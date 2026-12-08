@@ -600,6 +600,7 @@ struct StdoutObservedWire {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RunResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_chars: Option<u64>,

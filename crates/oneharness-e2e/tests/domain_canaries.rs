@@ -122,6 +122,34 @@ cleared_domains = ["hidden"]
             );
         }
     }
+    let assert_index_domains = || {
+        let mut kinds = std::collections::BTreeSet::new();
+        for path in files(&shared.join(".index.d")) {
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "ndjson")
+            {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+                    if matches!(entry["kind"].as_str(), Some("run" | "event")) {
+                        assert_eq!(entry["domain"], "hidden", "{entry}");
+                        kinds.insert(entry["kind"].as_str().unwrap().to_owned());
+                    }
+                }
+            }
+        }
+        assert!(kinds.contains("run"));
+        assert!(kinds.contains("event"));
+    };
+    assert_index_domains();
+    let reindexed = cli()
+        .args(["history", "reindex", "--history-dir"])
+        .arg(&shared)
+        .arg("--no-config")
+        .output()
+        .unwrap();
+    assert!(reindexed.status.success(), "{reindexed:?}");
+    assert_index_domains();
     assert_eq!(std::fs::read_dir(root.join("live")).unwrap().count(), 0);
     let pointers = std::fs::read_to_string(pointer).unwrap();
     for line in pointers.lines() {

@@ -483,6 +483,7 @@ impl<'de> Deserialize<'de> for LegacyEntryPath {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunIndexEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] The index is read from disk and written by more than one release, so its version stays the wire string every other history contract uses; a reader accepts any entry that parses.
     pub schema_version: String,
@@ -512,6 +513,7 @@ pub struct RunIndexEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventIndexEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] Same wire-string version as `RunIndexEntry::schema_version`, for the same reason.
     pub schema_version: String,

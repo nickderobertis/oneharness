@@ -17,6 +17,7 @@ pub const SCRUBBED_ENV: [&str; 8] = [
 ];
 
 /// Prepare a cleared variant's isolated environment. Errors carry classification only.
+// llmlint: ignore[invalid_states_unrepresentable] Task item 3 freezes billing::prepare(domain, variant: &str, live, interactive: bool) for the stacked boundary and Codex tasks; this boundary validates the selector and clearance.
 pub fn prepare(
     domain: &Domain,
     variant: &str,
@@ -138,9 +139,15 @@ fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure>
     use std::time::Duration;
     let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.anthropic.com/v1/models".into());
-    if !(url.starts_with("https://")
-        || url.starts_with("http://127.0.0.1:")
-        || url.starts_with("http://localhost:"))
+    let authority = url
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(""));
+    let loopback_http = authority.is_some_and(|authority| {
+        authority.split_once(':').is_some_and(|(host, port)| {
+            matches!(host, "127.0.0.1" | "localhost") && port.parse::<u16>().is_ok()
+        })
+    });
+    if !(url.starts_with("https://") || (url.starts_with("http://") && loopback_http))
         || url.contains(['\r', '\n', '"', '\\'])
     {
         return Err(BillingFailure);
@@ -194,7 +201,9 @@ impl LiveArea {
                     for line in std::io::BufReader::new(file).lines() {
                         let line = line.map_err(|_| BillingFailure)?;
                         if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
-                            if !crate::domain::billing::claude_route_is_api_key(&event) {
+                            if !crate::domain::billing::claude_route_does_not_contradict_api_key(
+                                &event,
+                            ) {
                                 return Err(BillingFailure);
                             }
                         }

@@ -725,30 +725,37 @@ pub fn run_supervised(
     }
     let outcome = run_inner(&routed, controls, supervisor, sealed.as_ref(), loaded);
     if let Some(sealed) = sealed {
-        for id in sealed.live.history_ids().map_err(|_| sealed_error())? {
-            let full = match &outcome {
-                Ok(outcome) => {
-                    serde_json::json!({"type":"run-outcome", "report":outcome.report, "root":sealed.domain.root(), "live":sealed.live.path(), "session":args.session})
-                }
-                Err(error) => {
-                    serde_json::json!({"type":"error", "error":format!("{error:?}"), "root":sealed.domain.root(), "live":sealed.live.path()})
-                }
-            };
-            let mut bytes = serde_json::to_vec(&full)?;
-            bytes.push(b'\n');
-            sealed
-                .domain
-                .store()
-                .and_then(|store| store.put("history", &id, &bytes))
-                .map_err(|_| sealed_error())?;
-            sealed
-                .domain
-                .seal_live(&sealed.live, &id)
-                .map_err(|_| sealed_error())?;
-        }
-        if sealed.owned {
-            sealed.live.close().map_err(|_| sealed_error())?;
-        }
+        let archived = (|| -> Result<(), OneharnessError> {
+            for id in sealed.live.history_ids().map_err(|_| sealed_error())? {
+                let full = match &outcome {
+                    Ok(outcome) => {
+                        serde_json::json!({"type":"run-outcome", "report":outcome.report, "root":sealed.domain.root(), "live":sealed.live.path(), "session":args.session})
+                    }
+                    Err(error) => {
+                        serde_json::json!({"type":"error", "error":format!("{error:?}"), "root":sealed.domain.root(), "live":sealed.live.path()})
+                    }
+                };
+                let mut bytes = serde_json::to_vec(&full)?;
+                bytes.push(b'\n');
+                sealed
+                    .domain
+                    .store()
+                    .and_then(|store| store.put("history", &id, &bytes))
+                    .map_err(|_| sealed_error())?;
+                sealed
+                    .domain
+                    .seal_live(&sealed.live, &id)
+                    .map_err(|_| sealed_error())?;
+            }
+            Ok(())
+        })();
+        let closed = if sealed.owned {
+            sealed.live.close().map_err(|_| sealed_error())
+        } else {
+            Ok(())
+        };
+        archived?;
+        closed?;
         outcome.map_err(|_| sealed_error())
     } else {
         outcome
@@ -3282,22 +3289,11 @@ fn open_history_writer(
         .or_else(|| cfg.history_pointer_file.as_deref().map(PathBuf::from))
         .filter(|path| !path.as_os_str().is_empty());
     match if let Some(sealed) = sealed {
-        HistoryWriter::open_domain(&dir, sealed.domain.name())
+        HistoryWriter::open_domain(&dir, &sealed.domain, sealed.live.clone())
     } else {
         HistoryWriter::open(&dir, project_start, &name, labels)
     } {
-        Ok(writer) => {
-            let writer = if let Some(sealed) = sealed {
-                writer.with_domain(
-                    sealed.domain.store().map_err(|_| sealed_error())?,
-                    sealed.domain.name().to_string(),
-                    sealed.live.clone(),
-                )
-            } else {
-                writer
-            };
-            Ok(Some(writer.with_pointer_file(pointer_file)))
-        }
+        Ok(writer) => Ok(Some(writer.with_pointer_file(pointer_file))),
         Err(err) => {
             eprintln!(
                 "oneharness: warning: could not open a history file under `{}`: {err}; \

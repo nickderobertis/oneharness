@@ -31,7 +31,23 @@ fn safe(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 fn directory(path: &Path) -> Result<()> {
-    fs::create_dir_all(path).map_err(|_| DomainError::Io)?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        // Ancestors may be platform aliases (for example macOS /var). Check
+        // domain-owned directories separately before resolving their children.
+        if !parent.is_dir() {
+            directory(parent)?;
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(DomainError::Invalid);
+        }
+        Ok(_) => (),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(path).map_err(|_| DomainError::Io)?;
+        }
+        Err(_) => return Err(DomainError::Io),
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -52,8 +68,26 @@ fn private_options() -> OpenOptions {
 }
 
 #[derive(Clone, Debug)]
+struct DomainName(String);
+impl std::fmt::Display for DomainName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl TryFrom<String> for DomainName {
+    type Error = DomainError;
+    fn try_from(value: String) -> Result<Self> {
+        if crate::domain::config::valid_domain_name(&value) {
+            Ok(Self(value))
+        } else {
+            Err(DomainError::Invalid)
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Domain {
-    name: String,
+    name: DomainName,
     root: PathBuf,
     declaration: DomainDeclaration,
     variants: std::collections::BTreeMap<String, VariantConfig>,
@@ -83,9 +117,7 @@ impl Domain {
         ))
     }
     pub fn new(name: String, declaration: DomainDeclaration) -> Result<Self> {
-        if !safe(&name) {
-            return Err(DomainError::Invalid);
-        }
+        let name = DomainName::try_from(name)?;
         let root = match (&declaration.root, &declaration.root_from) {
             (Some(root), None) => PathBuf::from(root),
             (None, Some(var)) => PathBuf::from(std::env::var_os(var).ok_or(DomainError::Invalid)?),
@@ -112,7 +144,7 @@ impl Domain {
         self.variants.get(name)
     }
     pub fn name(&self) -> &str {
-        &self.name
+        &self.name.0
     }
     pub fn root(&self) -> &Path {
         &self.root
@@ -124,6 +156,7 @@ impl Domain {
         if !safe(id) {
             return Err(DomainError::Invalid);
         }
+        directory(&self.root)?;
         directory(&self.root.join("live"))?;
         let path = self.root.join("live").join(id);
         fs::create_dir(&path).map_err(|_| DomainError::Io)?;
@@ -144,6 +177,12 @@ impl Domain {
     }
     /// Validate a child environment's area without mutating process-global environment.
     pub fn live_at(&self, path: &Path) -> Result<LiveArea> {
+        for owned in [&self.root, &self.root.join("live"), path] {
+            let metadata = fs::symlink_metadata(owned).map_err(|_| DomainError::Invalid)?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(DomainError::Invalid);
+            }
+        }
         let base = fs::canonicalize(self.root.join("live")).map_err(|_| DomainError::Invalid)?;
         let resolved = fs::canonicalize(path).map_err(|_| DomainError::Invalid)?;
         if resolved.parent() != Some(base.as_path()) || !resolved.is_dir() {
@@ -181,6 +220,7 @@ impl Domain {
                 .map_err(|_| DomainError::Key)?;
             match &self.declaration.key {
                 DomainKeyDeclaration::Keyring { keyring } => {
+                    // llmlint: ignore[changed_behavior_has_e2e] Native keyring services are unavailable on this Linux host; task item 6 platform selection is tested natively, and domain_run drives existing-entry refusal, provider errors and malformed keys with the keyring crate's mock provider.
                     let entry = keyring::Entry::new(&keyring.service, &keyring.account)
                         .map_err(|_| DomainError::Key)?;
                     match entry.get_secret() {
@@ -231,6 +271,7 @@ impl Domain {
     pub fn store(&self) -> Result<DomainStore> {
         let bytes = match &self.declaration.key {
             DomainKeyDeclaration::Keyring { keyring } => {
+                // llmlint: ignore[changed_behavior_has_e2e] Native Keychain, Credential Manager and Secret Service are platform facilities; domain_run tests our provider failure and malformed-secret handling with keyring's mock store, alongside native builder selection.
                 keyring::Entry::new(&keyring.service, &keyring.account)
                     .map_err(|_| DomainError::Key)?
                     .get_secret()
@@ -238,16 +279,14 @@ impl Domain {
             }
             _ => {
                 let path = self.key_path()?;
+                let metadata = fs::symlink_metadata(&path).map_err(|_| DomainError::Key)?;
+                if !metadata.is_file() || metadata.file_type().is_symlink() {
+                    return Err(DomainError::Key);
+                }
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    if fs::metadata(&path)
-                        .map_err(|_| DomainError::Key)?
-                        .permissions()
-                        .mode()
-                        & 0o777
-                        != 0o600
-                    {
+                    if metadata.permissions().mode() & 0o777 != 0o600 {
                         return Err(DomainError::Key);
                     }
                 }
@@ -258,6 +297,7 @@ impl Domain {
         self.store_with(DomainKey::from_bytes(key))
     }
     pub fn store_with(&self, key: DomainKey) -> Result<DomainStore> {
+        directory(&self.root)?;
         directory(&self.root.join("history"))?;
         Ok(DomainStore {
             domain: self.clone(),
@@ -268,7 +308,7 @@ impl Domain {
 
 #[derive(Clone, Debug)]
 pub struct LiveArea {
-    name: String,
+    name: DomainName,
     path: PathBuf,
 }
 impl LiveArea {
@@ -285,13 +325,15 @@ impl LiveArea {
         if !safe(harness_id) {
             return Err(DomainError::Invalid);
         }
+        directory(&self.path)?;
+        directory(&self.path.join("harness"))?;
         let path = self.path.join("harness").join(harness_id);
         directory(&path)?;
         Ok(path)
     }
     pub fn child_env(&self) -> Vec<(String, String)> {
         vec![
-            ("ONEHARNESS_DOMAIN".into(), self.name.clone()),
+            ("ONEHARNESS_DOMAIN".into(), self.name.0.clone()),
             (LIVE_ENV.into(), self.path.to_string_lossy().into_owned()),
         ]
     }
@@ -334,8 +376,19 @@ impl DomainKey {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(transparent)]
+#[serde(try_from = "String", into = "String")]
 pub struct SealedRef(String);
+impl TryFrom<String> for SealedRef {
+    type Error = DomainError;
+    fn try_from(value: String) -> Result<Self> {
+        value.parse()
+    }
+}
+impl From<SealedRef> for String {
+    fn from(value: SealedRef) -> Self {
+        value.0
+    }
+}
 impl std::fmt::Display for SealedRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -346,7 +399,7 @@ impl std::str::FromStr for SealedRef {
     fn from_str(s: &str) -> Result<Self> {
         let (domain, rest) = s.split_once(':').ok_or(DomainError::Invalid)?;
         let (kind, id) = rest.split_once('/').ok_or(DomainError::Invalid)?;
-        if !safe(domain) || !safe(kind) || !safe(id) {
+        if !crate::domain::config::valid_domain_name(domain) || !safe(kind) || !safe(id) {
             return Err(DomainError::Invalid);
         }
         Ok(Self(s.into()))
@@ -394,7 +447,7 @@ impl DomainStore {
     fn path(&self, reference: &SealedRef) -> Result<PathBuf> {
         let parsed: SealedRef = reference.0.parse()?;
         let (domain, rest) = parsed.0.split_once(':').ok_or(DomainError::Invalid)?;
-        if domain != self.domain.name {
+        if domain != self.domain.name.0 {
             return Err(DomainError::Invalid);
         }
         Ok(self.domain.root.join("history").join(rest))
@@ -467,6 +520,56 @@ mod tests {
         .unwrap();
         Domain::new("private".into(), declaration).unwrap()
     }
+    #[test]
+    fn public_domain_boundaries_reject_malformed_identity_and_references() {
+        let scratch = ScratchDir::new("domain-validation").unwrap();
+        let declaration = domain(&scratch).declaration().clone();
+        for name in ["Private", "private_domain", "../private", ""] {
+            assert!(Domain::new(name.into(), declaration.clone()).is_err());
+        }
+        for reference in ["private:session/../id", "Private:session/id", "garbage"] {
+            assert!(serde_json::from_value::<SealedRef>(serde_json::json!(reference)).is_err());
+        }
+        let valid: SealedRef =
+            serde_json::from_value(serde_json::json!("private:session/id")).unwrap();
+        assert_eq!(valid.to_string(), "private:session/id");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn store_and_live_area_refuse_link_redirection_and_nonregular_keys() {
+        use std::os::unix::fs::symlink;
+        let scratch = ScratchDir::new("domain-link-boundaries").unwrap();
+        let domain = domain(&scratch);
+        domain.init().unwrap();
+        let outside = scratch.join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, domain.root().join("history")).unwrap();
+        assert!(domain.store().is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        fs::remove_file(domain.root().join("history")).unwrap();
+        let store = domain.store().unwrap();
+        let reference = store.put("session", "id", b"private-content").unwrap();
+        assert_eq!(
+            store.get(&reference, "validated-reader").unwrap(),
+            b"private-content"
+        );
+        symlink(&outside, domain.root().join("live")).unwrap();
+        fs::create_dir(outside.join("inherited")).unwrap();
+        assert!(domain.live_at(&outside.join("inherited")).is_err());
+        assert!(domain.open_live("turn").is_err());
+        fs::remove_file(domain.root().join("live")).unwrap();
+        let live = domain.open_live("turn").unwrap();
+        symlink(&outside, live.path().join("harness")).unwrap();
+        assert!(live.harness_dir("claude-code-api-key").is_err());
+        fs::remove_file(live.path().join("harness")).unwrap();
+        assert!(live.harness_dir("claude-code-api-key").is_ok());
+        live.close().unwrap();
+        fs::remove_file(scratch.join("key")).unwrap();
+        fs::create_dir(scratch.join("key")).unwrap();
+        assert!(matches!(domain.store(), Err(DomainError::Key)));
+    }
+
     #[test]
     fn native_keyring_backend_selected() {
         let builder = keyring::default::default_credential_builder();

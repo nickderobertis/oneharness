@@ -183,6 +183,15 @@ cleared_domains = ["synthetic"]
         )
         .unwrap();
         assert!(live.claude_billing_valid().is_err());
+        std::fs::remove_file(&transcript).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/nonexistent-domain-transcript", &transcript).unwrap();
+            assert!(live.claude_billing_valid().is_err());
+            std::fs::remove_file(&transcript).unwrap();
+        }
+        std::fs::write(&transcript, [0xff]).unwrap();
+        assert!(live.claude_billing_valid().is_err());
         let second = prepare(&domain, "claude-code:api-key", &live, false).unwrap();
         assert_ne!(
             second
@@ -204,7 +213,7 @@ cleared_domains = ["synthetic"]
 fn interactive_billing_checks_key_before_launch_and_fails_closed() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    for status in [200, 401, 0, -1] {
+    for status in [200, 302, 401, 0, -1] {
         let scratch = ScratchDir::new(&format!("interactive-billing-{status}")).unwrap();
         let config = config(&scratch, "claude-code");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -421,4 +430,40 @@ fn sealed_child_gets_only_isolated_paths_and_scrubbed_authentication() {
         );
     }
     live.close().unwrap();
+}
+
+#[test]
+fn interactive_billing_refuses_misleading_http_authorities_and_escaped_keys() {
+    for (index, (url, key)) in [
+        (
+            "http://127.0.0.1:80@remote.invalid/v1/models",
+            "synthetic-key",
+        ),
+        (
+            "http://localhost:80@remote.invalid/v1/models",
+            "synthetic-key",
+        ),
+        ("http://remote.invalid/v1/models", "synthetic-key"),
+        ("http://127.0.0.1:1/v1/models", "invalid\"key"),
+        ("http://127.0.0.1:1/v1/models", "invalid\\key"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let scratch = ScratchDir::new(&format!("billing-url-{index}")).unwrap();
+        let config = config(&scratch, "claude-code");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "interactive_billing_child"])
+            .env("BILLING_TEST_CONFIG", config)
+            .env("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", url)
+            .env("BILLING_VARIANT_KEY", key)
+            .env_remove("BILLING_TEST_SUCCESS")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            !scratch.join("domain/history/billing").exists(),
+            "invalid URL or key reached the HTTP client"
+        );
+    }
 }

@@ -49,6 +49,7 @@
       }
     },
     "test": {
+      "//": "Task acceptance fixes domain journeys in oneharness-e2e:test, over the real binary and mock harness; the one-crate boundary seam fixes core ownership.",
       "executor": "nx:run-commands",
       "options": {
         "commands": [
@@ -63,7 +64,6 @@
         "default",
         "^default",
         "rustTestRunner",
-        "{workspaceRoot}/crates/oneharness-core/tests/domain_run.rs",
         "{workspaceRoot}/README.md",
         "{workspaceRoot}/AGENTS.md",
         "{workspaceRoot}/CHANGELOG.md",

@@ -83,7 +83,7 @@ fn library_full_content_and_inherited_live_ledger() {
     assert_eq!(live.history_ids().unwrap().len(), 2);
     let inherited_key = live.child_env()[1].0.clone();
     live.close().unwrap();
-    for mode in ["owned", "invalid"] {
+    for mode in ["owned", "invalid", "archive-failure"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args([
             "--exact",
@@ -150,6 +150,7 @@ fn child_journey() {
         struct OwnedSink<'a> {
             domain: &'a Domain,
             observed: bool,
+            remove_key: bool,
         }
         impl EventSink for OwnedSink<'_> {
             fn run_began(&mut self, _: &RunBegun) -> SinkStep {
@@ -163,12 +164,23 @@ fn child_journey() {
                 SinkStep::Continue
             }
             fn event(&mut self, _: &str, _: &ActionEvent) -> SinkStep {
+                if self.remove_key {
+                    std::fs::rename(
+                        self.domain.root().join("key"),
+                        self.domain.root().join("held-key"),
+                    )
+                    .unwrap();
+                    self.remove_key = false;
+                }
                 SinkStep::Continue
             }
         }
+        let archival_failure =
+            std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "archive-failure";
         let mut sink = OwnedSink {
             domain: &domain,
             observed: false,
+            remove_key: archival_failure,
         };
         let outcome = run::run(
             &request,
@@ -176,10 +188,14 @@ fn child_journey() {
                 events: Some(&mut sink),
                 ..Default::default()
             },
-        )
-        .unwrap();
+        );
         assert!(sink.observed);
-        assert_eq!(outcome.exit_code, 0);
+        if archival_failure {
+            std::fs::rename(domain.root().join("held-key"), domain.root().join("key")).unwrap();
+            assert!(outcome.is_err());
+        } else {
+            assert_eq!(outcome.unwrap().exit_code, 0);
+        }
         assert_eq!(
             std::fs::read_dir(domain.root().join("live"))
                 .unwrap()
@@ -202,6 +218,7 @@ fn child_journey() {
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(live.path().join("shared")),
+            output_dir: Some(live.path().join("public-output")),
             ..Default::default()
         };
         let outcome = run::run(
@@ -212,6 +229,7 @@ fn child_journey() {
             },
         )
         .unwrap();
+        assert!(!live.path().join("public-output").exists());
         let shared =
             std::fs::read_to_string(outcome.report.history_file.as_ref().unwrap()).unwrap();
         assert!(!shared.contains("canary"));
@@ -256,10 +274,8 @@ fn sealed_history_opening_refuses_unwritable_store_and_recovers() {
     let domain = Domain::from_config(&config).unwrap().unwrap();
     domain.init().unwrap();
     let live = domain.open_live("turn").unwrap();
-    let store = domain.store().unwrap();
-    let writer = HistoryWriter::open_domain(&scratch.join("shared"), "hidden")
-        .unwrap()
-        .with_domain(store, "hidden".into(), live.clone());
+    let writer =
+        HistoryWriter::open_domain(&scratch.join("shared"), &domain, live.clone()).unwrap();
     std::fs::remove_dir(root.join("history")).unwrap();
     std::fs::write(root.join("history"), "blocked").unwrap();
     let error = writer
@@ -271,9 +287,8 @@ fn sealed_history_opening_refuses_unwritable_store_and_recovers() {
     assert!(writer
         .try_begin_harness_run(&"opencode".parse().unwrap(), "prompt-canary")
         .is_err());
-    let recovered = HistoryWriter::open_domain(&scratch.join("shared"), "hidden")
-        .unwrap()
-        .with_domain(domain.store().unwrap(), "hidden".into(), live.clone());
+    let recovered =
+        HistoryWriter::open_domain(&scratch.join("shared"), &domain, live.clone()).unwrap();
     let id = recovered
         .try_begin_harness_run(&"opencode".parse().unwrap(), "prompt-canary")
         .unwrap();
@@ -291,176 +306,149 @@ fn sealed_history_opening_refuses_unwritable_store_and_recovers() {
     live.close().unwrap();
 }
 
-/// The e2e crate supplies its built CLI and mock, keeping core's graph free of
-/// dependencies on consumers while this library journey shares its live-area tests.
-pub fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
-    if let Ok(config_path) = std::env::var("OH_DOMAIN_RUNNING_CONFIG") {
-        concurrent_runs(&config_path, cli, mock);
-        return;
-    }
-    let scratch = ScratchDir::new("domain-running-history").unwrap();
-    let root = scratch.join("private");
-    let config_path = scratch.join("oneharness.toml");
-    let config = format!(
-        "domain = 'hidden'\nharnesses = ['opencode:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n",
-        root.to_string_lossy(), root.join("key").to_string_lossy()
-    );
-    std::fs::write(&config_path, &config).unwrap();
-    let config: FileConfig = toml::from_str(&config).unwrap();
-    let domain = Domain::from_config(&config).unwrap().unwrap();
-    domain.init().unwrap();
-    let live = domain.open_live("concurrent").unwrap();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("ONEHARNESS_") {
-            child.env_remove(key);
-        }
-    }
-    let output = child
-        .args(["--exact", test_name, "--nocapture"])
-        .envs(live.child_env())
-        .env("OH_DOMAIN_RUNNING_CONFIG", &config_path)
-        .current_dir(&*scratch)
+#[test]
+fn keyring_provider_contract_in_isolated_process() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "keyring_provider_child"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert!(live.path().exists());
-    let ids = live.history_ids().unwrap();
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
-    assert!(domain
-        .store()
-        .unwrap()
-        .audit()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["reader"] == "oneharness history show"));
-    live.close().unwrap();
 }
 
-fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
-    use oneharness_core::io::cancel::CancelToken;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    struct Started {
-        id: Option<String>,
-        ready: mpsc::Sender<String>,
-    }
-    impl EventSink for Started {
-        fn run_began(&mut self, begun: &RunBegun) -> SinkStep {
-            self.id = Some(begun.history_id.to_string());
-            SinkStep::Continue
-        }
-        fn event(&mut self, _: &str, event: &ActionEvent) -> SinkStep {
-            if event
-                .output
-                .as_deref()
-                .is_some_and(|text| text.contains("running-event-canary"))
-            {
-                if let Some(id) = self.id.take() {
-                    self.ready.send(id).unwrap();
+#[test]
+#[ignore = "provider override is isolated by keyring_provider_contract_in_isolated_process"]
+fn keyring_provider_child() {
+    use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
+    struct Builder;
+    impl CredentialBuilderApi for Builder {
+        fn build(
+            &self,
+            _: Option<&str>,
+            _: &str,
+            account: &str,
+        ) -> keyring::Result<Box<Credential>> {
+            let mock = keyring::mock::MockCredential::default();
+            match account {
+                "existing" | "valid" => mock.set_secret(&[9; 32])?,
+                "malformed" => mock.set_secret(&[9; 3])?,
+                "refused" => {
+                    mock.set_error(keyring::Error::Invalid("provider".into(), "refused".into()))
                 }
+                _ => (),
             }
-            SinkStep::Continue
+            Ok(Box::new(mock))
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
         }
     }
-    struct CancelOnDrop(CancelToken);
-    impl Drop for CancelOnDrop {
-        fn drop(&mut self) {
-            self.0.cancel();
-        }
-    }
-    let config: FileConfig =
-        toml::from_str(&std::fs::read_to_string(config_path).unwrap()).unwrap();
-    let domain = Domain::from_config(&config).unwrap().unwrap();
-    let live = domain.inherited_live().unwrap().unwrap();
-    let cancel = CancelToken::new();
-    let transcript = concat!(
-        "{\"type\":\"tool_use\",\"part\":{\"id\":\"running-tool\",\"type\":\"tool\",\"tool\":\"read\",\"state\":{\"status\":\"completed\",\"input\":{},\"output\":\"running-event-canary\"}}}\n"
-    );
-    std::thread::scope(|scope| {
-        let _guard = CancelOnDrop(cancel.clone());
-        let mut handles = Vec::new();
-        let mut ids = Vec::new();
-        for turn in 0..2 {
-            let (ready, observed) = mpsc::channel();
-            let request = RunRequest {
-                config: vec![config_path.into()],
-                prompt: vec!["running-prompt-canary".into()],
-                stream: Some(true),
-                events: true,
-                timeout: Some(10),
-                bin: vec![format!("opencode={}", mock.display())],
-                history_dir: Some(live.path().join("shared")),
-                env: vec![
-                    "MOCK_PRESERVE_STDOUT=1".into(),
-                    format!("MOCK_STDOUT={transcript}"),
-                    format!(
-                        "MOCK_EXIT_MARK={}",
-                        live.path().join(format!("exit-{turn}")).display()
-                    ),
-                ],
-                ..Default::default()
-            };
-            let token = cancel.clone();
-            handles.push(scope.spawn(move || {
-                let mut sink = Started { id: None, ready };
-                run::run(
-                    &request,
-                    RunControls {
-                        events: Some(&mut sink),
-                        cancel: token,
-                        ..Default::default()
-                    },
-                )
-                .unwrap()
-            }));
-            // The sink is notified after history appends the encrypted event.
-            ids.push(observed.recv_timeout(Duration::from_secs(5)).unwrap());
-        }
-        assert_ne!(ids[0], ids[1]);
-        let ledger = live.history_ids().unwrap();
-        assert_eq!(ledger.len(), 2);
-        for id in &ids {
-            assert_eq!(ledger.iter().filter(|entry| *entry == id).count(), 1);
-        }
-        assert!(handles.iter().all(|handle| !handle.is_finished()));
-        let output = std::process::Command::new(cli)
-            .args([
-                "history",
-                "show",
-                "--domain",
-                "hidden",
-                &ids[0],
-                "--config",
-                config_path,
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let full = String::from_utf8(output.stdout).unwrap();
-        assert!(full.contains("running-event-canary"), "{full}");
-        assert!(full.contains("running-prompt-canary"), "{full}");
-        let lines: Vec<serde_json::Value> = full
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert!(lines.iter().any(|line| line["type"] == "event"));
-        assert!(!lines.iter().any(|line| line["type"] == "run"));
-        assert!(handles.iter().all(|handle| !handle.is_finished()));
-        for turn in 0..2 {
-            assert!(!live.path().join(format!("exit-{turn}")).exists());
-        }
-        cancel.cancel();
-        for handle in handles {
-            let outcome = handle.join().unwrap();
+    keyring::set_default_credential_builder(Box::new(Builder));
+    let scratch = ScratchDir::new("domain-keyring-provider").unwrap();
+    for account in [
+        "new",
+        "existing",
+        "valid",
+        "malformed",
+        "refused",
+        "missing",
+    ] {
+        let config: FileConfig = toml::from_str(&format!(
+            "[domains.hidden]\nroot = {:?}\nkey = {{ keyring = {{ service = 'synthetic-domain-test', account = '{account}' }} }}",
+            scratch.join(account).to_string_lossy())).unwrap();
+        let domain = Domain::new("hidden".into(), config.domains["hidden"].clone()).unwrap();
+        if account == "new" {
+            domain.init().unwrap();
+        } else if account == "existing" || account == "refused" {
+            assert!(domain.init().is_err());
+            assert!(!domain.root().exists());
+        } else if account == "valid" {
+            let store = domain.store().unwrap();
+            let reference = store.put("history", "id", b"keyring-content").unwrap();
             assert_eq!(
-                outcome.report.results[0].status,
-                oneharness_core::domain::report::Status::Cancelled
+                domain
+                    .store()
+                    .unwrap()
+                    .get(&reference, "keyring-reader")
+                    .unwrap(),
+                b"keyring-content"
             );
+        } else {
+            assert!(domain.store().is_err());
         }
-        assert_eq!(live.history_ids().unwrap(), ledger);
-        assert!(live.path().exists());
-    });
+    }
+}
+
+#[test]
+fn event_wire_fields_match_schema_and_shape_counts_unicode() {
+    use oneharness_core::domain::events::ToolCategory;
+    use serde_json::{json, Value};
+    let schema = serde_json::to_value(schemars::schema_for!(ActionEvent)).unwrap();
+    for (name, category) in [
+        ("bash", ToolCategory::Shell),
+        ("read_file", ToolCategory::Read),
+        ("apply_patch", ToolCategory::Edit),
+        ("grep", ToolCategory::Search),
+        ("webfetch", ToolCategory::Web),
+        ("spawn_agent", ToolCategory::Agent),
+        ("custom", ToolCategory::Other),
+    ] {
+        let mut value = json!({
+            "kind":"tool_call", "index":7, "name":name, "input":{"text":"é"},
+            "output":"🦀", "tool_call_id":"id", "started_at":null,
+            "finished_at":null, "duration_ms":null, "status":null,
+            "category":category, "chars":null, "timing_source":null
+        });
+        let mut event: ActionEvent = serde_json::from_value(value.clone()).unwrap();
+        event.chars = Some(99);
+        // Populate optional fields to reconcile the complete serializer field set.
+        event.timing_source = Some(oneharness_core::domain::events::TimingSource::StdoutObserved);
+        let serialized = serde_json::to_value(&event).unwrap();
+        let actual: std::collections::BTreeSet<_> =
+            serialized.as_object().unwrap().keys().collect();
+        let expected: std::collections::BTreeSet<_> =
+            schema["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(actual, expected);
+        value["category"] = Value::Null;
+        let event: ActionEvent = serde_json::from_value(value).unwrap();
+        let shaped = shape::event(&event);
+        assert_eq!(shaped.category, Some(category));
+        let expected_chars =
+            name.chars().count() + json!({"text":"é"}).to_string().chars().count() + 1;
+        assert_eq!(shaped.chars, Some(expected_chars as u64));
+        assert_eq!(shape::event(&shaped), shaped);
+        let wire = serde_json::to_value(shaped).unwrap();
+        for content in ["name", "input", "output", "tool_call_id"] {
+            assert!(wire.get(content).is_none());
+        }
+    }
+}
+
+#[test]
+fn opening_wire_fields_match_schema_and_sealed_prompt_omission() {
+    use oneharness_core::domain::history::HistoryRunStarted;
+    use serde_json::json;
+    let schema = serde_json::to_value(schemars::schema_for!(HistoryRunStarted)).unwrap();
+    let full: HistoryRunStarted = serde_json::from_value(json!({
+        "schema_version":oneharness_core::domain::history::FIRST_RUN_STARTED_SCHEMA_VERSION, "history_id":uuid::Uuid::now_v7().to_string(),
+        "harness_id":"opencode", "prompt":"opening-content",
+        "started":"2026-12-08T00:00:00Z"
+    }))
+    .unwrap();
+    let mut sealed = full.clone();
+    sealed.domain = Some("hidden".into());
+    sealed.schema_version = oneharness_core::domain::history::RunStartedSchemaVersion::Domain;
+    let full_wire = serde_json::to_value(full).unwrap();
+    let sealed_wire = serde_json::to_value(sealed).unwrap();
+    assert!(full_wire.get("domain").is_none());
+    assert_eq!(full_wire["prompt"], "opening-content");
+    assert!(sealed_wire.get("prompt").is_none());
+    let actual: std::collections::BTreeSet<_> = full_wire
+        .as_object()
+        .unwrap()
+        .keys()
+        .chain(sealed_wire.as_object().unwrap().keys())
+        .collect();
+    let expected: std::collections::BTreeSet<_> =
+        schema["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(actual, expected);
 }

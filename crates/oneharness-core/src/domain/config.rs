@@ -116,8 +116,10 @@ pub const CODEX_SERVER_ENV_PREFIX: &str = "CODEX_";
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileConfig {
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     #[serde(default)]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domains: BTreeMap<String, DomainDeclaration>,
 
     /// A parent config this file inherits from (`extends = "base.toml"`),
@@ -450,6 +452,7 @@ impl<'de> Deserialize<'de> for ExtendsPath {
 pub struct VariantConfig {
     pub billing: Option<Billing>,
     #[serde(default)]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub cleared_domains: Option<Vec<String>>,
 
     pub model: Option<String>,
@@ -493,6 +496,7 @@ pub enum Billing {
     Subscription,
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -506,7 +510,9 @@ pub struct DomainDeclaration {
     #[serde(default)]
     pub export: BTreeMap<String, Vec<ExportCheck>>,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum DomainKeyDeclaration {
@@ -514,6 +520,7 @@ pub enum DomainKeyDeclaration {
     File { file: String },
     FileFrom { file_from: String },
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -523,6 +530,7 @@ pub struct KeyringDeclaration {
     pub account: String,
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -536,16 +544,19 @@ pub struct ExportCheck {
     #[serde(default)]
     pub cache_inputs: Vec<CacheInput>,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 fn export_timeout() -> u64 {
     300
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum CacheInput {
     Path(String),
     From { path_from: String },
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 /// The `[sync]` section: the policy `oneharness sync` writes into each
 /// harness's own project config file. It holds every sync-policy field and
@@ -859,13 +870,17 @@ fn refuse_codex_launch_keys_elsewhere(id: &str, h: &HarnessConfig) -> Result<(),
     Ok(())
 }
 
+/// The shared grammar for configured domain identities.
+pub fn valid_domain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 fn validate(config: &FileConfig) -> Result<(), String> {
     for (name, declaration) in &config.domains {
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
+        if !valid_domain_name(name) {
             return Err(format!(
                 "invalid `[domains.{name}]` name; expected {DOMAIN_NAME_PATTERN}"
             ));
@@ -937,6 +952,14 @@ fn validate(config: &FileConfig) -> Result<(), String> {
 
     for harness in config.harness.values() {
         for variant in harness.variant.values() {
+            if variant
+                .cleared_domains
+                .iter()
+                .flatten()
+                .any(|name| !valid_domain_name(name))
+            {
+                return Err("invalid cleared domain identity".into());
+            }
             if variant
                 .env_file
                 .as_ref()
@@ -1484,12 +1507,14 @@ fn merge_variant_maps(
     base
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 2 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[non_exhaustive]
 pub struct DomainReplacement {
     pub original: String,
     pub resolved: String,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 /// Resolve a sealed chain before any process can receive its prompt.
 pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>, String> {
@@ -1945,7 +1970,9 @@ impl<T> Field<T> {
 /// default) shaped each setting of a run.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ConfigReport {
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Field<String>,
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domains: BTreeMap<String, DomainDeclaration>,
     pub domain_replacements: Vec<DomainReplacement>,
 
@@ -2049,6 +2076,7 @@ pub struct HarnessReport {
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct VariantReport {
     pub billing: Field<Billing>,
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub cleared_domains: Field<Vec<String>>,
     pub model: Field<String>,
     pub reasoning: Field<String>,

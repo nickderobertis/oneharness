@@ -137,7 +137,24 @@ pub struct EventAppendOutcome {
 }
 
 impl HistoryWriter {
-    pub fn open_domain(dir: &Path, domain: &str) -> std::io::Result<Self> {
+    pub fn open_domain(
+        dir: &Path,
+        policy: &crate::io::confidentiality::Domain,
+        live: crate::io::confidentiality::LiveArea,
+    ) -> std::io::Result<Self> {
+        let domain = policy.name();
+        policy
+            .live_at(live.path())
+            .map_err(|_| std::io::Error::other("invalid domain live area"))?;
+        let store = policy
+            .store()
+            .map_err(|_| std::io::Error::other("domain store unavailable"))?;
+        if !crate::domain::config::valid_domain_name(domain) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid domain history identity",
+            ));
+        }
         fs::create_dir_all(dir)?;
         let dir = fs::canonicalize(dir)?;
         let slug = format!("domain-{domain}");
@@ -147,8 +164,14 @@ impl HistoryWriter {
         let path = project_dir.join(format!("{session}.{SESSION_EXT}"));
         let invalid =
             |error| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{error}"));
+        let project = dir
+            .ancestors()
+            .last()
+            .ok_or_else(|| std::io::Error::other("missing history volume root"))?
+            .display()
+            .to_string();
         Ok(Self {
-            sealed: None,
+            sealed: Some((store, domain.to_owned(), live)),
             relative_path: index::SessionPath::new(&slug, &session)
                 .ok_or_else(|| std::io::Error::other("invalid domain history identity"))?,
             dir: dir.try_into().map_err(invalid)?,
@@ -156,30 +179,12 @@ impl HistoryWriter {
             session: session.try_into().map_err(invalid)?,
             name: HistorySessionName::sanitize("sealed"),
             labels: HistoryLabels::default(),
-            project: "domain".into(),
+            project,
             project_slug: slug.try_into().map_err(invalid)?,
             pointer_file: None,
             pointer_warned: AtomicBool::new(false),
             sealed_failed: AtomicBool::new(false),
         })
-    }
-    pub fn with_domain(
-        mut self,
-        store: crate::io::confidentiality::DomainStore,
-        name: String,
-        live: crate::io::confidentiality::LiveArea,
-    ) -> Self {
-        self.sealed = Some((store, name, live));
-        self.project = self
-            .dir
-            .as_path()
-            .ancestors()
-            .last()
-            .ok_or_else(|| std::io::Error::other("missing history volume root"))
-            .map(|root| root.display().to_string())
-            .unwrap_or_default();
-        self.labels = HistoryLabels::default();
-        self
     }
 
     /// A sealed write failure remains terminal even when a caller collected only warnings.
@@ -564,7 +569,6 @@ impl HistoryWriter {
         };
         let span = file.append(&HistoryLine::Run(run))?;
         entries.push(HistoryIndexEntry::Run(RunIndexEntry {
-            domain: None,
             span: Some(span),
             ..run_entry
         }));
@@ -1418,6 +1422,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
     let open = || File::open(path).map(|file| BufReader::with_capacity(64 * 1024, file));
     let mut labels = HistoryLabels::default();
     let mut first_run_date = None;
+    let mut session_domain = None;
     let mut unmigrated = false;
     let mut reader = open().map_err(SpillError::Session)?;
     let mut line = Vec::new();
@@ -1432,6 +1437,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
         }
         if let Ok(HistoryLine::Run(run)) = serde_json::from_slice::<HistoryLine>(&line) {
             first_run_date = timestamp_date(&run.timestamp);
+            session_domain = run.domain;
             labels = run.labels;
             break;
         }
@@ -1472,7 +1478,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
                 });
                 (
                     HistoryIndexEntry::Run(RunIndexEntry {
-                        domain: None,
+                        domain: run.domain.clone(),
                         schema_version: INDEX_SCHEMA_VERSION.to_string(),
                         history_id: run.history_id,
                         session_path: session_path.clone(),
@@ -1489,7 +1495,7 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
             }
             Ok(HistoryLine::Event(event)) => (
                 HistoryIndexEntry::Event(EventIndexEntry {
-                    domain: None,
+                    domain: session_domain.clone(),
                     schema_version: INDEX_SCHEMA_VERSION.to_string(),
                     run_id: event.run_id,
                     event_index: event.event.index,

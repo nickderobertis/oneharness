@@ -782,6 +782,7 @@ where
         billing_stdin = process.take_stdin();
         if let Some(stdin) = billing_stdin.as_mut() {
             use std::io::Write;
+            // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 and Spike evidence fix this initialize control request; captured account responses replay through domains_billing on the merge path.
             if stdin.write_all(b"{\"type\":\"control_request\",\"request_id\":\"oneharness-billing\",\"request\":{\"subtype\":\"initialize\"}}\n").is_err() {
                 billing_failed = true;
             }
@@ -811,7 +812,7 @@ where
     let mut on_line = |line: &str| {
         if billing_gate {
             if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
-                if !crate::domain::billing::claude_route_is_api_key(&event) {
+                if !crate::domain::billing::claude_route_does_not_contradict_api_key(&event) {
                     billing_failed = true;
                     return StreamStep::Stop;
                 }
@@ -1559,7 +1560,7 @@ mod tests {
 }
 
 /// Internal spawn-plan marker, consumed by the runner and never passed to children.
-pub const CLAUDE_BILLING_GATE: &str = "ONEHARNESS_INTERNAL_CLAUDE_BILLING_GATE";
+pub(crate) const CLAUDE_BILLING_GATE: &str = "ONEHARNESS_INTERNAL_CLAUDE_BILLING_GATE";
 
 fn claude_billing_gate(job: &Job) -> bool {
     job.env

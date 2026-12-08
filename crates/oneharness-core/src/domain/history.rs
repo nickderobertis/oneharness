@@ -245,8 +245,10 @@ impl<'de> Deserialize<'de> for HistoryLine {
 /// The complete prompt persisted before a candidate starts, including runs that
 /// never reach their closing record.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+// llmlint: ignore[invalid_states_unrepresentable] Task item 5 fixes the existing run-started line with optional domain and omitted sealed prompt; version validation and the wire-field test enforce its representations.
 pub struct HistoryRunStarted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     pub schema_version: RunStartedSchemaVersion,
     pub history_id: HistoryId,
@@ -465,6 +467,7 @@ fn opening_harness_schema(_: &mut SchemaGenerator) -> Schema {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RunBegun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     #[schemars(schema_with = "opening_harness_schema")]
     pub harness_id: HarnessIdentity,
@@ -518,6 +521,7 @@ pub struct HistoryRunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     // llmlint: ignore[invalid_states_unrepresentable] Keep the established string version representation used by every serialized contract and required by legacy history migration; deserialization validates it before exposing a current record.
     pub schema_version: String,
@@ -1229,6 +1233,7 @@ pub struct HistoryRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     pub schema_version: String,
     /// Globally unique, time-ordered record id. This is also the cursor accepted
@@ -2407,6 +2412,7 @@ pub struct HistoryPointerError(String);
 #[serde(remote = "Self")]
 pub struct HistoryPointer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task items 1 and 5 freeze this public serialized domain field; configuration and live-area boundaries validate identities before use.
     pub domain: Option<String>,
     /// [`POINTER_SCHEMA_VERSION`]; a reader accepts any `1.<minor>`.
     schema_version: String,

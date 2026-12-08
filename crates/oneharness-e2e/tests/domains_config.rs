@@ -211,3 +211,72 @@ fn domain_declarations_replace_whole_and_clearance_can_be_revoked() {
         assert_eq!(output.status.code(), Some(2), "{output:?}");
     }
 }
+
+#[test]
+fn domain_environment_sources_cache_paths_and_protect_are_validated_by_loader() {
+    let scratch = ScratchDir::new("domain-environment-paths").unwrap();
+    let parent_dir = scratch.join("parent");
+    std::fs::create_dir(&parent_dir).unwrap();
+    let parent = parent_dir.join("policy.toml");
+    let child = scratch.join("role.toml");
+    std::fs::write(
+        &parent,
+        r#"
+[domains.synthetic]
+root_from = "DOMAIN_TEST_ROOT"
+key = {file_from = "DOMAIN_TEST_KEY"}
+[[domains.synthetic.export.review]]
+name = "check"
+command = ["checker"]
+cache_inputs = ["rules", {path_from = "DOMAIN_TEST_RULES"}]
+"#,
+    )
+    .unwrap();
+    std::fs::write(&child, "extends = 'parent/policy.toml'").unwrap();
+    let run = |root: Option<&Path>, protect: Option<&str>| {
+        if let Some(protect) = protect {
+            let text = std::fs::read_to_string(&parent).unwrap();
+            std::fs::write(
+                &parent,
+                text.replace(
+                    "root_from =",
+                    &format!("protect = ['{protect}']\nroot_from ="),
+                ),
+            )
+            .unwrap();
+        }
+        let mut command = Command::new(bin("oneharness"));
+        command
+            .args(["config", "--format", "json", "--config"])
+            .arg(&child)
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env_remove("DOMAIN_TEST_ROOT");
+        if let Some(root) = root {
+            command.env("DOMAIN_TEST_ROOT", root);
+        }
+        command.output().unwrap()
+    };
+    assert_eq!(run(None, None).status.code(), Some(2));
+    assert_eq!(
+        run(Some(Path::new("relative")), None).status.code(),
+        Some(2)
+    );
+    let output = run(Some(&scratch.join("private")), None);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["domains"]["synthetic"]["export"]["review"][0]["cache_inputs"][0],
+        parent_dir.join("rules").to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        report["domains"]["synthetic"]["export"]["review"][0]["cache_inputs"][1]["path_from"],
+        "DOMAIN_TEST_RULES"
+    );
+    assert_eq!(
+        run(Some(&scratch.join("private")), Some("relative"))
+            .status
+            .code(),
+        Some(2)
+    );
+}

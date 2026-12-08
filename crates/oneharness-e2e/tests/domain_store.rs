@@ -157,3 +157,37 @@ fn hook_recorder_seals_content_and_shares_shape() {
     assert!(full.contains("cwd-canary"));
     assert!(full.contains("session-canary"));
 }
+
+#[test]
+fn environment_backed_domain_root_and_key_round_trip_and_fail_closed() {
+    let scratch = ScratchDir::new("domain-env-store").unwrap();
+    let config = scratch.join("oneharness.toml");
+    let root = scratch.join("private");
+    let key = scratch.join("key");
+    std::fs::write(
+        &config,
+        "[domains.hidden]\nroot_from = 'DOMAIN_TEST_ROOT'\nkey = {file_from = 'DOMAIN_TEST_KEY'}\n",
+    )
+    .unwrap();
+    let invoke = |key_path: Option<&Path>| {
+        let mut command = Command::new(binary());
+        command
+            .args(["domain", "init", "hidden", "--config"])
+            .arg(&config)
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env("DOMAIN_TEST_ROOT", &root)
+            .env_remove("DOMAIN_TEST_KEY");
+        if let Some(path) = key_path {
+            command.env("DOMAIN_TEST_KEY", path);
+        }
+        command.output().unwrap()
+    };
+    assert!(!invoke(None).status.success());
+    assert!(!root.exists());
+    assert!(!invoke(Some(Path::new("relative"))).status.success());
+    assert!(!root.exists());
+    assert!(invoke(Some(&key)).status.success());
+    assert_eq!(std::fs::read(&key).unwrap().len(), 32);
+    assert!(!invoke(Some(&key)).status.success());
+}

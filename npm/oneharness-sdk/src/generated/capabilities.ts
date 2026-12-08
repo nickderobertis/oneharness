@@ -264,6 +264,12 @@ export const CAPABILITIES = {
 				unless: null,
 			},
 			{
+				option: "requireSkills",
+				flag: "--require-skill",
+				kind: "repeated",
+				unless: null,
+			},
+			{
 				option: "cwd",
 				flag: "--cwd",
 				kind: "value",
@@ -591,6 +597,12 @@ export const CAPABILITIES = {
 			{
 				option: "images",
 				flag: "--image",
+				kind: "repeated",
+				unless: null,
+			},
+			{
+				option: "requireSkills",
+				flag: "--require-skill",
 				kind: "repeated",
 				unless: null,
 			},

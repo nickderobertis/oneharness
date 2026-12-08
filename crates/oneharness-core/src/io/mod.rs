@@ -61,6 +61,8 @@ pub mod run_overlay;
 pub mod scratch;
 pub mod server_pool;
 pub mod session;
+// Which required skills a resumed session already holds; internal to `run`.
+pub(crate) mod skill_ledger;
 pub mod sync;
 pub mod usage;
 // The WebSocket client a shared `codex app-server --listen unix://` is spoken

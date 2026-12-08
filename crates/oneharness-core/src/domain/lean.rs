@@ -111,10 +111,13 @@ pub enum Setting {
     /// harness's own structured-output knob (native) rather than as an
     /// instruction appended to the prompt. Added in report schema `0.16`.
     Schema,
+    /// The run's required skills, each delivered into the agent's context.
+    /// Added in report schema `0.17`.
+    RequiredSkills,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 10] = [
+    pub const ALL: [Setting; 11] = [
         Setting::AutoCompactTokens,
         Setting::CompactNow,
         Setting::ToolSet,
@@ -125,6 +128,7 @@ impl Setting {
         Setting::AllowedTools,
         Setting::ReplaceSystem,
         Setting::Schema,
+        Setting::RequiredSkills,
     ];
 
     #[must_use]
@@ -140,6 +144,7 @@ impl Setting {
             Setting::AllowedTools => "allowed_tools",
             Setting::ReplaceSystem => "replace_system",
             Setting::Schema => "schema",
+            Setting::RequiredSkills => "required_skills",
         }
     }
 }
@@ -163,6 +168,8 @@ pub enum Knob {
     StreamField(&'static str),
     /// An event in the harness's own on-disk session record.
     SessionRecord(&'static str),
+    /// Text oneharness folds into the user turn the harness reads.
+    UserTurn(&'static str),
 }
 
 /// What a knob's value is measured in.
@@ -193,6 +200,8 @@ pub enum Unit {
     InlineJson,
     /// The structured value the harness returns for a schema.
     StructuredValue,
+    /// Text the model reads.
+    Text,
 }
 
 /// One knob of a translation and its unit.
@@ -321,6 +330,9 @@ const CLAUDE_SYSTEM_VERSION: &str = "2.1.329";
 /// The Claude Code release whose stream the `calls` row was confirmed
 /// against: where each call's final `output_tokens` is streamed.
 const CLAUDE_CALLS_VERSION: &str = "2.1.330";
+/// The Claude Code release the `required_skills` entry was confirmed against
+/// by a live run.
+const CLAUDE_SKILLS_VERSION: &str = "2.1.337";
 const CODEX: &str = "codex";
 const CODEX_VERSION: &str = "0.159.2";
 /// The codex feature that loads its shell, which reads files too.
@@ -413,6 +425,7 @@ macro_rules! no_lean_knobs {
             $allowed,
             $replace,
             prompt_schema($harness, $version),
+            prompt_skills($harness, $version),
         ]
     };
 }
@@ -432,13 +445,40 @@ const fn prompt_schema(harness: &'static str, version: &'static str) -> Translat
     }
 }
 
+/// The knob a folded `required_skills` delivery names: the prompt the harness
+/// reads on stdin (or a `--control` turn's payload).
+const USER_TURN: &str = "the user turn";
+const USER_TURN_KNOBS: &[KnobSpec] = &[knob(Knob::UserTurn(USER_TURN), Unit::Text)];
+
+/// A harness whose required skills ride the user turn, folded ahead of the
+/// prompt exactly as supplied system text is.
+const fn prompt_skills(harness: &'static str, version: &'static str) -> Translation {
+    Translation {
+        harness,
+        version,
+        setting: Setting::RequiredSkills,
+        knobs: USER_TURN_KNOBS,
+        mapping: PROMPT_SKILLS,
+        residual: None,
+        source: "oneharness's own delivery: the harness has no system file flag, so its system \
+                 text, and the skills with it, ride the prompt it reads (`LargeInput::\
+                 system_rides_prompt`)",
+    }
+}
+
+/// How a prompt-channel `required_skills` delivery behaves on every harness
+/// that takes one.
+const PROMPT_SKILLS: &str = "each skill's name, directory and SKILL.md body folded into the user \
+                             turn after any system text; a resumed session already holding \
+                             the skill gets no second copy (`session`)";
+
 /// How a prompt-based schema run is delivered, shared by every harness that
 /// takes one (and by codex, for a schema its native knob would refuse).
 const PROMPT_SCHEMA: &str = "prompt-based: the schema instruction is appended to the prompt, the \
                              value is read from the final text, and a re-ask restates the schema \
                              with the validation errors";
 
-const CLAUDE_TABLE: [Translation; 10] = [
+const CLAUDE_TABLE: [Translation; 11] = [
     Translation {
         harness: CLAUDE,
         version: CLAUDE_VERSION,
@@ -608,9 +648,26 @@ const CLAUDE_TABLE: [Translation; 10] = [
                  --json-schema`, its `result` event carrying `structured_output` beside one \
                  `assistant.message.usage` per `message.id`",
     },
+    Translation {
+        harness: CLAUDE,
+        version: CLAUDE_SKILLS_VERSION,
+        setting: Setting::RequiredSkills,
+        knobs: &[knob(
+            Knob::Flag("--append-system-prompt-file"),
+            Unit::FilePath,
+        )],
+        mapping: "each skill's name, directory and SKILL.md body appended to the run's system \
+                  text in the private file `--append-system-prompt-file` reads (the replacing \
+                  file under `replace_system`); passed again on every resume, since Claude Code \
+                  reads that file per invocation rather than keeping it in the session, so a \
+                  resumed session that already held the skill records `session`",
+        residual: None,
+        source: "a live `oneharness run --require-skill` on Claude Code 2.1.337 whose answer \
+                 followed an instruction only the skill's SKILL.md carried",
+    },
 ];
 
-const CODEX_TABLE: [Translation; 10] = [
+const CODEX_TABLE: [Translation; 11] = [
     Translation {
         harness: CODEX,
         version: CODEX_VERSION,
@@ -776,12 +833,25 @@ const CODEX_TABLE: [Translation; 10] = [
                  `additionalProperties: false`, `allOf`, `oneOf`, `not`, `if`, an untyped \
                  `const`, or a non-object root",
     },
+    Translation {
+        harness: CODEX,
+        version: CODEX_VERSION,
+        setting: Setting::RequiredSkills,
+        knobs: USER_TURN_KNOBS,
+        mapping: "each skill's name, directory and SKILL.md body folded into the user turn after \
+                  any system text (in the `model_instructions_file` instead under \
+                  `replace_system`); a resumed thread already holding the skill gets no second \
+                  copy (`session`)",
+        residual: None,
+        source: "a live `oneharness run --require-skill` on codex 0.159.2 whose answer followed \
+                 an instruction only the skill's SKILL.md carried",
+    },
 ];
 
 const OPENCODE: &str = "opencode";
 const OPENCODE_VERSION: &str = "1.18.5";
 
-const OPENCODE_TABLE: [Translation; 10] = no_lean_knobs!(
+const OPENCODE_TABLE: [Translation; 11] = no_lean_knobs!(
     OPENCODE,
     OPENCODE_VERSION,
     "`opencode run --help` (1.18.5) names no flag for it",
@@ -830,7 +900,7 @@ const OPENCODE_TABLE: [Translation; 10] = no_lean_knobs!(
     )
 );
 
-const COPILOT_TABLE: [Translation; 10] = no_lean_knobs!(
+const COPILOT_TABLE: [Translation; 11] = no_lean_knobs!(
     "copilot",
     "1.0.78",
     "`copilot --help` (1.0.78) names no headless flag oneharness has confirmed for it",
@@ -846,7 +916,7 @@ const COPILOT_TABLE: [Translation; 10] = no_lean_knobs!(
     }
 );
 
-const GOOSE_TABLE: [Translation; 10] = no_lean_knobs!(
+const GOOSE_TABLE: [Translation; 11] = no_lean_knobs!(
     "goose",
     "1.44.0",
     "`goose run --help` (1.44.0) names no flag for it",
@@ -881,7 +951,7 @@ const GOOSE_TABLE: [Translation; 10] = no_lean_knobs!(
 const QWEN: &str = "qwen";
 const QWEN_VERSION: &str = "0.21.0";
 
-const QWEN_TABLE: [Translation; 10] = no_lean_knobs!(
+const QWEN_TABLE: [Translation; 11] = no_lean_knobs!(
     QWEN,
     QWEN_VERSION,
     "`qwen --help` (0.21.0) names no flag for it",
@@ -918,7 +988,7 @@ const QWEN_TABLE: [Translation; 10] = no_lean_knobs!(
     }
 );
 
-const CRUSH_TABLE: [Translation; 10] = no_lean_knobs!(
+const CRUSH_TABLE: [Translation; 11] = no_lean_knobs!(
     "crush",
     "0.87.0",
     "`crush run --help` (0.87.0) names no flag for it",
@@ -930,7 +1000,7 @@ const CRUSH_TABLE: [Translation; 10] = no_lean_knobs!(
     )
 );
 
-const CURSOR_TABLE: [Translation; 10] = no_lean_knobs!(
+const CURSOR_TABLE: [Translation; 11] = no_lean_knobs!(
     "cursor",
     "2026.07.23-e383d2b",
     "`cursor-agent --help` (2026.07.23-e383d2b) names no flag for it",
@@ -943,7 +1013,7 @@ const CURSOR_TABLE: [Translation; 10] = no_lean_knobs!(
 );
 
 /// Every harness's translation of every setting.
-pub const TRANSLATIONS: [[Translation; 10]; 8] = [
+pub const TRANSLATIONS: [[Translation; 11]; 8] = [
     CLAUDE_TABLE,
     CODEX_TABLE,
     OPENCODE_TABLE,
@@ -956,17 +1026,28 @@ pub const TRANSLATIONS: [[Translation; 10]; 8] = [
 
 /// What an id the registry does not hold translates to: no knob for anything,
 /// so every setting reads as unsupported rather than as a panic.
-const UNREGISTERED: [Translation; 10] = no_lean_knobs!(
-    "unregistered",
-    "-",
-    "not a registered harness id",
-    none(
+const UNREGISTERED: [Translation; 11] = {
+    let mut table = no_lean_knobs!(
         "unregistered",
         "-",
-        Setting::Images,
-        "not a registered harness id"
-    )
-);
+        "not a registered harness id",
+        none(
+            "unregistered",
+            "-",
+            Setting::Images,
+            "not a registered harness id"
+        )
+    );
+    // Last in `Setting::ALL`: an unregistered id has no channel to carry a
+    // skill, so it reads as refused rather than folded into a prompt.
+    table[10] = none(
+        "unregistered",
+        "-",
+        Setting::RequiredSkills,
+        "not a registered harness id",
+    );
+    table
+};
 
 /// The translation of `setting` for harness `id` (a base id). Every
 /// registered harness has every setting (`every_harness_has_every_setting`);
@@ -1847,7 +1928,8 @@ mod tests {
                             | Knob::PromptCommand(n)
                             | Knob::ProtocolMethod(n)
                             | Knob::StreamField(n)
-                            | Knob::SessionRecord(n) => n,
+                            | Knob::SessionRecord(n)
+                            | Knob::UserTurn(n) => n,
                         };
                         assert!(
                             cell.contains(name),

@@ -149,6 +149,7 @@
     "reasoning": "reasoning",
     "replace_system": "replaceSystem",
     "require_available": "requireAvailable",
+    "require_skills": "requireSkills",
     "resume": "resume",
     "run_mode": "runMode",
     "schema": "schema",

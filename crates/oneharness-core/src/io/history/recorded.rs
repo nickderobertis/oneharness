@@ -716,6 +716,7 @@ impl RecordedSession {
             harness_id: Some(self.harness.as_str().to_string()),
             model: None,
             observed_model: None,
+            skills: Vec::new(),
             prompt: started.prompt.clone(),
             permission_mode: PermissionMode::Default,
             status: Status::Ok,

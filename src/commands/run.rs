@@ -253,6 +253,7 @@ impl From<&RunArgs> for RunRequest {
             load_mcp: args.no_mcp.then_some(false),
             replace_system: args.replace_system.then_some(true),
             images: args.image.clone(),
+            required_skills: args.require_skill.clone(),
             cwd: args.cwd.clone(),
             env: args.env.clone(),
             // `--bypass` / `--no-bypass` are shorthands for a mode, and clap
@@ -352,6 +353,10 @@ mod tests {
             "a.png",
             "--image",
             "b.png",
+            "--require-skill",
+            "deploy",
+            "--require-skill",
+            "lint",
             "--cwd",
             "/tmp/work",
             "--env",
@@ -441,6 +446,7 @@ mod tests {
                 std::path::PathBuf::from("b.png")
             ]
         );
+        assert_eq!(request.required_skills, ["deploy", "lint"]);
         assert_eq!(
             request.cwd.as_deref(),
             Some(std::path::Path::new("/tmp/work"))

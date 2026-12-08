@@ -1261,6 +1261,15 @@ pub struct RunArgs {
     #[arg(long = "image", value_name = "PATH")]
     pub image: Vec<PathBuf>,
 
+    /// Require a repository skill by name (repeatable): each is delivered
+    /// into every candidate's context, in this order, and recorded in each
+    /// result's `skills`. It is found from --cwd upward to the repository root,
+    /// in `.agents/skills/NAME/SKILL.md` then `.claude/skills/NAME/SKILL.md`; a
+    /// skill that is not found refuses the run (exit 2) before anything spawns.
+    #[arg(long = "require-skill", value_name = "NAME")]
+    // llmlint: ignore[invalid_states_unrepresentable] These feed `RunRequest.required_skills`, whose shared contract fixes required skill names as plain strings; each is validated by `skills::validate_name` (inside `skills::locate`) before anything spawns, and an invalid one refuses the run with exit 2.
+    pub require_skill: Vec<String>,
+
     /// Working directory each harness process runs in.
     #[arg(long, value_name = "DIR")]
     pub cwd: Option<PathBuf>,

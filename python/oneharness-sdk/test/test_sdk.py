@@ -139,6 +139,7 @@ POPULATED: dict[str, Any] = {
     "noMcp": True,
     "noSkills": True,
     "replaceSystem": True,
+    "requireSkills": ["deploy", "lint"],
     "outputDir": "/nowhere/out",
     "outputFormat": "json",
     "passthrough": ["--verbose"],
@@ -220,6 +221,43 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             {"stdout": '{"result":"python mock"}', "exit_code": 0, "latency_ms": 1},
         )
         self.assertEqual(report["results"][0]["text"], "python mock")
+
+    async def test_run_delivers_required_skills_and_reports_them(self) -> None:
+        """``require_skills`` reaches the CLI: the skill is delivered and recorded."""
+        repo = scratch(self, "required-skills")
+        (repo / ".git").mkdir()
+        skill = repo / ".agents" / "skills" / "deploy"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("DEPLOY-INSTRUCTION: say SHIPPED.\n", encoding="utf-8")
+        log = repo / "invocations.jsonl"
+        report = await self.client().run(
+            {
+                "prompt": "status?",
+                "harnesses": ["codex"],
+                "mode": "bypass",
+                "cwd": str(repo),
+                "require_skills": ["deploy"],
+                "env": {"MOCK_INVOCATION_LOG": str(log)},
+                "bins": {"codex": str(MOCK)},
+            }
+        )
+        record = report["results"][0]["skills"][0]
+        self.assertEqual(record["name"], "deploy")
+        self.assertEqual(record["delivery"], "prompt")
+        # Resolved on both sides: macOS's temp dir is a link (`/var` to
+        # `/private/var`) the CLI may report either side of.
+        self.assertEqual(Path(record["skill_md"]).resolve(), (skill / "SKILL.md").resolve())
+        self.assertIn("DEPLOY-INSTRUCTION", log.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(OneHarnessProcessError, "skill `absent` was not found"):
+            await self.client().run(
+                {
+                    "prompt": "status?",
+                    "harnesses": ["codex"],
+                    "cwd": str(repo),
+                    "require_skills": ["absent"],
+                    "bins": {"codex": str(MOCK)},
+                }
+            )
 
     def fixture(self, mode: str) -> OneHarness:
         """Return an external fixture process for malformed-contract tests."""

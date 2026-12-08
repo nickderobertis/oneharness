@@ -215,6 +215,7 @@ which clients do. `tests/capability.rs` fails if a flag appears in
 | `--no-mcp` | `noMcp` | `--flag` when true |
 | `--replace-system` | `replaceSystem` | `--flag` when true |
 | `--image` | `images` | `--flag VALUE` per element |
+| `--require-skill` | `requireSkills` | `--flag VALUE` per element |
 | `--cwd` | `cwd` | `--flag VALUE` |
 | `--env` | `env` | `--flag KEY=VALUE` per entry |
 | `--mode` | `mode` | `--flag VALUE` |
@@ -276,6 +277,7 @@ which clients do. `tests/capability.rs` fails if a flag appears in
 | `--no-mcp` | `noMcp` | `--flag` when true |
 | `--replace-system` | `replaceSystem` | `--flag` when true |
 | `--image` | `images` | `--flag VALUE` per element |
+| `--require-skill` | `requireSkills` | `--flag VALUE` per element |
 | `--cwd` | `cwd` | `--flag VALUE` |
 | `--env` | `env` | `--flag KEY=VALUE` per entry |
 | `--mode` | `mode` | `--flag VALUE` |
@@ -526,9 +528,9 @@ caller rather than being dropped.
 
 | Output | Fields on the document | All | Rust core | Python | TypeScript |
 | --- | --- | --- | --- | --- | --- |
-| `run_report` | `batch`, `bypass_permissions`, `config_files`, `control`, `dry_run`, `fallback`, `fork`, `history_file`, `mock_rules`, `model`, `models`, `oneharness_version`, `permission_mode`, `prompt`, `results`, `resume`, `schema`, `schema_max_retries`, `schema_version`, `session`, `spy_file` | 97 | yes | yes | yes |
-| `run_stream_envelope` | `event`, `harness_id`, `history_dir`, `history_id`, `history_project`, `history_session`, `report`, `type` | 104 | yes | yes | yes |
-| `list_report` | `harnesses`, `schema_version` | 45 | yes | yes | yes |
+| `run_report` | `batch`, `bypass_permissions`, `config_files`, `control`, `dry_run`, `fallback`, `fork`, `history_file`, `mock_rules`, `model`, `models`, `oneharness_version`, `permission_mode`, `prompt`, `results`, `resume`, `schema`, `schema_max_retries`, `schema_version`, `session`, `spy_file` | 101 | yes | yes | yes |
+| `run_stream_envelope` | `event`, `harness_id`, `history_dir`, `history_id`, `history_project`, `history_session`, `report`, `type` | 108 | yes | yes | yes |
+| `list_report` | `harnesses`, `schema_version` | 46 | yes | yes | yes |
 | `detect_report` | `detected`, `schema_version` | 7 | yes | yes | yes |
 | `config_report` | `all`, `allowed_tools`, `auto_compact_tokens`, `bypass`, `config_files`, `env`, `exclude`, `harness`, `harnesses`, `history`, `history_dir`, `history_labels`, `history_pointer_file`, `load_mcp`, `load_skills`, `max_parallel`, `mode`, `model`, `models`, `output_format`, `reasoning`, `replace_system`, `require_available`, `run_mode`, `schema_file`, `schema_max_retries`, `schema_version`, `server_overloaded_max_retries`, `stream`, `sync`, `system`, `timeout`, `tool_set` | 55 | yes | yes | yes |
 | `sync_report` | `check`, `config_files`, `exact`, `results`, `schema_version` | 18 | yes | yes | yes |
@@ -536,9 +538,9 @@ caller rather than being dropped.
 | `interrupt_response` | `error`, `mechanism`, `ok`, `reason`, `redirected`, `v` | 6 | yes | yes | yes |
 | `compact_outcome` | `context_tokens_after`, `context_tokens_before`, `error`, `harness`, `schema_version`, `session`, `status`, `token`, `usage` | 14 | yes | yes | yes |
 | `session_context` | `context_tokens`, `harness`, `reason`, `schema_version`, `session`, `status`, `token` | 7 | yes | yes | yes |
-| `history_show_entries` | `duration_ms`, `error`, `events`, `exit_code`, `failure_kind`, `finished_at`, `harness`, `harness_id`, `history_id`, `labels`, `model`, `model_ms`, `name`, `observed_model`, `observed_tool_ms`, `permission_mode`, `project`, `prompt`, `run_id`, `schema_version`, `session`, `session_id`, `started_at`, `status`, `text`, `text_source`, `time_to_first_token_ms`, `timestamp`, `tool_ms`, `type`, `usage`, `variant`, `work` | 44 | yes | yes | yes |
+| `history_show_entries` | `duration_ms`, `error`, `events`, `exit_code`, `failure_kind`, `finished_at`, `harness`, `harness_id`, `history_id`, `labels`, `model`, `model_ms`, `name`, `observed_model`, `observed_tool_ms`, `permission_mode`, `project`, `prompt`, `run_id`, `schema_version`, `session`, `session_id`, `skills`, `started_at`, `status`, `text`, `text_source`, `time_to_first_token_ms`, `timestamp`, `tool_ms`, `type`, `usage`, `variant`, `work` | 48 | yes | yes | yes |
 | `history_list` | `harnesses`, `id`, `labels`, `name`, `path`, `project`, `record_count`, `running`, `started` | 9 | yes | yes | yes |
-| `history_stream_envelope` | `line`, `record`, `type` | 48 | yes | yes | yes |
+| `history_stream_envelope` | `line`, `record`, `type` | 52 | yes | yes | yes |
 | `history_clear_report` | `dry_run`, `files`, `hint`, `removed`, `would_remove` | 5 | yes | yes | yes |
 | `history_migrate_report` | `files`, `files_processed` | 6 | yes | yes | yes |
 | `history_reindex_report` | `entries_added`, `files_read`, `segments`, `unreadable` | 8 | yes | yes | yes |
@@ -585,3 +587,34 @@ therefore loses native system-slot priority. Mode, schema and retry additions
 retain their assembly. Control uses its first protocol frame or HTTP payload.
 Dry runs show these routes without spawning or writing prompt files;
 `<private-system-prompt-file>` is symbolic. The report shape is unchanged.
+
+## Required skills
+
+`requireSkills` (Node) / `require_skills` (Python) is `--require-skill NAME`,
+once per element, and `RunRequest::required_skills` in Rust. It has no
+`oneharness.toml` key and no `ONEHARNESS_*` variable, so it reaches a run only
+through the request.
+
+- **Lookup.** Each name follows the Agent Skills rule (1 to 64 characters of
+  `a-z` and `0-9`, single hyphens only between them). From the run's `cwd` up
+  to the repository root (the nearest ancestor with a `.git` entry, or `cwd`
+  alone without one), each directory is checked for
+  `.agents/skills/NAME/SKILL.md`, then `.claude/skills/NAME/SKILL.md`; the
+  first regular file wins. Rust exposes the lookup itself as
+  `oneharness_core::skills::locate`, returning a `LocatedSkill` or a
+  `SkillLookupError`.
+- **Refusal.** An invalid name, a skill found nowhere, or an unreadable or
+  non-UTF-8 `SKILL.md` is a usage error (exit 2) before anything spawns; its
+  stderr names the skill and, when not found, every path searched. The SDKs
+  raise it as `OneHarnessProcessError` with that stderr; Rust returns
+  `OneharnessError::RequiredSkill` carrying the `SkillLookupError`. A harness
+  with no channel for a skill is a `skipped` result with `failure_kind:
+  "unsupported_input"` and `failure_kind_source: "request:required_skills"`;
+  every registered harness has one (`supports_required_skills` in `list`).
+- **Delivery record.** Each result that ran carries `skills` (`RunResult.skills`,
+  omitted when empty): per skill, in request order, its `name`, the absolute
+  `skill_md` path, the lowercase hex `sha256` of that file, and `delivery` —
+  `system` (Claude Code's system text, or a replacing system file under
+  `replaceSystem`), `prompt` (folded into the user turn), or `session` (a
+  resumed session already held that skill). Report schema 0.17 adds the field;
+  the history record carries it from history schema 1.13.

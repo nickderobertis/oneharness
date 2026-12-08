@@ -124,7 +124,8 @@ export type Setting =
   | "calls"
   | "allowed_tools"
   | "replace_system"
-  | "schema";
+  | "schema"
+  | "required_skills";
 /**
  * The normalized, closed set of failure reasons oneharness can classify from a
  * harness's output. It is the single source for the `failure_kind` contract
@@ -698,6 +699,13 @@ export interface RunResult {
    * session store to back the uniform handle — see [`RunReport::session`]).
    */
   session_id: string | null;
+  /**
+   * One record per skill the run named in `required_skills`, in that
+   * order, on a result whose harness ran: which `SKILL.md` it was given
+   * and through which channel. Absent when empty — a run naming no
+   * skills, or a candidate that never ran. Added in report schema `0.17`.
+   */
+  skills?: SkillDelivery[] | undefined;
   status: Status;
   /**
    * Raw captured stderr (empty for skipped/planned).
@@ -821,6 +829,36 @@ export interface OverlayTimings {
    * the directory removed.
    */
   teardown_ms: number;
+  [k: string]: unknown;
+}
+/**
+ * One required skill as a run delivered it ([`RunResult::skills`]).
+ *
+ * Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
+ * applies when a record is read back (history), so a generated SDK validator
+ * and the runtime refuse the same record. No pattern ends in a bare `$`:
+ * Python's `re` lets that match before a final newline, so the name ends in a
+ * lookahead for the true end and the digest's length is fixed.
+ */
+export interface SkillDelivery {
+  /**
+   * How the agent's context came to hold it: `system` (the harness's
+   * system channel), `prompt` (the user turn), or `session` (the resumed
+   * session already held it, so this turn added no copy).
+   */
+  delivery: "system" | "prompt" | "session";
+  /**
+   * The skill's name, as the run required it.
+   */
+  name: string;
+  /**
+   * Lowercase hex SHA-256 of that `SKILL.md`'s bytes.
+   */
+  sha256: string;
+  /**
+   * The absolute path of the `SKILL.md` delivered.
+   */
+  skill_md: string;
   [k: string]: unknown;
 }
 /**

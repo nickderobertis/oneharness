@@ -8,7 +8,7 @@ export type HistoryLine =
       harness_id: string;
       history_id: string;
       prompt: string;
-      schema_version: "1.11" | "1.12";
+      schema_version: "1.11" | "1.12" | "1.13";
       started: UtcInstant;
       type: "run-started";
       [k: string]: unknown;
@@ -19,7 +19,8 @@ export type HistoryLine =
           harness: string;
           harness_id?: string | null | undefined;
           run_id: string;
-          schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+          schema_version:
+            "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
           /**
            * The name of the session this line belongs to — the `name` its run's
            * closing `run` line will carry — so a run still in progress (events but
@@ -61,7 +62,7 @@ export type HistoryLine =
         }
       | ({
           error: string;
-          schema_version?: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+          schema_version?: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
           [k: string]: unknown;
         } & (
           | {
@@ -80,7 +81,7 @@ export type HistoryLine =
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+            schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
             status?: "nonzero" | "timeout" | "cancelled" | undefined;
             work: "done" | "none";
             [k: string]: unknown;
@@ -93,7 +94,20 @@ export type HistoryLine =
           }
         | {
             observed_model: string;
-            schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+            schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+            [k: string]: unknown;
+          }
+      ) &
+      (
+        | {
+            skills?: never | undefined;
+            [k: string]: unknown;
+          }
+        | {
+            schema_version?: "1.13" | undefined;
+            skills: {
+              [k: string]: unknown;
+            }[];
             [k: string]: unknown;
           }
       ) &
@@ -103,7 +117,7 @@ export type HistoryLine =
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+            schema_version?: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
             [k: string]: unknown;
           }
       ) &
@@ -125,7 +139,7 @@ export type HistoryLine =
             [k: string]: unknown;
           }
         | {
-            schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+            schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
             [k: string]: unknown;
           }
       ) &
@@ -146,7 +160,7 @@ export type HistoryLine =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+              schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
               [k: string]: unknown;
             }
         ) &
@@ -168,7 +182,7 @@ export type HistoryLine =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+              schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
               [k: string]: unknown;
             }
         ) &
@@ -190,7 +204,7 @@ export type HistoryLine =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+              schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
               [k: string]: unknown;
             }
         ) &
@@ -212,7 +226,7 @@ export type HistoryLine =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.10" | "1.11" | "1.12" | undefined;
+              schema_version?: "1.10" | "1.11" | "1.12" | "1.13" | undefined;
               [k: string]: unknown;
             }
         ) &
@@ -234,7 +248,7 @@ export type HistoryLine =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.12" | undefined;
+              schema_version?: "1.12" | "1.13" | undefined;
               [k: string]: unknown;
             }
         )) &
@@ -266,9 +280,27 @@ export type HistoryLine =
             project: string;
             prompt: string;
             schema_version:
-              "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+              | "1.0"
+              | "1.1"
+              | "1.2"
+              | "1.3"
+              | "1.4"
+              | "1.5"
+              | "1.6"
+              | "1.7"
+              | "1.8"
+              | "1.9"
+              | "1.10"
+              | "1.11"
+              | "1.12"
+              | "1.13";
             session: string;
             session_id: string | null;
+            /**
+             * The required skills the run delivered (see [`HistoryRecord::skills`]).
+             * Omitted on the wire when empty.
+             */
+            skills?: SkillDelivery[] | undefined;
             started_at: string;
             status: "ok" | "nonzero";
             text: string | null;
@@ -313,9 +345,27 @@ export type HistoryLine =
             project: string;
             prompt: string;
             schema_version:
-              "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+              | "1.0"
+              | "1.1"
+              | "1.2"
+              | "1.3"
+              | "1.4"
+              | "1.5"
+              | "1.6"
+              | "1.7"
+              | "1.8"
+              | "1.9"
+              | "1.10"
+              | "1.11"
+              | "1.12"
+              | "1.13";
             session: string;
             session_id: string | null;
+            /**
+             * The required skills the run delivered (see [`HistoryRecord::skills`]).
+             * Omitted on the wire when empty.
+             */
+            skills?: SkillDelivery[] | undefined;
             started_at: string;
             status: "timeout" | "cancelled" | "spawn-error" | "skipped" | "planned";
             text: string | null;
@@ -359,9 +409,15 @@ export type HistoryLine =
             permission_mode: PermissionMode;
             project: string;
             prompt: string;
-            schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+            schema_version:
+              "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
             session: string;
             session_id: string | null;
+            /**
+             * The required skills the run delivered (see [`HistoryRecord::skills`]).
+             * Omitted on the wire when empty.
+             */
+            skills?: SkillDelivery[] | undefined;
             started_at?: never | undefined;
             status: Status;
             text: string | null;
@@ -406,9 +462,27 @@ export type HistoryLine =
             project: string;
             prompt: string;
             schema_version:
-              "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+              | "1.0"
+              | "1.1"
+              | "1.2"
+              | "1.3"
+              | "1.4"
+              | "1.5"
+              | "1.6"
+              | "1.7"
+              | "1.8"
+              | "1.9"
+              | "1.10"
+              | "1.11"
+              | "1.12"
+              | "1.13";
             session: string;
             session_id: string | null;
+            /**
+             * The required skills the run delivered (see [`HistoryRecord::skills`]).
+             * Omitted on the wire when empty.
+             */
+            skills?: SkillDelivery[] | undefined;
             started_at?: never | undefined;
             status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
             text: string | null;
@@ -452,9 +526,14 @@ export type HistoryLine =
             permission_mode: PermissionMode;
             project: string;
             prompt: string;
-            schema_version: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+            schema_version: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
             session: string;
             session_id: string | null;
+            /**
+             * The required skills the run delivered (see [`HistoryRecord::skills`]).
+             * Omitted on the wire when empty.
+             */
+            skills?: SkillDelivery[] | undefined;
             started_at: string;
             status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
             text: string | null;
@@ -499,9 +578,27 @@ export type HistoryLine =
             project: string;
             prompt: string;
             schema_version:
-              "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+              | "1.0"
+              | "1.1"
+              | "1.2"
+              | "1.3"
+              | "1.4"
+              | "1.5"
+              | "1.6"
+              | "1.7"
+              | "1.8"
+              | "1.9"
+              | "1.10"
+              | "1.11"
+              | "1.12"
+              | "1.13";
             session: string;
             session_id: string | null;
+            /**
+             * The required skills the run delivered (see [`HistoryRecord::skills`]).
+             * Omitted on the wire when empty.
+             */
+            skills?: SkillDelivery[] | undefined;
             started_at?: never | undefined;
             status: "ok" | "planned";
             text: string | null;
@@ -658,6 +755,36 @@ export interface ActionEvent {
 }
 export interface HistoryLabels {
   [k: string]: string;
+}
+/**
+ * One required skill as a run delivered it ([`RunResult::skills`]).
+ *
+ * Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
+ * applies when a record is read back (history), so a generated SDK validator
+ * and the runtime refuse the same record. No pattern ends in a bare `$`:
+ * Python's `re` lets that match before a final newline, so the name ends in a
+ * lookahead for the true end and the digest's length is fixed.
+ */
+export interface SkillDelivery {
+  /**
+   * How the agent's context came to hold it: `system` (the harness's
+   * system channel), `prompt` (the user turn), or `session` (the resumed
+   * session already held it, so this turn added no copy).
+   */
+  delivery: "system" | "prompt" | "session";
+  /**
+   * The skill's name, as the run required it.
+   */
+  name: string;
+  /**
+   * Lowercase hex SHA-256 of that `SKILL.md`'s bytes.
+   */
+  sha256: string;
+  /**
+   * The absolute path of the `SKILL.md` delivered.
+   */
+  skill_md: string;
+  [k: string]: unknown;
 }
 /**
  * Normalized token/cost accounting. Every field is best-effort and independently

@@ -290,6 +290,12 @@ pub enum OneharnessError {
         reason: String,
     },
 
+    #[error("required {source}; nothing was run")]
+    RequiredSkill {
+        #[source]
+        source: crate::skills::SkillLookupError,
+    },
+
     #[error("`replace_system` cannot be combined with {conflict}: {reason}")]
     ReplaceSystemConflict {
         conflict: &'static str,

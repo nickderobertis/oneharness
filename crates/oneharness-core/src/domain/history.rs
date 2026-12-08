@@ -27,7 +27,9 @@ use crate::domain::events::{ActionEvent, ToolCallStatus};
 use crate::domain::fallback::RunWork;
 use crate::domain::harness::HarnessIdentity;
 use crate::domain::mode::PermissionMode;
-use crate::domain::report::{attempted_failure, unclassified_failure, RunResult, Status};
+use crate::domain::report::{
+    attempted_failure, unclassified_failure, RunResult, SkillDelivery, Status,
+};
 use crate::domain::signals::{FailureKind, Usage};
 use crate::domain::usage::UtcInstant;
 
@@ -41,7 +43,10 @@ use crate::domain::usage::UtcInstant;
 /// newer reader. That is what lets an additive field ship without rewriting the
 /// shape of every record — and what makes each version constant below the exact
 /// gate for the one field it introduced.
-pub const SCHEMA_VERSION: &str = "1.12";
+pub const SCHEMA_VERSION: &str = "1.13";
+/// v1.13 introduced `skills`: the required skills a run delivered (see
+/// [`HistoryRecord::skills`]). A v1.12 reader has no such field.
+pub const FIRST_REQUIRED_SKILLS_SCHEMA_VERSION: &str = "1.13";
 /// v1.12 introduced the `unsupported_input` failure kind: a harness refused
 /// for a run whose input (an image) it cannot take. A v1.11 reader's
 /// `failure_kind` enum has no such value.
@@ -98,7 +103,7 @@ pub(crate) const FIRST_EVENT_SCHEMA_VERSION: &str = "1.0";
 /// Every event-sourced history version this build reads, oldest first. Order is
 /// the contract: a field introduced in version N is legible to N and everything
 /// after it, which is what [`version_at_least`] answers.
-pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 13] = [
+pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 14] = [
     FIRST_EVENT_SCHEMA_VERSION,
     PREVIOUS_CURRENT_SCHEMA_VERSION,
     OBSERVED_TIMING_SCHEMA_VERSION,
@@ -112,6 +117,7 @@ pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 13] = [
     FIRST_APP_SERVER_LOST_SCHEMA_VERSION,
     FIRST_RUN_STARTED_SCHEMA_VERSION,
     FIRST_UNSUPPORTED_INPUT_SCHEMA_VERSION,
+    FIRST_REQUIRED_SKILLS_SCHEMA_VERSION,
 ];
 
 fn version_rank(version: &str) -> Option<usize> {
@@ -197,8 +203,20 @@ impl<'de> Deserialize<'de> for HistoryLine {
                 }
             }
             Some("run") => {
+                // Presence, not emptiness: a line before v1.13 carrying even
+                // `skills: []` holds a field its version never had, and the
+                // SDK schemas refuse it the same way. `HistoryRunRecord`'s
+                // defaulted vector cannot tell the two apart once decoded.
+                let carries_skills = value.get("skills").is_some();
                 let run = serde_json::from_value::<HistoryRunRecord>(value)
                     .map_err(serde::de::Error::custom)?;
+                if carries_skills
+                    && !version_at_least(&run.schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
+                {
+                    return Err(serde::de::Error::custom(
+                        "history run line carries `skills`, which arrived in v1.13",
+                    ));
+                }
                 if run.valid() {
                     Ok(Self::Run(run))
                 } else {
@@ -476,6 +494,10 @@ pub struct HistoryRunRecord {
     /// [`HistoryRecord::observed_model`]). Omitted on the wire when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_model: Option<String>,
+    /// The required skills the run delivered (see [`HistoryRecord::skills`]).
+    /// Omitted on the wire when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillDelivery>,
     pub prompt: String,
     pub permission_mode: PermissionMode,
     pub status: Status,
@@ -533,6 +555,7 @@ impl HistoryRunRecord {
             )
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
+            || !skills_valid(&self.schema_version, &self.skills)
         {
             return false;
         }
@@ -588,6 +611,7 @@ impl HistoryRunRecord {
             harness_id: Some(record.harness_id.clone()),
             model: record.model.clone(),
             observed_model: record.observed_model.clone(),
+            skills: record.skills.clone(),
             prompt: record.prompt.clone(),
             permission_mode: record.permission_mode,
             status: record.status,
@@ -628,6 +652,7 @@ impl HistoryRunRecord {
             harness_id,
             model: self.model,
             observed_model: self.observed_model,
+            skills: self.skills,
             prompt: self.prompt,
             permission_mode: self.permission_mode,
             status: self.status,
@@ -1193,6 +1218,12 @@ pub struct HistoryRecord {
     /// was requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_model: Option<String>,
+    /// The required skills this run delivered, one record per skill in the
+    /// order the run named them: which `SKILL.md` and through which channel.
+    /// Copied from [`RunResult::skills`]; omitted on the wire when empty.
+    /// Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillDelivery>,
     /// The prompt this harness run received (its own, on a batch run; else the
     /// run's single prompt).
     pub prompt: String,
@@ -1360,6 +1391,15 @@ impl HistoryRecord {
                 )))
             }
         };
+        // No integration journey: a pre-v1.0 store was written before `skills`
+        // existed, so a migration fixture carrying it would hand-build a state
+        // no real store holds, at the cost of a whole legacy store per case.
+        // The proof is `a_legacy_record_carrying_skills_is_refused` below.
+        if wire.skills.is_some() {
+            return Err(invalid_history(
+                "legacy history record carries `skills`, which arrived in v1.13",
+            ));
+        }
         let version = wire.schema_version.clone();
         let mut record = Self::from_wire(wire, history_id, SCHEMA_VERSION.to_string());
         if version == LEGACY_SCHEMA_VERSION {
@@ -1431,6 +1471,7 @@ impl HistoryRecord {
             // `model_mismatch` refusal (v1.8) beside a `work` reading (v1.7)
             // must not be declared at the older of the two.
             schema_version: [
+                (!r.skills.is_empty()).then_some(FIRST_REQUIRED_SKILLS_SCHEMA_VERSION),
                 r.observed_model
                     .is_some()
                     .then_some(FIRST_MODEL_OBSERVATION_SCHEMA_VERSION),
@@ -1463,6 +1504,7 @@ impl HistoryRecord {
             harness_id: r.harness_id.clone(),
             model: model.map(str::to_string),
             observed_model: r.observed_model.clone(),
+            skills: r.skills.clone(),
             prompt: r.prompt.clone().unwrap_or_else(|| run_prompt.to_string()),
             permission_mode: mode,
             status: r.status,
@@ -1525,6 +1567,7 @@ impl HistoryRecord {
             )
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
+            || !skills_valid(&self.schema_version, &self.skills)
         {
             return false;
         }
@@ -1704,6 +1747,13 @@ impl HistoryRecord {
                 "history record is missing `history_id`",
             ))
         })?;
+        if wire.skills.is_some()
+            && !version_at_least(&wire.schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION)
+        {
+            return Err(invalid_history(
+                "history record carries `skills`, which arrived in v1.13",
+            ));
+        }
         let schema_version = wire.schema_version.clone();
         let record = Self::from_wire(wire, history_id, schema_version);
         if !record.complete() {
@@ -1728,6 +1778,7 @@ impl HistoryRecord {
             harness_id: wire.harness_id.unwrap_or_else(|| wire.harness.clone()),
             model: wire.model,
             observed_model: wire.observed_model,
+            skills: wire.skills.unwrap_or_default(),
             prompt: wire.prompt,
             permission_mode: wire.permission_mode,
             status: wire.status,
@@ -2092,6 +2143,24 @@ fn observed_model_valid(schema_version: &str, observed_model: Option<&str>) -> b
         || version_at_least(schema_version, FIRST_MODEL_OBSERVATION_SCHEMA_VERSION)
 }
 
+/// Whether a record's skill deliveries agree with its version — the field
+/// arrived in [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`] — and each holds what a
+/// run writes ([`SkillDelivery::well_formed`]). The generated SDK schemas gate
+/// it the same way.
+fn skills_valid(schema_version: &str, skills: &[SkillDelivery]) -> bool {
+    (skills.is_empty() || version_at_least(schema_version, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION))
+        && skills.iter().all(SkillDelivery::well_formed)
+}
+
+/// A `skills` key that is present must hold an array: an explicit `null` is
+/// refused rather than read as the key being absent.
+fn present_skills<'de, D>(deserializer: D) -> Result<Option<Vec<SkillDelivery>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::deserialize(deserializer).map(Some)
+}
+
 impl<'de> Deserialize<'de> for HistoryRecord {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -2122,6 +2191,10 @@ struct HistoryRecordWire {
     model: Option<String>,
     #[serde(default)]
     observed_model: Option<String>,
+    /// `None` when the key is absent: a reader before v1.13 never had it, so
+    /// even an empty `skills` there is refused, as the SDK schemas refuse it.
+    #[serde(default, deserialize_with = "present_skills")]
+    skills: Option<Vec<SkillDelivery>>,
     prompt: String,
     permission_mode: PermissionMode,
     status: Status,
@@ -2705,6 +2778,50 @@ mod tests {
     use super::*;
     use crate::domain::report::OutputFormat;
 
+    /// A v0.2 record as the pre-v1.0 store wrote it, `skills` added or not.
+    fn legacy_record(skills: Option<Value>) -> Value {
+        let mut value = serde_json::json!({
+            "schema_version": "0.2", "history_id": "0198f0d0-7b31-7000-8000-0000000000fb",
+            "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+            "timestamp": "2026-12-07T00:00:01Z", "harness": "codex",
+            "harness_id": "codex", "model": null, "prompt": "test",
+            "permission_mode": "bypass", "status": "ok", "exit_code": 0, "duration_ms": 1000,
+            "finished_at": null, "text": "done", "text_source": "jsonl:codex-agent-message",
+            "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null,
+                      "cache_write_tokens": null, "cost_usd": null},
+            "session_id": null, "events": null
+        });
+        if let Some(skills) = skills {
+            value["skills"] = skills;
+        }
+        value
+    }
+
+    #[test]
+    fn a_legacy_record_carrying_skills_is_refused() {
+        assert!(HistoryRecord::from_legacy_value(legacy_record(None), "id").is_ok());
+        for skills in [serde_json::json!([]), Value::Null] {
+            assert!(
+                HistoryRecord::from_legacy_value(legacy_record(Some(skills.clone())), "id")
+                    .is_err(),
+                "{skills}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_null_skills_is_refused_rather_than_read_as_absent() {
+        let mut value = legacy_record(None);
+        value["schema_version"] = Value::String(SCHEMA_VERSION.to_string());
+        value["started_at"] = Value::String("2026-12-07T00:00:00Z".to_string());
+        value["finished_at"] = Value::String("2026-12-07T00:00:01Z".to_string());
+        value["model_ms"] = 600.into();
+        value["tool_ms"] = 300.into();
+        assert!(HistoryRecord::from_value(value.clone()).is_ok());
+        value["skills"] = Value::Null;
+        assert!(HistoryRecord::from_value(value).is_err());
+    }
+
     #[test]
     fn a_session_id_carries_its_start_instant() {
         let id = format!("fix-the-bug-{}-4242", format_compact_utc(1_790_700_180));
@@ -2928,6 +3045,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            skills: Vec::new(),
             session_id: Some("abc-123".to_string()),
             events: None,
             events_source: None,

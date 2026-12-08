@@ -448,6 +448,12 @@ Useful `run` flags:
   cheap: compact at a size, load only the shell and file reading, no skills
   list, no MCP, and hand the model its picture up front. See
   [Long sessions](#long-sessions-compaction-a-lean-tool-set-images-and-per-call-usage).
+- `--require-skill <name>` (repeatable) — put a repository skill's `SKILL.md`
+  in every candidate's context before it starts, so the agent uses that skill
+  rather than deciding whether to. Each is located from `--cwd` up to the
+  repository root, a missing one refuses the run (exit 2), and each result
+  records what it delivered in `skills`. See
+  [Required skills](#required-skills).
 - `--cwd <dir>` / `--env KEY=VALUE` — run each harness in a directory / with extra
   env (useful for sandboxed e2e).
 - `--max-parallel <n>` — cap concurrency (default: all selected at once).
@@ -2802,7 +2808,8 @@ Qwen set their replacing knob when they launch, so a `replace_system` run with
 takes its flag as any run does. `oneharness list` reports per adapter
 `supports_auto_compact`, `supports_compact_now`, `supports_tool_set`,
 `supports_skills_off`, `supports_mcp_off`, `supports_images`,
-`supports_call_usage` and `supports_replace_system`.
+`supports_call_usage`, `supports_replace_system` and
+`supports_required_skills`.
 
 **Per-call usage.** Each result's `calls` lists one usage per model call the
 turn made, in order (input, output, cache reads and writes), read from the
@@ -2883,14 +2890,14 @@ which also cites the evidence for each entry):
 
 <!-- llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] This matrix's drift gate is `domain::lean`'s `the_readme_translation_matrix_matches_the_table`, which holds every row to the source table: its release, which cells claim a knob, and every knob each cell names. -->
 
-| Harness (release) | `auto_compact_tokens` | compact now | `tool_set` | `load_skills = false` | `load_mcp = false` | `images` | `calls` | run-level `allowed_tools` | `replace_system` | `schema` |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code (2.1.316) | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = N + 33000; below 67000, the 100000 window floor plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` = N / 80000 × 100 | `-p /compact --resume ID --fork-session` | `--tools Bash Read` (intersected with read-only's set under `--mode read-only`) | `--disable-slash-commands` | `--strict-mcp-config` | base64 `image` blocks in one stream-json user frame (`--input-format stream-json`) | one `assistant.message.usage` per `message.id` under `--output-format stream-json`, which adds `--include-partial-messages`: each call's `output_tokens` is its `message_delta`'s final figure (2.1.330) | `--allowedTools` per rule; under read-only `--permission-mode dontAsk`, `--tools` gains `Bash` (Linux; withheld elsewhere) | `--system-prompt-file FILE` in place of `--append-system-prompt-file` (2.1.329) | `--json-schema`; the stream-json `result` event's `structured_output`, with `calls`; only an explicit `json`/`text` reads the `json` result's `structured_output`, without `calls`, and is refused beside images (2.1.329) |
-| Codex (0.159.2) | `-c model_auto_compact_token_limit=N` | app-server `thread/fork` + `thread/compact/start` | partial: `features.goals`, `features.view_image`, `features.sleep_tool` off, `web_search="disabled"`, and `features.shell_tool` off only for a set naming neither `shell` nor `read` (codex's shell also reads files); `apply_patch`, `request_user_input`, the multi-agent `collaboration` tools and `clock__curr_time` stay loaded (no setting removes them) and the run says so | `-c skills.include_instructions=false` | each configured server overridden `-c mcp_servers.<name>={command="true",enabled=false}`, plus `features.apps=false` | `--image=PATH` | the rollout record's `event_msg token_count info.last_token_usage`, one per event | a per-run overlay `CODEX_HOME` whose `rules/` adds one `prefix_rule` per rule (Linux; withheld elsewhere) | `-c model_instructions_file="FILE"`, not folded into the prompt; usage error under `--control` | `--output-schema FILE` for a schema strict mode accepts (else prompt-based); the final `agent_message` |
-| OpenCode (1.18.5) | — | — | — | — | — | `-f PATH` | one per `step_finish` event (`step_finish.part.tokens`, `part.cost`) of `--format json` | withheld | refused | prompt-based |
-| Copilot (1.0.78) | — | — | — | — | — | `--attachment PATH` | — | withheld | refused | prompt-based |
-| Qwen (0.21.0) | — | — | — | — | — | refused | — | withheld | `QWEN_SYSTEM_MD=FILE` on the qwen process, not folded into the prompt; usage error under `--control` | prompt-based |
-| Goose, Crush, Cursor | — | — | — | — | — | refused | — | withheld | refused | prompt-based |
+| Harness (release) | `auto_compact_tokens` | compact now | `tool_set` | `load_skills = false` | `load_mcp = false` | `images` | `calls` | run-level `allowed_tools` | `replace_system` | `schema` | `required_skills` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Claude Code (2.1.316) | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = N + 33000; below 67000, the 100000 window floor plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` = N / 80000 × 100 | `-p /compact --resume ID --fork-session` | `--tools Bash Read` (intersected with read-only's set under `--mode read-only`) | `--disable-slash-commands` | `--strict-mcp-config` | base64 `image` blocks in one stream-json user frame (`--input-format stream-json`) | one `assistant.message.usage` per `message.id` under `--output-format stream-json`, which adds `--include-partial-messages`: each call's `output_tokens` is its `message_delta`'s final figure (2.1.330) | `--allowedTools` per rule; under read-only `--permission-mode dontAsk`, `--tools` gains `Bash` (Linux; withheld elsewhere) | `--system-prompt-file FILE` in place of `--append-system-prompt-file` (2.1.329) | `--json-schema`; the stream-json `result` event's `structured_output`, with `calls`; only an explicit `json`/`text` reads the `json` result's `structured_output`, without `calls`, and is refused beside images (2.1.329) | appended to the system text in `--append-system-prompt-file FILE` (the replacing file under `replace_system`), passed again on each resume (2.1.337) |
+| Codex (0.159.2) | `-c model_auto_compact_token_limit=N` | app-server `thread/fork` + `thread/compact/start` | partial: `features.goals`, `features.view_image`, `features.sleep_tool` off, `web_search="disabled"`, and `features.shell_tool` off only for a set naming neither `shell` nor `read` (codex's shell also reads files); `apply_patch`, `request_user_input`, the multi-agent `collaboration` tools and `clock__curr_time` stay loaded (no setting removes them) and the run says so | `-c skills.include_instructions=false` | each configured server overridden `-c mcp_servers.<name>={command="true",enabled=false}`, plus `features.apps=false` | `--image=PATH` | the rollout record's `event_msg token_count info.last_token_usage`, one per event | a per-run overlay `CODEX_HOME` whose `rules/` adds one `prefix_rule` per rule (Linux; withheld elsewhere) | `-c model_instructions_file="FILE"`, not folded into the prompt; usage error under `--control` | `--output-schema FILE` for a schema strict mode accepts (else prompt-based); the final `agent_message` | folded into the user turn (into `model_instructions_file` under `replace_system`); not again on a resume that already holds it |
+| OpenCode (1.18.5) | — | — | — | — | — | `-f PATH` | one per `step_finish` event (`step_finish.part.tokens`, `part.cost`) of `--format json` | withheld | refused | prompt-based | folded into the user turn |
+| Copilot (1.0.78) | — | — | — | — | — | `--attachment PATH` | — | withheld | refused | prompt-based | folded into the user turn |
+| Qwen (0.21.0) | — | — | — | — | — | refused | — | withheld | `QWEN_SYSTEM_MD=FILE` on the qwen process, not folded into the prompt; usage error under `--control` | prompt-based | folded into the user turn |
+| Goose, Crush, Cursor | — | — | — | — | — | refused | — | withheld | refused | prompt-based | folded into the user turn |
 
 <!-- llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate] -->
 
@@ -2935,6 +2942,12 @@ releases:
   run with no image under `--output-format stream-json`, its `result` event
   carrying `structured_output` beside one `assistant` usage per model call. The codex rule is
   stated under [Structured output](#structured-output).
+- **`required_skills`**: a real `oneharness run --require-skill` on Claude Code
+  2.1.337 (`delivery: "system"`) and on Codex 0.159.2 (`delivery: "prompt"`),
+  each in a scratch repository whose `SKILL.md` alone told the agent to end
+  every answer with a marker line the prompt never mentioned; both answers
+  ended with it, and on Claude Code the same prompt without the flag did not. The other
+  harnesses' rows rest on the same user-turn path as their prompt.
 - **The Claude Code and Codex rows are drift-alarmed live** by
   `oh_lean_session_enforce` (`just live-claude`, `just live-codex`). On one
   real session it checks that a lean turn's own `system/init` line loads
@@ -2946,6 +2959,86 @@ releases:
   `compacted` record in Codex's rollout), that `oneharness compact` answers
   `completed`, and that the next turn still recalls the first. The other rows
   are checked only against the documentation they cite.
+
+### Required skills
+
+`--require-skill NAME` (repeatable; `RunRequest::required_skills`, the SDKs'
+`requireSkills` / `require_skills`) names a repository skill the run must use.
+oneharness finds it, hands its instructions to every candidate up front, and
+records exactly what it handed over, so a caller never depends on the agent
+noticing a skill exists and choosing to load it. It is a request field only:
+there is no `oneharness.toml` key and no `ONEHARNESS_*` variable.
+
+**Lookup.** A name must follow the Agent Skills rule: 1 to 64 characters of
+`a-z` and `0-9`, with single hyphens only between them. From `--cwd` (else the
+current directory) up to the repository root — the nearest ancestor holding a
+`.git` entry, or the starting directory alone when there is none — each
+directory is checked for `.agents/skills/NAME/SKILL.md`, then
+`.claude/skills/NAME/SKILL.md`; the first regular file wins, so a nearer skill
+shadows one higher up and `.agents` beats `.claude` in the same directory.
+Nothing above the root is searched. Every skill is located before anything
+spawns; an invalid name, a skill found nowhere, or a `SKILL.md` that cannot be
+read or is not UTF-8 text is a usage error (exit 2) naming the skill — for a missing
+one, every path searched — and nothing runs:
+
+```text
+oneharness: required skill `deploy` was not found; searched: /repo/pkg/.agents/skills/deploy/SKILL.md /repo/pkg/.claude/skills/deploy/SKILL.md /repo/.agents/skills/deploy/SKILL.md /repo/.claude/skills/deploy/SKILL.md; nothing was run
+```
+
+The same lookup is a library call, `oneharness_core::skills::locate(start,
+name)`, returning a `LocatedSkill { name, dir, skill_md, sha256 }` or a
+`SkillLookupError` (`InvalidName`, `NotFound { searched }`, `Unreadable`).
+
+**Delivery.** Every candidate — each harness of a fan-out, each step of a
+fallback chain — receives every required skill, in the order given, as one
+block per skill carrying its name, its directory (so the agent can open any
+file the skill refers to) and its whole `SKILL.md`. The block rides the
+harness's system channel where it has one, and the user turn otherwise:
+Claude Code appends it to the system text in `--append-system-prompt-file`
+(the replacing file under `replace_system`); Codex, OpenCode, Goose, Qwen
+Code, Crush, Copilot CLI and Cursor fold it into the prompt (Codex and Qwen
+into their replacing file under `replace_system`). A run with required skills
+runs each harness as its own process even under `--batch`.
+
+**The record.** Each result that ran (`ok`, `nonzero` or `timeout`) lists
+what it delivered in `skills`, one entry per skill in order, omitted when the
+run required none:
+
+```json
+"skills": [
+  {
+    "name": "deploy",
+    "skill_md": "/repo/.agents/skills/deploy/SKILL.md",
+    "sha256": "4c1f…",
+    "delivery": "prompt"
+  }
+]
+```
+
+`skill_md` is absolute and `sha256` is the lowercase hex digest of that
+file's bytes, the body delivered. `delivery` is `system`, `prompt`, or `session` — the session
+already held this exact skill (same name and digest) from an earlier turn.
+The history record carries the same `skills` field (history schema 1.13).
+
+**One copy per session.** A resumed session holds each skill once. oneharness
+keeps a small ledger of which skills (by name and digest) each harness session
+has received, under the session store's directory (`--session-dir`, else
+`<state dir>/oneharness/sessions`) in `skills/`. On a resume, a skill the
+session already holds is recorded as `session`: on the user-turn channel it
+is not sent again, while on the system channel (Claude Code, and Codex or Qwen
+under `replace_system`), whose text is not part of the saved session, it is
+passed again on every turn. A skill whose `SKILL.md`
+changed since is delivered again. When the ledger cannot be read the skills
+are delivered again and recorded as delivered — a duplicate copy is safe; a
+missing skill is not.
+
+**Refusal.** A harness with no channel for a required skill is refused the way
+an image run refuses a harness without image input: `status: skipped`,
+`failure_kind: "unsupported_input"`, `failure_kind_source:
+"request:required_skills"`, an `error` naming `required_skills`, and a
+fallback chain moves on (`"unsupported-input"`). Every registered harness has
+a channel today; `oneharness list` reports `supports_required_skills` per
+adapter.
 
 ### Large prompts (off-argv delivery)
 

@@ -940,6 +940,12 @@
         "unless": null
       },
       {
+        "flag": "--require-skill",
+        "kind": "repeated",
+        "option": "requireSkills",
+        "unless": null
+      },
+      {
         "flag": "--cwd",
         "kind": "value",
         "option": "cwd",
@@ -1274,6 +1280,12 @@
         "flag": "--image",
         "kind": "repeated",
         "option": "images",
+        "unless": null
+      },
+      {
+        "flag": "--require-skill",
+        "kind": "repeated",
+        "option": "requireSkills",
         "unless": null
       },
       {

@@ -130,9 +130,104 @@ pub struct OverlayTimings {
 /// value* is why that bump mattered, since a consumer that exhaustively matches
 /// `status` learns from the version that a sixth value now exists.
 ///
+/// `0.17` adds each result's `skills` (one [`SkillDelivery`] per skill a run
+/// named in `required_skills`), the `required_skills`
+/// [`crate::domain::lean::Setting`] value and its `unsupported_input` refusal
+/// (`failure_kind_source` `"request:required_skills"`), and the `list`
+/// report's `supports_required_skills`. The new enum value is why the bump
+/// matters.
+///
 /// `0.4` added the `config` report's `stream` field (the layered `--stream`
 /// value, with its provenance).
-pub const SCHEMA_VERSION: &str = "0.16";
+pub const SCHEMA_VERSION: &str = "0.17";
+
+/// One required skill as a run delivered it ([`RunResult::skills`]).
+///
+/// Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
+/// applies when a record is read back (history), so a generated SDK validator
+/// and the runtime refuse the same record. No pattern ends in a bare `$`:
+/// Python's `re` lets that match before a final newline, so the name ends in a
+/// lookahead for the true end and the digest's length is fixed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SkillDelivery {
+    /// The skill's name, as the run required it.
+    #[schemars(
+        regex(pattern = r"^[a-z0-9]+(-[a-z0-9]+)*(?![\s\S])"),
+        length(min = 1, max = 64)
+    )]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from a name `skills::validate_name` accepted, and `well_formed` refuses any other when a record is read back.
+    pub name: String,
+    /// The absolute path of the `SKILL.md` delivered.
+    #[schemars(regex(pattern = r"^(/|\\\\|[A-Za-z]:[\\/])"))]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from an absolute path `skills::locate` returned.
+    pub skill_md: String,
+    /// Lowercase hex SHA-256 of that `SKILL.md`'s bytes.
+    #[schemars(regex(pattern = r"^[0-9a-f]{64}$"), length(min = 64, max = 64))]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract consumers restate fixes this field as a String; it is only ever filled from `skills::locate`'s digest, and `well_formed` refuses any other shape when a record is read back.
+    pub sha256: String,
+    /// How the agent's context came to hold it: `system` (the harness's
+    /// system channel), `prompt` (the user turn), or `session` (the resumed
+    /// session already held it, so this turn added no copy).
+    #[schemars(extend("enum" = ["system", "prompt", "session"]))]
+    // llmlint: ignore[invalid_states_unrepresentable] The shared contract the next consumers build against fixes this as a String; its only producer is `SkillChannel::as_str`, so it holds one of the three documented values, which the schema enumerates and `well_formed` checks on read.
+    pub delivery: String,
+}
+
+impl SkillDelivery {
+    /// Whether every field holds what a run writes: a valid skill name, an
+    /// absolute `SKILL.md` path (on either platform's spelling), a lowercase
+    /// hex SHA-256, and one of the three delivery channels. The same rules the
+    /// fields' schema constraints state.
+    #[must_use]
+    pub fn well_formed(&self) -> bool {
+        let absolute = {
+            let path = self.skill_md.as_bytes();
+            path.starts_with(b"/")
+                || path.starts_with(b"\\\\")
+                || (path.len() >= 3
+                    && path[0].is_ascii_alphabetic()
+                    && path[1] == b':'
+                    && matches!(path[2], b'\\' | b'/'))
+        };
+        crate::skills::validate_name(&self.name).is_ok()
+            && absolute
+            && self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && [
+                SkillChannel::System,
+                SkillChannel::Prompt,
+                SkillChannel::Session,
+            ]
+            .iter()
+            .any(|channel| channel.as_str() == self.delivery)
+    }
+}
+
+/// How the agent's context came to hold a required skill
+/// ([`SkillDelivery::delivery`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillChannel {
+    /// Delivered in the harness's system channel.
+    System,
+    /// Delivered in the user turn.
+    Prompt,
+    /// Already in the resumed session's context; this turn added no copy.
+    Session,
+}
+
+impl SkillChannel {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkillChannel::System => "system",
+            SkillChannel::Prompt => "prompt",
+            SkillChannel::Session => "session",
+        }
+    }
+}
 
 /// How a harness emits its result, which decides how `text` is extracted.
 ///
@@ -584,6 +679,12 @@ pub struct RunResult {
     /// went through one. Added in report schema `0.15`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_timings: Option<OverlayTimings>,
+    /// One record per skill the run named in `required_skills`, in that
+    /// order, on a result whose harness ran: which `SKILL.md` it was given
+    /// and through which channel. Absent when empty — a run naming no
+    /// skills, or a candidate that never ran. Added in report schema `0.17`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillDelivery>,
     /// Best-effort harness session id for continuation; `null` when none is
     /// exposed. Surfaced for a consumer to thread into `--resume`, and consumed
     /// by oneharness itself when `--session` is in play (it is captured into the
@@ -1360,6 +1461,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            skills: Vec::new(),
             session_id: None,
             events: None,
             events_source: None,

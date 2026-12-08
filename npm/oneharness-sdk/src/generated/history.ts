@@ -12,7 +12,7 @@ export type HistoryRecord = (
     }
   | ({
       error: string;
-      schema_version?: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+      schema_version?: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
       [k: string]: unknown;
     } & (
       | {
@@ -31,7 +31,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+        schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
         status?: "nonzero" | "timeout" | "cancelled" | undefined;
         work: "done" | "none";
         [k: string]: unknown;
@@ -44,7 +44,20 @@ export type HistoryRecord = (
       }
     | {
         observed_model: string;
-        schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+        schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+        [k: string]: unknown;
+      }
+  ) &
+  (
+    | {
+        skills?: never | undefined;
+        [k: string]: unknown;
+      }
+    | {
+        schema_version?: "1.13" | undefined;
+        skills: {
+          [k: string]: unknown;
+        }[];
         [k: string]: unknown;
       }
   ) &
@@ -54,7 +67,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version?: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+        schema_version?: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
         [k: string]: unknown;
       }
   ) &
@@ -76,7 +89,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+        schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
         [k: string]: unknown;
       }
   ) &
@@ -97,7 +110,7 @@ export type HistoryRecord = (
           [k: string]: unknown;
         }
       | {
-          schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+          schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
           [k: string]: unknown;
         }
     ) &
@@ -119,7 +132,7 @@ export type HistoryRecord = (
           [k: string]: unknown;
         }
       | {
-          schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+          schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
           [k: string]: unknown;
         }
     ) &
@@ -141,7 +154,7 @@ export type HistoryRecord = (
           [k: string]: unknown;
         }
       | {
-          schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | undefined;
+          schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
           [k: string]: unknown;
         }
     ) &
@@ -163,7 +176,7 @@ export type HistoryRecord = (
           [k: string]: unknown;
         }
       | {
-          schema_version?: "1.10" | "1.11" | "1.12" | undefined;
+          schema_version?: "1.10" | "1.11" | "1.12" | "1.13" | undefined;
           [k: string]: unknown;
         }
     ) &
@@ -185,7 +198,7 @@ export type HistoryRecord = (
           [k: string]: unknown;
         }
       | {
-          schema_version?: "1.12" | undefined;
+          schema_version?: "1.12" | "1.13" | undefined;
           [k: string]: unknown;
         }
     )) &
@@ -316,7 +329,8 @@ export type HistoryRecord = (
          * run's single prompt).
          */
         prompt: string;
-        schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+        schema_version:
+          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -325,6 +339,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at: string;
         status: Status;
         /**
@@ -499,6 +520,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at: string;
         status: Status;
         /**
@@ -632,7 +660,8 @@ export type HistoryRecord = (
          * run's single prompt).
          */
         prompt: string;
-        schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+        schema_version:
+          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -641,6 +670,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
         status: "ok" | "planned";
         /**
@@ -760,7 +796,8 @@ export type HistoryRecord = (
          * run's single prompt).
          */
         prompt: string;
-        schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+        schema_version:
+          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -769,6 +806,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
         status: Status;
         /**
@@ -888,7 +932,8 @@ export type HistoryRecord = (
          * run's single prompt).
          */
         prompt: string;
-        schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+        schema_version:
+          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -897,6 +942,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
         status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
         /**
@@ -1016,7 +1068,7 @@ export type HistoryRecord = (
          * run's single prompt).
          */
         prompt: string;
-        schema_version: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12";
+        schema_version: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -1025,6 +1077,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at: string;
         status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
         /**
@@ -1158,6 +1217,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
         status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
         /**
@@ -1303,6 +1369,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
         status: "ok" | "planned";
         /**
@@ -1440,6 +1513,13 @@ export type HistoryRecord = (
          * The harness's own continuation id, when it exposed one; `null` otherwise.
          */
         session_id: string | null;
+        /**
+         * The required skills this run delivered, one record per skill in the
+         * order the run named them: which `SKILL.md` and through which channel.
+         * Copied from [`RunResult::skills`]; omitted on the wire when empty.
+         * Gated to [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`].
+         */
+        skills?: SkillDelivery[] | undefined;
         /**
          * UTC invocation bounds and monotonic time attribution. The provider/tool
          * split is conservative when a transcript has tool calls but lacks native
@@ -1614,6 +1694,36 @@ export interface ActionEvent {
  */
 export interface HistoryLabels {
   [k: string]: string;
+}
+/**
+ * One required skill as a run delivered it ([`RunResult::skills`]).
+ *
+ * Each field's schema constraint states the rule [`SkillDelivery::well_formed`]
+ * applies when a record is read back (history), so a generated SDK validator
+ * and the runtime refuse the same record. No pattern ends in a bare `$`:
+ * Python's `re` lets that match before a final newline, so the name ends in a
+ * lookahead for the true end and the digest's length is fixed.
+ */
+export interface SkillDelivery {
+  /**
+   * How the agent's context came to hold it: `system` (the harness's
+   * system channel), `prompt` (the user turn), or `session` (the resumed
+   * session already held it, so this turn added no copy).
+   */
+  delivery: "system" | "prompt" | "session";
+  /**
+   * The skill's name, as the run required it.
+   */
+  name: string;
+  /**
+   * Lowercase hex SHA-256 of that `SKILL.md`'s bytes.
+   */
+  sha256: string;
+  /**
+   * The absolute path of the `SKILL.md` delivered.
+   */
+  skill_md: string;
+  [k: string]: unknown;
 }
 /**
  * Best-effort token/cost accounting (every field `null` when unreported).

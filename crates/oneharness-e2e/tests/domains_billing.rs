@@ -1279,6 +1279,73 @@ fn native_transcript_billing_evidence_changes_the_runner_result() {
 }
 
 #[test]
+fn contradictory_native_evidence_stops_a_failure_the_chain_would_fall_through() {
+    // The first twin fails the way a chain moves past (not logged in). With a
+    // consistent transcript the later twin is tried; with one contradicting
+    // the handshake the turn ends `billing` and the later twin never spawns,
+    // on the buffered and the streaming driver alike.
+    for stream in ["--no-stream", "--stream"] {
+        for credential in ["key", "subscription"] {
+            let scratch = ScratchDir::new("native-billing-fallthrough").unwrap();
+            let path = config(&scratch, "claude-code");
+            let output = Command::new(bin("oneharness"))
+                .args(["run", "--config"])
+                .arg(path)
+                .args([
+                    stream,
+                    "--prompt",
+                    "native-prompt-canary",
+                    "--format",
+                    "json",
+                    "--timeout",
+                    "5",
+                ])
+                .env_remove("ONEHARNESS_NO_CONFIG")
+                .env_remove("ONEHARNESS_DOMAIN")
+                .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
+                .env("ANTHROPIC_API_KEY", "synthetic-key")
+                .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+                .env(
+                    "MOCK_BILLING_TRANSCRIPT",
+                    serde_json::json!({"type":"api-request-route", "credential":credential})
+                        .to_string(),
+                )
+                .env(
+                    "MOCK_STDOUT",
+                    r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#,
+                )
+                .env("MOCK_EXIT", "7")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let label = format!("{stream} {credential}: {stdout}");
+            assert!(!stdout.contains("native-prompt-canary"), "{label}");
+            // The report is the whole of a buffered stdout and the last frame
+            // of a streamed one.
+            let last: Value = if stream == "--stream" {
+                serde_json::from_str(stdout.lines().last().expect(&label)).expect(&label)
+            } else {
+                serde_json::from_str(&stdout).expect(&label)
+            };
+            let report = if last["report"].is_object() {
+                &last["report"]
+            } else {
+                &last
+            };
+            let results = report["results"].as_array().expect(&label);
+            if credential == "key" {
+                assert!(scratch.join("later-spawned").exists(), "{label}");
+                assert_eq!(results.len(), 2, "{label}");
+            } else {
+                assert!(!scratch.join("later-spawned").exists(), "{label}");
+                assert_eq!(results.len(), 1, "{label}");
+                assert_eq!(results[0]["failure_kind"], "billing", "{label}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sealed_index_append_failure_fails_the_run_and_recovers() {
     let scratch = ScratchDir::new("sealed-index-failure").unwrap();
     let path = config(&scratch, "claude-code");

@@ -53,10 +53,6 @@ pub fn prepare(
     {
         return Err(BillingFailure);
     }
-    // A sealed run may only start on a credential this crate can verify:
-    // Claude Code's, by its handshake (or the key check when interactive).
-    // No other harness has a verifier, so none may spawn, whatever the
-    // domain bills.
     if !CREDENTIAL_VERIFIED_HARNESSES.contains(&harness) {
         return Err(BillingFailure);
     }

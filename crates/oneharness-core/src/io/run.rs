@@ -1932,6 +1932,7 @@ fn run_inner(
             &mut event_sink,
             spawn,
             server_overloaded_max_retries,
+            sealed,
         );
         // A driven turn's signals are applied per candidate, inside the driver:
         // they come off that candidate's own protocol conversation, and the next
@@ -2093,6 +2094,7 @@ fn run_inner(
             &prompts[0],
             &mut event_sink,
             spawn,
+            sealed,
         );
         earlier_attempts = earlier;
         (results, Some(fb), begun)
@@ -2236,16 +2238,9 @@ fn run_inner(
         }
         apply_result_identity(result, selected_id);
         if let Some(sealed) = sealed {
-            if spec.id == "claude-code"
-                && sealed.domain.declaration().billing
-                    == Some(crate::domain::config::Billing::ApiKey)
-                && sealed.live.claude_api_key_billing_valid().is_err()
-            {
-                result.status = Status::Nonzero;
-                result.failure_kind = Some(signals::FailureKind::Billing);
-                result.failure_kind_source = Some("billing".to_string());
-                result.error = Some("billing verification failed".to_string());
-            }
+            // The chain drivers already did this before each fallback
+            // decision; a parallel or batch unit is judged here.
+            refuse_contradicted_billing(result, Some(sealed));
             result.domain = Some(sealed.domain.name().to_string());
             result.text_chars = Some(
                 result
@@ -3630,6 +3625,7 @@ fn drive_plan_sequentially(
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
     server_overloaded_max_retries: u32,
+    sealed: Option<&SealedRun>,
 ) -> StreamedPlan {
     let mut results: Vec<RunResult> = Vec::new();
     let mut history: Vec<BegunHistory> = Vec::new();
@@ -3724,9 +3720,10 @@ fn drive_plan_sequentially(
             }
         };
         let StreamedHarness {
-            result,
+            mut result,
             persisted_event_indexes,
         } = streamed;
+        refuse_contradicted_billing(&mut result, sealed);
         let keep_going = fallback_step(&result, multi_model, &mut fallback_report);
         results.push(result);
         history.push(BegunHistory {
@@ -4932,6 +4929,7 @@ fn run_fallback(
     default_prompt: &str,
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
+    sealed: Option<&SealedRun>,
 ) -> (
     Vec<RunResult>,
     FallbackReport,
@@ -4991,6 +4989,8 @@ fn run_fallback(
                 (result, replaced)
             }
         };
+        let mut result = result;
+        refuse_contradicted_billing(&mut result, sealed);
         let keep_going = fallback_step(&result, multi_model, &mut fallback_report);
         results.push(result);
         earlier.push(replaced);
@@ -5012,6 +5012,27 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
         .iter()
         .map(|capture| capture.stdout.clone())
         .collect()
+}
+
+/// End a sealed `api-key` Claude Code candidate `billing` when the native
+/// transcript it left contradicts the credential its handshake reported.
+///
+/// The chain drivers call this before [`fallback_step`], because `billing`
+/// never falls through: judged afterwards, a candidate that also failed for a
+/// reason the chain moves past (auth, quota) would hand the prompt to the next
+/// candidate first.
+fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun>) {
+    let Some(sealed) = sealed else { return };
+    if result.harness == "claude-code"
+        && result.status != Status::Skipped
+        && sealed.domain.declaration().billing == Some(crate::domain::config::Billing::ApiKey)
+        && sealed.live.claude_api_key_billing_valid().is_err()
+    {
+        result.status = Status::Nonzero;
+        result.failure_kind = Some(signals::FailureKind::Billing);
+        result.failure_kind_source = Some("billing".to_string());
+        result.error = Some("billing verification failed".to_string());
+    }
 }
 
 /// Apply the fallback verdict to one finished candidate: record why it fell

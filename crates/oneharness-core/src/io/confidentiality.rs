@@ -816,7 +816,10 @@ mod tests {
             ("ONEHARNESS_DOMAIN".into(), "private".into())
         );
         let inherited = domain.live_at(live.path()).unwrap();
-        assert_eq!(inherited.path(), live.path());
+        assert_eq!(
+            inherited.path().canonicalize().unwrap(),
+            live.path().canonicalize().unwrap()
+        );
         assert!(domain.live_at(&scratch).is_err());
         assert!(live
             .harness_dir("claude-code-api-key")

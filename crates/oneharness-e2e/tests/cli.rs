@@ -20310,7 +20310,7 @@ fn concurrent_processes_append_complete_history_index_lines() {
 /// field the line carries is read back off the record and the store layout.
 fn assert_pointer_names_the_session(pointer: &Value, report: &Value, record: &Value) {
     let history_file = report["history_file"].as_str().expect("history_file");
-    assert_eq!(pointer["schema_version"], "1.0");
+    assert_eq!(pointer["schema_version"], "1.1");
     assert_eq!(pointer["history_id"], record["history_id"]);
     assert_eq!(pointer["history_file"], history_file);
     let file = Path::new(history_file);

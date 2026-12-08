@@ -2396,7 +2396,7 @@ describe("OneHarness", () => {
 		expect(read.skipped).toBe(0);
 		expect(read.pointers).toHaveLength(1);
 		const [pointer] = read.pointers;
-		expect(pointer?.schema_version).toBe("1.0");
+		expect(pointer?.schema_version).toBe("1.1");
 		expect(pointer?.history_id).toBe(record?.history_id);
 		expect(pointer?.history_file).toBe(report.history_file ?? "");
 		expect(pointer?.history_session).toBe(record?.session);

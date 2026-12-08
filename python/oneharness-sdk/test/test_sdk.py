@@ -1373,7 +1373,7 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read["skipped"], 0)
         self.assertEqual(len(read["pointers"]), 1)
         [pointer] = read["pointers"]
-        self.assertEqual(pointer["schema_version"], "1.0")
+        self.assertEqual(pointer["schema_version"], "1.1")
         self.assertEqual(pointer["history_id"], record["history_id"])
         self.assertEqual(pointer["history_file"], report["history_file"])
         self.assertEqual(pointer["history_session"], record["session"])

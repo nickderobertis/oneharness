@@ -2577,7 +2577,9 @@ mod tests {
                 "missing domain schema version {version}"
             );
         }
-        assert!(document.contains("macOS sealed\nwrites were not measured"));
+        assert!(document
+            .replace("\r\n", "\n")
+            .contains("macOS sealed\nwrites were not measured"));
         assert!(include_str!("../../../../docs/contract.md").contains(DOMAIN_NAME_PATTERN));
         let contract = include_str!("../../../../docs/contract.md");
         assert!(contract.contains(&format!(
@@ -2602,7 +2604,14 @@ name = "check"
 command = ["checker"]
 cache_inputs = ["terms", { path_from = "TERMS" }]
 "#;
-        let config = parse(base).unwrap();
+        let portable = |text: &str| {
+            if cfg!(windows) {
+                text.replace("/private", "C:/private")
+            } else {
+                text.to_owned()
+            }
+        };
+        let config = parse(&portable(base)).unwrap();
         let check = &config.domains["secret"].export["custom-kind"][0];
         assert_eq!(check.timeout_secs, 300);
         assert!(!check.cacheable);
@@ -2625,7 +2634,7 @@ cache_inputs = ["terms", { path_from = "TERMS" }]
             ),
             base.replace("file = \"/private/key\"", "file = \"relative\""),
         ] {
-            assert!(parse(&invalid).is_err(), "{invalid}");
+            assert!(parse(&portable(&invalid)).is_err(), "{invalid}");
         }
     }
 

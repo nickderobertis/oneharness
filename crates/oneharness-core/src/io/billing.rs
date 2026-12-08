@@ -1,0 +1,167 @@
+//! Pre-prompt billing checks and isolated child environments.
+
+use crate::domain::billing::BillingFailure;
+use crate::domain::config::Billing;
+use crate::io::confidentiality::{Domain, LiveArea};
+
+/// Ambient authentication and routing settings forbidden in sealed children.
+pub const SCRUBBED_ENV: [&str; 8] = [
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+    "OPENAI_BASE_URL",
+];
+
+/// Prepare a cleared variant's isolated environment. Errors carry classification only.
+pub fn prepare(
+    domain: &Domain,
+    variant: &str,
+    live: &LiveArea,
+    interactive: bool,
+) -> Result<Vec<(String, String)>, BillingFailure> {
+    let (harness, name) = variant.split_once(':').ok_or(BillingFailure)?;
+    domain.live_at(live.path()).map_err(|_| BillingFailure)?;
+    if harness.is_empty()
+        || name.is_empty()
+        || !harness
+            .bytes()
+            .chain(name.bytes())
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(BillingFailure);
+    }
+    let configured = domain.variant(variant).ok_or(BillingFailure)?;
+    if !configured
+        .cleared_domains
+        .iter()
+        .any(|name| name == domain.name())
+        || domain
+            .declaration()
+            .billing
+            .is_some_and(|billing| configured.billing != Some(billing))
+    {
+        return Err(BillingFailure);
+    }
+    let api_key = domain.declaration().billing == Some(Billing::ApiKey);
+    if api_key && harness == "codex" {
+        return Err(BillingFailure);
+    }
+    let config = live
+        .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
+        .map_err(|_| BillingFailure)?;
+    let mut env = live.child_env();
+    env.push(("TMPDIR".into(), live.tmp().to_string_lossy().into_owned()));
+    for kind in ["CACHE", "CONFIG", "DATA", "STATE"] {
+        let path = live
+            .path()
+            .join(format!("xdg-{}", kind.to_ascii_lowercase()));
+        std::fs::create_dir_all(&path).map_err(|_| BillingFailure)?;
+        env.push((
+            format!("XDG_{kind}_HOME"),
+            path.to_string_lossy().into_owned(),
+        ));
+    }
+    env.push((
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+        "1".into(),
+    ));
+    if harness == "claude-code" {
+        env.push((
+            "CLAUDE_CONFIG_DIR".into(),
+            config.to_string_lossy().into_owned(),
+        ));
+        if api_key {
+            let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| BillingFailure)?;
+            if key.is_empty() || key.contains(['\r', '\n']) {
+                return Err(BillingFailure);
+            }
+            if interactive {
+                check_anthropic_key(domain, &key)?;
+            }
+            env.push(("ANTHROPIC_API_KEY".into(), key));
+        }
+    } else if harness == "codex" {
+        env.push(("CODEX_HOME".into(), config.to_string_lossy().into_owned()));
+    }
+    Ok(env)
+}
+
+/// curl receives the credential through stdin, never a process argument. A
+/// missing client, redirect, non-200, malformed URL or transport error refuses.
+fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure> {
+    use crate::io::runner::{run_job, Job};
+    use std::time::Duration;
+    let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
+        .unwrap_or_else(|_| "https://api.anthropic.com/v1/models".into());
+    if !(url.starts_with("https://")
+        || url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:"))
+        || url.contains(['\r', '\n', '"', '\\'])
+    {
+        return Err(BillingFailure);
+    }
+    if key.contains(['"', '\\']) {
+        return Err(BillingFailure);
+    }
+    let job = Job {
+        argv: vec!["curl".into(), "--disable".into(), "--silent".into(), "--max-time".into(), "10".into(),
+            "--write-out".into(), "\n%{http_code}".into(), "--config".into(), "-".into()],
+        cwd: None, env: vec![], env_remove: vec![], timeout: Duration::from_secs(12),
+        stdin: Some(format!("url = \"{url}\"\nheader = \"x-api-key: {key}\"\nheader = \"anthropic-version: 2023-06-01\"\n")),
+    };
+    let capture = run_job(&job);
+    let evidence = serde_json::to_vec(
+        &serde_json::json!({"stdout":capture.stdout,"stderr":capture.stderr,"error":capture.error}),
+    )
+    .map_err(|_| BillingFailure)?;
+    domain
+        .store()
+        .map_err(|_| BillingFailure)?
+        .put("billing", &uuid::Uuid::now_v7().to_string(), &evidence)
+        .map_err(|_| BillingFailure)?;
+    if capture.exit_code == Some(0) && capture.stdout.ends_with("\n200") {
+        Ok(())
+    } else {
+        Err(BillingFailure)
+    }
+}
+
+impl LiveArea {
+    /// Refuse native transcript evidence contradicting the initialize gate.
+    /// Never traverse links or return a file name or native diagnostic.
+    pub fn claude_billing_valid(&self) -> Result<(), BillingFailure> {
+        fn visit(path: &std::path::Path) -> Result<(), BillingFailure> {
+            use std::io::BufRead;
+            for entry in std::fs::read_dir(path).map_err(|_| BillingFailure)? {
+                let entry = entry.map_err(|_| BillingFailure)?;
+                let kind = entry.file_type().map_err(|_| BillingFailure)?;
+                if kind.is_symlink() {
+                    return Err(BillingFailure);
+                }
+                if kind.is_dir() {
+                    visit(&entry.path())?;
+                } else if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "jsonl")
+                {
+                    let file = std::fs::File::open(entry.path()).map_err(|_| BillingFailure)?;
+                    for line in std::io::BufReader::new(file).lines() {
+                        let line = line.map_err(|_| BillingFailure)?;
+                        if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
+                            if !crate::domain::billing::claude_route_is_api_key(&event) {
+                                return Err(BillingFailure);
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        visit(&self.path().join("harness"))
+    }
+}

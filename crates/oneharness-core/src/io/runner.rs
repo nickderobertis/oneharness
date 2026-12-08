@@ -454,6 +454,9 @@ pub fn run_job_cancellable(job: &Job, cancel: &CancelToken) -> Capture {
 /// The one buffered implementation, under both caller-owned side channels: the
 /// cancel token and the optional [`ProcessSupervisor`].
 fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
+    if claude_billing_gate(job) {
+        return stream_job(job, None, controls, |_| StreamStep::Continue);
+    }
     let cancel = controls.cancel;
     let start = Instant::now();
     let start_epoch_ms = epoch_millis();
@@ -487,7 +490,9 @@ fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
     command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     // Explicit --env entries win over the derived PWD above.
     for (key, value) in &job.env {
-        command.env(key, value);
+        if key != CLAUDE_BILLING_GATE {
+            command.env(key, value);
+        }
     }
     for key in &job.env_remove {
         command.env_remove(key);
@@ -717,7 +722,8 @@ where
     let (program, args) = spawn_target(&job.argv);
     // A controlled run always pipes stdin — the handle is the control channel,
     // not just a prompt delivery.
-    let (stdin_cfg, stdin_bytes) = if control.is_some() {
+    let billing_gate = claude_billing_gate(job);
+    let (stdin_cfg, stdin_bytes) = if control.is_some() || billing_gate {
         (Stdio::piped(), None)
     } else {
         stdin_stdio(job)
@@ -741,7 +747,9 @@ where
     }
     command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     for (key, value) in &job.env {
-        command.env(key, value);
+        if key != CLAUDE_BILLING_GATE {
+            command.env(key, value);
+        }
     }
     for key in &job.env_remove {
         command.env_remove(key);
@@ -767,20 +775,27 @@ where
         }
     };
 
-    if let Some(bytes) = stdin_bytes {
-        feed_stdin(&mut process, bytes);
-    }
-    // Park stdin in the control handle and open the turn with the prompt frame.
-    // A failed hand-off is not fatal: the harness simply never receives the
-    // prompt and reports its own error, which is more useful than a panic.
-    //
-    // The frames are queued, not written here: the turn's own writer thread
-    // writes them, so a harness that never drains its stdin blocks only that
-    // thread, and this one still reaches its deadline and cancellation checks
-    // — killing the child is what fails the write.
-    if let Some(control) = control {
-        if let Some(stdin) = process.take_stdin() {
-            control.handle.open_turn(stdin, &control.prompt);
+    let mut billing_stdin = None;
+    let billing_passed = std::cell::Cell::new(!billing_gate);
+    let mut billing_failed = false;
+    if billing_gate {
+        billing_stdin = process.take_stdin();
+        if let Some(stdin) = billing_stdin.as_mut() {
+            use std::io::Write;
+            if stdin.write_all(b"{\"type\":\"control_request\",\"request_id\":\"oneharness-billing\",\"request\":{\"subtype\":\"initialize\"}}\n").is_err() {
+                billing_failed = true;
+            }
+        } else {
+            billing_failed = true;
+        }
+    } else {
+        if let Some(bytes) = stdin_bytes {
+            feed_stdin(&mut process, bytes);
+        }
+        if let Some(control) = control {
+            if let Some(stdin) = process.take_stdin() {
+                control.handle.open_turn(stdin, &control.prompt);
+            }
         }
     }
 
@@ -794,6 +809,36 @@ where
     // child is torn down rather than waited on.
     let mut stopped_after_turn = false;
     let mut on_line = |line: &str| {
+        if billing_gate {
+            if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
+                if !crate::domain::billing::claude_route_is_api_key(&event) {
+                    billing_failed = true;
+                    return StreamStep::Stop;
+                }
+                if !billing_passed.get()
+                    && event["type"] == "control_response"
+                    && event["response"]["request_id"] == "oneharness-billing"
+                {
+                    if !crate::domain::billing::claude_account_is_api_key(&event) {
+                        billing_failed = true;
+                        return StreamStep::Stop;
+                    }
+                    billing_passed.set(true);
+                    if let Some(mut stdin) = billing_stdin.take() {
+                        if let Some(control) = control {
+                            control.handle.open_turn(stdin, &control.prompt);
+                        } else if let Some(prompt) = &job.stdin {
+                            use std::io::Write;
+                            let prompt = prompt.clone();
+                            std::thread::spawn(move || {
+                                let _ = stdin.write_all(prompt.as_bytes());
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         if let Some(control) = control {
             if control.handle.advance(line) {
                 control.handle.end_turn();
@@ -810,6 +855,9 @@ where
     let deadline = (!job.timeout.is_zero()).then(|| start + job.timeout);
     let mut pending = Vec::new();
     let end = loop {
+        if billing_gate && !billing_passed.get() && start.elapsed() >= Duration::from_secs(10) {
+            break StreamEnd::TimedOut;
+        }
         if cancellation_requested(cancel) {
             break StreamEnd::Cancelled;
         }
@@ -861,12 +909,22 @@ where
         StreamEnd::Cancelled => (Status::Cancelled, None, Finish::Terminate),
         StreamEnd::WaitFailed => (Status::SpawnError, None, Finish::Terminate),
     };
+    let billing_failed = billing_gate && (!billing_passed.get() || billing_failed);
+    let status = if billing_failed {
+        Status::Nonzero
+    } else {
+        status
+    };
     let finished = process.finish(finish);
 
-    let error = match status {
-        Status::Timeout => Some(timeout_error(job)),
-        Status::Cancelled => Some(cancelled_error(&job.argv[0])),
-        _ => None,
+    let error = if billing_failed {
+        Some("billing".into())
+    } else {
+        match status {
+            Status::Timeout => Some(timeout_error(job)),
+            Status::Cancelled => Some(cancelled_error(&job.argv[0])),
+            _ => None,
+        }
     };
 
     let observations = observations_since(start, start_epoch_ms, finished.stdout_observations);
@@ -1497,5 +1555,64 @@ mod tests {
         let exe = resolve_program("where");
         let multiline = vec!["x\ny".to_string()];
         assert!(windows_shim_plan(std::path::Path::new(&exe), &multiline).is_none());
+    }
+}
+
+/// Internal spawn-plan marker, consumed by the runner and never passed to children.
+pub const CLAUDE_BILLING_GATE: &str = "ONEHARNESS_INTERNAL_CLAUDE_BILLING_GATE";
+
+fn claude_billing_gate(job: &Job) -> bool {
+    job.env
+        .iter()
+        .any(|(name, value)| name == CLAUDE_BILLING_GATE && value == "1")
+}
+
+#[cfg(all(test, unix))]
+mod billing_tests {
+    use super::*;
+
+    fn handshake(account: serde_json::Value, buffered: bool) -> Capture {
+        let response = serde_json::json!({"type":"control_response", "response":{
+            "request_id":"oneharness-billing", "response":{"account":account}}});
+        // The real pipe boundary blocks for initialization, then blocks again
+        // for the user frame. Only the positive account may release that frame.
+        let script = format!(
+            "read -r init; printf '%s\\n' '{response}'; read -r prompt; printf '%s\\n' \"$prompt\""
+        );
+        let job = Job {
+            argv: vec!["sh".into(), "-c".into(), script],
+            cwd: None,
+            env: vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+            env_remove: vec![],
+            timeout: Duration::from_secs(2),
+            stdin: Some("synthetic-secret-prompt\n".into()),
+        };
+        if buffered {
+            run_job(&job)
+        } else {
+            run_job_streaming(&job, |_| StreamStep::Continue)
+        }
+    }
+
+    #[test]
+    fn initialization_gates_prompt_on_both_spawn_paths() {
+        for buffered in [false, true] {
+            for account in [
+                serde_json::json!({"tokenSource":"none","apiProvider":"firstParty"}),
+                serde_json::json!({"subscriptionType":"subscription","apiProvider":"firstParty"}),
+                serde_json::json!({"tokenSource":"claude.ai","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}),
+            ] {
+                let capture = handshake(account, buffered);
+                assert_eq!(capture.status, Status::Nonzero);
+                assert_eq!(capture.error.as_deref(), Some("billing"));
+                assert!(!capture.stdout.contains("synthetic-secret-prompt"));
+            }
+            let capture = handshake(
+                serde_json::json!({"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}),
+                buffered,
+            );
+            assert_eq!(capture.status, Status::Ok);
+            assert!(capture.stdout.contains("synthetic-secret-prompt"));
+        }
     }
 }

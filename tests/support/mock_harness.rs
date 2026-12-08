@@ -3184,6 +3184,41 @@ pub fn run() -> ! {
         }
     }
 
+    // Replay a prompt-less initialize response before accepting any user frame.
+    if let Ok(account) = std::env::var("MOCK_BILLING_ACCOUNT") {
+        let stdin = std::io::stdin();
+        let mut lines = std::io::BufRead::lines(stdin.lock());
+        if let Some(Ok(line)) = lines.next() {
+            if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
+                let _ = std::fs::write(log, format!("{line}\n"));
+            }
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+            let account: serde_json::Value = serde_json::from_str(&account).unwrap_or_default();
+            println!(
+                "{}",
+                serde_json::json!({"type":"control_response","response":{
+                "request_id":request["request_id"],"subtype":"success","response":{"account":account}}})
+            );
+            let _ = std::io::stdout().flush();
+            for line in lines {
+                let Ok(line) = line else { break };
+                if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
+                    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(log) {
+                        let _ = writeln!(file, "{line}");
+                    }
+                }
+                println!(
+                    "{}",
+                    std::env::var("MOCK_STDOUT")
+                        .unwrap_or_else(|_| "{\"type\":\"result\",\"result\":\"ok\"}".into())
+                );
+                let _ = std::io::stdout().flush();
+                std::process::exit(0);
+            }
+        }
+        std::process::exit(0);
+    }
+
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv == ["--version"] {
         answer_version(&argv);

@@ -99,6 +99,8 @@ pub struct UsageReading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
+    /// The selected credential does not satisfy the confidentiality domain billing policy.
+    Billing,
     /// Authentication / authorization rejected the request (401/403, missing or
     /// invalid credentials).
     Auth,
@@ -166,7 +168,8 @@ impl FailureKind {
     /// against the enum's own generated schema (`sdk_schema`), so a kind added
     /// without being listed here fails the gate rather than shipping an SDK that
     /// accepts it at a version whose reader refuses it.
-    pub const ALL: [FailureKind; 12] = [
+    pub const ALL: [FailureKind; 13] = [
+        FailureKind::Billing,
         FailureKind::Auth,
         FailureKind::RateLimit,
         FailureKind::ModelNotFound,
@@ -205,7 +208,8 @@ impl FailureKind {
     #[must_use]
     pub fn is_refusal(self) -> bool {
         match self {
-            FailureKind::Auth
+            FailureKind::Billing
+            | FailureKind::Auth
             | FailureKind::RateLimit
             | FailureKind::ModelNotFound
             | FailureKind::Quota
@@ -223,6 +227,7 @@ impl FailureKind {
     /// (stderr diagnostics, the fallback reason map) that need the raw string.
     pub fn as_str(self) -> &'static str {
         match self {
+            FailureKind::Billing => "billing",
             FailureKind::Auth => "auth",
             FailureKind::RateLimit => "rate_limit",
             FailureKind::ModelNotFound => "model_not_found",

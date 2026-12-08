@@ -88,7 +88,6 @@ impl Project {
         }
     }
 
-    /// The directory of the skill `dir` under `root`, created.
     fn skill_dir(&self, root: &str, dir: &str) -> PathBuf {
         let skill = root
             .split('/')
@@ -98,12 +97,10 @@ impl Project {
         skill
     }
 
-    /// Write `<root>/<dir>/SKILL.md` as `text`.
     fn skill_md(&self, root: &str, dir: &str, text: &str) {
         std::fs::write(self.skill_dir(root, dir).join("SKILL.md"), text).unwrap();
     }
 
-    /// Write `<root>/<dir>/SKILL.md` declaring `name` in its front matter.
     fn skill(&self, root: &str, dir: &str, name: &str) {
         self.skill_md(
             root,
@@ -240,7 +237,7 @@ fn a_skill_md_name_is_read_quoted_or_plain_under_any_line_ending() {
     project.skill_md(
         ".claude/skills",
         "ledger-fmt",
-        "---\nname: ledger-format # shown to users\ndescription: d\n---\nbody\n",
+        "---\nname: 'ledger-format' # shown to users\ndescription: d\n---\nbody\n",
     );
     assert_eq!(
         project.skills_invoked("claude-code", &project.claude_recording()),
@@ -257,6 +254,11 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
             "nested-and-list",
             "---\nmetadata:\n  name: nested\n---\nbody\n",
             "---\nname: [a, b]\n---\nbody\n",
+        ),
+        (
+            "number-and-escape",
+            "---\nname: 42\n---\nbody\n",
+            "---\nname: \"led\\u0067er\"\n---\nbody\n",
         ),
         (
             "unclosed-and-plain",
@@ -285,6 +287,36 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
     assert_eq!(
         project.skills_invoked("claude-code", &project.claude_recording()),
         serde_json::json!(["tide-table", "ledger-fmt"])
+    );
+}
+
+/// Front matter opens a `SKILL.md`, so only the file's first 64 KiB is read:
+/// a block that closes past that declares nothing oneharness reads.
+#[test]
+fn front_matter_closing_past_the_first_64_kib_leaves_the_directory_name() {
+    let project = Project::new("claude-long-front-matter");
+    let long = format!(
+        "---\nname: tide-table\ndescription: {}\n---\nbody\n",
+        "d".repeat(64 * 1024)
+    );
+    project.skill_md(".claude/skills", "tide-dir", &long);
+    project.skill(".claude/skills", "ledger-fmt", "ledger-fmt");
+    assert_eq!(
+        project.skills_invoked("claude-code", &project.claude_recording()),
+        serde_json::json!(["tide-dir", "ledger-fmt"])
+    );
+}
+
+/// Two directories whose `SKILL.md` declare one name are one name in the
+/// report, at its first use.
+#[test]
+fn two_skill_directories_declaring_one_name_are_reported_once() {
+    let project = Project::new("claude-same-name");
+    project.skill(".claude/skills", "tide-dir", "shared-name");
+    project.skill(".claude/skills", "ledger-fmt", "shared-name");
+    assert_eq!(
+        project.skills_invoked("claude-code", &project.claude_recording()),
+        serde_json::json!(["shared-name"])
     );
 }
 

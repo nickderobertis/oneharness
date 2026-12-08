@@ -121,22 +121,30 @@ fn front_matter_name<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<St
     None
 }
 
-/// A YAML value that is one string: a quoted scalar's contents, or a plain
-/// scalar up to its ` #` comment. A collection, block scalar, alias or tag is
-/// not a name and yields `None`, as does an empty value.
+/// A YAML value that is one string, as far as it can be read without a YAML
+/// parser: a quoted scalar holding no escape, or a plain scalar up to its
+/// ` #` comment that YAML would not read as a null, boolean, number,
+/// collection, block scalar, alias or tag. Anything else yields `None`, and
+/// the skill keeps its directory's name.
 fn string_scalar(value: &str) -> Option<String> {
     let value = value.trim();
-    let quoted = ['"', '\'']
-        .iter()
-        .find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote));
-    let name = match quoted {
-        Some(contents) => contents,
+    let name = match value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        Some(quote) => {
+            let (contents, after) = value[1..].split_once(quote)?;
+            let after = after.trim_start();
+            if !(after.is_empty() || after.starts_with('#')) || contents.contains('\\') {
+                return None;
+            }
+            contents
+        }
         None => {
             let plain = value.split(" #").next().unwrap_or(value).trim_end();
-            if plain.starts_with([
-                '[', '{', '|', '>', '&', '*', '!', '%', '@', '`', '#', '"', '\'',
-            ]) || plain.contains(": ")
-            {
+            let not_a_string = plain
+                .starts_with(['[', '{', '|', '>', '&', '*', '!', '%', '@', '`', '#'])
+                || plain.contains(": ")
+                || plain.parse::<f64>().is_ok()
+                || ["null", "~", "true", "false"].contains(&plain.to_ascii_lowercase().as_str());
+            if not_a_string {
                 return None;
             }
             plain
@@ -567,6 +575,18 @@ mod tests {
                 Some("single"),
             ),
             ("---\nname: plain # a comment\n---\n", Some("plain")),
+            ("---\nname: \"quoted\" # a comment\n---\n", Some("quoted")),
+            ("---\nname: \"123\"\n---\n", Some("123")),
+            ("---\nname: v2-skill\n---\n", Some("v2-skill")),
+            ("---\nname: 123\n---\n", None),
+            ("---\nname: 1.5\n---\n", None),
+            ("---\nname: True\n---\n", None),
+            ("---\nname: null\n---\n", None),
+            ("---\nname: ~\n---\n", None),
+            ("---\nname: \"esc\\u0041ped\"\n---\n", None),
+            ("---\nname: \"quoted\" trailing\n---\n", None),
+            ("---\nname: \"unterminated\n---\n", None),
+            ("---\nname: \"\"\n---\n", None),
             ("---\nname:\ttabbed\n---\n", Some("tabbed")),
             ("---\nmetadata:\n  name: nested\n---\n", None),
             ("---\nname:\n---\n", None),

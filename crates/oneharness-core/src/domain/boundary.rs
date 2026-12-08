@@ -98,7 +98,8 @@ fn names_path(text: &str, path: &GuardedPath) -> bool {
     })
 }
 
-/// Whether `text` holds `word` as a whole word.
+/// Whether `text` holds `word` as a whole word: `svc-a` is named by neither
+/// `svc-a-2` nor `svc-a.other`.
 fn names_word(text: &str, word: &str) -> bool {
     !word.is_empty()
         && text.match_indices(word).any(|(start, _)| {
@@ -106,15 +107,17 @@ fn names_word(text: &str, word: &str) -> bool {
             let before = start.checked_sub(1).and_then(|index| bytes.get(index));
             let after = bytes.get(start + word.len());
             before.is_none_or(|byte| !word_byte(*byte))
-                && after.is_none_or(|byte| !word_byte(*byte) || *byte == b'.')
+                && after.is_none_or(|byte| !word_byte(*byte))
         })
 }
 
 /// Whether `text` runs an OS keyring lookup: Secret Service's `secret-tool`,
-/// macOS's `security find-generic-password`, or Windows' `cmdkey`.
+/// macOS's `security find-generic-password`, or Windows' `cmdkey` (by either
+/// of its spellings).
 fn keyring_lookup(text: &str) -> bool {
     names_word(text, "secret-tool")
         || names_word(text, "cmdkey")
+        || names_word(text, "cmdkey.exe")
         || (names_word(text, "security") && names_word(text, "find-generic-password"))
 }
 
@@ -308,6 +311,9 @@ mod tests {
             ("secret-tool lookup service svc-a", None, true),
             ("secret-tool lookup service svc-a", Some("a"), false),
             ("secret-tool lookup service svc-a-2", Some("a"), true),
+            // A longer name is another service, however it extends this one.
+            ("secret-tool lookup service svc-a.other", Some("a"), true),
+            ("secret-tool lookup service svc-a_other", Some("a"), true),
             ("secret-tool lookup service svc-a-2", Some("a-2"), false),
             ("secret-tool search --all", Some("a"), true),
             (

@@ -305,6 +305,12 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             Some("alpha"),
             "secret-tool lookup service svc-beta account b"
         ));
+        // A service whose name only extends the domain's own is another one.
+        assert!(keyring(
+            Some("alpha"),
+            "secret-tool lookup service svc-alpha.other account a"
+        ));
+        assert!(keyring(Some("alpha"), "cmdkey.exe /list:svc-beta"));
         // Naming its own service beside another domain's opens neither.
         assert!(keyring(
             Some("alpha"),

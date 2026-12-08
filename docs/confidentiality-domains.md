@@ -2,7 +2,8 @@
 
 A named `domain` seals a configuration. `ONEHARNESS_DOMAIN` applies the same
 selection to nested calls. Configuration and `extends` retain their normal
-layering. Without a domain, behavior is unchanged apart from schema versions.
+layering. The report schema is 0.18 and history schema is 1.14. Without a domain,
+behavior is unchanged apart from schema versions.
 
 A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 `root_from` environment variable, and a `key` containing exactly one `keyring`

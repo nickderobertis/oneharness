@@ -11,6 +11,7 @@
  */
 export type RunStreamEnvelope =
   | {
+      domain?: string | null | undefined;
       harness_id: string;
       history_dir: string;
       history_id: string;
@@ -29,6 +30,10 @@ export type RunStreamEnvelope =
       type: "result";
       [k: string]: unknown;
     };
+/**
+ * Content-free classification of tool activity.
+ */
+export type ToolCategory = "shell" | "read" | "edit" | "search" | "web" | "agent" | "other";
 export type ToolCallStatus = "completed" | "failed" | "timeout" | "interrupted";
 /**
  * How a normalized tool interval was obtained.
@@ -138,6 +143,7 @@ export type Setting =
  * literals.
  */
 export type FailureKind =
+  | "billing"
   | "auth"
   | "rate_limit"
   | "model_not_found"
@@ -221,10 +227,11 @@ export type RunWork = "done" | "none";
 
 /**
  * One normalized action a harness took, harness-agnostic so a single consumer
- * assertion works across harnesses. Every field is always serialized (null when
- * absent) so the shape is stable, mirroring the `usage` contract.
+ * assertion works across harnesses. Sealed events omit content-bearing fields.
  */
 export interface ActionEvent {
+  category?: ToolCategory | null | undefined;
+  chars?: number | null | undefined;
   /**
    * Monotonic elapsed tool time. `None` means no terminal boundary was seen.
    */
@@ -242,7 +249,7 @@ export interface ActionEvent {
    * so a consumer asserts on specific args without re-parsing; `null` when the
    * event carries none (e.g. a `tool_result`).
    */
-  input: unknown;
+  input?: unknown | undefined;
   /**
    * The kind of event: `tool_call` (the model invoked a tool),
    * `tool_result` (the observation returned to the model), `message` (the
@@ -259,11 +266,11 @@ export interface ActionEvent {
    * the `tool_call` it answers (matched by `tool_call_id`) when that call
    * was seen earlier in the same run, else `null`.
    */
-  name: string | null;
+  name?: string | null | undefined;
   /**
    * The result/observation text, when the trace exposes it; `null` otherwise.
    */
-  output: string | null;
+  output?: string | null | undefined;
   /**
    * UTC interval bounds for tool execution, populated on history records.
    */
@@ -286,7 +293,7 @@ export interface ActionEvent {
    * matching results when the provider exposes an identity; history fills a
    * deterministic run-local identity for providers that do not.
    */
-  tool_call_id: string | null;
+  tool_call_id?: string | null | undefined;
   [k: string]: unknown;
 }
 /**
@@ -575,6 +582,7 @@ export interface RunResult {
    * empty. Added in report schema `0.13`.
    */
   diagnostics?: Diagnostic[] | undefined;
+  domain?: string | null | undefined;
   /**
    * Wall-clock duration of the run; `null` when not executed.
    */
@@ -735,6 +743,7 @@ export interface RunResult {
    * Best-effort final assistant text; `null` when extraction is impossible.
    */
   text: string | null;
+  text_chars?: number | null | undefined;
   /**
    * How `text` was extracted (e.g. `json:result`, `raw`); `null` when absent.
    */

@@ -141,10 +141,11 @@ pub fn load_layers(
         for declaration in layer.domains.values_mut() {
             for check in declaration.export.values_mut().flatten() {
                 for input in &mut check.cache_inputs {
-                    if let config::CacheInput::Path(path) = input {
-                        if Path::new(path).is_relative() {
+                    match input {
+                        config::CacheInput::Path(path) if Path::new(path).is_relative() => {
                             *path = directory.join(&*path).to_string_lossy().into_owned();
                         }
+                        _ => {}
                     }
                 }
             }

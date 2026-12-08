@@ -40,6 +40,7 @@ export interface HistoryPointers {
  * gets a line from one of those two doors, never assembles or edits one.
  */
 export interface HistoryPointer {
+  domain?: string | null | undefined;
   /**
    * The harness id's base, e.g. `claude-code`.
    */

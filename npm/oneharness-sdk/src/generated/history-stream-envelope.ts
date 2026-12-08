@@ -19,7 +19,8 @@ export type HistoryStreamEnvelope =
           }
         | ({
             error: string;
-            schema_version?: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+            schema_version?:
+              "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
             [k: string]: unknown;
           } & (
             | {
@@ -38,7 +39,7 @@ export type HistoryStreamEnvelope =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+              schema_version?: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
               status?: "nonzero" | "timeout" | "cancelled" | undefined;
               work: "done" | "none";
               [k: string]: unknown;
@@ -51,7 +52,7 @@ export type HistoryStreamEnvelope =
             }
           | {
               observed_model: string;
-              schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+              schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
               [k: string]: unknown;
             }
         ) &
@@ -61,7 +62,7 @@ export type HistoryStreamEnvelope =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.13" | undefined;
+              schema_version?: "1.13" | "1.14" | undefined;
               skills: {
                 [k: string]: unknown;
               }[];
@@ -74,13 +75,15 @@ export type HistoryStreamEnvelope =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+              schema_version?:
+                "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
               [k: string]: unknown;
             }
         ) &
         ((
           | {
               failure_kind?:
+                | "billing"
                 | "auth"
                 | "rate_limit"
                 | "model_not_found"
@@ -96,13 +99,14 @@ export type HistoryStreamEnvelope =
               [k: string]: unknown;
             }
           | {
-              schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+              schema_version?: "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
               [k: string]: unknown;
             }
         ) &
           (
             | {
                 failure_kind?:
+                  | "billing"
                   | "auth"
                   | "rate_limit"
                   | "model_not_found"
@@ -117,13 +121,14 @@ export type HistoryStreamEnvelope =
                 [k: string]: unknown;
               }
             | {
-                schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+                schema_version?: "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
                 [k: string]: unknown;
               }
           ) &
           (
             | {
                 failure_kind?:
+                  | "billing"
                   | "auth"
                   | "rate_limit"
                   | "model_not_found"
@@ -139,13 +144,14 @@ export type HistoryStreamEnvelope =
                 [k: string]: unknown;
               }
             | {
-                schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+                schema_version?: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
                 [k: string]: unknown;
               }
           ) &
           (
             | {
                 failure_kind?:
+                  | "billing"
                   | "auth"
                   | "rate_limit"
                   | "model_not_found"
@@ -161,7 +167,53 @@ export type HistoryStreamEnvelope =
                 [k: string]: unknown;
               }
             | {
-                schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | undefined;
+                schema_version?: "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
+                [k: string]: unknown;
+              }
+          ) &
+          (
+            | {
+                failure_kind?:
+                  | "billing"
+                  | "auth"
+                  | "rate_limit"
+                  | "model_not_found"
+                  | "quota"
+                  | "session_not_found"
+                  | "tool_deferred"
+                  | "untrusted_directory"
+                  | "input_too_large"
+                  | "model_mismatch"
+                  | "server_overloaded"
+                  | "unsupported_input"
+                  | null;
+                [k: string]: unknown;
+              }
+            | {
+                schema_version?: "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | undefined;
+                [k: string]: unknown;
+              }
+          ) &
+          (
+            | {
+                failure_kind?:
+                  | "billing"
+                  | "auth"
+                  | "rate_limit"
+                  | "model_not_found"
+                  | "quota"
+                  | "session_not_found"
+                  | "tool_deferred"
+                  | "untrusted_directory"
+                  | "input_too_large"
+                  | "model_mismatch"
+                  | "server_overloaded"
+                  | "app_server_lost"
+                  | null;
+                [k: string]: unknown;
+              }
+            | {
+                schema_version?: "1.12" | "1.13" | "1.14" | undefined;
                 [k: string]: unknown;
               }
           ) &
@@ -178,34 +230,13 @@ export type HistoryStreamEnvelope =
                   | "input_too_large"
                   | "model_mismatch"
                   | "server_overloaded"
+                  | "app_server_lost"
                   | "unsupported_input"
                   | null;
                 [k: string]: unknown;
               }
             | {
-                schema_version?: "1.10" | "1.11" | "1.12" | "1.13" | undefined;
-                [k: string]: unknown;
-              }
-          ) &
-          (
-            | {
-                failure_kind?:
-                  | "auth"
-                  | "rate_limit"
-                  | "model_not_found"
-                  | "quota"
-                  | "session_not_found"
-                  | "tool_deferred"
-                  | "untrusted_directory"
-                  | "input_too_large"
-                  | "model_mismatch"
-                  | "server_overloaded"
-                  | "app_server_lost"
-                  | null;
-                [k: string]: unknown;
-              }
-            | {
-                schema_version?: "1.12" | "1.13" | undefined;
+                schema_version?: "1.14" | undefined;
                 [k: string]: unknown;
               }
           )) &
@@ -219,7 +250,8 @@ export type HistoryStreamEnvelope =
       [k: string]: unknown;
     };
 export type HistoryRecord =
-  | {
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -345,7 +377,8 @@ export type HistoryRecord =
        * run's single prompt).
        */
       prompt: string;
-      schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+      schema_version:
+        "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
       /**
        * The oneharness session id this run belongs to (the history file's stem).
        */
@@ -367,6 +400,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -396,8 +430,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -548,6 +605,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -577,8 +635,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number | null;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -675,7 +756,8 @@ export type HistoryRecord =
        * run's single prompt).
        */
       prompt: string;
-      schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+      schema_version:
+        "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
       /**
        * The oneharness session id this run belongs to (the history file's stem).
        */
@@ -697,6 +779,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -726,8 +809,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -810,7 +916,8 @@ export type HistoryRecord =
        * run's single prompt).
        */
       prompt: string;
-      schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+      schema_version:
+        "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
       /**
        * The oneharness session id this run belongs to (the history file's stem).
        */
@@ -832,6 +939,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -861,8 +969,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number | null;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -945,7 +1076,8 @@ export type HistoryRecord =
        * run's single prompt).
        */
       prompt: string;
-      schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+      schema_version:
+        "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
       /**
        * The oneharness session id this run belongs to (the history file's stem).
        */
@@ -967,6 +1099,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -996,8 +1129,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -1080,7 +1236,8 @@ export type HistoryRecord =
        * run's single prompt).
        */
       prompt: string;
-      schema_version: "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+      schema_version:
+        "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
       /**
        * The oneharness session id this run belongs to (the history file's stem).
        */
@@ -1102,6 +1259,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -1131,8 +1289,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number | null;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -1242,6 +1423,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -1271,8 +1453,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number | null;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -1394,6 +1599,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -1423,8 +1629,31 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
+      domain?: string | null | undefined;
       duration_ms: number | null;
       /**
        * Best-effort normalized failure text for a run that did not succeed: the
@@ -1544,6 +1773,7 @@ export type HistoryRecord =
        * Best-effort final assistant text; `null` when extraction was impossible.
        */
       text: string | null;
+      text_chars?: number | null | undefined;
       /**
        * How `text` was extracted; `null` when absent.
        */
@@ -1573,7 +1803,33 @@ export type HistoryRecord =
        */
       work?: RunWork | null | undefined;
       [k: string]: unknown;
-    };
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ));
+/**
+ * Content-free classification of tool activity.
+ */
+export type ToolCategory = "shell" | "read" | "edit" | "search" | "web" | "agent" | "other";
 export type ToolCallStatus = "completed" | "failed" | "timeout" | "interrupted";
 /**
  * How a normalized tool interval was obtained.
@@ -1591,6 +1847,7 @@ export type TimingSource = "provider_measured" | "stdout_observed";
  * literals.
  */
 export type FailureKind =
+  | "billing"
   | "auth"
   | "rate_limit"
   | "model_not_found"
@@ -1629,12 +1886,13 @@ export type Status = "ok" | "nonzero" | "timeout" | "cancelled" | "spawn-error" 
  */
 export type RunWork = "done" | "none";
 export type HistoryEventLine =
-  | {
+  | ({
       event: ActionEvent;
       harness: string;
       harness_id?: string | null | undefined;
       run_id: string;
-      schema_version: "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13";
+      schema_version:
+        "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
       /**
        * The name of the session this line belongs to — the `name` its run's
        * closing `run` line will carry — so a run still in progress (events but
@@ -1645,8 +1903,30 @@ export type HistoryEventLine =
       session_name?: string | null | undefined;
       variant?: string | null | undefined;
       [k: string]: unknown;
-    }
-  | {
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ))
+  | ({
       event: ActionEvent & {
         timing_source?: never | undefined;
         [k: string]: unknown;
@@ -1665,14 +1945,37 @@ export type HistoryEventLine =
       session_name?: string | null | undefined;
       variant?: string | null | undefined;
       [k: string]: unknown;
-    };
+    } & (
+      | {
+          schema_version?: "1.14" | undefined;
+          [k: string]: unknown;
+        }
+      | {
+          domain?: null | undefined;
+          event?: {
+            category?: null;
+            chars?: null;
+            [k: string]: unknown;
+          } | undefined;
+          events?:
+            | {
+                category?: null | undefined;
+                chars?: null | undefined;
+                [k: string]: unknown;
+              }[]
+            | null;
+          text_chars?: null | undefined;
+          [k: string]: unknown;
+        }
+    ));
 
 /**
  * One normalized action a harness took, harness-agnostic so a single consumer
- * assertion works across harnesses. Every field is always serialized (null when
- * absent) so the shape is stable, mirroring the `usage` contract.
+ * assertion works across harnesses. Sealed events omit content-bearing fields.
  */
 export interface ActionEvent {
+  category?: ToolCategory | null | undefined;
+  chars?: number | null | undefined;
   /**
    * Monotonic elapsed tool time. `None` means no terminal boundary was seen.
    */
@@ -1690,7 +1993,7 @@ export interface ActionEvent {
    * so a consumer asserts on specific args without re-parsing; `null` when the
    * event carries none (e.g. a `tool_result`).
    */
-  input: unknown;
+  input?: unknown | undefined;
   /**
    * The kind of event: `tool_call` (the model invoked a tool),
    * `tool_result` (the observation returned to the model), `message` (the
@@ -1707,11 +2010,11 @@ export interface ActionEvent {
    * the `tool_call` it answers (matched by `tool_call_id`) when that call
    * was seen earlier in the same run, else `null`.
    */
-  name: string | null;
+  name?: string | null | undefined;
   /**
    * The result/observation text, when the trace exposes it; `null` otherwise.
    */
-  output: string | null;
+  output?: string | null | undefined;
   /**
    * UTC interval bounds for tool execution, populated on history records.
    */
@@ -1734,7 +2037,7 @@ export interface ActionEvent {
    * matching results when the provider exposes an identity; history fills a
    * deterministic run-local identity for providers that do not.
    */
-  tool_call_id: string | null;
+  tool_call_id?: string | null | undefined;
   [k: string]: unknown;
 }
 /**

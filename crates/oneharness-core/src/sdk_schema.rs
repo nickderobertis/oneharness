@@ -255,6 +255,41 @@ fn accepted_properties(node: &serde_json::Value, root: &serde_json::Value) -> Ve
     names
 }
 
+/// Keep pre-domain readers from accepting newly introduced content metadata.
+fn add_domain_conditions(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(values) => values.iter_mut().for_each(add_domain_conditions),
+        serde_json::Value::Object(object) => {
+            object.values_mut().for_each(add_domain_conditions);
+            let gated = object
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|p| {
+                    p.contains_key("schema_version")
+                        && (p.contains_key("history_id") || p.contains_key("run_id"))
+                });
+            if gated {
+                let gate = serde_json::json!({"anyOf": [
+                    {"type": "object", "properties": {"schema_version": versions_schema(&versions_from(crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION))}},
+                    {"type": "object", "properties": {
+                        "domain": {"type": "null"}, "text_chars": {"type": "null"},
+                        "event": {"type": "object", "properties": {"category": {"type": "null"}, "chars": {"type": "null"}}},
+                        "events": {"type": ["array", "null"], "items": {"type": "object", "properties": {"category": {"type": "null"}, "chars": {"type": "null"}}}}
+                    }}
+                ]});
+                let metadata = ["$schema", "$defs", "title", "description"]
+                    .into_iter()
+                    .filter_map(|key| object.remove(key).map(|value| (key.to_owned(), value)))
+                    .collect::<serde_json::Map<_, _>>();
+                let base = serde_json::Value::Object(std::mem::take(object));
+                object.extend(metadata);
+                object.insert("allOf".to_owned(), serde_json::json!([base, gate]));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn history_stream_schema() -> Schema {
     // llmlint: ignore[no_panics_on_recoverable_errors] SDK schema generation is a build-time codegen boundary, and every sibling schema transformation in this module treats an impossible schemars-to-JSON failure as a generator invariant; returning a partial bundle would be less actionable than failing generation here.
     let mut value = serde_json::to_value(schema_for_serialize::<HistoryStreamEnvelope>())
@@ -270,6 +305,7 @@ fn history_stream_schema() -> Schema {
     }
     add_history_line_conditions(&mut value);
     add_v03_condition(&mut value);
+    add_domain_conditions(&mut value);
     Schema::try_from(value).expect("history stream schema remains an object")
 }
 
@@ -335,6 +371,7 @@ fn history_line_schema(schema: Schema) -> Schema {
             *variant = serde_json::json!({"allOf": [variant.clone()]});
         }
     }
+    add_domain_conditions(&mut value);
     Schema::try_from(value).expect("conditional history line schema remains an object")
 }
 
@@ -474,6 +511,7 @@ fn add_history_line_conditions(value: &mut serde_json::Value) {
 fn history_schema(schema: Schema) -> Schema {
     let mut value = serde_json::to_value(schema).expect("Schema serializes");
     add_v03_condition(&mut value);
+    add_domain_conditions(&mut value);
     Schema::try_from(value).expect("conditional history schema remains an object")
 }
 

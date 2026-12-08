@@ -417,7 +417,7 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
     use oneharness_core::domain::control::{socket_path, ControlReason, ControlResponse};
     use oneharness_core::io::confidentiality::Domain;
     use std::io::{BufRead, Write};
-    for passes in [false, true] {
+    for (passes, blocked) in [(false, false), (true, false), (true, true)] {
         let scratch = ScratchDir::new("int").unwrap();
         let config_path = config(&scratch, "claude-code");
         let config =
@@ -426,6 +426,9 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
         let domain = Domain::from_config(&config).unwrap().unwrap();
         let live = domain.open_live("turn").unwrap();
         live.append_history_id("cli-interrupt").unwrap();
+        if blocked {
+            std::fs::create_dir_all(domain.root().join("history/history/cli-interrupt")).unwrap();
+        }
         let path = socket_path(&live.path().join("session"), "s").unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -471,9 +474,15 @@ fn sealed_interrupt_cli_encrypts_socket_frames() {
             .output()
             .unwrap();
         server.join().unwrap();
-        assert_eq!(output.status.success(), passes);
+        assert_eq!(output.status.success(), passes && !blocked);
         assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-socket-canary"));
         assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-socket-canary"));
+        if blocked {
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            live.close().unwrap();
+            continue;
+        }
         let bytes = domain
             .store()
             .unwrap()

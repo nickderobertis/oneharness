@@ -96,11 +96,21 @@ fn domain_initialization_decryption_and_audited_wrong_key() {
     );
     let audit_path = root.join("audit.jsonl");
     let original_audit = std::fs::read(&audit_path).unwrap();
-    std::fs::write(&audit_path, "malformed-audit-canary").unwrap();
-    let corrupt = cli(&config_path, &["domain", "audit", "hidden"]);
-    assert!(!corrupt.status.success());
-    assert!(corrupt.stdout.is_empty());
-    assert!(!String::from_utf8_lossy(&corrupt.stderr).contains("malformed-audit-canary"));
+    for malformed in [
+        "malformed-audit-canary",
+        "null",
+        "[]",
+        "{}",
+        r#"{"at":1,"reader":"reader","pid":1,"ref":"invalid-reference"}"#,
+        r#"{"at":1,"reader":"reader","pid":0,"ref":"hidden:history/session"}"#,
+        r#"{"at":1,"reader":"reader","pid":1,"ref":"other:history/session"}"#,
+    ] {
+        std::fs::write(&audit_path, malformed).unwrap();
+        let corrupt = cli(&config_path, &["domain", "audit", "hidden"]);
+        assert!(!corrupt.status.success(), "{malformed}");
+        assert!(corrupt.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&corrupt.stderr).contains("malformed-audit-canary"));
+    }
     std::fs::write(&audit_path, original_audit).unwrap();
     let recovered = cli(&config_path, &["domain", "audit", "hidden"]);
     assert!(recovered.status.success());

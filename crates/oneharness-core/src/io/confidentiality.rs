@@ -331,6 +331,18 @@ impl Domain {
     }
 }
 
+/// An authenticated-read attempt recorded under the domain root.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct AuditRecord {
+    pub at: u64,
+    pub reader: String,
+    pub pid: std::num::NonZeroU32,
+    #[serde(rename = "ref")]
+    pub reference: SealedRef,
+}
+
 #[derive(Clone, Debug)]
 pub struct LiveArea {
     name: DomainName,
@@ -502,9 +514,16 @@ impl DomainStore {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| DomainError::Io)?
-            .as_millis();
-        let audit =
-            serde_json::json!({"at":at,"reader":reader,"pid":std::process::id(),"ref":reference});
+            .as_millis()
+            .try_into()
+            .map_err(|_| DomainError::Io)?;
+        let audit = AuditRecord {
+            at,
+            reader: reader.to_string(),
+            pid: std::num::NonZeroU32::new(std::process::id()).ok_or(DomainError::Io)?,
+            reference: reference.clone(),
+        };
+        let audit = serde_json::to_string(&audit).map_err(|_| DomainError::Io)?;
         owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut file = private_options()
@@ -547,13 +566,18 @@ impl DomainStore {
         }
         Ok(result)
     }
-    pub fn audit(&self) -> Result<Vec<serde_json::Value>> {
+    pub fn audit(&self) -> Result<Vec<AuditRecord>> {
         owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         match fs::read_to_string(self.domain.root.join("audit.jsonl")) {
             Ok(text) => text
                 .lines()
-                .map(|line| serde_json::from_str(line).map_err(|_| DomainError::Io))
+                .map(|line| {
+                    let entry: AuditRecord =
+                        serde_json::from_str(line).map_err(|_| DomainError::Io)?;
+                    self.path(&entry.reference)?;
+                    Ok(entry)
+                })
                 .collect(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
             Err(_) => Err(DomainError::Io),
@@ -718,7 +742,7 @@ mod tests {
         assert!(supplied.get(&reference, "browser").is_ok());
         let audit = store.audit().unwrap();
         assert_eq!(audit.len(), 3);
-        assert_eq!(audit[1]["reader"], "wrong-key");
+        assert_eq!(audit[1].reader, "wrong-key");
         assert!(store.put("../escape", "id", b"x").is_err());
         assert!("private:session/../id".parse::<SealedRef>().is_err());
         #[cfg(unix)]

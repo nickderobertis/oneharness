@@ -61,7 +61,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         .audit()
         .unwrap()
         .iter()
-        .any(|entry| entry["reader"] == "oneharness history show"));
+        .any(|entry| entry.reader == "oneharness history show"));
     live.close().unwrap();
 }
 

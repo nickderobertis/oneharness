@@ -46,6 +46,7 @@ fn library_full_content_and_inherited_live_ledger() {
     script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"running\",\"input\":{\"value\":\"input-canary\"},\"time\":{\"start\":1}}}}'\n");
     script_text.push_str("printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"id\":\"tool-id\",\"type\":\"tool\",\"tool\":\"tool-canary\",\"state\":{\"status\":\"completed\",\"time\":{\"start\":1,\"end\":2},\"input\":{\"value\":\"input-canary\"},\"output\":\"output-canary\"}}}'\n");
     script_text.push_str("printf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\",\"tokens\":{\"input\":1,\"output\":1}}}'\n");
+    script_text = script_text.replacen("#!/bin/sh\n", "#!/bin/sh\nif [ -n \"$OH_DOMAIN_SPAWN_MARKER\" ]; then : > \"$OH_DOMAIN_SPAWN_MARKER\"; fi\n", 1);
     std::fs::write(&script, script_text).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     let config = format!("domain = 'hidden'\nharnesses = ['opencode:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
@@ -83,7 +84,18 @@ fn library_full_content_and_inherited_live_ledger() {
     assert_eq!(live.history_ids().unwrap().len(), 2);
     let inherited_key = live.child_env()[1].0.clone();
     live.close().unwrap();
-    for mode in ["owned", "invalid", "archive-failure", "event-failure"] {
+    for mode in [
+        "owned",
+        "invalid",
+        "archive-failure",
+        "event-failure",
+        "close-failure",
+        "ledger-failure",
+    ] {
+        // Root bypasses this permission fault; geteuid has no safety preconditions.
+        if mode == "close-failure" && unsafe { libc::geteuid() } == 0 {
+            continue;
+        }
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args([
             "--exact",
@@ -102,7 +114,8 @@ fn library_full_content_and_inherited_live_ledger() {
             .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
             .env("OH_DOMAIN_LIBRARY_BIN", &script)
             .env("OH_DOMAIN_LIBRARY_INHERITED_KEY", &inherited_key)
-            .current_dir(&*scratch);
+            .current_dir(&*scratch)
+            .env("OH_DOMAIN_SPAWN_MARKER", scratch.join("spawned"));
         if mode == "invalid" {
             child.env(&inherited_key, scratch.join("outside-canary"));
             std::fs::create_dir(scratch.join("outside-canary")).unwrap();
@@ -126,6 +139,43 @@ fn child_journey() {
     let path = std::env::var("OH_DOMAIN_LIBRARY_CONFIG").unwrap();
     let config: FileConfig = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let domain = Domain::from_config(&config).unwrap().unwrap();
+    if std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "ledger-failure" {
+        let live = domain.open_live("ledger-failure").unwrap();
+        for (name, value) in live.child_env() {
+            std::env::set_var(name, value);
+        }
+        std::fs::create_dir(live.path().join("history-ids")).unwrap();
+        let marker = domain.root().parent().unwrap().join("spawned");
+        std::fs::remove_file(&marker).ok();
+        let request = RunRequest {
+            config: vec![path.into()],
+            prompt: vec!["ledger-prompt-canary".into()],
+            stream: Some(true),
+            bin: vec![format!(
+                "opencode={}",
+                std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
+            )],
+            history_dir: Some(domain.root().parent().unwrap().join("shared")),
+            ..Default::default()
+        };
+        let error = match run::run(&request, RunControls::default()) {
+            Ok(_) => panic!("ledger failure was ignored"),
+            Err(error) => error,
+        };
+        assert!(!format!("{error:?} {error}").contains("canary"));
+        assert!(
+            !marker.exists(),
+            "a harness received the prompt after ledger failure"
+        );
+        assert_eq!(
+            std::fs::read_dir(domain.root().join("live"))
+                .unwrap()
+                .count(),
+            1
+        );
+        live.close().unwrap();
+        return;
+    }
     if std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() != "1" {
         let request = RunRequest {
             config: vec![path.clone().into()],
@@ -152,6 +202,8 @@ fn child_journey() {
             observed: bool,
             remove_key: bool,
             block_events: bool,
+            block_close: bool,
+            id: Option<oneharness_core::domain::history::HistoryId>,
         }
         impl EventSink for OwnedSink<'_> {
             fn run_began(&mut self, begun: &RunBegun) -> SinkStep {
@@ -171,9 +223,19 @@ fn child_journey() {
                     1
                 );
                 self.observed = true;
+                self.id = Some(begun.history_id);
                 SinkStep::Continue
             }
             fn event(&mut self, _: &str, _: &ActionEvent) -> SinkStep {
+                if self.block_close {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(
+                        self.domain.root().join("live"),
+                        std::fs::Permissions::from_mode(0o500),
+                    )
+                    .unwrap();
+                    self.block_close = false;
+                }
                 if self.remove_key {
                     std::fs::rename(
                         self.domain.root().join("key"),
@@ -193,6 +255,8 @@ fn child_journey() {
             observed: false,
             remove_key: archival_failure,
             block_events: event_failure,
+            block_close: std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "close-failure",
+            id: None,
         };
         let outcome = run::run(
             &request,
@@ -202,6 +266,34 @@ fn child_journey() {
             },
         );
         assert!(sink.observed);
+        if std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "close-failure" {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(outcome.is_err());
+            let error = outcome.err().unwrap();
+            assert!(!format!("{error:?} {error}").contains("canary"));
+            let reference = format!("hidden:history/{}", sink.id.unwrap())
+                .parse()
+                .unwrap();
+            let archived = domain
+                .store()
+                .unwrap()
+                .get(&reference, "cleanup-test")
+                .unwrap();
+            assert!(String::from_utf8(archived).unwrap().contains("run-outcome"));
+            let parent = domain.root().join("live");
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let area = std::fs::read_dir(&parent)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let ids = domain.live_at(&area).unwrap().history_ids();
+            // close removed contents before the parent denied removal of the area itself.
+            assert!(ids.unwrap().is_empty());
+            std::fs::remove_dir(&area).unwrap();
+            return;
+        }
         if archival_failure {
             std::fs::rename(domain.root().join("held-key"), domain.root().join("key")).unwrap();
             assert!(outcome.is_err());

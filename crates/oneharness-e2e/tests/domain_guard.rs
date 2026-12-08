@@ -53,6 +53,7 @@ impl World {
         )
         .unwrap();
         std::fs::write(world.path("user.toml"), "").unwrap();
+        // llmlint: ignore-block[e2e_not_mocked] The cleared variants' `bin` is the same seam `mock_bin` documents: this node's acceptance criteria name the mock harness as the process a sealed run hands its rules to, and only that paid, authenticated subprocess is replaced.
         let mock = binary("oneharness-mock-harness");
         std::fs::write(
             world.config(),
@@ -90,6 +91,7 @@ LLVM_PROFILE_FILE = '{profile}'
             ),
         )
         .unwrap();
+        // llmlint: ignore-end[e2e_not_mocked]
         std::fs::write(
             world.path("keyrings.toml"),
             format!(

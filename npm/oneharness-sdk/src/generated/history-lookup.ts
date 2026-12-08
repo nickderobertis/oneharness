@@ -63,6 +63,10 @@ export interface HistoryLookupByLast {
    * user/project discovery; each later file overrides the earlier ones.
    */
   config?: string[] | undefined;
+  /**
+   * Decrypt a session from this confidentiality domain.
+   */
+  domain?: string | undefined;
   historyDir?: string | undefined;
   /**
    * Select the most recent session. Only `true` selects, so this variant
@@ -103,6 +107,10 @@ export interface HistoryLookupBySession {
    * user/project discovery; each later file overrides the earlier ones.
    */
   config?: string[] | undefined;
+  /**
+   * Decrypt a session from this confidentiality domain.
+   */
+  domain?: string | undefined;
   historyDir?: string | undefined;
   /**
    * Whether the most recent session was asked for instead. An ordinary

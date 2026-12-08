@@ -342,7 +342,7 @@ impl Domain {
 }
 
 /// An authenticated-read attempt recorded under the domain root.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct AuditRecord {
@@ -350,6 +350,7 @@ pub struct AuditRecord {
     pub reader: String,
     pub pid: std::num::NonZeroU32,
     #[serde(rename = "ref")]
+    #[schemars(with = "String")]
     pub reference: SealedRef,
 }
 

@@ -6,13 +6,8 @@ import type { CompactOutcome, CompactStatus } from "./compact-outcome.js";
 import type { ConfigOptions } from "./config-options.js";
 import type {
   AppServerMode,
-  Billing,
-  CacheInput,
   ConfigReport,
-  DomainDeclaration,
-  DomainKeyDeclaration,
   DomainReplacement,
-  ExportCheck,
   Field,
   Field10,
   Field11,
@@ -29,7 +24,6 @@ import type {
   HarnessReport,
   HookEntry,
   HookEvent,
-  KeyringDeclaration,
   SyncHarnessPolicyReport,
   SyncPolicyReport,
   SyncVariantPolicyReport,
@@ -65,6 +59,18 @@ import type {
 } from "./contracts.js";
 import type { DetectOptions } from "./detect-options.js";
 import type { DetectInfo, DetectReport } from "./detection.js";
+import type { AuditRecord, DomainAudit } from "./domain-audit.js";
+import type {
+  Billing,
+  CacheInput,
+  DomainDeclaration,
+  DomainKeyDeclaration,
+  ExportCheck,
+  KeyringDeclaration,
+} from "./domain-declaration.js";
+import type { DomainHistoryLookup } from "./domain-history-lookup.js";
+import type { DomainInitReport } from "./domain-init-report.js";
+import type { DomainOptions } from "./domain-options.js";
 import type { GateOptions } from "./gate-options.js";
 import type { HistoryRecord } from "./history.js";
 import type { HistoryClearOptions } from "./history-clear-options.js";
@@ -168,6 +174,19 @@ export const AppServerReportSchema: z.ZodType<AppServerReport> = z.looseObject({
     .regex(new RegExp("^[A-Za-z0-9_-]+$", "u"))
     .refine((value) => [...value].length <= 128, { message: "Too long: expected at most 128 characters" })
     .refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const AuditRecordSchema: z.ZodType<AuditRecord> = z.strictObject({
+  at: z
+    .int()
+    .gte(0)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  pid: z
+    .int()
+    .gte(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  reader: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  ref: z.string().refine((value) => value !== undefined, { message: "Required" }),
 });
 
 export const AuthModeSchema: z.ZodType<AuthMode> = z.union([
@@ -376,6 +395,8 @@ export const DiagnosticSchema: z.ZodType<Diagnostic> = z.looseObject({
   setting: z.lazy(() => SettingSchema).refine((value) => value !== undefined, { message: "Required" }),
 });
 
+export const DomainAuditSchema: z.ZodType<DomainAudit> = z.array(z.lazy(() => AuditRecordSchema));
+
 export const DomainDeclarationSchema: z.ZodType<DomainDeclaration> = z.strictObject({
   billing: z
     .union([z.lazy(() => BillingSchema), z.null()])
@@ -389,6 +410,26 @@ export const DomainDeclarationSchema: z.ZodType<DomainDeclaration> = z.strictObj
   root_from: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
 });
 
+export const DomainHistoryLookupSchema: z.ZodType<DomainHistoryLookup> = z.strictObject({
+  config: z.array(z.string()).optional(),
+  domain: z
+    .string()
+    .min(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  session: z
+    .string()
+    .min(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const DomainInitReportSchema: z.ZodType<DomainInitReport> = z.looseObject({
+  domain: z
+    .string()
+    .min(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  initialized: z.literal(true).refine((value) => value !== undefined, { message: "Required" }),
+});
+
 export const DomainKeyDeclarationSchema: z.ZodType<DomainKeyDeclaration> = z.union([
   z.strictObject({
     keyring: z.lazy(() => KeyringDeclarationSchema).refine((value) => value !== undefined, { message: "Required" }),
@@ -400,6 +441,14 @@ export const DomainKeyDeclarationSchema: z.ZodType<DomainKeyDeclaration> = z.uni
     file_from: z.string().refine((value) => value !== undefined, { message: "Required" }),
   }),
 ]);
+
+export const DomainOptionsSchema: z.ZodType<DomainOptions> = z.strictObject({
+  config: z.array(z.string()).optional(),
+  name: z
+    .string()
+    .min(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+});
 
 export const DomainReplacementSchema: z.ZodType<DomainReplacement> = z.looseObject({
   original: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -2160,6 +2209,7 @@ export const HistoryLookupByLastSchema: z.ZodType<HistoryLookupByLast> = z.stric
   all: z.boolean().optional(),
   allProjects: z.boolean().optional(),
   config: z.array(z.string()).optional(),
+  domain: z.string().optional(),
   historyDir: z.string().optional(),
   last: z.literal(true).refine((value) => value !== undefined, { message: "Required" }),
   noConfig: z.boolean().optional(),
@@ -2172,6 +2222,7 @@ export const HistoryLookupBySessionSchema: z.ZodType<HistoryLookupBySession> = z
   all: z.boolean().optional(),
   allProjects: z.boolean().optional(),
   config: z.array(z.string()).optional(),
+  domain: z.string().optional(),
   historyDir: z.string().optional(),
   last: z.boolean().optional(),
   noConfig: z.boolean().optional(),

@@ -549,6 +549,48 @@ const RUN_STREAM_UNCOVERED: &[UncoveredFlag] = &[
 /// how the SDKs build their argv.
 pub const CAPABILITIES: &[Capability] = &[
     Capability {
+        method: "domainInit",
+        argv: &["domain", "init"],
+        options: Some("domain_options"),
+        stdout: StdoutShape::Json("domain_init_report"),
+        stdin: false,
+        rust: "oneharness_core::io::confidentiality::Domain::init",
+        always: &["--json"],
+        bindings: &[
+            bind("name", FlagKind::Positional),
+            bind("config", FlagKind::Repeated("--config")),
+        ],
+        uncovered: &[],
+    },
+    Capability {
+        method: "domainShow",
+        argv: &["domain", "show"],
+        options: Some("domain_options"),
+        stdout: StdoutShape::Json("domain_declaration"),
+        stdin: false,
+        rust: "oneharness_core::io::confidentiality::Domain::declaration",
+        always: &["--json"],
+        bindings: &[
+            bind("name", FlagKind::Positional),
+            bind("config", FlagKind::Repeated("--config")),
+        ],
+        uncovered: &[],
+    },
+    Capability {
+        method: "domainAudit",
+        argv: &["domain", "audit"],
+        options: Some("domain_options"),
+        stdout: StdoutShape::Json("domain_audit"),
+        stdin: false,
+        rust: "oneharness_core::io::confidentiality::Domain::store",
+        always: &["--json"],
+        bindings: &[
+            bind("name", FlagKind::Positional),
+            bind("config", FlagKind::Repeated("--config")),
+        ],
+        uncovered: &[],
+    },
+    Capability {
         method: "run",
         argv: &["run"],
         options: Some("run_options"),
@@ -766,6 +808,7 @@ pub const CAPABILITIES: &[Capability] = &[
         rust: "oneharness_core::io::history::read_session_display",
         always: JSON_DOCUMENT,
         bindings: &[
+            bind("domain", FlagKind::Value("--domain")),
             bind_prefer("session", FlagKind::Positional, "last"),
             bind("last", FlagKind::Switch("--last")),
             bind("all", FlagKind::Switch("--all")),

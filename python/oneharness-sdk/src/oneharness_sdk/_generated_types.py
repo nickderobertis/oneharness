@@ -6,6 +6,23 @@ from collections.abc import Sequence
 from typing import Any, TypedDict
 
 
+class _DomainOptionsOptional(TypedDict, total=False):
+    config: Sequence[str]
+
+
+class DomainOptions(_DomainOptionsOptional):
+    name: str
+
+
+class _DomainHistoryLookupOptional(TypedDict, total=False):
+    config: Sequence[str]
+
+
+class DomainHistoryLookup(_DomainHistoryLookupOptional):
+    domain: str
+    session: str
+
+
 class _RunOptionsOptional(TypedDict, total=False):
     all: bool
     auto_compact_tokens: int
@@ -255,6 +272,8 @@ class HistoryReindexOptions(_HistoryReindexOptionsOptional):
     pass
 
 
+DomainInitReport = dict[str, Any]
+DomainDeclaration = dict[str, Any]
 HistoryLookup = dict[str, Any]
 RunReport = dict[str, Any]
 RunStreamEnvelope = dict[str, Any]

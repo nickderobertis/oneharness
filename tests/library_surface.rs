@@ -1101,3 +1101,25 @@ fn a_consumer_follows_the_history_store_as_records_land() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&project);
 }
+
+// capability: domainInit
+// capability: domainShow
+// capability: domainAudit
+#[test]
+fn domain_administration_uses_the_library_store() {
+    use oneharness_core::io::confidentiality::Domain;
+    let dir = scratch("domain-administration");
+    let root = dir.join("sealed");
+    let config = config::parse(&format!(
+        "[domains.hidden]\nroot = '{}'\nkey = {{file = '{}'}}\n",
+        root.display(),
+        dir.join("key").display()
+    ))
+    .unwrap();
+    let domain = Domain::new("hidden".into(), config.domains["hidden"].clone()).unwrap();
+    domain.init().unwrap();
+    assert_eq!(domain.declaration(), &config.domains["hidden"]);
+    assert!(domain.store().unwrap().audit().unwrap().is_empty());
+    assert!(domain.init().is_err());
+    assert!(domain.store().unwrap().audit().unwrap().is_empty());
+}

@@ -303,7 +303,7 @@ test("focused Zod generator covers the complete checked-in Rust schema bundle", 
 		resolve(root, generatedDirectory, "contracts.ts"),
 		"utf8",
 	);
-	expect(contracts).toContain("input: unknown;");
+	expect(contracts).toContain("input?: unknown | undefined;");
 	expect(contracts).toContain("[k: string]: unknown;");
 });
 

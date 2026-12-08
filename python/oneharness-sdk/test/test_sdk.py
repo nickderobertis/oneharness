@@ -18,6 +18,8 @@ from typing import Any, Optional, cast
 from oneharness_sdk import (
     CompactOptions,
     ContractError,
+    DomainHistoryLookup,
+    DomainOptions,
     HistoryListOptions,
     HistoryLookup,
     HistoryNotFoundError,
@@ -202,6 +204,77 @@ def python_input(root: str, value: Any) -> Any:
 
 class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
     """Exercise every public method through the built CLI."""
+
+    async def test_domain_administration_round_trip_and_refuses_overwrite(self) -> None:
+        directory = scratch(self, "domain-sdk")
+        with without_ambient_overrides():
+            root = directory / "sealed"
+            config = directory / "domain.toml"
+            config.write_text(
+                f"[domains.hidden]\nroot = '{root}'\nkey = {{ file = '{directory / 'key'}' }}\n",
+                encoding="utf-8",
+            )
+            client = OneHarness(executable=str(BINARY))
+            options: DomainOptions = {"name": "hidden", "config": [str(config)]}
+            self.assertEqual(
+                await client.domain_init(options), {"domain": "hidden", "initialized": True}
+            )
+            self.assertEqual((await client.domain_show(options))["root"], str(root))
+            self.assertEqual(await client.domain_audit(options), [])
+            with self.assertRaisesRegex(
+                OneHarnessProcessError, "confidentiality domain operation failed"
+            ):
+                await client.domain_init(options)
+            self.assertEqual(await client.domain_audit(options), [])
+            config.write_text(
+                f"domain = 'hidden'\n[domains.hidden]\nroot = '{root}'\nbilling = 'api-key'\nkey = {{file = '{directory / 'key'}'}}\n"
+                "[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
+                encoding="utf-8",
+            )
+            runner = OneHarness(
+                executable=str(BINARY),
+                env={
+                    "ANTHROPIC_API_KEY": "synthetic-key",
+                    "MOCK_BILLING_ACCOUNT": json.dumps(
+                        {
+                            "apiKeySource": "ANTHROPIC_API_KEY",
+                            "apiProvider": "firstParty",
+                            "tokenSource": "none",
+                        }
+                    ),
+                },
+            )
+            lookup: DomainHistoryLookup = {
+                "domain": "hidden",
+                "session": "missing",
+                "config": [str(config)],
+            }
+            with self.assertRaises(OneHarnessProcessError):
+                await runner.history(lookup)
+            pointer = directory / "pointer"
+            await runner.run(
+                {
+                    "prompt": "domain-sdk-prompt",
+                    "harnesses": ["claude-code:cleared"],
+                    "config": [str(config)],
+                    "history": True,
+                    "history_dir": str(directory / "shared"),
+                    "history_pointer_file": str(pointer),
+                    "bins": {"claude-code": str(MOCK)},
+                    "timeout_seconds": 5,
+                    "env": {"MOCK_STDOUT": '{"type":"result","result":"domain-sdk-reply"}'},
+                }
+            )
+            lookup["session"] = json.loads(pointer.read_text(encoding="utf-8"))["history_id"]
+            archive = await runner.history(lookup)
+            self.assertIn("domain-sdk-prompt", archive)
+            self.assertIn("domain-sdk-reply", archive)
+            self.assertTrue(
+                any(
+                    entry["reader"] == "oneharness history show"
+                    for entry in await runner.domain_audit(options)
+                )
+            )
 
     def client(self) -> OneHarness:
         """Return a hermetic client for the real development binary."""

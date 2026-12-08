@@ -126,7 +126,7 @@ impl Serialize for SdkSchemaBundle {
             history_pointers_options,
             history_pointers,
         } = self;
-        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 2)?;
+        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 7)?;
         out.serialize_field("capabilities", capabilities)?;
         out.serialize_field("run_report", run_report)?;
         out.serialize_field("run_stream_envelope", run_stream_envelope)?;
@@ -172,6 +172,26 @@ impl Serialize for SdkSchemaBundle {
         out.serialize_field("history_reindex_report", history_reindex_report)?;
         out.serialize_field("history_pointers_options", history_pointers_options)?;
         out.serialize_field("history_pointers", history_pointers)?;
+        out.serialize_field(
+            "domain_options",
+            &schema_for!(crate::domain::sdk::DomainOptions),
+        )?;
+        out.serialize_field(
+            "domain_init_report",
+            &schema_for_serialize::<crate::domain::sdk::DomainInitReport>(),
+        )?;
+        out.serialize_field(
+            "domain_declaration",
+            &schema_for_serialize::<crate::domain::config::DomainDeclaration>(),
+        )?;
+        out.serialize_field(
+            "domain_audit",
+            &schema_for_serialize::<Vec<crate::io::confidentiality::AuditRecord>>(),
+        )?;
+        out.serialize_field(
+            "domain_history_lookup",
+            &schema_for!(crate::domain::sdk::DomainHistoryLookup),
+        )?;
         out.end()
     }
 }

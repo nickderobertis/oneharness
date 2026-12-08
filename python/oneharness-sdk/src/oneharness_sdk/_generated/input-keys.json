@@ -25,6 +25,15 @@
     "no_config": "noConfig",
     "require_available": "requireAvailable"
   },
+  "domain_history_lookup": {
+    "config": "config",
+    "domain": "domain",
+    "session": "session"
+  },
+  "domain_options": {
+    "config": "config",
+    "name": "name"
+  },
   "gate_options": {
     "deny_if_contains": "denyIfContains",
     "event": "event",
@@ -56,6 +65,7 @@
     "all_projects": "allProjects",
     "config": "config",
     "days": "days",
+    "domain": "domain",
     "history_dir": "historyDir",
     "last": "last",
     "no_config": "noConfig",

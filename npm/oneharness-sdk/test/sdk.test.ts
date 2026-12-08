@@ -273,6 +273,19 @@ function populate(
 				// document the contract refuses on purpose.
 				if (child === false) continue;
 				value[name] = populate(child as JsonSchema, scope);
+				// Populating optional domain fields needs the newest history reader.
+				if (
+					name === "schema_version" &&
+					typeof value[name] === "string" &&
+					value[name].startsWith("1.")
+				) {
+					const versions =
+						JSON.stringify(bundle.history_record).match(/"1\.\d+"/g) ?? [];
+					value[name] = versions
+						.map((version) => JSON.parse(version) as string)
+						.sort((a, b) => Number(a.split(".")[1]) - Number(b.split(".")[1]))
+						.at(-1);
+				}
 			}
 			const extra = node.additionalProperties;
 			if (extra && typeof extra === "object")
@@ -467,6 +480,98 @@ describe("OneHarness", () => {
 			token: null,
 			store_file: null,
 		});
+	});
+
+	test("domain administration creates, inspects, audits and refuses overwrite", async () => {
+		const directory = await scratch("domain-sdk");
+		const config = resolve(directory, "domain.toml");
+		const root = resolve(directory, "sealed");
+		await writeFile(
+			config,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n`,
+		);
+		const client = new OneHarness({
+			executable: binary,
+			env: { ONEHARNESS_NO_CONFIG: "0", ONEHARNESS_DOMAIN: "" },
+		});
+		const options = { name: "hidden", config: [config] };
+		expect(await client.domainInit(options)).toEqual({
+			domain: "hidden",
+			initialized: true,
+		});
+		expect(await client.domainShow(options)).toMatchObject({ root });
+		expect(await client.domainAudit(options)).toEqual([]);
+		await expect(client.domainInit(options)).rejects.toThrow(
+			"confidentiality domain operation failed",
+		);
+		expect(await client.domainAudit(options)).toEqual([]);
+		const pointer = resolve(directory, "pointer");
+		await writeFile(
+			config,
+			`domain = 'hidden'\n[domains.hidden]\nroot = '${root}'\nbilling = 'api-key'\nkey = { file = '${resolve(directory, "key")}' }\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n`,
+		);
+		const runner = new OneHarness({
+			executable: binary,
+			env: {
+				ONEHARNESS_NO_CONFIG: "0",
+				ONEHARNESS_DOMAIN: "",
+				ANTHROPIC_API_KEY: "synthetic-key",
+				MOCK_BILLING_ACCOUNT: JSON.stringify({
+					apiKeySource: "ANTHROPIC_API_KEY",
+					apiProvider: "firstParty",
+					tokenSource: "none",
+				}),
+			},
+		});
+		await expect(
+			runner.history({
+				domain: "hidden",
+				session: "missing",
+				config: [config],
+			}),
+		).rejects.toThrow();
+		await runner.run({
+			prompt: "domain-sdk-prompt",
+			harnesses: ["claude-code:cleared"],
+			config: [config],
+			history: true,
+			historyDir: resolve(directory, "shared"),
+			historyPointerFile: pointer,
+			bins: { "claude-code": mock },
+			env: { MOCK_STDOUT: '{"type":"result","result":"domain-sdk-reply"}' },
+			timeoutSeconds: 5,
+		});
+		const id = (
+			JSON.parse((await readFile(pointer, "utf8")).trim()) as {
+				history_id: string;
+			}
+		).history_id;
+		const archive = await runner.history({
+			domain: "hidden",
+			session: id,
+			config: [config],
+		});
+		expect(archive).toContain("domain-sdk-prompt");
+		expect(archive).toContain("domain-sdk-reply");
+		expect(archive).toBe(
+			execFileSync(
+				binary,
+				["history", "show", id, "--domain", "hidden", "--config", config],
+				{
+					encoding: "utf8",
+					env: {
+						...process.env,
+						ONEHARNESS_NO_CONFIG: "0",
+						ONEHARNESS_DOMAIN: "",
+					},
+				},
+			),
+		);
+		expect(
+			(await runner.domainAudit(options)).some(
+				(entry) => entry.reader === "oneharness history show",
+			),
+		).toBe(true);
 	});
 
 	test("every generated validator accepts a fully populated instance of its own schema", async () => {
@@ -1531,7 +1636,7 @@ describe("OneHarness", () => {
 			`${JSON.stringify({ session_path: legacy.sessionPath, record: legacyRecord })}\n`,
 		);
 
-		const found = async (lookup: HistoryLookup) =>
+		const found = async (lookup: HistoryLookup & { domain?: undefined }) =>
 			client.history(lookup).then(
 				(records) => records[0]?.name,
 				(error: unknown) => {

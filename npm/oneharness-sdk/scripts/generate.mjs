@@ -63,6 +63,31 @@ const bundle = schemaBundle({
  * as written and stays strict.
  */
 const CONTRACT_MODULES = Object.freeze([
+	{
+		module: "domain-history-lookup",
+		key: "domain_history_lookup",
+		type: "DomainHistoryLookup",
+	},
+	{ module: "domain-options", key: "domain_options", type: "DomainOptions" },
+	{
+		module: "domain-init-report",
+		key: "domain_init_report",
+		type: "DomainInitReport",
+		output: true,
+	},
+	{
+		module: "domain-declaration",
+		key: "domain_declaration",
+		type: "DomainDeclaration",
+		output: true,
+	},
+	{
+		module: "domain-audit",
+		key: "domain_audit",
+		title: true,
+		type: "DomainAudit",
+		output: true,
+	},
 	{ module: "contracts", key: "run_report", type: "RunReport", output: true },
 	{
 		module: "run-stream-envelope",

@@ -1561,6 +1561,296 @@
     "title": "DetectReport",
     "type": "object"
   },
+  "domain_audit": {
+    "$defs": {
+      "AuditRecord": {
+        "additionalProperties": false,
+        "description": "An authenticated-read attempt recorded under the domain root.",
+        "properties": {
+          "at": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pid": {
+            "format": "uint32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reader": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reader",
+          "pid",
+          "ref"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "items": {
+      "$ref": "#/$defs/AuditRecord"
+    },
+    "title": "Array_of_AuditRecord",
+    "type": "array"
+  },
+  "domain_declaration": {
+    "$defs": {
+      "Billing": {
+        "description": "Billing identity required by a confidentiality policy.",
+        "enum": [
+          "api-key",
+          "subscription"
+        ],
+        "type": "string"
+      },
+      "CacheInput": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "path_from": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path_from"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DomainKeyDeclaration": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keyring": {
+                "$ref": "#/$defs/KeyringDeclaration"
+              }
+            },
+            "required": [
+              "keyring"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "file_from": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file_from"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ExportCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_inputs": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/CacheInput"
+            },
+            "type": "array"
+          },
+          "cacheable": {
+            "default": false,
+            "type": "boolean"
+          },
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "timeout_secs": {
+            "default": 300,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "command",
+          "timeout_secs",
+          "cacheable",
+          "cache_inputs"
+        ],
+        "type": "object"
+      },
+      "KeyringDeclaration": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "account"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "billing": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Billing"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "export": {
+        "additionalProperties": {
+          "items": {
+            "$ref": "#/$defs/ExportCheck"
+          },
+          "type": "array"
+        },
+        "default": {},
+        "type": "object"
+      },
+      "key": {
+        "$ref": "#/$defs/DomainKeyDeclaration"
+      },
+      "protect": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "root": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "root_from": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "root",
+      "root_from",
+      "key",
+      "billing",
+      "protect",
+      "export"
+    ],
+    "title": "DomainDeclaration",
+    "type": "object"
+  },
+  "domain_history_lookup": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Read a sealed archive rather than the shared history display view.",
+    "properties": {
+      "config": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "domain": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "session": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "domain",
+      "session"
+    ],
+    "title": "DomainHistoryLookup",
+    "type": "object"
+  },
+  "domain_init_report": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Successful creation of a domain's private storage and key.",
+    "properties": {
+      "domain": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "initialized": {
+        "const": true,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "domain",
+      "initialized"
+    ],
+    "title": "DomainInitReport",
+    "type": "object"
+  },
+  "domain_options": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Select a configured confidentiality domain for administration.",
+    "properties": {
+      "config": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "name": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "title": "DomainOptions",
+    "type": "object"
+  },
   "gate_options": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -4864,6 +5154,10 @@
             },
             "type": "array"
           },
+          "domain": {
+            "description": "Decrypt a session from this confidentiality domain.",
+            "type": "string"
+          },
           "history_dir": {
             "type": "string"
           },
@@ -4917,6 +5211,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "domain": {
+            "description": "Decrypt a session from this confidentiality domain.",
+            "type": "string"
           },
           "history_dir": {
             "type": "string"

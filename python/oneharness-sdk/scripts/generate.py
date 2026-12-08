@@ -20,6 +20,8 @@ OUTPUT = ROOT / "python" / "oneharness-sdk" / "src" / "oneharness_sdk" / "_gener
 # `input-keys.json`, which is how the client maps a Python key back to the
 # camelCase spelling the capability manifest binds.
 INPUT_ROOTS = (
+    "domain_options",
+    "domain_history_lookup",
     "run_options",
     "history_lookup",
     "history_list_options",
@@ -45,6 +47,8 @@ INPUT_ROOTS = (
 # express, so the client publishes it as a mapping and the JSON Schema stays the
 # thing that validates it.
 TYPED_DICTS = (
+    ("DomainOptions", "domain_options"),
+    ("DomainHistoryLookup", "domain_history_lookup"),
     ("RunOptions", "run_options"),
     ("HistoryListOptions", "history_list_options"),
     ("HistoryWatchOptions", "history_watch_options"),
@@ -69,6 +73,8 @@ TYPED_DICTS = (
 # generated schema and hands back the mapping, so an additive field a newer CLI
 # emits reaches the caller instead of being dropped by a stricter type.
 OUTPUT_ALIASES = (
+    "DomainInitReport",
+    "DomainDeclaration",
     "HistoryLookup",
     "RunReport",
     "RunStreamEnvelope",

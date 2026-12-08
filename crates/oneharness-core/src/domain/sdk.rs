@@ -473,6 +473,10 @@ pub enum HistoryLookup {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename = "HistoryLookupByLast")]
 pub struct HistoryLookupByLast {
+    /// Decrypt a session from this confidentiality domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub domain: Option<String>,
     /// Select the most recent session. Only `true` selects, so this variant
     /// accepts no other value.
     pub last: LiteralTrue,
@@ -519,6 +523,10 @@ pub struct HistoryLookupByLast {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename = "HistoryLookupBySession")]
 pub struct HistoryLookupBySession {
+    /// Decrypt a session from this confidentiality domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub domain: Option<String>,
     /// The oneharness-derived session name recorded by `run --history`. This is
     /// the name that selects, so it must be non-empty.
     pub session: NonEmptyString,
@@ -1252,6 +1260,7 @@ mod tests {
     #[test]
     fn history_lookup_optional_fields_round_trip_and_are_omitted_when_absent() {
         let lookup = HistoryLookup::Session(HistoryLookupBySession {
+            domain: None,
             session: non_empty("node-session"),
             last: None,
             project: None,
@@ -1278,6 +1287,7 @@ mod tests {
     #[test]
     fn history_lookup_by_last_round_trips_without_a_session() {
         let lookup = HistoryLookup::Last(HistoryLookupByLast {
+            domain: None,
             last: LiteralTrue,
             session: None,
             project: Some("oneharness".to_string()),
@@ -1319,6 +1329,7 @@ mod tests {
             serde_json::from_value::<HistoryLookup>(serde_json::json!({ "session": "x" }))
                 .expect("a named session selects"),
             HistoryLookup::Session(HistoryLookupBySession {
+                domain: None,
                 session: non_empty("x"),
                 last: None,
                 project: None,
@@ -1334,6 +1345,7 @@ mod tests {
             serde_json::from_value::<HistoryLookup>(serde_json::json!({ "last": true }))
                 .expect("the last session selects"),
             HistoryLookup::Last(HistoryLookupByLast {
+                domain: None,
                 last: LiteralTrue,
                 session: None,
                 project: None,
@@ -1358,6 +1370,7 @@ mod tests {
             )
             .expect("last selects even when a name is present"),
             HistoryLookup::Last(HistoryLookupByLast {
+                domain: None,
                 last: LiteralTrue,
                 session: Some("x".to_string()),
                 project: None,
@@ -1377,6 +1390,7 @@ mod tests {
             )
             .expect("an explicit `last: false` selects the name"),
             HistoryLookup::Session(HistoryLookupBySession {
+                domain: None,
                 session: non_empty("x"),
                 last: Some(false),
                 project: None,
@@ -1400,6 +1414,7 @@ mod tests {
             )
             .expect("an unselected name is unconstrained"),
             HistoryLookup::Last(HistoryLookupByLast {
+                domain: None,
                 last: LiteralTrue,
                 session: Some(String::new()),
                 project: None,
@@ -1534,4 +1549,35 @@ mod tests {
         .expect_err("misspelled option should fail");
         assert!(error.to_string().contains("unknown field `allProject`"));
     }
+}
+
+/// Select a configured confidentiality domain for administration.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainOptions {
+    pub name: NonEmptyString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub config: Option<Vec<String>>,
+}
+
+/// Successful creation of a domain's private storage and key.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DomainInitReport {
+    pub domain: NonEmptyString,
+    pub initialized: LiteralTrue,
+}
+
+/// Read a sealed archive rather than the shared history display view.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainHistoryLookup {
+    pub domain: NonEmptyString,
+    pub session: NonEmptyString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub config: Option<Vec<String>>,
 }

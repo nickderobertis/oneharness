@@ -2155,7 +2155,7 @@ oh_events_assert() {
   shift
   local expected_source="${1:-}"
   [ $# -gt 0 ] && shift
-  local marker status count source calls prompt skills_root="" project="" skill invoked
+  local marker status count source calls prompt skills_root="" project="" made skill invoked=""
   local project_args=()
 
   case "$id" in
@@ -2168,7 +2168,11 @@ oh_events_assert() {
   if [ -n "$skills_root" ]; then
     project="$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXXXXXX")" ||
       fail "$id: could not create the skill project under ${TMPDIR:-/tmp}; check that it exists and is writable, or set TMPDIR to one that is"
-    project="$(oh_native_path "$project")"
+    made="$project"
+    project="$(oh_native_path "$made")" && [ -n "$project" ] || {
+      oh_drop_sandbox "$made"
+      fail "$id: could not convert the skill project $made to a native path; check cygpath on this host, then rerun"
+    }
     oh_sandbox_prepare "$id" "$project"
     skill="$project/$skills_root/$OH_LIVE_SKILL_DIR"
     # Codex refuses a turn outside a git repository.
@@ -2180,7 +2184,6 @@ oh_events_assert() {
     fi
     prompt="$prompt Then answer this: when is high tide at Marrow Cove?"
     project_args=(--cwd "$project")
-    note "  events: the same run is asked what the skill $OH_LIVE_SKILL_NAME answers"
   fi
   # Bypass so the agent may actually run the command; ask plainly for a shell
   # tool so a tool_call is emitted (not just an inline text answer). Any extra
@@ -2224,17 +2227,17 @@ oh_events_assert() {
     note "  events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
     fail "$id: the marker never appeared in any event's input/output — the command/observation was not lifted into the normalized event (structured extraction drifted)"
   fi
-  note "PASS: $id surfaced $calls normalized tool_call event(s) via '$source' (marker present in event input/output)"
-
-  [ -n "$skills_root" ] || return 0
-  invoked="$(printf '%s' "$OH_REPORT" | jq -c '.results[0].skills_invoked')"
-  if ! printf '%s' "$OH_REPORT" | jq -e --arg skill "$OH_LIVE_SKILL_NAME" \
-    '.results[0].skills_invoked // [] | index($skill) != null' >/dev/null; then
-    oh_dump
-    note "  events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
-    fail "$id: skills_invoked is $invoked, without $OH_LIVE_SKILL_NAME — either the model answered without invoking the skill in $skills_root/$OH_LIVE_SKILL_DIR, or how $id shows a skill invocation drifted from the shape oneharness recognizes; read the events above for how it loaded the skill, and update domain::skill_invocation from a fresh transcript if the shape changed"
+  if [ -n "$skills_root" ]; then
+    invoked="$(printf '%s' "$OH_REPORT" | jq -c '.results[0].skills_invoked')"
+    if ! printf '%s' "$OH_REPORT" | jq -e --arg skill "$OH_LIVE_SKILL_NAME" \
+      '.results[0].skills_invoked // [] | index($skill) != null' >/dev/null; then
+      oh_dump
+      note "  events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
+      fail "$id: skills_invoked is $invoked, without $OH_LIVE_SKILL_NAME — either the model answered without invoking the skill in $skills_root/$OH_LIVE_SKILL_DIR, or how $id shows a skill invocation drifted from the shape oneharness recognizes; read the events above for how it loaded the skill, and update domain::skill_invocation from a fresh transcript if the shape changed"
+    fi
+    invoked="; skills_invoked=$invoked"
   fi
-  note "PASS: $id reported the invoked skill by its declared name (skills_invoked=$invoked)"
+  note "PASS: $id surfaced $calls normalized tool_call event(s) via '$source' (marker present in event input/output$invoked)"
 }
 
 # Live proof of the STREAMING path: `oneharness run --stream --format json` (the

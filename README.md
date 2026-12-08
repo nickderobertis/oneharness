@@ -1704,17 +1704,17 @@ invalidating earlier ones):
   recognizes no skill-invocation shape for that harness, so a non-null value
   needs the transcript asked for the way `events` does (`--events` or
   `--stream`). `claude-code` and `codex` report it (the last column of the
-  table above), each held to its real CLI by a live e2e
-  (`oh_skills_invoked_assert`); every other harness reports `null`, never a
+  table above), each held to its real CLI by the same live e2e
+  (`oh_events_assert`); every other harness reports `null`, never a
   misleading `[]`.
 
   A harness identifies a skill by its directory, so the declared name is taken
   from the front matter the transcript itself shows, else from the `SKILL.md`
   the transcript points at, read once the run has ended. When neither yields
-  one (the file is gone, or declares no `name`), the string is the name of the
-  skill's directory, which is the same name for any skill following the Agent
-  Skills rule that `name` matches its directory. A recognized invocation is
-  never dropped.
+  one (the file is gone, or declares no string `name`), the string is the name
+  of the skill's directory, which is the same name for any skill following the
+  Agent Skills rule that `name` matches its directory. A recognized invocation
+  is never dropped.
 - `failure_kind` / `failure_kind_source` — on a non-zero run, a coarse reason
   (`auth`, `rate_limit`, `model_not_found`, `quota`, `session_not_found`,
   `untrusted_directory`, `input_too_large`, `model_mismatch`) so a

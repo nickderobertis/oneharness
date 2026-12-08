@@ -11,6 +11,8 @@
 //!   (`tide-dir`) differs from the `name` it declares (`tide-table`), which
 //!   the agent invoked as tide, ledger, tide again. Claude's drops its `init`
 //!   and `rate_limit_event` lines, which describe the recording machine.
+//! - `claude-skill-unknown.jsonl` (Claude Code 2.1.337): a `Skill` call
+//!   naming a skill that does not exist, trimmed the same way.
 //! - `qwen-stream-json-turn.jsonl` (Qwen Code 0.28.4): the real CLI answering
 //!   from `scripts/chat-capture-endpoint.py` in place of a model, as the live
 //!   suite's `oh_context_free_enforce` drives it.
@@ -21,7 +23,9 @@
 //! `e2e_not_mocked` suppression below: the deterministic gate cannot run the
 //! paid, authenticated CLIs, so only that process is replaced, at the existing
 //! `--bin` seam, replaying what the real one wrote. The live suites'
-//! `oh_skills_invoked_assert` holds the same field to the real CLIs.
+//! `oh_events_assert` holds the same field to the real CLIs. A journey whose
+//! transcript is composed says so: no recording has a harness misbehave on
+//! cue, so those lines are written in the recorded shapes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,6 +39,8 @@ use profile_scratch::ProfileScratch;
 
 const CLAUDE_SKILLS: &str = include_str!("../../../tests/fixtures/claude-skill-invocations.jsonl");
 const CODEX_SKILLS: &str = include_str!("../../../tests/fixtures/codex-skill-invocations.jsonl");
+const CLAUDE_UNKNOWN_SKILL: &str =
+    include_str!("../../../tests/fixtures/claude-skill-unknown.jsonl");
 const CLAUDE_NO_SKILL: &str = include_str!("../../../tests/fixtures/claude-stream-json-turn.jsonl");
 const CODEX_NO_SKILL: &str = include_str!("../../../tests/fixtures/codex-exec-turn.jsonl");
 const QWEN_TURN: &str = include_str!("../../../tests/fixtures/qwen-stream-json-turn.jsonl");
@@ -82,18 +88,49 @@ impl Project {
         }
     }
 
-    /// Write `<root>/<dir>/SKILL.md` declaring `name` in its front matter.
-    fn skill(&self, root: &str, dir: &str, name: &str) {
+    /// The directory of the skill `dir` under `root`, created.
+    fn skill_dir(&self, root: &str, dir: &str) -> PathBuf {
         let skill = root
             .split('/')
             .fold(self.dir.path().to_path_buf(), |path, part| path.join(part))
             .join(dir);
         std::fs::create_dir_all(&skill).unwrap();
-        std::fs::write(
-            skill.join("SKILL.md"),
-            format!("---\nname: {name}\ndescription: a fixture skill\n---\n\n# {name}\n"),
-        )
-        .unwrap();
+        skill
+    }
+
+    /// Write `<root>/<dir>/SKILL.md` as `text`.
+    fn skill_md(&self, root: &str, dir: &str, text: &str) {
+        std::fs::write(self.skill_dir(root, dir).join("SKILL.md"), text).unwrap();
+    }
+
+    /// Write `<root>/<dir>/SKILL.md` declaring `name` in its front matter.
+    fn skill(&self, root: &str, dir: &str, name: &str) {
+        self.skill_md(
+            root,
+            dir,
+            &format!("---\nname: {name}\ndescription: a fixture skill\n---\n\n# {name}\n"),
+        );
+    }
+
+    /// Claude Code's recording with this directory where its own project
+    /// directory was, so the skills it names are the ones written here.
+    fn claude_recording(&self) -> String {
+        let transcript = CLAUDE_SKILLS.replace(CLAUDE_RECORDED_PROJECT, &self.in_json());
+        assert_ne!(transcript, CLAUDE_SKILLS, "the recording names its project");
+        transcript
+    }
+
+    /// The `skills_invoked` of a `harness` run over `transcript`, the same on
+    /// both report paths.
+    fn skills_invoked(&self, harness: &str, transcript: &str) -> Value {
+        let [buffered, streamed] =
+            BOTH_PATHS.map(|path| self.result(harness, Some(transcript), path));
+        assert!(buffered["events_source"].is_string(), "{buffered}");
+        assert_eq!(
+            buffered["skills_invoked"], streamed["skills_invoked"],
+            "the buffered and streamed reports disagree"
+        );
+        buffered["skills_invoked"].clone()
     }
 
     /// This directory as a JSON string's contents spell it, so it can stand in
@@ -144,6 +181,26 @@ impl Project {
     // llmlint: ignore-end[e2e_not_mocked]
 }
 
+/// One completed Codex command in the shape `codex exec --json` records it.
+fn codex_command(command: Value, output: &str, status: &str) -> String {
+    serde_json::json!({
+        "type": "item.completed",
+        "item": {
+            "id": "item_1",
+            "type": "command_execution",
+            "command": command,
+            "aggregated_output": output,
+            "exit_code": if status == "completed" { 0 } else { 1 },
+            "status": status,
+        },
+    })
+    .to_string()
+}
+
+fn front_matter(name: &str) -> String {
+    format!("---\nname: {name}\ndescription: a fixture skill\n---\n\nbody\n")
+}
+
 /// Claude Code names a skill by its directory and says where that directory
 /// is. With the `SKILL.md` there, the report carries the `name` it declares;
 /// the third invocation repeats the first skill and adds no second entry.
@@ -152,16 +209,10 @@ fn claude_code_reports_each_invoked_skill_once_by_the_name_its_skill_md_declares
     let project = Project::new("claude-declared");
     project.skill(".claude/skills", "tide-dir", "tide-table");
     project.skill(".claude/skills", "ledger-fmt", "ledger-fmt");
-    let transcript = CLAUDE_SKILLS.replace(CLAUDE_RECORDED_PROJECT, &project.in_json());
-    assert_ne!(transcript, CLAUDE_SKILLS, "the recording names its project");
-    for path in BOTH_PATHS {
-        let result = project.result("claude-code", Some(&transcript), path);
-        assert_eq!(
-            result["skills_invoked"],
-            serde_json::json!(["tide-table", "ledger-fmt"]),
-            "{path:?}"
-        );
-    }
+    assert_eq!(
+        project.skills_invoked("claude-code", &project.claude_recording()),
+        serde_json::json!(["tide-table", "ledger-fmt"])
+    );
 }
 
 /// The recording's own project directory is not on this machine, so no
@@ -170,47 +221,186 @@ fn claude_code_reports_each_invoked_skill_once_by_the_name_its_skill_md_declares
 #[test]
 fn claude_code_reports_a_skill_whose_skill_md_is_gone_by_its_directory_name() {
     let project = Project::new("claude-directory");
-    for path in BOTH_PATHS {
-        let result = project.result("claude-code", Some(CLAUDE_SKILLS), path);
-        assert_eq!(
-            result["skills_invoked"],
-            serde_json::json!(["tide-dir", "ledger-fmt"]),
-            "{path:?}"
-        );
-    }
+    assert_eq!(
+        project.skills_invoked("claude-code", CLAUDE_SKILLS),
+        serde_json::json!(["tide-dir", "ledger-fmt"])
+    );
 }
 
-/// Codex read `tide-dir/SKILL.md` on its own, so the transcript itself shows
-/// the `name` that file declares, with nothing on disk here. It read
-/// `ledger-fmt/SKILL.md` only beside another file, so that one is named by
-/// its directory.
+/// A declared name is read as YAML writes a string: quoted, after a byte
+/// order mark, under CRLF line endings, before a comment.
+#[test]
+fn a_skill_md_name_is_read_quoted_or_plain_under_any_line_ending() {
+    let project = Project::new("claude-spellings");
+    project.skill_md(
+        ".claude/skills",
+        "tide-dir",
+        "\u{feff}---\r\ndescription: d\r\nname: \"tide-table\"\r\n---\r\nbody\r\n",
+    );
+    project.skill_md(
+        ".claude/skills",
+        "ledger-fmt",
+        "---\nname: ledger-format # shown to users\ndescription: d\n---\nbody\n",
+    );
+    assert_eq!(
+        project.skills_invoked("claude-code", &project.claude_recording()),
+        serde_json::json!(["tide-table", "ledger-format"])
+    );
+}
+
+/// A `SKILL.md` that is there and declares no string `name` leaves the skill
+/// under its directory name, as one that is no regular file does.
+#[test]
+fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
+    for (tag, tide, ledger) in [
+        (
+            "nested-and-list",
+            "---\nmetadata:\n  name: nested\n---\nbody\n",
+            "---\nname: [a, b]\n---\nbody\n",
+        ),
+        (
+            "unclosed-and-plain",
+            "---\nname: never-closed\nbody\n",
+            "# ledger\n\nname: not-front-matter\n",
+        ),
+    ] {
+        let project = Project::new(&format!("claude-{tag}"));
+        project.skill_md(".claude/skills", "tide-dir", tide);
+        project.skill_md(".claude/skills", "ledger-fmt", ledger);
+        assert_eq!(
+            project.skills_invoked("claude-code", &project.claude_recording()),
+            serde_json::json!(["tide-dir", "ledger-fmt"]),
+            "{tag}"
+        );
+    }
+
+    let project = Project::new("claude-not-a-file");
+    project.skill(".claude/skills", "tide-dir", "tide-table");
+    std::fs::create_dir(
+        project
+            .skill_dir(".claude/skills", "ledger-fmt")
+            .join("SKILL.md"),
+    )
+    .unwrap();
+    assert_eq!(
+        project.skills_invoked("claude-code", &project.claude_recording()),
+        serde_json::json!(["tide-table", "ledger-fmt"])
+    );
+}
+
+/// A `Skill` call the harness answered with an error loaded nothing: the
+/// recording asks for a skill that does not exist.
+#[test]
+fn a_claude_code_skill_call_that_failed_is_not_reported() {
+    let project = Project::new("claude-unknown");
+    assert_eq!(
+        project.skills_invoked("claude-code", CLAUDE_UNKNOWN_SKILL),
+        serde_json::json!([])
+    );
+}
+
+/// Composed: `Skill` blocks carrying no call id or no skill name are no
+/// invocation, and a loaded-skill message no `Skill` result precedes gives no
+/// skill a directory.
+#[test]
+fn a_claude_code_skill_block_naming_no_call_or_no_skill_is_not_reported() {
+    let line = |role: &str, block: Value| {
+        serde_json::json!({"type": role, "message": {"role": role, "content": [block]}}).to_string()
+    };
+    let project = Project::new("claude-malformed");
+    project.skill(".claude/skills", "stray", "never-loaded");
+    let stray = format!(
+        "Base directory for this skill: {}",
+        project.skill_dir(".claude/skills", "stray").display()
+    );
+    let transcript = [
+        line("user", serde_json::json!({"type": "text", "text": stray})),
+        line(
+            "assistant",
+            serde_json::json!({"type": "tool_use", "name": "Skill", "input": {"skill": "no-id"}}),
+        ),
+        line(
+            "assistant",
+            serde_json::json!({"type": "tool_use", "id": "toolu_blank", "name": "Skill", "input": {"skill": " "}}),
+        ),
+        line(
+            "assistant",
+            serde_json::json!({"type": "tool_use", "id": "toolu_stray", "name": "Skill", "input": {"skill": "stray"}}),
+        ),
+    ]
+    .join("\n");
+    assert_eq!(
+        project.skills_invoked("claude-code", &transcript),
+        serde_json::json!(["stray"])
+    );
+}
+
+/// Codex's output shows the front matter of each file it read, so the
+/// transcript itself gives both declared names: the files written here
+/// declare other names and are not what is reported.
 #[test]
 fn codex_reports_the_name_the_transcript_shows_a_skill_md_declaring() {
     let project = Project::new("codex-transcript");
-    for path in BOTH_PATHS {
-        let result = project.result("codex", Some(CODEX_SKILLS), path);
-        assert_eq!(
-            result["skills_invoked"],
-            serde_json::json!(["tide-table", "ledger-fmt"]),
-            "{path:?}"
-        );
-    }
+    project.skill(".agents/skills", "tide-dir", "on-disk-tide");
+    project.skill(".agents/skills", "ledger-fmt", "on-disk-ledger");
+    assert_eq!(
+        project.skills_invoked("codex", CODEX_SKILLS),
+        serde_json::json!(["tide-table", "ledger-fmt"])
+    );
 }
 
-/// Codex names a skill's file relative to the run's directory. The
-/// `SKILL.md` found there settles the name the transcript did not show.
+/// Composed: a command reading two skills' files whose output shows one front
+/// matter cannot say which file declared it. Codex names each file relative
+/// to the run's directory, so the `SKILL.md` found there settles one name and
+/// the other, with no file there, is its directory's.
 #[test]
 fn codex_reads_the_name_of_a_skill_md_the_run_directory_holds() {
     let project = Project::new("codex-disk");
     project.skill(".agents/skills", "ledger-fmt", "ledger-format");
-    for path in BOTH_PATHS {
-        let result = project.result("codex", Some(CODEX_SKILLS), path);
-        assert_eq!(
-            result["skills_invoked"],
-            serde_json::json!(["tide-table", "ledger-format"]),
-            "{path:?}"
-        );
-    }
+    let transcript = codex_command(
+        "/bin/bash -lc 'cat .agents/skills/tide-dir/SKILL.md .agents/skills/ledger-fmt/SKILL.md'"
+            .into(),
+        &front_matter("shown-once"),
+        "completed",
+    );
+    assert_eq!(
+        project.skills_invoked("codex", &transcript),
+        serde_json::json!(["tide-dir", "ledger-format"])
+    );
+}
+
+/// Composed: only a completed command whose output shows a skill's front
+/// matter read that skill. One that mentions, removes or fails to read the
+/// file, names no one skill's file, or carries no command line, did not.
+#[test]
+fn a_codex_command_that_did_not_read_one_skills_file_is_not_reported() {
+    let shown = front_matter("shown");
+    let transcript = [
+        codex_command(
+            "echo skills/mentioned/SKILL.md".into(),
+            "skills/mentioned/SKILL.md\n",
+            "completed",
+        ),
+        codex_command("rm skills/removed/SKILL.md".into(), "", "completed"),
+        codex_command("cat skills/failed/SKILL.md".into(), &shown, "failed"),
+        codex_command(
+            "cat .agents/skills/*/SKILL.md ./SKILL.md".into(),
+            &shown,
+            "completed",
+        ),
+        codex_command(
+            serde_json::json!(["cat", "skills/argv/SKILL.md"]),
+            &shown,
+            "completed",
+        ),
+        codex_command("cat skills/read/SKILL.md".into(), &shown, "completed"),
+    ]
+    .join("\n");
+    let project = Project::new("codex-not-a-read");
+    assert_eq!(
+        project.skills_invoked("codex", &transcript),
+        serde_json::json!(["shown"])
+    );
 }
 
 /// A transcript oneharness read, of a turn that used tools and no skill, is

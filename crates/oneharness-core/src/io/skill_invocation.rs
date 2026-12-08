@@ -38,6 +38,11 @@ fn name(invocation: SkillInvocation, cwd: &Path) -> String {
         .declared_name
         .or_else(|| {
             let skill_md = cwd.join(invocation.skill_md.as_deref()?);
+            // The path is the transcript's word: anything but a regular file
+            // (a directory, a pipe that would never end) is not read.
+            if !std::fs::metadata(&skill_md).ok()?.is_file() {
+                return None;
+            }
             let mut head = Vec::new();
             std::fs::File::open(skill_md)
                 .ok()?
@@ -91,8 +96,7 @@ mod tests {
             name(invocation(Some(relative), None), &dir),
             "the-directory"
         );
-        // A directory where the file should be opens on some platforms and
-        // cannot be read on any.
+        // Not a regular file, so never opened.
         std::fs::remove_file(skill.join("SKILL.md")).unwrap();
         std::fs::create_dir(skill.join("SKILL.md")).unwrap();
         assert_eq!(

@@ -9,7 +9,7 @@
 //!   skill's directory name, answered by a non-error result and followed by a
 //!   synthetic user message opening `Base directory for this skill: <dir>`.
 //! - **Codex** (codex-cli 0.159.2): a completed shell command naming a skill's
-//!   `<dir>/SKILL.md`, whose output is the file it read.
+//!   `<dir>/SKILL.md`, whose output shows the front matter of what it read.
 //!
 //! Neither harness reports the `name` a `SKILL.md` declares in its front
 //! matter: both identify a skill by its directory. So an invocation carries
@@ -25,7 +25,7 @@ use crate::domain::events::{ActionEvent, ToolCallStatus};
 pub enum SkillInvocationShape {
     /// A call of the harness's own `Skill` tool (Claude Code).
     SkillToolCall,
-    /// A shell command reading the skill's `SKILL.md` (Codex).
+    /// A shell command whose output shows the skill's `SKILL.md` (Codex).
     SkillFileRead,
 }
 
@@ -80,30 +80,15 @@ pub fn invocations(
 
 /// The `name` a `SKILL.md`'s front matter declares: the first top-level
 /// `name:` between the `---` line that opens the text and the one that closes
-/// it, unquoted. `None` without front matter, a closing line, or a name.
+/// it, when its value is a string. `None` without front matter, a closing
+/// line, or such a name.
 #[must_use]
 pub fn declared_name(skill_md: &str) -> Option<String> {
     let mut lines = skill_md.trim_start_matches('\u{feff}').lines();
     if lines.next()?.trim_end() != "---" {
         return None;
     }
-    let mut name = None;
-    for line in lines {
-        if line.trim_end() == "---" {
-            return name;
-        }
-        if name.is_none() {
-            name = line.strip_prefix("name:").and_then(|value| {
-                let value = value.trim();
-                let value = ['"', '\'']
-                    .iter()
-                    .find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote))
-                    .unwrap_or(value);
-                (!value.is_empty()).then(|| value.to_string())
-            });
-        }
-    }
-    None
+    front_matter_name(&mut lines)
 }
 
 /// `names` with every repeat after a name's first use dropped.
@@ -118,13 +103,68 @@ pub fn in_first_use_order(names: impl IntoIterator<Item = String>) -> Vec<String
     seen
 }
 
+/// The name a front-matter block declares, reading `lines` from just past the
+/// block's opening `---` through its closing one.
+fn front_matter_name<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut name = None;
+    for line in lines {
+        if line.trim_end() == "---" {
+            return name;
+        }
+        if name.is_none() {
+            name = line
+                .strip_prefix("name:")
+                .filter(|value| value.is_empty() || value.starts_with([' ', '\t']))
+                .and_then(string_scalar);
+        }
+    }
+    None
+}
+
+/// A YAML value that is one string: a quoted scalar's contents, or a plain
+/// scalar up to its ` #` comment. A collection, block scalar, alias or tag is
+/// not a name and yields `None`, as does an empty value.
+fn string_scalar(value: &str) -> Option<String> {
+    let value = value.trim();
+    let quoted = ['"', '\'']
+        .iter()
+        .find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote));
+    let name = match quoted {
+        Some(contents) => contents,
+        None => {
+            let plain = value.split(" #").next().unwrap_or(value).trim_end();
+            if plain.starts_with([
+                '[', '{', '|', '>', '&', '*', '!', '%', '@', '`', '#', '"', '\'',
+            ]) || plain.contains(": ")
+            {
+                return None;
+            }
+            plain
+        }
+    };
+    (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
+}
+
+/// The name each front-matter block in `text` declares, in order. A block
+/// declaring none is not counted.
+fn front_matter_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.trim_end() == "---" {
+            names.extend(front_matter_name(&mut lines));
+        }
+    }
+    names
+}
+
 /// Claude Code's shape. A call counts once its tool block is seen and is
 /// dropped again if the result that answers it is an error (an unknown skill).
-/// The base directory is taken from the first loaded-skill message after a
-/// call's result, which is where the CLI puts it.
+/// The base directory is the one the loaded-skill message after a call's
+/// result opens with, which is where the CLI puts it.
 fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
     let mut calls: Vec<(String, SkillInvocation)> = Vec::new();
-    let mut awaiting_base: Option<String> = None;
+    let mut loaded: Option<String> = None;
     // A run streams thousands of token-delta lines; only a line that can hold
     // one of the three records is worth parsing.
     let relevant = |line: &&str| {
@@ -148,17 +188,12 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
             let text = |key: &str| block.get(key).and_then(Value::as_str);
             match text("type") {
                 Some("tool_use") if text("name") == Some("Skill") => {
-                    let (Some(id), Some(skill)) = (
-                        text("id"),
-                        block
-                            .get("input")
-                            .and_then(|input| input.get("skill"))
-                            .and_then(Value::as_str)
-                            .filter(|skill| !skill.trim().is_empty()),
-                    ) else {
-                        continue;
-                    };
-                    if calls.iter().all(|(call, _)| call != id) {
+                    let skill = block
+                        .get("input")
+                        .and_then(|input| input.get("skill"))
+                        .and_then(Value::as_str)
+                        .filter(|skill| !skill.trim().is_empty());
+                    if let (Some(id), Some(skill)) = (text("id"), skill) {
                         calls.push((
                             id.to_string(),
                             SkillInvocation {
@@ -171,24 +206,23 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
                 }
                 Some("tool_result") => {
                     let id = text("tool_use_id");
-                    awaiting_base = None;
                     if block.get("is_error").and_then(Value::as_bool) == Some(true) {
                         calls.retain(|(call, _)| Some(call.as_str()) != id);
-                    } else if let Some(id) = id.filter(|id| calls.iter().any(|(c, _)| c == id)) {
-                        awaiting_base = Some(id.to_string());
+                    } else {
+                        loaded = id.map(str::to_string);
                     }
                 }
                 Some("text") => {
                     let base = text("text")
                         .and_then(|text| text.strip_prefix(BASE_DIRECTORY_PREFIX))
                         .and_then(|rest| rest.lines().next())
-                        .map(str::trim)
+                        .map(|base| base.trim().trim_end_matches(['/', '\\']))
                         .filter(|base| !base.is_empty());
-                    if let (Some(base), Some(id)) = (base, awaiting_base.take()) {
-                        if let Some((_, call)) = calls.iter_mut().find(|(call, _)| *call == id) {
-                            let base = base.trim_end_matches(['/', '\\']);
-                            call.skill_md = Some(format!("{base}/{SKILL_FILE}"));
-                        }
+                    let call = loaded
+                        .take()
+                        .and_then(|id| calls.iter_mut().find(|(call, _)| *call == id));
+                    if let (Some(base), Some((_, call))) = (base, call) {
+                        call.skill_md = Some(format!("{base}/{SKILL_FILE}"));
                     }
                 }
                 _ => {}
@@ -198,10 +232,12 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
     calls.into_iter().map(|(_, call)| call).collect()
 }
 
-/// Codex's shape: each `<dir>/SKILL.md` a completed command names. A command
-/// that lists or edits a skill's file reads as an invocation too; telling
-/// those apart would mean parsing shell, and an agent choosing a skill is what
-/// touches that file in practice.
+/// Codex's shape: each `<dir>/SKILL.md` named by a completed command whose
+/// output shows a skill's front matter. The front matter is what tells a read
+/// from a command that only lists, edits or mentions the file, at the price of
+/// missing a read that skips the file's head. Each name the output shows is
+/// attributed to a file only when it shows one per file named, in order, as
+/// `cat` of those files prints them.
 fn skill_file_reads(events: &[ActionEvent]) -> Vec<SkillInvocation> {
     let mut found = Vec::new();
     for event in events {
@@ -219,11 +255,15 @@ fn skill_file_reads(events: &[ActionEvent]) -> Vec<SkillInvocation> {
         else {
             continue;
         };
+        let shown = front_matter_names(event.output.as_deref().unwrap_or_default());
+        if shown.is_empty() {
+            continue;
+        }
         let mut reads = skill_files_named(command);
-        // One file read is the only case where the output is known to be that
-        // file's text, so the only one whose front matter is attributed.
-        if let [read] = reads.as_mut_slice() {
-            read.declared_name = event.output.as_deref().and_then(declared_name);
+        if reads.len() == shown.len() {
+            for (read, name) in reads.iter_mut().zip(shown) {
+                read.declared_name = Some(name);
+            }
         }
         found.extend(reads);
     }
@@ -398,9 +438,8 @@ mod tests {
         );
     }
 
-    /// The recording reads both skills' files in one command, whose output is
-    /// attributed to neither, then `tide-dir`'s alone, whose output is that
-    /// file and shows the `name` it declares.
+    /// The recording reads both skills' files in one command, whose output
+    /// shows both front matters in the order named, then `tide-dir`'s alone.
     #[test]
     fn codex_skill_file_reads_are_one_entry_per_skill_with_the_name_its_output_shows() {
         assert_eq!(
@@ -413,55 +452,96 @@ mod tests {
                 },
                 SkillInvocation {
                     identified_as: "ledger-fmt".into(),
-                    declared_name: None,
+                    declared_name: Some("ledger-fmt".into()),
                     skill_md: Some(".agents/skills/ledger-fmt/SKILL.md".into()),
                 },
             ]
         );
     }
 
+    const FRONT_MATTER: &str = "---\nname: shown\ndescription: d\n---\nbody\n";
+
     #[test]
-    fn only_a_completed_command_naming_one_skills_file_is_a_codex_invocation() {
-        let failed =
-            command("cat skills/failed/SKILL.md", "").replace("\"completed\"", "\"failed\"");
+    fn only_a_completed_command_showing_front_matter_is_a_codex_skill_read() {
+        let failed = command("cat skills/failed/SKILL.md", FRONT_MATTER)
+            .replace("\"completed\"", "\"failed\"");
         let transcript = [
-            command("find . -name SKILL.md", "./skills/a/SKILL.md"),
-            command("cat .agents/skills/*/SKILL.md ./SKILL.md ../SKILL.md", ""),
-            command("cat \"$CODEX_HOME/skills/$name/SKILL.md\" /SKILL.md", ""),
-            command("cat skills/a/SKILL.md.bak skills/a/README.md", ""),
+            command(
+                "echo skills/mentioned/SKILL.md",
+                "skills/mentioned/SKILL.md",
+            ),
+            command("rm skills/removed/SKILL.md", ""),
+            command(
+                "sed -n '9,20p' skills/tail-only/SKILL.md",
+                "body\n---\nrule\n",
+            ),
+            command(
+                "cat .agents/skills/*/SKILL.md ./SKILL.md ../SKILL.md",
+                FRONT_MATTER,
+            ),
+            command(
+                "cat \"$CODEX_HOME/skills/$name/SKILL.md\" /SKILL.md",
+                FRONT_MATTER,
+            ),
+            command("cat skills/a/SKILL.md.bak skills/a/README.md", FRONT_MATTER),
             failed,
             command(
-                "sed -n '1,40p' C:\\Users\\dev\\.codex\\skills\\win-skill\\SKILL.md",
-                "body",
+                "Get-Content C:\\Users\\dev\\.codex\\skills\\win-skill\\SKILL.md",
+                FRONT_MATTER,
             ),
-            command(
-                "(cat '/abs/skills/quoted/SKILL.md')|head",
-                "no front matter",
-            ),
+            command("(cat '/abs/skills/quoted/SKILL.md')|head", FRONT_MATTER),
         ]
         .join("\n");
-        let found = codex(&transcript);
         assert_eq!(
-            found
-                .iter()
-                .map(|skill| (skill.identified_as.as_str(), skill.skill_md.as_deref()))
-                .collect::<Vec<_>>(),
+            codex(&transcript),
             [
-                (
-                    "win-skill",
-                    Some("C:\\Users\\dev\\.codex\\skills\\win-skill\\SKILL.md")
-                ),
-                ("quoted", Some("/abs/skills/quoted/SKILL.md")),
+                SkillInvocation {
+                    identified_as: "win-skill".into(),
+                    declared_name: Some("shown".into()),
+                    skill_md: Some("C:\\Users\\dev\\.codex\\skills\\win-skill\\SKILL.md".into()),
+                },
+                SkillInvocation {
+                    identified_as: "quoted".into(),
+                    declared_name: Some("shown".into()),
+                    skill_md: Some("/abs/skills/quoted/SKILL.md".into()),
+                },
             ]
         );
-        assert!(found.iter().all(|skill| skill.declared_name.is_none()));
+    }
+
+    /// Names are attributed only when the output shows one per file named.
+    #[test]
+    fn front_matter_is_attributed_only_when_the_output_shows_one_per_file() {
+        let both = "---\nname: first\n---\nbody\n---\nname: second\n---\nbody\n";
+        let names = |output: &str| {
+            codex(&command("cat s/a/SKILL.md s/b/SKILL.md", output))
+                .into_iter()
+                .map(|skill| (skill.identified_as, skill.declared_name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(both),
+            [
+                ("a".to_string(), Some("first".to_string())),
+                ("b".to_string(), Some("second".to_string())),
+            ]
+        );
+        assert_eq!(
+            names(FRONT_MATTER),
+            [("a".to_string(), None), ("b".to_string(), None)]
+        );
     }
 
     #[test]
     fn a_tool_call_with_no_command_string_is_no_codex_invocation() {
-        let events = extract_events(&command("cat a/SKILL.md", ""), OutputFormat::Json)
+        let events = extract_events(&command("cat a/SKILL.md", FRONT_MATTER), OutputFormat::Json)
             .unwrap()
-            .events
+            .events;
+        assert_eq!(
+            invocations(SkillInvocationShape::SkillFileRead, "", &events).len(),
+            1
+        );
+        let events = events
             .into_iter()
             .map(|mut event| {
                 event.input = Some(serde_json::json!({"command": ["cat", "a/SKILL.md"]}));
@@ -475,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn the_declared_name_is_the_front_matters_first_top_level_name() {
+    fn the_declared_name_is_the_front_matters_first_top_level_string_name() {
         for (text, name) in [
             (
                 "---\nname: tide-table\ndescription: d\n---\nbody",
@@ -486,8 +566,16 @@ mod tests {
                 "---\ndescription: d\nname: 'single'\nname: second\n---\n",
                 Some("single"),
             ),
+            ("---\nname: plain # a comment\n---\n", Some("plain")),
+            ("---\nname:\ttabbed\n---\n", Some("tabbed")),
             ("---\nmetadata:\n  name: nested\n---\n", None),
             ("---\nname:\n---\n", None),
+            ("---\nname:glued\n---\n", None),
+            ("---\nname: [a, b]\n---\n", None),
+            ("---\nname: {a: b}\n---\n", None),
+            ("---\nname: |\n  block\n---\n", None),
+            ("---\nname: key: value\n---\n", None),
+            ("---\nname: # only a comment\n---\n", None),
             ("---\nname: never-closed\n", None),
             ("# heading\nname: not-front-matter\n", None),
             ("", None),

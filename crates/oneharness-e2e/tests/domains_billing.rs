@@ -218,40 +218,19 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
 }
 
 #[test]
-fn sealed_codex_refuses_before_spawn() {
-    let scratch = ScratchDir::new("billing-codex-refusal").unwrap();
-    let config = config(&scratch, "codex");
-    let input = scratch.join("input");
-    let output = Command::new(bin("oneharness"))
-        .args(["run", "--config"])
-        .arg(config)
-        .args(["--prompt", "synthetic-prompt", "--format", "json"])
-        .env_remove("ONEHARNESS_NO_CONFIG")
-        .env_remove("ONEHARNESS_DOMAIN")
-        .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
-        .env("MOCK_INPUT_FILE", &input)
-        .output()
-        .unwrap();
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["results"][0]["failure_kind"], "billing");
-    assert!(!input.exists());
-    assert!(!scratch.join("later-spawned").exists());
-}
-
-#[test]
 fn sealed_harnesses_without_a_credential_verifier_refuse_before_spawn() {
-    // Every registered harness but the two whose credential this crate
-    // decides, read from the registry so a harness added later is held to the
+    // Every registered harness but the one whose credential this crate
+    // verifies, read from the registry so a harness added later is held to the
     // same refusal. The chain's second entry is a verified Claude Code twin
     // that would run: a billing refusal must never fall through to it.
     let unverified: Vec<&str> = oneharness_core::domain::harness::all()
         .iter()
         .map(|spec| spec.id)
-        .filter(|id| !oneharness_core::io::billing::CREDENTIAL_CHECKED_HARNESSES.contains(id))
+        .filter(|id| !oneharness_core::io::billing::CREDENTIAL_VERIFIED_HARNESSES.contains(id))
         .collect();
     assert_eq!(
         unverified,
-        ["opencode", "goose", "qwen", "crush", "copilot", "cursor"]
+        ["codex", "opencode", "goose", "qwen", "crush", "copilot", "cursor"]
     );
     for harness in unverified {
         for billing in ["api-key", "subscription"] {
@@ -823,58 +802,290 @@ fn sealed_shared_history_open_failure_refuses_before_spawn() {
     assert!(!warning.contains(pointer.to_str().unwrap()));
 }
 
-#[cfg(target_os = "linux")]
+/// The history id of every sealed run the shared shape sessions under `shared` opened.
+fn opened_history_ids(shared: &Path) -> Vec<String> {
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(shared.join("domain-synthetic")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "jsonl") {
+            for line in std::fs::read_to_string(&path).unwrap().lines() {
+                let line: Value = serde_json::from_str(line).unwrap();
+                if line["type"] == "run-started" {
+                    ids.push(line["history_id"].as_str().unwrap().to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// One sealed archive, decrypted through the CLI.
+fn sealed_archive(config: &Path, id: &str) -> String {
+    let shown = Command::new(bin("oneharness"))
+        .args(["history", "show", "--domain", "synthetic", id, "--config"])
+        .arg(config)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .output()
+        .unwrap();
+    assert!(shown.status.success(), "{shown:?}");
+    String::from_utf8(shown.stdout).unwrap()
+}
+
 #[test]
-fn sealed_codex_subscription_overlay_is_live_owned_and_removed_after_run() {
-    use oneharness_core::io::confidentiality::Domain;
-    let scratch = ScratchDir::new("sealed-codex-overlay").unwrap();
-    let path = config(&scratch, "codex");
+fn sealed_parallel_dispatch_gates_each_unit_and_seals_each_session() {
+    // Every unit of a parallel run is gated on its own: the verified Claude
+    // Code unit runs and is sealed, and the unverified one beside it is
+    // refused without spawning, in the same run.
+    let scratch = ScratchDir::new("sealed-parallel").unwrap();
+    let path = config(&scratch, "claude-code");
     let text = std::fs::read_to_string(&path)
         .unwrap()
-        .replace("\"api-key\"", "\"subscription\"");
-    let text = format!(
-        "allowed_tools = ['Bash({}:*)']\n{text}",
-        bin("oneharness-mock-harness").display()
-    );
-    std::fs::write(&path, &text).unwrap();
-    let parsed = oneharness_core::domain::config::parse(&text).unwrap();
-    let domain = Domain::from_config(&parsed).unwrap().unwrap();
-    let live = domain.open_live("overlay").unwrap();
-    let snapshot = live.path().join("snapshot.jsonl");
+        .replace(
+            r#"harnesses = ["claude-code:api-key", "claude-code:later"]"#,
+            r#"harnesses = ["claude-code:api-key", "opencode:cleared"]"#,
+        )
+        .replace(
+            "[env]",
+            &format!(
+                "[harness.opencode.variant.cleared]\nbin = '{}'\nbilling = \"api-key\"\ncleared_domains = [\"synthetic\"]\nenv = {{ MOCK_ARGV_FILE = '{}' }}\n[env]",
+                bin("oneharness-mock-harness").display(),
+                scratch.join("unverified-spawned").display()
+            ),
+        );
+    assert!(text.contains("opencode:cleared") && text.contains("[harness.opencode"));
+    std::fs::write(&path, text).unwrap();
+    let shared = scratch.join("shared");
     let output = Command::new(bin("oneharness"))
         .args(["run", "--config"])
         .arg(&path)
         .args([
-            "--mode",
-            "read-only",
+            "--run-mode",
+            "parallel",
             "--prompt",
-            "synthetic-overlay",
+            "parallel-prompt-canary",
+            "--format",
+            "json",
             "--timeout",
-            "5",
+            "10",
         ])
         .env_remove("ONEHARNESS_NO_CONFIG")
-        .envs(live.child_env())
-        .env("MOCK_HOME_SNAPSHOT", &snapshot)
-        .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .env(
+            "MOCK_STDOUT",
+            r#"{"type":"result","result":"parallel-reply-canary"}"#,
+        )
+        .env("ONEHARNESS_HISTORY_DIR", &shared)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let snapshots = std::fs::read_to_string(&snapshot).unwrap();
-    let homes: Vec<PathBuf> = snapshots
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter_map(|value| value["home"].as_str().map(PathBuf::from))
-        .filter(|home| home.to_string_lossy().contains("run-overlay"))
+    let outward = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!outward.contains("canary"), "{outward}");
+    assert!(!output.status.success(), "{outward}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect(&outward);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{outward}");
+    let by_id = |id: &str| {
+        results
+            .iter()
+            .find(|result| result["harness_id"] == id)
+            .unwrap_or_else(|| panic!("no result for {id}: {outward}"))
+    };
+    let ran = by_id("claude-code:api-key");
+    assert_eq!(ran["status"], "ok", "{outward}");
+    assert_eq!(ran["domain"], "synthetic");
+    assert_eq!(ran["text_chars"], "parallel-reply-canary".len());
+    let refused = by_id("opencode:cleared");
+    assert_eq!(refused["failure_kind"], "billing", "{outward}");
+    assert!(!scratch.join("unverified-spawned").exists());
+    assert_eq!(
+        std::fs::read_dir(scratch.join("domain/live"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let archives: Vec<String> = opened_history_ids(&shared)
+        .iter()
+        .map(|id| sealed_archive(&path, id))
         .collect();
-    assert!(!homes.is_empty(), "{snapshots}");
-    // The run names its inherited area by its resolved path.
-    let resolved = live.path().canonicalize().unwrap();
-    for home in homes {
-        assert!(home.starts_with(&resolved), "{}", home.display());
-        assert!(!home.exists(), "overlay home was not removed");
+    assert!(
+        archives.iter().any(|archive| {
+            archive.contains("parallel-prompt-canary") && archive.contains("parallel-reply-canary")
+        }),
+        "{archives:?}"
+    );
+}
+
+#[test]
+fn sealed_batch_gates_and_seals_each_prompt_on_both_strategies() {
+    // A batch fans one harness over its prompts, by a different driver than a
+    // single run on each strategy: every prompt still waits on the handshake,
+    // lands in its own sealed session, and leaves no live area.
+    for strategy in ["speed", "min-tokens"] {
+        let scratch = ScratchDir::new("sealed-batch").unwrap();
+        let path = config(&scratch, "claude-code");
+        // A batch fans exactly one harness.
+        let text = std::fs::read_to_string(&path).unwrap().replace(
+            r#"harnesses = ["claude-code:api-key", "claude-code:later"]"#,
+            r#"harnesses = ["claude-code:api-key"]"#,
+        );
+        std::fs::write(&path, text).unwrap();
+        let shared = scratch.join("shared");
+        let output = Command::new(bin("oneharness"))
+            .args(["run", "--config"])
+            .arg(&path)
+            .args([
+                "--batch-strategy",
+                strategy,
+                "--prompt",
+                "batch-one-canary",
+                "--prompt",
+                "batch-two-canary",
+                "--format",
+                "json",
+                "--timeout",
+                "10",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+            .env(
+                "MOCK_STDOUT",
+                r#"{"type":"result","result":"batch-reply-canary"}"#,
+            )
+            .env("ONEHARNESS_HISTORY_DIR", &shared)
+            .output()
+            .unwrap();
+        let outward = format!(
+            "{strategy}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!outward.contains("canary"), "{outward}");
+        assert!(output.status.success(), "{outward}");
+        let report: Value = serde_json::from_slice(&output.stdout).expect(&outward);
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "{outward}");
+        for result in results {
+            assert_eq!(result["status"], "ok", "{outward}");
+            assert_eq!(result["domain"], "synthetic", "{outward}");
+            assert_eq!(result["text_chars"], "batch-reply-canary".len());
+        }
+        assert!(!scratch.join("later-spawned").exists(), "{outward}");
+        assert_eq!(
+            std::fs::read_dir(scratch.join("domain/live"))
+                .unwrap()
+                .count(),
+            0,
+            "{outward}"
+        );
+        let ids = opened_history_ids(&shared);
+        assert_eq!(ids.len(), 2, "{outward}");
+        assert_ne!(ids[0], ids[1]);
+        let archives: Vec<String> = ids.iter().map(|id| sealed_archive(&path, id)).collect();
+        // Each archive opens with its own prompt and holds its reply; the
+        // run's whole outcome, which every archive also carries, names both.
+        let mut opened: Vec<String> = archives
+            .iter()
+            .map(|archive| {
+                assert!(archive.contains("batch-reply-canary"), "{strategy}");
+                let opening: Value = serde_json::from_str(archive.lines().next().unwrap()).unwrap();
+                assert_eq!(opening["type"], "run-started", "{strategy}");
+                opening["prompt"].as_str().unwrap().to_string()
+            })
+            .collect();
+        opened.sort();
+        assert_eq!(
+            opened,
+            ["batch-one-canary", "batch-two-canary"],
+            "{strategy}"
+        );
     }
-    assert!(live.path().exists());
-    live.close().unwrap();
+}
+
+#[test]
+fn sealed_codex_is_refused_whatever_the_domain_bills_and_leaves_nothing_behind() {
+    // Codex's credential check is a later task's, so until it lands a sealed
+    // Codex run is refused under every billing declaration, before the
+    // per-run overlay is built or anything is spawned, and the live area the
+    // run opened for itself is gone again.
+    fn overlays(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.to_string_lossy().contains("run-overlay") {
+                found.push(path.clone());
+            }
+            if path.is_dir() && !path.is_symlink() {
+                found.extend(overlays(&path));
+            }
+        }
+        found
+    }
+    for billing in ["api-key", "subscription", "none"] {
+        let scratch = ScratchDir::new("sealed-codex-refusal").unwrap();
+        let path = config(&scratch, "codex");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let text = match billing {
+            "none" => text.replace("billing = \"api-key\"\n", ""),
+            other => text.replace("\"api-key\"", &format!("\"{other}\"")),
+        };
+        // The grant that makes an unsealed Codex run build its overlay.
+        let text = format!(
+            "allowed_tools = ['Bash({}:*)']\n{text}",
+            bin("oneharness-mock-harness").display()
+        );
+        std::fs::write(&path, &text).unwrap();
+        let snapshot = scratch.join("snapshot.jsonl");
+        let input = scratch.join("input");
+        let spawned = scratch.join("spawned");
+        let output = Command::new(bin("oneharness"))
+            .args(["run", "--config"])
+            .arg(&path)
+            .args([
+                "--mode",
+                "read-only",
+                "--prompt",
+                "synthetic-overlay",
+                "--format",
+                "json",
+                "--timeout",
+                "5",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env("OPENAI_API_KEY", "synthetic-key")
+            .env("MOCK_HOME_SNAPSHOT", &snapshot)
+            .env("MOCK_INPUT_FILE", &input)
+            .env("MOCK_ARGV_FILE", &spawned)
+            .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
+            .output()
+            .unwrap();
+        let label = format!("codex under {billing}: {output:?}");
+        assert!(!output.status.success(), "{label}");
+        let report: Value = serde_json::from_slice(&output.stdout).expect(&label);
+        let results = report["results"].as_array().expect(&label);
+        assert_eq!(results.len(), 1, "{label}");
+        assert_eq!(results[0]["failure_kind"], "billing", "{label}");
+        assert!(!snapshot.exists(), "{label}");
+        assert!(!input.exists(), "{label}");
+        assert!(!spawned.exists(), "{label}");
+        assert!(!scratch.join("later-spawned").exists(), "{label}");
+        assert_eq!(
+            std::fs::read_dir(scratch.join("domain/live"))
+                .unwrap()
+                .count(),
+            0,
+            "{label}"
+        );
+        assert_eq!(overlays(&scratch), Vec::<PathBuf>::new(), "{label}");
+    }
 }
 
 #[test]

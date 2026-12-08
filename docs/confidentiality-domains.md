@@ -30,13 +30,15 @@ and an absent or `none` token source. An incompatible init event or transcript
 `api-request-route` credential also fails billing. A billing failure never
 falls through. Sealed Claude subscription turns also initialize before sending a
 prompt and refuse API-key credential evidence; ordinary unsealed turns keep
-their existing behavior. Sealed Codex API-key turns are refused before spawn until the
-separate Codex authentication integration replaces that refusal.
-Only a harness whose credential oneharness can verify runs sealed. OpenCode,
-Goose, Qwen, Crush, Copilot and Cursor have no verifier, so a sealed run of any
-of them ends `billing` before any process is spawned, whatever billing the
-domain declares, and never falls through to a later chain entry;
-`domain::billing::prepare` refuses the same variants.
+their existing behavior.
+Only a harness whose credential oneharness can verify runs sealed, and today
+that is Claude Code alone. A sealed run of Codex, OpenCode, Goose, Qwen, Crush,
+Copilot or Cursor ends `billing` before any process is spawned, whatever
+billing the domain declares (`api-key`, `subscription` or none), builds no
+per-run overlay, leaves no live area of its own, and never falls through to a
+later chain entry; `domain::billing::prepare` refuses the same variants. The
+separate Codex authentication integration replaces Codex's refusal with its
+own check.
 `domain::billing::prepare` returns child environment for a cleared variant;
 interactive Claude sessions use a prompt-less Anthropic `GET /v1/models`
 check, with `ONEHARNESS_ANTHROPIC_KEY_CHECK_URL` as its test seam.

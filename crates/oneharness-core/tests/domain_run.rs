@@ -645,16 +645,16 @@ fn opening_wire_fields_match_schema_and_sealed_prompt_omission() {
 fn billing_prepare_validates_selectors_clearance_and_live_ownership() {
     use oneharness_core::domain::{billing::prepare, config::parse};
     let scratch = ScratchDir::new("prepare-boundary").unwrap();
-    // Every registered harness but the two whose credential this crate
-    // decides, read from the registry so a new one is refused by default.
+    // Every registered harness but the one whose credential this crate
+    // verifies, read from the registry so a new one is refused by default.
     let unverified: Vec<&str> = oneharness_core::domain::harness::all()
         .iter()
         .map(|spec| spec.id)
-        .filter(|id| !oneharness_core::io::billing::CREDENTIAL_CHECKED_HARNESSES.contains(id))
+        .filter(|id| !oneharness_core::io::billing::CREDENTIAL_VERIFIED_HARNESSES.contains(id))
         .collect();
     assert_eq!(
         unverified,
-        ["opencode", "goose", "qwen", "crush", "copilot", "cursor"]
+        ["codex", "opencode", "goose", "qwen", "crush", "copilot", "cursor"]
     );
     let config = format!(
         "domain = 'hidden'\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.claude-code.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n[harness.claude-code.variant.uncleared]\nbilling = 'subscription'\n{}",

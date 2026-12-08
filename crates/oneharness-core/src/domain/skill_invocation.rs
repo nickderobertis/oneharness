@@ -124,18 +124,17 @@ fn front_matter_name<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<St
     None
 }
 
-/// A YAML value that is one string, as far as it can be read without a YAML
-/// parser: a quoted scalar holding no escape, or a plain scalar up to its
-/// ` #` comment that YAML would not read as a null, boolean, number,
-/// collection, block scalar, alias or tag. Anything else yields `None`, and
-/// the skill keeps its directory's name.
+/// A YAML value that is one string on one line: a quoted scalar, decoded, or
+/// a plain scalar up to its ` #` comment that YAML would not read as a null,
+/// boolean, number, collection, block scalar, alias or tag. Anything else
+/// yields `None`, and the skill keeps its directory's name.
 fn string_scalar(value: &str) -> Option<String> {
     let value = value.trim();
     let name = match value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
         Some(quote) => {
-            let (contents, after) = value[1..].split_once(quote)?;
+            let (contents, after) = quoted_scalar(&value[1..], quote)?;
             let after = after.trim_start();
-            if !(after.is_empty() || after.starts_with('#')) || contents.contains('\\') {
+            if !(after.is_empty() || after.starts_with('#')) {
                 return None;
             }
             contents
@@ -150,10 +149,63 @@ fn string_scalar(value: &str) -> Option<String> {
             if not_a_string {
                 return None;
             }
-            plain
+            plain.to_string()
         }
     };
-    (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
+    (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
+}
+
+/// The decoded contents of a YAML quoted scalar whose opening `quote` was just
+/// read, and the text after its closing quote. A single-quoted scalar spells a
+/// quote as two; a double-quoted one uses YAML's backslash escapes. `None`
+/// when it never closes or holds an escape YAML does not define.
+fn quoted_scalar(rest: &str, quote: char) -> Option<(String, &str)> {
+    let mut contents = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == quote {
+            let after = &rest[at + c.len_utf8()..];
+            if quote == '\'' && after.starts_with('\'') {
+                chars.next();
+                contents.push('\'');
+                continue;
+            }
+            return Some((contents, after));
+        }
+        if c != '\\' || quote == '\'' {
+            contents.push(c);
+            continue;
+        }
+        let (_, escape) = chars.next()?;
+        let code_point = |digits: usize, chars: &mut std::str::CharIndices<'_>| {
+            let hex: String = chars.by_ref().take(digits).map(|(_, c)| c).collect();
+            (hex.len() == digits)
+                .then(|| u32::from_str_radix(&hex, 16).ok())
+                .flatten()
+                .and_then(char::from_u32)
+        };
+        contents.push(match escape {
+            '0' => '\0',
+            'a' => '\u{7}',
+            'b' => '\u{8}',
+            't' | '\t' => '\t',
+            'n' => '\n',
+            'v' => '\u{b}',
+            'f' => '\u{c}',
+            'r' => '\r',
+            'e' => '\u{1b}',
+            ' ' | '"' | '/' | '\\' => escape,
+            'N' => '\u{85}',
+            '_' => '\u{a0}',
+            'L' => '\u{2028}',
+            'P' => '\u{2029}',
+            'x' => code_point(2, &mut chars)?,
+            'u' => code_point(4, &mut chars)?,
+            'U' => code_point(8, &mut chars)?,
+            _ => return None,
+        });
+    }
+    None
 }
 
 /// The name each front-matter block in `text` declares, in order. A block
@@ -589,7 +641,28 @@ mod tests {
             ("---\nname: True\n---\n", None),
             ("---\nname: null\n---\n", None),
             ("---\nname: ~\n---\n", None),
-            ("---\nname: \"esc\\u0041ped\"\n---\n", None),
+            ("---\nname: \"tide\\u002dtable\"\n---\n", Some("tide-table")),
+            ("---\nname: \"a\\x2Db\\U0000002Dc\"\n---\n", Some("a-b-c")),
+            (
+                "---\nname: \"say \\\"hi\\\" \\\\ \\/ ok\" # c\n---\n",
+                Some("say \"hi\" \\ / ok"),
+            ),
+            (
+                "---\nname: \"nb\\_sp\\ l\\L\\P\"\n---\n",
+                Some("nb\u{a0}sp l\u{2028}\u{2029}"),
+            ),
+            ("---\nname: \"next\\Nline\"\n---\n", None),
+            (
+                "---\nname: 'it''s \\u002d raw'\n---\n",
+                Some("it's \\u002d raw"),
+            ),
+            ("---\nname: \"tab\\there\"\n---\n", None),
+            ("---\nname: \"\\0\\a\\b\\n\\v\\f\\r\\e\"\n---\n", None),
+            ("---\nname: \"bad \\q escape\"\n---\n", None),
+            ("---\nname: \"short \\u00\"\n---\n", None),
+            ("---\nname: \"not hex \\uzzzz\"\n---\n", None),
+            ("---\nname: \"no scalar \\UFFFFFFFF\"\n---\n", None),
+            ("---\nname: \"ends in escape \\\n---\n", None),
             ("---\nname: \"quoted\" trailing\n---\n", None),
             ("---\nname: \"unterminated\n---\n", None),
             ("---\nname: \"\"\n---\n", None),

@@ -260,6 +260,32 @@ fn a_skill_md_name_is_read_quoted_or_plain_under_any_line_ending() {
     );
 }
 
+/// A double-quoted YAML string spells characters with escapes, and a
+/// single-quoted one a quote as two: the name reported is the decoded string,
+/// here for two skills whose directories are named otherwise.
+#[test]
+fn a_skill_md_name_written_with_yaml_escapes_is_reported_decoded() {
+    let project = Project::new("claude-escapes");
+    project.skill_md(
+        ".claude/skills",
+        "tide-dir",
+        "---\nname: \"tide\\u002dtable\"\ndescription: d\n---\nbody\n",
+    );
+    project.skill_md(
+        ".claude/skills",
+        "ledger-fmt",
+        "---\nname: 'the clerk''s \\x2D ledger' # single quotes keep a backslash\n---\nbody\n",
+    );
+    for path in BOTH_PATHS {
+        let result = project.result("claude-code", Some(&project.claude_recording()), path);
+        assert_eq!(
+            result["skills_invoked"],
+            serde_json::json!(["tide-table", "the clerk's \\x2D ledger"]),
+            "{path:?}"
+        );
+    }
+}
+
 /// A `SKILL.md` that is there and declares no string `name` leaves the skill
 /// under its directory name, as one that is no regular file does.
 #[test]
@@ -273,7 +299,7 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
         (
             "number-and-escape",
             "---\nname: 42\n---\nbody\n",
-            "---\nname: \"led\\u0067er\"\n---\nbody\n",
+            "---\nname: \"led\\qger\"\n---\nbody\n",
         ),
         (
             "unclosed-and-plain",

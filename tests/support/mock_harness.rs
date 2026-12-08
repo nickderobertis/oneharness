@@ -3221,8 +3221,7 @@ pub fn run() -> ! {
                 "request_id":request["request_id"],"subtype":"success","response":{"account":account}}})
             );
             let _ = std::io::stdout().flush();
-            for line in lines {
-                let Ok(line) = line else { break };
+            if let Some(Ok(line)) = lines.next() {
                 if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
                     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(log) {
                         let _ = writeln!(file, "{line}");

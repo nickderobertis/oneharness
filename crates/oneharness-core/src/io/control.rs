@@ -4689,7 +4689,7 @@ mod sealed_interrupt_tests {
                         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                         .unwrap();
                     let mut request = [0; 8192];
-                    stream.read(&mut request).unwrap();
+                    assert!(stream.read(&mut request).unwrap() > 0);
                     write!(stream, "HTTP/1.1 {code} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
                 }
             });

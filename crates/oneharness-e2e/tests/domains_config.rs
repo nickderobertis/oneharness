@@ -156,3 +156,58 @@ fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
     assert_eq!(report["results"][0]["harness_id"], "claude-code:k");
     assert_eq!(report["results"][0]["status"], "ok");
 }
+
+#[test]
+fn domain_declarations_replace_whole_and_clearance_can_be_revoked() {
+    let scratch = ScratchDir::new("domain-replacement").unwrap();
+    std::fs::write(scratch.join("parent.toml"), policy(&scratch)).unwrap();
+    let role = scratch.join("role.toml");
+    let inherited = "extends = 'parent.toml'\ndomain = 'synthetic'\n[harness.claude-code.variant.k]\nmodel = 'm1'\n";
+    std::fs::write(&role, inherited).unwrap();
+    let output = call(&role, None, "config");
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["harnesses"]["value"],
+        serde_json::json!(["claude-code:k", "codex:k"])
+    );
+    assert_eq!(
+        report["harness"]["claude-code"]["variant"]["k"]["cleared_domains"]["value"],
+        serde_json::json!(["synthetic"])
+    );
+
+    std::fs::write(&role, format!("{inherited}cleared_domains = []\n")).unwrap();
+    for verb in ["config", "run"] {
+        let output = call(&role, None, verb);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        for entry in ["claude-code:s1", "claude-code:s2", "claude-code"] {
+            assert!(error.contains(entry), "{error}");
+        }
+    }
+
+    let replacement = format!("extends = 'parent.toml'\ndomain = 'synthetic'\n[domains.synthetic]\nroot = '{}'\nkey = {{ file = '{}' }}\n", scratch.join("replacement").display(), scratch.join("replacement-key").display());
+    std::fs::write(&role, &replacement).unwrap();
+    let output = call(&role, None, "config");
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["domains"]["synthetic"]["billing"].is_null(),
+        "{report}"
+    );
+    assert_eq!(
+        report["domains"]["synthetic"]["root"],
+        scratch.join("replacement").to_string_lossy().as_ref()
+    );
+    for partial in ["billing = 'subscription'", "root = '/absolute'"] {
+        std::fs::write(
+            &role,
+            format!(
+                "extends = 'parent.toml'\ndomain = 'synthetic'\n[domains.synthetic]\n{partial}\n"
+            ),
+        )
+        .unwrap();
+        let output = call(&role, None, "config");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+    }
+}

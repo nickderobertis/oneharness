@@ -450,7 +450,7 @@ impl<'de> Deserialize<'de> for ExtendsPath {
 pub struct VariantConfig {
     pub billing: Option<Billing>,
     #[serde(default)]
-    pub cleared_domains: Vec<String>,
+    pub cleared_domains: Option<Vec<String>>,
 
     pub model: Option<String>,
     pub reasoning: Option<String>,
@@ -1456,11 +1456,7 @@ fn merge_variant_maps(
         env_from.extend(o.env_from);
         *e = VariantConfig {
             billing: o.billing.or(e.billing),
-            cleared_domains: if o.cleared_domains.is_empty() {
-                std::mem::take(&mut e.cleared_domains)
-            } else {
-                o.cleared_domains
-            },
+            cleared_domains: o.cleared_domains.or(e.cleared_domains.take()),
             model: o.model.or(e.model.take()),
             reasoning: o.reasoning.or(e.reasoning.take()),
             bin: o.bin.or(e.bin.take()),
@@ -1510,15 +1506,21 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
     for original in config.harnesses.clone().unwrap_or_default() {
         let (base, _) = config.split_harness_id(&original);
         let eligible = |variant: &VariantConfig| {
-            variant.cleared_domains.contains(&name)
+            variant
+                .cleared_domains
+                .as_ref()
+                .is_some_and(|domains| domains.contains(&name))
                 && declaration
                     .billing
                     .is_none_or(|billing| variant.billing == Some(billing))
         };
-        if config
-            .variant_for(&original)
-            .is_some_and(|variant| variant.cleared_domains.contains(&name) && !eligible(variant))
-        {
+        if config.variant_for(&original).is_some_and(|variant| {
+            variant
+                .cleared_domains
+                .as_ref()
+                .is_some_and(|domains| domains.contains(&name))
+                && !eligible(variant)
+        }) {
             errors.push(original);
             continue;
         }
@@ -2309,11 +2311,7 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
                 name.to_string(),
                 VariantReport {
                     billing: pick(layers, |c| variant(c).and_then(|v| v.billing)),
-                    cleared_domains: pick(layers, |c| {
-                        variant(c)
-                            .filter(|v| !v.cleared_domains.is_empty())
-                            .map(|v| v.cleared_domains)
-                    }),
+                    cleared_domains: pick(layers, |c| variant(c).and_then(|v| v.cleared_domains)),
                     model: pick(layers, |c| variant(c).and_then(|v| v.model)),
                     reasoning: pick(layers, |c| variant(c).and_then(|v| v.reasoning)),
                     bin: pick(layers, |c| variant(c).and_then(|v| v.bin)),

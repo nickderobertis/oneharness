@@ -38,6 +38,7 @@ pub fn prepare(
     if !configured
         .cleared_domains
         .iter()
+        .flatten()
         .any(|name| name == domain.name())
         || domain
             .declaration()

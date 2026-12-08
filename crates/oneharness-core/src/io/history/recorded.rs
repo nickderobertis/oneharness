@@ -1026,6 +1026,10 @@ fn project_of(cwd: Option<&str>) -> String {
     fs::canonicalize(&dir).unwrap_or(dir).display().to_string()
 }
 
+fn sealed_error() -> OneharnessError {
+    OneharnessError::EnvConfigInvalid("confidentiality domain operation failed".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,8 +1064,4 @@ mod tests {
         assert!(doc.contains(&format!("{REGISTRY_PREFIX}YYYY-MM-DD.{REGISTRY_EXT}")));
         assert!(doc.contains(LOCK_FILE));
     }
-}
-
-fn sealed_error() -> OneharnessError {
-    OneharnessError::EnvConfigInvalid("confidentiality domain operation failed".into())
 }

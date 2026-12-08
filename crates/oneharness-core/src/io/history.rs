@@ -2860,6 +2860,17 @@ fn parse_lines(path: &Path, text: &str) -> Vec<HistoryLine> {
     lines
 }
 
+/// Decrypt a domain session with a caller-held key and audit the reader label.
+pub fn read_sealed_session(
+    domain: &crate::io::confidentiality::Domain,
+    id: &str,
+    key: crate::io::confidentiality::DomainKey,
+    reader: &str,
+) -> Result<Vec<u8>, crate::io::confidentiality::DomainError> {
+    let reference = format!("{}:history/{id}", domain.name()).parse()?;
+    domain.store_with(key)?.get(&reference, reader)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4432,15 +4443,4 @@ mod tests {
         assert_eq!(find_record_by_id(&dir, run_id).unwrap().history_id, run_id);
         assert!(!pointer_file.exists());
     }
-}
-
-/// Decrypt a domain session with a caller-held key and audit the reader label.
-pub fn read_sealed_session(
-    domain: &crate::io::confidentiality::Domain,
-    id: &str,
-    key: crate::io::confidentiality::DomainKey,
-    reader: &str,
-) -> Result<Vec<u8>, crate::io::confidentiality::DomainError> {
-    let reference = format!("{}:history/{id}", domain.name()).parse()?;
-    domain.store_with(key)?.get(&reference, reader)
 }

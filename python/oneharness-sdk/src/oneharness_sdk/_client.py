@@ -23,6 +23,7 @@ from ._generated_types import (
     ConfigReport,
     Detection,
     DetectOptions,
+    DomainAuditRecord,
     DomainDeclaration,
     DomainHistoryLookup,
     DomainInitReport,
@@ -550,11 +551,11 @@ class OneHarness:
             await self._call("domainShow", options, "domain_options", "domain_declaration"),
         )
 
-    async def domain_audit(self, options: DomainOptions) -> builtins.list[dict[str, Any]]:
+    async def domain_audit(self, options: DomainOptions) -> builtins.list[DomainAuditRecord]:
         """Call the configured domain's audit operation."""
         # cast: `_call` validates the generated `domain_audit` contract.
         return cast(
-            "builtins.list[dict[str, Any]]",
+            "builtins.list[DomainAuditRecord]",
             await self._call("domainAudit", options, "domain_options", "domain_audit"),
         )
 

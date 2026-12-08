@@ -505,6 +505,17 @@ describe("OneHarness", () => {
 			"confidentiality domain operation failed",
 		);
 		expect(await client.domainAudit(options)).toEqual([]);
+		const unavailable = new OneHarness({
+			executable: resolve(directory, "missing-cli"),
+		});
+		for (const lookup of [
+			{ domain: "Bad Domain", session: "session" },
+			{ domain: "hidden", session: "" },
+			{ domain: "hidden", session: "session", last: true },
+		])
+			await expect(unavailable.history(lookup)).rejects.toThrow(
+				"invalid oneharness history options",
+			);
 		const pointer = resolve(directory, "pointer");
 		await writeFile(
 			config,

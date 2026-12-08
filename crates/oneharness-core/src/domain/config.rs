@@ -880,8 +880,25 @@ fn refuse_codex_launch_keys_elsewhere(id: &str, h: &HarnessConfig) -> Result<(),
 }
 
 /// The shared grammar for configured domain identities.
-#[derive(Clone, Debug)]
-pub(crate) struct DomainName(String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct DomainName(String);
+impl From<DomainName> for String {
+    fn from(name: DomainName) -> Self {
+        name.0
+    }
+}
+impl schemars::JsonSchema for DomainName {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DomainName".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": DOMAIN_NAME_SCHEMA_PATTERN})
+    }
+}
 impl std::ops::Deref for DomainName {
     type Target = str;
     fn deref(&self) -> &str {

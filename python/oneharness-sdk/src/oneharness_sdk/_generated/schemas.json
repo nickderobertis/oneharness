@@ -1794,7 +1794,7 @@
         "type": "array"
       },
       "domain": {
-        "minLength": 1,
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])",
         "type": "string"
       },
       "session": {
@@ -1814,7 +1814,7 @@
     "description": "Successful creation of a domain's private storage and key.",
     "properties": {
       "domain": {
-        "minLength": 1,
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])",
         "type": "string"
       },
       "initialized": {
@@ -1841,7 +1841,7 @@
         "type": "array"
       },
       "name": {
-        "minLength": 1,
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])",
         "type": "string"
       }
     },
@@ -5156,6 +5156,7 @@
           },
           "domain": {
             "description": "Decrypt a session from this confidentiality domain.",
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])",
             "type": "string"
           },
           "history_dir": {
@@ -5214,6 +5215,7 @@
           },
           "domain": {
             "description": "Decrypt a session from this confidentiality domain.",
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])",
             "type": "string"
           },
           "history_dir": {

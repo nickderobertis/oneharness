@@ -206,6 +206,9 @@ def types_module(bundle: dict[str, Any]) -> str:
     ]
     for name, root in TYPED_DICTS:
         lines.extend(("", "", *typed_dict(name, pythonize(bundle[root]))))
+    lines.extend(
+        ("", "", *typed_dict("DomainAuditRecord", bundle["domain_audit"]["$defs"]["AuditRecord"]))
+    )
     lines.extend(("", ""))
     lines.extend(f"{alias} = dict[str, Any]" for alias in OUTPUT_ALIASES)
     lines.append("")

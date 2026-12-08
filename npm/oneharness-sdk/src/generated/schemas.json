@@ -5218,7 +5218,8 @@
           },
           "domain": {
             "description": "Decrypt a session from this confidentiality domain.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "historyDir": {
             "type": "string"
@@ -5276,7 +5277,8 @@
           },
           "domain": {
             "description": "Decrypt a session from this confidentiality domain.",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])"
           },
           "historyDir": {
             "type": "string"
@@ -25307,7 +25309,7 @@
       },
       "name": {
         "type": "string",
-        "minLength": 1
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
       }
     },
     "additionalProperties": false,
@@ -25323,7 +25325,7 @@
     "properties": {
       "domain": {
         "type": "string",
-        "minLength": 1
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
       },
       "initialized": {
         "type": "boolean",
@@ -25570,7 +25572,7 @@
       },
       "domain": {
         "type": "string",
-        "minLength": 1
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
       },
       "session": {
         "type": "string",

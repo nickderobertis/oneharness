@@ -414,7 +414,7 @@ export const DomainHistoryLookupSchema: z.ZodType<DomainHistoryLookup> = z.stric
   config: z.array(z.string()).optional(),
   domain: z
     .string()
-    .min(1)
+    .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
   session: z
     .string()
@@ -425,7 +425,7 @@ export const DomainHistoryLookupSchema: z.ZodType<DomainHistoryLookup> = z.stric
 export const DomainInitReportSchema: z.ZodType<DomainInitReport> = z.looseObject({
   domain: z
     .string()
-    .min(1)
+    .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
   initialized: z.literal(true).refine((value) => value !== undefined, { message: "Required" }),
 });
@@ -446,7 +446,7 @@ export const DomainOptionsSchema: z.ZodType<DomainOptions> = z.strictObject({
   config: z.array(z.string()).optional(),
   name: z
     .string()
-    .min(1)
+    .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
 });
 
@@ -2209,7 +2209,7 @@ export const HistoryLookupByLastSchema: z.ZodType<HistoryLookupByLast> = z.stric
   all: z.boolean().optional(),
   allProjects: z.boolean().optional(),
   config: z.array(z.string()).optional(),
-  domain: z.string().optional(),
+  domain: z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")).optional(),
   historyDir: z.string().optional(),
   last: z.literal(true).refine((value) => value !== undefined, { message: "Required" }),
   noConfig: z.boolean().optional(),
@@ -2222,7 +2222,7 @@ export const HistoryLookupBySessionSchema: z.ZodType<HistoryLookupBySession> = z
   all: z.boolean().optional(),
   allProjects: z.boolean().optional(),
   config: z.array(z.string()).optional(),
-  domain: z.string().optional(),
+  domain: z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")).optional(),
   historyDir: z.string().optional(),
   last: z.boolean().optional(),
   noConfig: z.boolean().optional(),

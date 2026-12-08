@@ -475,8 +475,8 @@ pub enum HistoryLookup {
 pub struct HistoryLookupByLast {
     /// Decrypt a session from this confidentiality domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub domain: Option<String>,
+    #[schemars(with = "crate::domain::config::DomainName")]
+    pub domain: Option<crate::domain::config::DomainName>,
     /// Select the most recent session. Only `true` selects, so this variant
     /// accepts no other value.
     pub last: LiteralTrue,
@@ -525,8 +525,8 @@ pub struct HistoryLookupByLast {
 pub struct HistoryLookupBySession {
     /// Decrypt a session from this confidentiality domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub domain: Option<String>,
+    #[schemars(with = "crate::domain::config::DomainName")]
+    pub domain: Option<crate::domain::config::DomainName>,
     /// The oneharness-derived session name recorded by `run --history`. This is
     /// the name that selects, so it must be non-empty.
     pub session: NonEmptyString,
@@ -1276,12 +1276,30 @@ mod tests {
         assert_eq!(value["session"], "node-session");
         assert_eq!(value["allProjects"], true);
         assert_eq!(value["historyDir"], "/tmp/oneharness-history");
+        assert!(value.get("domain").is_none());
         assert!(value.get("last").is_none());
         assert!(value.get("project").is_none());
         assert_eq!(
             serde_json::from_value::<HistoryLookup>(value).expect("deserialize history lookup"),
             lookup
         );
+    }
+
+    #[test]
+    fn history_lookup_domain_round_trips_and_refuses_malformed_names() {
+        for selector in [
+            serde_json::json!({"session":"session"}),
+            serde_json::json!({"last":true}),
+        ] {
+            let mut value = selector.clone();
+            value["domain"] = serde_json::json!("synthetic");
+            let parsed: HistoryLookup = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+            for invalid in ["", "Uppercase", "space name", "../escape"] {
+                value["domain"] = serde_json::json!(invalid);
+                assert!(serde_json::from_value::<HistoryLookup>(value.clone()).is_err());
+            }
+        }
     }
 
     #[test]
@@ -1556,7 +1574,7 @@ mod tests {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DomainOptions {
-    pub name: NonEmptyString,
+    pub name: crate::domain::config::DomainName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<String>")]
     pub config: Option<Vec<String>>,
@@ -1566,7 +1584,7 @@ pub struct DomainOptions {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct DomainInitReport {
-    pub domain: NonEmptyString,
+    pub domain: crate::domain::config::DomainName,
     pub initialized: LiteralTrue,
 }
 
@@ -1575,7 +1593,7 @@ pub struct DomainInitReport {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DomainHistoryLookup {
-    pub domain: NonEmptyString,
+    pub domain: crate::domain::config::DomainName,
     pub session: NonEmptyString,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<String>")]

@@ -272,6 +272,17 @@ class HistoryReindexOptions(_HistoryReindexOptionsOptional):
     pass
 
 
+class _DomainAuditRecordOptional(TypedDict, total=False):
+    pass
+
+
+class DomainAuditRecord(_DomainAuditRecordOptional):
+    at: int
+    pid: int
+    reader: str
+    ref: str
+
+
 DomainInitReport = dict[str, Any]
 DomainDeclaration = dict[str, Any]
 HistoryLookup = dict[str, Any]

@@ -244,6 +244,14 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                     ),
                 },
             )
+            unavailable = OneHarness(executable=str(directory / "missing-cli"))
+            for malformed in [
+                {"domain": "Bad Domain", "session": "session"},
+                {"domain": "hidden", "session": ""},
+                {"domain": "hidden", "session": "session", "last": True},
+            ]:
+                with self.assertRaisesRegex(ContractError, "invalid oneharness history options"):
+                    await unavailable.history(malformed)
             lookup: DomainHistoryLookup = {
                 "domain": "hidden",
                 "session": "missing",

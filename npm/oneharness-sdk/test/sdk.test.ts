@@ -518,17 +518,17 @@ describe("OneHarness", () => {
 		);
 		expect(await client.domainAudit(options)).toEqual([]);
 
-		// Export: a check that passes unless the content it reads on stdin holds
-		// `reject`, and prints what the verdict must never carry.
-		const check = resolve(directory, "check.sh");
-		await writeFile(
-			check,
-			'#!/bin/sh\ninput=$(cat)\necho check-output-marker\ncase "$input" in *reject*) exit 1;; esac\n',
-			{ mode: 0o755 },
-		);
+		// Export: a check that passes unless the request it reads on stdin holds
+		// `reject`, and prints what the verdict must never carry. It runs on this
+		// interpreter, so the journey needs no shell.
+		const check = [
+			process.execPath,
+			"-e",
+			'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{console.log("check-output-marker");process.exit(s.includes("reject")?1:0)})',
+		];
 		await writeFile(
 			config,
-			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n[[domains.hidden.export.note]]\nname = 'scan'\ncommand = ['${check}']\n`,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n[[domains.hidden.export.note]]\nname = 'scan'\ncommand = ${JSON.stringify(check)}\n`,
 		);
 		const request = { domain: "hidden", kind: "note", config: [config] };
 		expect(
@@ -560,17 +560,20 @@ describe("OneHarness", () => {
 			client.domainExport(request),
 		).rejects.toThrow("invalid oneharness domain export options");
 		// A CLI that stops reading before the document is written is a failed
-		// call, not a hang: the broken pipe rejects it.
-		const deaf = resolve(directory, "deaf-cli.sh");
-		await writeFile(deaf, "#!/bin/sh\nexec 0<&-\nsleep 2\nexit 3\n", {
-			mode: 0o755,
-		});
-		await expect(
-			new OneHarness({ executable: deaf }).domainExport({
-				...request,
-				content: "x".repeat(8 * 1024 * 1024),
-			}),
-		).rejects.toThrow(/EPIPE/u);
+		// call, not a hang: the broken pipe rejects it. (A shell script stands in
+		// for that CLI, so this half is the POSIX platforms'.)
+		if (process.platform !== "win32") {
+			const deaf = resolve(directory, "deaf-cli.sh");
+			await writeFile(deaf, "#!/bin/sh\nexec 0<&-\nsleep 2\nexit 3\n", {
+				mode: 0o755,
+			});
+			await expect(
+				new OneHarness({ executable: deaf }).domainExport({
+					...request,
+					content: "x".repeat(8 * 1024 * 1024),
+				}),
+			).rejects.toThrow(/EPIPE/u);
+		}
 		const unavailable = new OneHarness({
 			executable: resolve(directory, "missing-cli"),
 		});

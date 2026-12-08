@@ -233,18 +233,18 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 await client.domain_init(options)
             self.assertEqual(await client.domain_audit(options), [])
 
-            # Export: a check that passes unless the content it reads on stdin
-            # holds `reject`, and prints what the verdict must never carry.
-            check = directory / "check.sh"
-            check.write_text(
-                "#!/bin/sh\ninput=$(cat)\necho check-output-marker\n"
-                'case "$input" in *reject*) exit 1;; esac\n',
-                encoding="utf-8",
-            )
-            check.chmod(0o755)
+            # Export: a check that passes unless the request it reads on stdin
+            # holds `reject`, and prints what the verdict must never carry. It
+            # runs on this interpreter, so the journey needs no shell.
+            check = [
+                sys.executable,
+                "-c",
+                "import sys; data = sys.stdin.read(); print('check-output-marker'); "
+                "sys.exit(1 if 'reject' in data else 0)",
+            ]
             config.write_text(
                 f"[domains.hidden]\nroot = '{root}'\nkey = {{ file = '{directory / 'key'}' }}\n"
-                f"[[domains.hidden.export.note]]\nname = 'scan'\ncommand = ['{check}']\n",
+                f"[[domains.hidden.export.note]]\nname = 'scan'\ncommand = {json.dumps(check)}\n",
                 encoding="utf-8",
             )
             exported = await client.domain_export(

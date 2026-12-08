@@ -1229,11 +1229,18 @@ fn sealed_codex_is_refused_whatever_the_domain_bills_and_leaves_nothing_behind()
             "none" => text.replace("billing = \"api-key\"\n", ""),
             other => text.replace("\"api-key\"", &format!("\"{other}\"")),
         };
-        // The grant that makes an unsealed Codex run build its overlay.
-        let text = format!(
-            "allowed_tools = ['Bash({}:*)']\n{text}",
-            bin("oneharness-mock-harness").display()
-        );
+        // The grant that makes an unsealed Codex run build its overlay. Only
+        // Linux applies a run-level allowlist (`grant::PROVEN_PLATFORM`): every
+        // other platform withholds it as a usage error ahead of the billing
+        // check, and builds no overlay to leave behind.
+        let text = if cfg!(target_os = "linux") {
+            format!(
+                "allowed_tools = ['Bash({}:*)']\n{text}",
+                bin("oneharness-mock-harness").display()
+            )
+        } else {
+            text
+        };
         std::fs::write(&path, &text).unwrap();
         let snapshot = scratch.join("snapshot.jsonl");
         let input = scratch.join("input");

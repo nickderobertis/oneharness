@@ -199,6 +199,9 @@ impl LiveArea {
                     .extension()
                     .is_some_and(|extension| extension == "jsonl")
                 {
+                    if !kind.is_file() {
+                        return Err(BillingFailure);
+                    }
                     let file = std::fs::File::open(entry.path()).map_err(|_| BillingFailure)?;
                     for line in std::io::BufReader::new(file).lines() {
                         let line = line.map_err(|_| BillingFailure)?;

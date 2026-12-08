@@ -1604,7 +1604,9 @@ impl ClaudeBillingGate {
     fn accepts_account(self, event: &serde_json::Value) -> bool {
         match self {
             Self::ApiKey => crate::domain::billing::claude_account_is_api_key(event),
-            Self::Subscription => crate::domain::billing::claude_account_is_subscription(event),
+            Self::Subscription => {
+                crate::domain::billing::claude_account_is_compatible_with_subscription(event)
+            }
             Self::Refuse => false,
         }
     }

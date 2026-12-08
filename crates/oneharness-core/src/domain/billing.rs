@@ -38,7 +38,7 @@ pub fn claude_route_does_not_contradict_api_key(event: &Value) -> bool {
 
 // The subscription capture lacks tokenSource; absence is not evidence of an API key.
 // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The subscription account fields come from the spike-harness-auth-writes capture in fixtures/billing-accounts.json; the domain journey replays it and rejects the API-key capture as required by c24.1.
-pub(crate) fn claude_account_is_subscription(response: &Value) -> bool {
+pub(crate) fn claude_account_is_compatible_with_subscription(response: &Value) -> bool {
     let account = &response["response"]["response"]["account"];
     response["response"]["subtype"] == "success"
         && account["apiProvider"] == "firstParty"

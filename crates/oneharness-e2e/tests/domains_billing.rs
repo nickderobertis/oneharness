@@ -284,6 +284,28 @@ cleared_domains = ["synthetic"]
             assert!(live.claude_api_key_billing_valid().is_err());
             std::fs::remove_file(&transcript).unwrap();
         }
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = std::ffi::CString::new(transcript.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: path is a live NUL-terminated string; mkfifo retains no pointer.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            let mut writer = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&transcript)
+                .unwrap();
+            let writer = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                writer.write_all(b"{}\n").unwrap();
+            });
+            let result = live.claude_api_key_billing_valid();
+            writer.join().unwrap();
+            assert!(result.is_err(), "FIFO transcripts must be refused");
+            std::fs::remove_file(&transcript).unwrap();
+        }
         std::fs::write(&transcript, [0xff]).unwrap();
         assert!(live.claude_api_key_billing_valid().is_err());
         std::fs::write(&transcript, "{malformed").unwrap();

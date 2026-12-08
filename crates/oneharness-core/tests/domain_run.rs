@@ -478,3 +478,41 @@ fn opening_wire_fields_match_schema_and_sealed_prompt_omission() {
         schema["properties"].as_object().unwrap().keys().collect();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn billing_prepare_validates_selectors_clearance_and_live_ownership() {
+    use oneharness_core::domain::{billing::prepare, config::parse};
+    let scratch = ScratchDir::new("prepare-boundary").unwrap();
+    let config = format!(
+        "domain = 'hidden'\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n[harness.opencode.variant.cleared]\nbilling = 'subscription'\ncleared_domains = ['hidden']\n[harness.opencode.variant.uncleared]\nbilling = 'subscription'\n",
+        scratch.join("hidden").to_string_lossy(), scratch.join("key").to_string_lossy());
+    let domain = Domain::from_config(&parse(&config).unwrap())
+        .unwrap()
+        .unwrap();
+    let live = domain.open_live("turn").unwrap();
+    for selector in [
+        "opencode",
+        ":cleared",
+        "opencode:",
+        "open/code:cleared",
+        "opencode:missing",
+        "opencode:uncleared",
+    ] {
+        assert!(
+            prepare(&domain, selector, &live, false).is_err(),
+            "{selector}"
+        );
+    }
+    let other_config = config.replace(
+        &scratch.join("hidden").to_string_lossy().to_string(),
+        &scratch.join("other").to_string_lossy(),
+    );
+    let other = Domain::from_config(&parse(&other_config).unwrap())
+        .unwrap()
+        .unwrap();
+    let foreign = other.open_live("turn").unwrap();
+    assert!(prepare(&domain, "opencode:cleared", &foreign, false).is_err());
+    assert!(prepare(&domain, "opencode:cleared", &live, false).is_ok());
+    foreign.close().unwrap();
+    live.close().unwrap();
+}

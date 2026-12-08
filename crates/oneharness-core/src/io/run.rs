@@ -721,6 +721,7 @@ pub fn run_supervised(
                 .map_err(|_| sealed_error())?
                 .iter()
             {
+                let id = id.to_string();
                 let full = match &outcome {
                     Ok(outcome) => {
                         serde_json::json!({"type":"run-outcome", "report":outcome.report, "root":sealed.domain.root(), "live":sealed.live.path(), "session":args.session})
@@ -734,11 +735,11 @@ pub fn run_supervised(
                 sealed
                     .domain
                     .store()
-                    .and_then(|store| store.put("history", id, &bytes))
+                    .and_then(|store| store.put("history", &id, &bytes))
                     .map_err(|_| sealed_error())?;
                 sealed
                     .domain
-                    .seal_live(&sealed.live, id)
+                    .seal_live(&sealed.live, &id)
                     .map_err(|_| sealed_error())?;
             }
             Ok(())
@@ -764,7 +765,7 @@ struct SealedRun {
     domain: crate::io::confidentiality::Domain,
     live: crate::io::confidentiality::LiveArea,
     ownership: LiveOwnership,
-    history_ids: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    history_ids: std::sync::Arc<std::sync::Mutex<Vec<crate::domain::history::HistoryId>>>,
 }
 
 enum LiveOwnership {

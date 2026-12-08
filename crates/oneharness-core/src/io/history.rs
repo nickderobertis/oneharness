@@ -109,7 +109,7 @@ pub fn resolve_dir(configured: Option<&str>) -> Option<PathBuf> {
 /// It holds nothing whose size depends on the store: no parsed index and no
 /// set of indexed ids, for any part of its life.
 pub struct HistoryWriter {
-    run_ids: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    run_ids: std::sync::Arc<std::sync::Mutex<Vec<HistoryId>>>,
     sealed: Option<(
         crate::io::confidentiality::DomainStore,
         crate::io::confidentiality::DomainName,
@@ -222,7 +222,7 @@ impl HistoryWriter {
 
     pub(crate) fn with_run_ids(
         mut self,
-        ids: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        ids: std::sync::Arc<std::sync::Mutex<Vec<HistoryId>>>,
     ) -> Self {
         self.run_ids = ids;
         self
@@ -273,7 +273,7 @@ impl HistoryWriter {
         self.run_ids
             .lock()
             .map_err(|_| std::io::Error::other("history id tracking failed"))?
-            .push(run_id.to_string());
+            .push(run_id);
         let mut line = HistoryLine::RunStarted(history::HistoryRunStarted {
             domain: self.sealed.as_ref().map(|(_, name, _)| name.to_string()),
             schema_version: if self.sealed.is_some() {

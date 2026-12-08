@@ -674,6 +674,21 @@ mod tests {
             .is::<keyring::windows::WinCredentialBuilder>());
     }
     #[test]
+    fn init_preserves_existing_key_and_removes_fresh_root() {
+        let scratch = ScratchDir::new("domain-existing-key").unwrap();
+        let domain = domain(&scratch);
+        let key = scratch.join("key");
+        fs::write(&key, b"original-key-material").unwrap();
+        assert!(domain.init().is_err());
+        assert_eq!(fs::read(&key).unwrap(), b"original-key-material");
+        assert!(!domain.root().exists());
+        fs::remove_file(&key).unwrap();
+        domain.init().unwrap();
+        assert_eq!(fs::read(&key).unwrap().len(), 32);
+        assert!(domain.root().is_dir());
+    }
+
+    #[test]
     fn encrypted_append_audited_reads_and_wrong_key() {
         let scratch = ScratchDir::new("domain-store").unwrap();
         let domain = domain(&scratch);

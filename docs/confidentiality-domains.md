@@ -12,7 +12,7 @@ A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 absolute protected paths and defaults to empty. Export kinds are arbitrary
 configured names matching `[a-z0-9-]+`; oneharness assigns them no meaning.
 Each `[[domains.NAME.export.KIND]]` supplies a name, command argv, timeout
-(default 300 seconds), cacheable flag (default false), and cache inputs
+(default 300 seconds), cacheable flag (default false), and `cache_inputs`
 (default empty). Inputs name paths relative to the declaring file or a
 `path_from` variable. There is no shape setting.
 

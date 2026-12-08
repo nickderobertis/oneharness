@@ -2436,6 +2436,35 @@ mod tests {
     }
 
     #[test]
+    fn confidentiality_documentation_names_the_public_policy_and_versions() {
+        let document = include_str!("../../../../docs/confidentiality-domains.md");
+        for field in [
+            "root_from",
+            "file_from",
+            "billing",
+            "protect",
+            "cache_inputs",
+            "cleared_domains",
+            "ONEHARNESS_DOMAIN",
+        ] {
+            assert!(
+                document.contains(field),
+                "missing domain contract field {field}"
+            );
+        }
+        for version in [
+            crate::domain::report::SCHEMA_VERSION,
+            crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,
+        ] {
+            assert!(
+                document.contains(version),
+                "missing domain schema version {version}"
+            );
+        }
+        assert!(document.contains("macOS sealed\nwrites were not measured"));
+    }
+
+    #[test]
     fn domain_declarations_validate_policy_and_environment() {
         let base = r#"domain = "secret"
 [domains.secret]

@@ -269,9 +269,17 @@ impl Domain {
         result
     }
     /// Archive native harness artifacts before the plaintext live area is removed.
-    pub fn seal_live(&self, live: &LiveArea, history_id: &str) -> Result<()> {
+    pub fn seal_live(&self, live: &LiveArea, reference: &SealedRef) -> Result<()> {
         self.live_at(live.path())?;
-        fn visit(store: &DomainStore, base: &Path, path: &Path, id: &str) -> Result<()> {
+        if !reference.0.starts_with(&format!("{}:history/", self.name)) {
+            return Err(DomainError::Invalid);
+        }
+        fn visit(
+            store: &DomainStore,
+            base: &Path,
+            path: &Path,
+            reference: &SealedRef,
+        ) -> Result<()> {
             for entry in fs::read_dir(path).map_err(|_| DomainError::Io)? {
                 let entry = entry.map_err(|_| DomainError::Io)?;
                 let kind = entry.file_type().map_err(|_| DomainError::Io)?;
@@ -279,18 +287,20 @@ impl Domain {
                     continue;
                 }
                 if kind.is_dir() {
-                    visit(store, base, &entry.path(), id)?;
+                    visit(store, base, &entry.path(), reference)?;
                 } else if kind.is_file() {
                     let bytes = fs::read(entry.path()).map_err(|_| DomainError::Io)?;
                     let record = serde_json::json!({"type":"live-artifact", "path": entry.path().strip_prefix(base).map_err(|_| DomainError::Invalid)?.to_string_lossy(), "text":String::from_utf8(bytes.clone()).ok(), "bytes":bytes});
                     let mut line = serde_json::to_vec(&record).map_err(|_| DomainError::Io)?;
                     line.push(b'\n');
-                    store.put("history", id, &line)?;
+                    let (_, rest) = reference.0.split_once(':').ok_or(DomainError::Invalid)?;
+                    let (kind, id) = rest.split_once('/').ok_or(DomainError::Invalid)?;
+                    store.put(kind, id, &line)?;
                 }
             }
             Ok(())
         }
-        visit(&self.store()?, live.path(), live.path(), history_id)
+        visit(&self.store()?, live.path(), live.path(), reference)
     }
     pub fn store(&self) -> Result<DomainStore> {
         let bytes = match &self.declaration.key {
@@ -808,7 +818,15 @@ mod tests {
             fs::write(scratch.join("outside"), "linked-content-canary").unwrap();
             std::os::unix::fs::symlink(scratch.join("outside"), live.tmp().join("linked")).unwrap();
         }
-        domain.seal_live(&live, "session").unwrap();
+        assert!(domain
+            .seal_live(&live, &"other:history/session".parse().unwrap())
+            .is_err());
+        assert!(domain
+            .seal_live(&live, &"private:session/id".parse().unwrap())
+            .is_err());
+        domain
+            .seal_live(&live, &"private:history/session".parse().unwrap())
+            .unwrap();
         let key: [u8; 32] = fs::read(scratch.join("key")).unwrap().try_into().unwrap();
         let decrypted = crate::io::history::read_sealed_session(
             &domain,

@@ -1464,11 +1464,20 @@ fn spill_session(path: &Path, slug: &str, spill: &mut Spill) -> Result<bool, Spi
         {
             break;
         }
-        if let Ok(HistoryLine::Run(run)) = serde_json::from_slice::<HistoryLine>(&line) {
-            first_run_date = timestamp_date(&run.timestamp);
-            session_domain = run.domain;
-            labels = run.labels;
-            break;
+        match serde_json::from_slice::<HistoryLine>(&line) {
+            Ok(HistoryLine::Run(run)) => {
+                first_run_date = timestamp_date(&run.timestamp);
+                session_domain = run.domain;
+                labels = run.labels;
+                break;
+            }
+            Ok(HistoryLine::RunStarted(started)) => {
+                if first_run_date.is_none() {
+                    first_run_date = UtcDate::of_instant(&started.started);
+                }
+                session_domain = started.domain;
+            }
+            _ => (),
         }
     }
     let Some(session_path) = index::SessionPath::new(slug, stem) else {

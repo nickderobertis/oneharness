@@ -175,6 +175,32 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
             .collect();
         assert!(lines.iter().any(|line| line["type"] == "event"));
         assert!(!lines.iter().any(|line| line["type"] == "run"));
+        let reindexed = std::process::Command::new(cli)
+            .args(["history", "reindex", "--no-config", "--history-dir"])
+            .arg(live.path().join("shared"))
+            .output()
+            .unwrap();
+        assert!(reindexed.status.success(), "{reindexed:?}");
+        fn event_domains(path: &Path) -> usize {
+            let mut events = 0;
+            for entry in std::fs::read_dir(path).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    events += event_domains(&path);
+                } else if path.extension().is_some_and(|ext| ext == "ndjson") {
+                    for line in std::fs::read_to_string(&path).unwrap().lines() {
+                        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+                        if entry["kind"] == "event" {
+                            assert_eq!(entry["domain"], "hidden", "{entry}");
+                            events += 1;
+                        }
+                        assert_ne!(entry["kind"], "run", "running session unexpectedly closed");
+                    }
+                }
+            }
+            events
+        }
+        assert!(event_domains(&live.path().join("shared/.index.d")) >= 2);
         assert!(handles.iter().all(|handle| !handle.is_finished()));
         for turn in 0..2 {
             assert!(!live.path().join(format!("exit-{turn}")).exists());

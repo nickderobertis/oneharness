@@ -732,14 +732,14 @@ pub fn run_supervised(
                 };
                 let mut bytes = serde_json::to_vec(&full)?;
                 bytes.push(b'\n');
-                sealed
+                let reference = sealed
                     .domain
                     .store()
                     .and_then(|store| store.put("history", &id, &bytes))
                     .map_err(|_| sealed_error())?;
                 sealed
                     .domain
-                    .seal_live(&sealed.live, &id)
+                    .seal_live(&sealed.live, &reference)
                     .map_err(|_| sealed_error())?;
             }
             Ok(())

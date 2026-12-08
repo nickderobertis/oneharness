@@ -305,6 +305,11 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             Some("alpha"),
             "secret-tool lookup service svc-beta account b"
         ));
+        // Naming its own service beside another domain's opens neither.
+        assert!(keyring(
+            Some("alpha"),
+            "secret-tool lookup service svc-alpha; secret-tool lookup service svc-beta"
+        ));
     }
 }
 

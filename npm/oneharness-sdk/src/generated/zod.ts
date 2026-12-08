@@ -432,7 +432,7 @@ export const DomainExportOptionsSchema: z.ZodType<DomainExportOptions> = z.stric
     .string()
     .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
-  historyIds: z.array(z.string()).optional(),
+  historyIds: z.array(z.string().regex(new RegExp("^[A-Za-z0-9_-]+(?![\\s\\S])", "u"))).optional(),
   kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
   liveHistory: z.boolean().optional(),
 });

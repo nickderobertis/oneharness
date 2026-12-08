@@ -16,7 +16,7 @@ const CACHE_KIND: &str = "export-cache";
 
 /// Content asking to leave a domain. `content` is the caller's own JSON, which
 /// oneharness hands to the checks and never reads.
-// llmlint: ignore[invalid_states_unrepresentable] Task item 7 freezes ExportRequest's three public fields as caller-built strings and JSON; Domain::export validates the kind against the declaration and every history id before any path is formed.
+// llmlint: ignore-block[invalid_states_unrepresentable] Task item 7 freezes `ExportRequest { kind: String, content: serde_json::Value, history_ids: Vec<String> }` as the library contract the stacked tasks build against; `Domain::export` holds the kind to the declaration (an undeclared one is a `fail`) and every history id to `SealedId` before any path is formed.
 #[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportRequest {
@@ -25,6 +25,7 @@ pub struct ExportRequest {
     #[serde(default)]
     pub history_ids: Vec<String>,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 impl std::fmt::Debug for ExportRequest {
     /// The content is what the domain seals, so it is never formatted.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

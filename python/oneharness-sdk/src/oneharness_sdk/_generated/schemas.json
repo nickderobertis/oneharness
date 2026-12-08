@@ -1801,6 +1801,7 @@
       },
       "history_ids": {
         "items": {
+          "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])",
           "type": "string"
         },
         "type": "array"

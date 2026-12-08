@@ -180,17 +180,17 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
 
 fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
     let mut config = merged(&args.config, false)?;
-    if !config.domains.contains_key(&args.name) {
+    if !config.domains.contains_key(&*args.name) {
         return Err(error());
     }
-    config.domain = Some(args.name.clone());
+    config.domain = Some(args.name.to_string());
     let domain = Domain::from_config(&config)
         .map_err(|_| error())?
         .ok_or_else(error)?;
     // A stop asked of this process ends the command, and the area is closed
     // behind it, instead of ending this process with the area left open.
     oneharness_core::io::cancel::install_signal_cancel().map_err(|_| error())?;
-    match domain.exec(args.harness.as_deref(), &args.command) {
+    match domain.exec(args.harness.as_ref(), &args.command) {
         Ok(ExecOutcome::Exited(code)) => Ok(code),
         Ok(_) => {
             eprintln!("oneharness: billing: the command was not started");

@@ -1,6 +1,7 @@
 //! A person's command run inside a domain: a live area of its own, the sealed
 //! environment, and the area removed when the command ends.
 use super::{Domain, DomainError};
+use crate::domain::harness::HarnessIdentity;
 use crate::io::billing::{prepare, sealed_environment, SCRUBBED_ENV};
 use std::process::Command;
 use std::time::Duration;
@@ -37,12 +38,17 @@ impl Domain {
     ///
     /// The command keeps this process's working directory and standard
     /// streams. A nested `oneharness run` inherits the area and leaves it.
-    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes exec's `--harness <id:variant>` selector and command argv as caller strings; the selector is validated against the domain's cleared variants and an empty command is refused before the area opens.
+    ///
+    /// # Errors
+    ///
+    /// `command` is empty or cannot be started, `harness` is not a variant
+    /// this domain clears, or the domain's own storage fails.
     pub fn exec(
         &self,
-        harness: Option<&str>,
+        harness: Option<&HarnessIdentity>,
         command: &[String],
     ) -> Result<ExecOutcome, ExecError> {
+        let harness = harness.map(HarnessIdentity::as_str);
         let (program, arguments) = command.split_first().ok_or(ExecError::Spawn)?;
         if let Some(harness) = harness {
             let cleared = self.variant(harness).is_some_and(|variant| {

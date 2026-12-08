@@ -6,7 +6,9 @@ use clap::builder::{PossibleValuesParser, StringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand};
 
 use oneharness_core::domain::batch::BatchStrategy;
+use oneharness_core::domain::config::DomainName;
 use oneharness_core::domain::fallback::RunMode;
+use oneharness_core::domain::harness::HarnessIdentity;
 use oneharness_core::domain::lean::ToolClass;
 use oneharness_core::domain::mode::PermissionMode;
 use oneharness_core::domain::report::OutputFormat;
@@ -1720,12 +1722,11 @@ pub enum DomainCommand {
 }
 #[derive(Debug, Args)]
 pub struct DomainExportArgs {
-    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes `--domain <name>`; the configuration loader validates the identity and declaration before use.
-    #[arg(long, value_name = "NAME")]
-    pub domain: String,
+    #[arg(long, value_name = "NAME", value_parser = domain_name_parser)]
+    pub domain: DomainName,
     /// The export kind, one the domain's configuration declares checks for.
-    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes `--kind <kind>` as a caller string: an undeclared kind is a `fail` verdict by contract, never a parse error.
     #[arg(long, value_name = "KIND")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes `--kind <kind>` as a caller string: an undeclared kind is a `fail` verdict by contract, never a parse error.
     pub kind: String,
     /// A JSON document `{"content": ..., "history_ids": [...]}` (`-` reads
     /// stdin). `content` is handed to the checks and never read here.
@@ -1739,6 +1740,14 @@ pub struct DomainExportArgs {
     pub json: bool,
     #[arg(long, value_name = "PATH")]
     pub config: Vec<PathBuf>,
+}
+fn domain_name_parser(name: &str) -> Result<DomainName, String> {
+    DomainName::try_from(name.to_string()).map_err(str::to_string)
+}
+fn harness_identity_parser(selector: &str) -> Result<HarnessIdentity, String> {
+    selector
+        .parse()
+        .map_err(|error: oneharness_core::domain::harness::HarnessIdentityError| error.to_string())
 }
 /// The harness whose hook protocol `domain guard` answers in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -1764,14 +1773,13 @@ pub struct DomainGuardArgs {
 }
 #[derive(Debug, Args)]
 pub struct DomainExecArgs {
-    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes the domain CLI argument; the real configuration loader validates the identity and declaration before use.
-    pub name: String,
+    #[arg(value_parser = domain_name_parser)]
+    pub name: DomainName,
     /// A harness variant the domain clears (`<id>:<variant>`): its billing is
     /// verified, and its credential and a fresh configuration directory are
     /// set, before the command starts. Any other variant is refused (exit 2).
-    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes `--harness <id:variant>`; the selector is validated against the domain's cleared variants before anything opens.
-    #[arg(long, value_name = "ID:VARIANT")]
-    pub harness: Option<String>,
+    #[arg(long, value_name = "ID:VARIANT", value_parser = harness_identity_parser)]
+    pub harness: Option<HarnessIdentity>,
     #[arg(long, value_name = "PATH")]
     pub config: Vec<PathBuf>,
     /// The command and its arguments, after `--`.

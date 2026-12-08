@@ -1562,21 +1562,21 @@ pub struct DomainOptions {
 }
 
 /// Content asking to leave a domain through the checks of one export kind.
-// llmlint: ignore[invalid_states_unrepresentable] Task item 7 fixes the export request's kind and history ids as caller strings: an undeclared kind is a `fail` verdict by contract, and the CLI validates each id before any check runs.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DomainExportOptions {
     pub domain: crate::domain::config::DomainName,
     /// An export kind the domain's configuration declares checks for.
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 7 fixes the export kind as a caller string: a kind the domain does not declare is a `fail` verdict by contract, never a refused request.
     pub kind: String,
     // The caller's own JSON, handed to the checks on stdin and never read.
     // Undocumented in the schema on purpose: a bare `true` subschema is what
     // both SDK generators render as "any JSON value".
     pub content: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Vec<String>")]
-    pub history_ids: Option<Vec<String>>,
+    #[schemars(with = "Vec<crate::domain::config::SealedId>")]
+    pub history_ids: Option<Vec<crate::domain::config::SealedId>>,
     /// Add the history ids of the live area the calling process runs inside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]

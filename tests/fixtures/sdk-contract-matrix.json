@@ -2198,6 +2198,7 @@
     {"name": "domain_export_options accepts the required fields alone", "root": "domain_export_options", "accepted": true, "value": {"domain": "hidden", "kind": "note", "content": "text"}},
     {"name": "domain_export_options refuses a missing content", "root": "domain_export_options", "accepted": false, "value": {"domain": "hidden", "kind": "note"}},
     {"name": "domain_export_options refuses a malformed domain", "root": "domain_export_options", "accepted": false, "value": {"domain": "Bad_domain", "kind": "note", "content": 1}},
+    {"name": "domain_export_options refuses a malformed history id", "root": "domain_export_options", "accepted": false, "value": {"domain": "hidden", "kind": "note", "content": 1, "historyIds": ["../escape"]}},
     {"name": "domain_export_options refuses an unknown field", "root": "domain_export_options", "accepted": false, "value": {"domain": "hidden", "kind": "note", "content": 1, "input": "-"}},
     {"name": "history event line v1.14 rejects an unknown shape category", "root": "history_line", "accepted": false, "value": {"type": "event", "schema_version": "1.14", "run_id": "0198f0d0-7b31-7000-8000-000000000001", "harness": "codex", "harness_id": "codex", "event": {"kind": "tool_call", "name": null, "input": null, "output": null, "index": 0, "tool_call_id": null, "started_at": null, "finished_at": null, "duration_ms": null, "status": "completed", "category": "browse"}}}
   ]

@@ -4,26 +4,15 @@
  * The session selector accepted by `OneHarness.history()` in the published Node
  * SDK.
  *
- * A lookup must select a session, so the contract is a union of the only two
- * ways to do that: ask for the most recent one ([`HistoryLookupByLast`]), or
- * name one ([`HistoryLookupBySession`]). A lookup that selects nothing — `{}`,
- * `{"session": ""}`, or `{"last": false}` — matches neither variant and fails
- * at the boundary, so `history()` never has to re-check for one.
+ * A domain lookup names a sealed archive and requires a nonempty session id;
+ * it cannot ask for the most recent shared session. Without a domain, select
+ * either the most recent session ([`HistoryLookupByLast`]) or a named session
+ * ([`HistoryLookupBySession`]). An empty lookup selects neither and is refused.
  *
- * The variants overlap on purpose, and the order is load-bearing: an untagged
- * enum takes the first match, so `Last` coming first is what gives `last: true`
- * priority over a name. `{"session": "x", "last": true}` satisfies *both*
- * variants and resolves to `Last`, selecting the most recent session rather
- * than `x`; `{"session": "x", "last": false}` fails `Last` and resolves to
- * `Session`. That is exactly the reading of the `if (last) … else if (session)`
- * rule this replaces, now decided by the union rather than re-derived after
- * parsing. Zod resolves its generated union in the same order, so the Node SDK
- * agrees with Rust by construction.
- *
- * Because `Last` ignores the name it carries, that name is a plain `String`:
- * `{"session": "", "last": true}` stays valid and still selects the most recent
- * session, as it always has. Only a name that actually selects has to be
- * non-empty.
+ * The ordinary selectors overlap intentionally: `Last` precedes `Session`, so
+ * `{"session":"x","last":true}` chooses the most recent session. The ignored
+ * name may be empty when `last` is true; a name that selects must be nonempty.
+ * Rust and the generated SDK validators use the same union order.
  */
 export type HistoryLookup = DomainHistoryLookup | HistoryLookupByLast | HistoryLookupBySession;
 /**

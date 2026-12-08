@@ -282,7 +282,7 @@ function populate(
 					const versions =
 						JSON.stringify(bundle.history_record).match(/"1\.\d+"/g) ?? [];
 					value[name] = versions
-						.map((version) => JSON.parse(version) as string)
+						.map((version) => version.slice(1, -1))
 						.sort((a, b) => Number(a.split(".")[1]) - Number(b.split(".")[1]))
 						.at(-1);
 				}

@@ -292,16 +292,23 @@ def output_types(name: str, schema: dict[str, Any]) -> list[str]:
 
 async def format_types(source: str) -> str:
     """Apply the pinned Python formatter to emitted declarations."""
-    process = await asyncio.create_subprocess_exec(
-        "ruff",
-        "format",
-        "--stdin-filename",
-        str(OUTPUT.parent / "_generated_types.py"),
-        "-",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "ruff",
+            "format",
+            "--stdin-filename",
+            str(OUTPUT.parent / "_generated_types.py"),
+            "-",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as error:
+        raise SystemExit(
+            f"python-sdk-generate: could not start the Python formatter: {error}; "
+            "run just bootstrap to restore pinned tools, then rerun just python-sdk-generate"
+        ) from None
+
     stdout, stderr = await process.communicate(source.encode("utf-8"))
     if process.returncode != 0:
         raise RuntimeError(

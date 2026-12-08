@@ -3593,6 +3593,9 @@ export const RunResultSchema: z.ZodType<RunResult> = z.looseObject({
   schema_valid: z.union([z.boolean(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   session_id: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   skills: z.array(z.lazy(() => SkillDeliverySchema)).optional(),
+  skills_invoked: z
+    .union([z.array(z.string()), z.null()])
+    .refine((value) => value !== undefined, { message: "Required" }),
   status: z.lazy(() => StatusSchema).refine((value) => value !== undefined, { message: "Required" }),
   stderr: z.string().refine((value) => value !== undefined, { message: "Required" }),
   stdout: z.string().refine((value) => value !== undefined, { message: "Required" }),

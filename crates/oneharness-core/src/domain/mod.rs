@@ -41,6 +41,7 @@ pub mod select;
 pub mod session;
 pub mod shim;
 pub mod signals;
+pub mod skill_invocation;
 pub mod structured;
 pub mod sync;
 pub mod usage;

@@ -61,6 +61,8 @@ pub mod run_overlay;
 pub mod scratch;
 pub mod server_pool;
 pub mod session;
+// Naming the skills a run's transcript shows invoked; only `run` reads it.
+mod skill_invocation;
 // Which required skills a resumed session already holds; internal to `run`.
 pub(crate) mod skill_ledger;
 pub mod sync;

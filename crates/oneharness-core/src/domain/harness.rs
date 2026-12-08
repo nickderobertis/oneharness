@@ -16,6 +16,7 @@ use crate::domain::lean::{self, ToolClass};
 use crate::domain::mock::{MockDelivery, RewriteShape};
 use crate::domain::mode::{ApprovalPosture, ModeHeadless, PermissionMode};
 use crate::domain::report::OutputFormat;
+use crate::domain::skill_invocation::SkillInvocationShape;
 use crate::domain::structured::NativeSchema;
 use crate::domain::usage::{UsageProbe, UsageSupport};
 use serde::{Deserialize, Serialize};
@@ -321,6 +322,10 @@ pub struct HarnessSpec {
     /// transcript). Sourced from each CLI's real output, never guessed; text/usage
     /// extraction must still work under the upgraded format (verified live).
     pub events_format: Option<OutputFormat>,
+    /// How this harness's transcript shows its agent invoking a skill, read
+    /// into each result's `skills_invoked`. `None` until a transcript captured
+    /// from the real CLI proves a shape, and then the field reports `null`.
+    pub skill_invocation: Option<SkillInvocationShape>,
     /// Machine-readable format and grammar that exposes real provider request
     /// and tool interval boundaries. `None` is an explicit unsupported
     /// capability, not an alias for the default output format.
@@ -1016,6 +1021,7 @@ static REGISTRY: &[HarnessSpec] = &[
         // The default `json` result carries no transcript; `stream-json` emits the
         // Anthropic content-block stream oneharness normalizes into `events`.
         events_format: Some(OutputFormat::StreamJson),
+        skill_invocation: Some(SkillInvocationShape::SkillToolCall),
         // Claude stream-json exposes harness init and terminal aggregation, but
         // no provider-request start; neither is a valid model-latency boundary.
         telemetry: None,
@@ -1106,6 +1112,7 @@ static REGISTRY: &[HarnessSpec] = &[
         // `thread.started.thread_id` session handle and the `command_execution`
         // transcript, so `--events` needs no format upgrade.
         events_format: None,
+        skill_invocation: Some(SkillInvocationShape::SkillFileShown),
         telemetry: Some(TelemetrySpec {
             format: OutputFormat::Json,
             trace: TelemetryTrace::CodexJson,
@@ -1230,6 +1237,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::Json,
         // Default `json` (JSONL) already carries the `tool` parts, so no upgrade.
         events_format: None,
+        skill_invocation: None,
         telemetry: Some(TelemetrySpec {
             format: OutputFormat::Json,
             trace: TelemetryTrace::OpenCodeJson,
@@ -1332,6 +1340,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::Text,
         // Events pending investigation (see the events matrix).
         events_format: None,
+        skill_invocation: None,
         telemetry: None,
         supports_resume: true,
         session_formats: &[],
@@ -1430,6 +1439,7 @@ static REGISTRY: &[HarnessSpec] = &[
         // stream oneharness normalizes into `events` (its default text has no
         // transcript). Mapped to `--output-format stream-json` in `argv_qwen`.
         events_format: Some(OutputFormat::StreamJson),
+        skill_invocation: None,
         telemetry: None,
         supports_resume: true,
         session_formats: &[OutputFormat::StreamJson, OutputFormat::Json],
@@ -1521,6 +1531,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::Text,
         // Events pending investigation (see the events matrix).
         events_format: None,
+        skill_invocation: None,
         telemetry: None,
         supports_resume: true,
         session_formats: &[],
@@ -1609,6 +1620,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::Text,
         // Events pending investigation (see the events matrix).
         events_format: None,
+        skill_invocation: None,
         telemetry: None,
         supports_resume: true,
         session_formats: &[],
@@ -1697,6 +1709,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::StreamJson,
         // Default `stream-json` already carries the tool transcript, so no upgrade.
         events_format: None,
+        skill_invocation: None,
         telemetry: None,
         supports_resume: true,
         session_formats: &[OutputFormat::StreamJson],

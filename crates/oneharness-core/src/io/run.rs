@@ -2239,7 +2239,7 @@ fn run_inner(
             if spec.id == "claude-code"
                 && sealed.domain.declaration().billing
                     == Some(crate::domain::config::Billing::ApiKey)
-                && sealed.live.claude_billing_valid().is_err()
+                && sealed.live.claude_api_key_billing_valid().is_err()
             {
                 result.status = Status::Nonzero;
                 result.failure_kind = Some(signals::FailureKind::Billing);

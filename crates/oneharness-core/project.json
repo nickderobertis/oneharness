@@ -6,7 +6,7 @@
     "type:lib",
     "lang:rust"
   ],
-  "//": "llmlint: ignore-file[new_command_or_client_gets_its_own_project] Task items 3 and 6 and the one-crate boundary seam require the billing/store library and its tests in this engine project. JSON target siblings are interpreted as targets by Nx, so the existing single-rule file convention is the narrowest graph-valid marker. The engine. Its unit tests also pin the README, three docs, three live scripts and the CLI's clap source, so those are inputs of its `test` \u2014 which is why a change to any of them reaches the whole graph.",
+  "//": "llmlint: ignore-file[new_command_or_client_gets_its_own_project] The public domain billing/store API and stacked boundary integrations share the core crate by contract. Its tests read the README, docs, live scripts and CLI source listed in this project's inputs.",
   "implicitDependencies": [
     "harness-captures"
   ],

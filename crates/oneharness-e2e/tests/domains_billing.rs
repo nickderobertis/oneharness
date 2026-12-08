@@ -170,6 +170,21 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
         .unwrap()
         .contains("synthetic-subscription-prompt"));
 
+    for event in [
+        r#"{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY"}"#,
+        r#"{"type":"api-request-route","credential":"key"}"#,
+    ] {
+        let output = command.env("MOCK_STDOUT", event).output().unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["results"][0]["failure_kind"], "billing");
+        assert_eq!(report["results"].as_array().unwrap().len(), 1);
+        assert!(!scratch.join("later-spawned").exists());
+    }
+    command.env(
+        "MOCK_STDOUT",
+        r#"{"type":"result","result":"synthetic-reply"}"#,
+    );
+
     std::fs::write(&path, text.replace("domain = \"synthetic\"\n", "")).unwrap();
     std::fs::remove_file(&input).unwrap();
     command.env_remove("MOCK_BILLING_ACCOUNT");
@@ -255,24 +270,24 @@ cleared_domains = ["synthetic"]
             "{\"type\":\"api-request-route\",\"credential\":\"key\"}\n",
         )
         .unwrap();
-        assert!(live.claude_billing_valid().is_ok());
+        assert!(live.claude_api_key_billing_valid().is_ok());
         std::fs::write(
             &transcript,
             "{\"type\":\"api-request-route\",\"credential\":\"subscription\"}\n",
         )
         .unwrap();
-        assert!(live.claude_billing_valid().is_err());
+        assert!(live.claude_api_key_billing_valid().is_err());
         std::fs::remove_file(&transcript).unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/nonexistent-domain-transcript", &transcript).unwrap();
-            assert!(live.claude_billing_valid().is_err());
+            assert!(live.claude_api_key_billing_valid().is_err());
             std::fs::remove_file(&transcript).unwrap();
         }
         std::fs::write(&transcript, [0xff]).unwrap();
-        assert!(live.claude_billing_valid().is_err());
+        assert!(live.claude_api_key_billing_valid().is_err());
         std::fs::write(&transcript, "{malformed").unwrap();
-        assert!(live.claude_billing_valid().is_err());
+        assert!(live.claude_api_key_billing_valid().is_err());
         let second = prepare(&domain, "claude-code:api-key", &live, false).unwrap();
         assert_ne!(
             second

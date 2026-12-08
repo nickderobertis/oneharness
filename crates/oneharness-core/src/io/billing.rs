@@ -183,7 +183,7 @@ fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure>
 impl LiveArea {
     /// Refuse native transcript evidence contradicting the initialize gate.
     /// Never traverse links or return a file name or native diagnostic.
-    pub fn claude_billing_valid(&self) -> Result<(), BillingFailure> {
+    pub fn claude_api_key_billing_valid(&self) -> Result<(), BillingFailure> {
         fn visit(path: &std::path::Path) -> Result<(), BillingFailure> {
             use std::io::BufRead;
             for entry in std::fs::read_dir(path).map_err(|_| BillingFailure)? {

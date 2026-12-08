@@ -51,7 +51,11 @@ pub(crate) fn claude_route_does_not_contradict_subscription(event: &Value) -> bo
         return event.get("apiKeySource").is_none() || event["apiKeySource"] == "none";
     }
     if event["type"] == "api-request-route" {
-        return event["credential"] != "key";
+        // A route must name its credential: an absent, empty or non-string
+        // one is no evidence the request stayed off the API key.
+        return event["credential"]
+            .as_str()
+            .is_some_and(|credential| !credential.is_empty() && credential != "key");
     }
     true
 }

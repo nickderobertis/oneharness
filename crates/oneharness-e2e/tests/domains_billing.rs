@@ -185,6 +185,11 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
     for event in [
         r#"{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY"}"#,
         r#"{"type":"api-request-route","credential":"key"}"#,
+        // A route that does not name its credential proves nothing.
+        r#"{"type":"api-request-route"}"#,
+        r#"{"type":"api-request-route","credential":null}"#,
+        r#"{"type":"api-request-route","credential":7}"#,
+        r#"{"type":"api-request-route","credential":""}"#,
     ] {
         let output = command.env("MOCK_STDOUT", event).output().unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -192,6 +197,20 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
         assert_eq!(report["results"].as_array().unwrap().len(), 1);
         assert!(!scratch.join("later-spawned").exists());
     }
+    // A route naming a credential other than the key agrees with the domain.
+    let output = command
+        .env(
+            "MOCK_STDOUT",
+            concat!(
+                r#"{"type":"api-request-route","credential":"subscription"}"#,
+                "\n",
+                r#"{"type":"result","result":"synthetic-reply"}"#
+            ),
+        )
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["status"], "ok");
     command.env(
         "MOCK_STDOUT",
         r#"{"type":"result","result":"synthetic-reply"}"#,

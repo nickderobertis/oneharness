@@ -652,3 +652,47 @@ fn sealed_run_without_resolvable_history_refuses_before_spawn_and_recovers() {
     assert!(recovered.status.success(), "{recovered:?}");
     assert!(spawned.exists());
 }
+
+// Windows searches system directories before PATH; Unix can isolate lookup.
+#[cfg(unix)]
+#[test]
+fn interactive_billing_refuses_missing_http_client_and_seals_its_spawn_error() {
+    use oneharness_core::io::confidentiality::Domain;
+    let scratch = ScratchDir::new("billing-missing-client").unwrap();
+    let config = config(&scratch, "claude-code");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "interactive_billing_child"])
+        .env("BILLING_TEST_CONFIG", &config)
+        .env(
+            "ONEHARNESS_ANTHROPIC_KEY_CHECK_URL",
+            "http://127.0.0.1:1/v1/models",
+        )
+        .env("BILLING_VARIANT_KEY", "synthetic-key")
+        .env_remove("BILLING_TEST_SUCCESS")
+        .env("PATH", scratch.join("no-executables"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let parsed =
+        oneharness_core::domain::config::parse(&std::fs::read_to_string(config).unwrap()).unwrap();
+    let domain = Domain::from_config(&parsed).unwrap().unwrap();
+    let files: Vec<_> = std::fs::read_dir(domain.root().join("history/billing"))
+        .unwrap()
+        .collect();
+    assert_eq!(files.len(), 1);
+    let name = files[0].as_ref().unwrap().file_name();
+    let reference = format!("synthetic:billing/{}", name.to_str().unwrap())
+        .parse()
+        .unwrap();
+    let full = domain
+        .store()
+        .unwrap()
+        .get(&reference, "missing-client-test")
+        .unwrap();
+    let evidence: Value = serde_json::from_slice(&full).unwrap();
+    let error = evidence["error"].as_str().unwrap();
+    assert!(
+        error.contains("failed to spawn") && error.contains("curl"),
+        "{error}"
+    );
+}

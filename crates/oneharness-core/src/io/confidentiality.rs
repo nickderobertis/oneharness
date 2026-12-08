@@ -793,4 +793,20 @@ mod tests {
         }
         assert_eq!(store.audit().unwrap().len(), 2);
     }
+    #[test]
+    fn live_close_reports_directory_replacement_and_allows_recovery() {
+        let scratch = ScratchDir::new("domain-close-failure").unwrap();
+        let domain = domain(&scratch);
+        domain.init().unwrap();
+        let live = domain.open_live("cleanup").unwrap();
+        let path = live.path().to_path_buf();
+        fs::remove_dir_all(&path).unwrap();
+        fs::write(&path, "occupied").unwrap();
+        let error = live.close().unwrap_err();
+        assert!(matches!(error, DomainError::Io));
+        assert!(!error.to_string().contains(path.to_str().unwrap()));
+        fs::remove_file(&path).unwrap();
+        domain.open_live("cleanup").unwrap().close().unwrap();
+        assert!(!path.exists());
+    }
 }

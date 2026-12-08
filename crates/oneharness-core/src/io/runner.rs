@@ -881,6 +881,13 @@ where
                 if deliver_final_line(&mut pending, &mut on_line) == StreamStep::Stop {
                     break StreamEnd::Stopped;
                 }
+                // The initialize response arrives on stdout and nowhere else:
+                // once that pipe is closed the gate can never pass, so the
+                // child is torn down now rather than waited on. Waiting would
+                // hold only the job's own deadline, which an untimed run lacks.
+                if billing_gate && !billing_passed.get() {
+                    break StreamEnd::Stopped;
+                }
                 break match wait_or_cancel(&mut process, deadline, cancel) {
                     Wait::Exited(exit) => StreamEnd::Exited(exit),
                     Wait::TimedOut => StreamEnd::TimedOut,
@@ -1770,6 +1777,40 @@ mod billing_tests {
         assert_eq!(capture.error.as_deref(), Some("billing"));
         assert!(capture.duration_ms.unwrap() >= 10_000);
         assert!(!capture.stdout.contains("withheld-secret"));
+    }
+
+    #[test]
+    fn stdout_closed_before_initialize_ends_billing_while_the_child_lives() {
+        // The child reads the request, closes stdout without answering and
+        // stays alive. No deadline bounds an untimed run, so only the closed
+        // pipe itself can end it; both spawn paths share that gate.
+        for buffered in [false, true] {
+            let job = Job {
+                argv: vec![
+                    "sh".into(),
+                    "-c".into(),
+                    "read -r init; exec >&-; sleep 30".into(),
+                ],
+                cwd: None,
+                env: vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+                env_remove: vec![],
+                timeout: Duration::ZERO,
+                stdin: Some("withheld-secret".into()),
+            };
+            let capture = if buffered {
+                run_job(&job)
+            } else {
+                run_job_streaming(&job, |_| StreamStep::Continue)
+            };
+            assert_eq!(capture.status, Status::Nonzero);
+            assert_eq!(capture.error.as_deref(), Some("billing"));
+            assert!(
+                capture.duration_ms.unwrap() < 10_000,
+                "a closed stdout waited out a deadline: {:?}ms",
+                capture.duration_ms
+            );
+            assert!(!capture.stdout.contains("withheld-secret"));
+        }
     }
 
     #[test]

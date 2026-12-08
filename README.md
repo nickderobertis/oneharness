@@ -1710,7 +1710,11 @@ invalidating earlier ones):
 
   A harness identifies a skill by its directory, so the declared name is taken
   from the front matter the transcript itself shows, else from the `SKILL.md`
-  the transcript points at, read once the run has ended. When neither yields
+  the transcript points at, read once the run has ended. It is the string YAML
+  reads there, in whichever style it is written (plain, single- or
+  double-quoted, or a literal or folded block scalar), exactly as decoded: a
+  block scalar written `>` or `|` keeps its final line feed, and `>-` or `|-`
+  does not. When neither yields
   one (the file is gone, or declares no string `name`), the string is the name
   of the skill's directory, which is the same name for any skill following the
   Agent Skills rule that `name` matches its directory. A recognized invocation

@@ -286,6 +286,90 @@ fn a_skill_md_name_written_with_yaml_escapes_is_reported_decoded() {
     }
 }
 
+/// A name is reported as the string YAML reads, in whichever style the
+/// `SKILL.md` writes it: plain, single- or double-quoted, each also run over
+/// several lines, and a literal or folded block scalar under each chomping.
+/// Codex's transcript shows the front matter itself, read the same way; its
+/// lines are composed in the recorded shape, one `cat` per style.
+#[test]
+fn a_skill_md_name_is_reported_from_every_yaml_string_style() {
+    for (style, tide, tide_name, ledger, ledger_name) in [
+        (
+            "plain",
+            "name: tide-table",
+            "tide-table",
+            "name:\n  ledger\n  format # folded to one line",
+            "ledger format",
+        ),
+        (
+            "single-quoted",
+            "name: 'tide-table'",
+            "tide-table",
+            "name: 'the clerk''s\n\n  ledger'",
+            "the clerk's\nledger",
+        ),
+        (
+            "double-quoted",
+            "name: \"tide-table\"",
+            "tide-table",
+            "name: \"ledger-\\\n  format\\x21\"",
+            "ledger-format!",
+        ),
+        (
+            "literal",
+            "name: |-\n  tide-table",
+            "tide-table",
+            "name: |\n  ledger\n  format",
+            "ledger\nformat\n",
+        ),
+        (
+            "folded",
+            "name: >-\n  tide-table",
+            "tide-table",
+            "name: >\n  ledger\n  format",
+            "ledger format\n",
+        ),
+        (
+            "kept-and-indented",
+            "name: >+\n  tide-table\n",
+            "tide-table\n\n",
+            "name: |2-\n   ledger",
+            " ledger",
+        ),
+    ] {
+        let skill_md = |name: &str| format!("---\n{name}\ndescription: d\n---\n\nbody\n");
+        let expected = serde_json::json!([tide_name, ledger_name]);
+
+        let project = Project::new(&format!("claude-yaml-{style}"));
+        project.skill_md(".claude/skills", "tide-dir", &skill_md(tide));
+        project.skill_md(".claude/skills", "ledger-fmt", &skill_md(ledger));
+        assert_eq!(
+            project.skills_invoked("claude-code", &project.claude_recording()),
+            expected,
+            "claude-code {style}"
+        );
+
+        let shown = [
+            codex_command(
+                "cat skills/tide-dir/SKILL.md".into(),
+                &skill_md(tide),
+                "completed",
+            ),
+            codex_command(
+                "cat skills/ledger-fmt/SKILL.md".into(),
+                &skill_md(ledger),
+                "completed",
+            ),
+        ]
+        .join("\n");
+        assert_eq!(
+            Project::new(&format!("codex-yaml-{style}")).skills_invoked("codex", &shown),
+            expected,
+            "codex {style}"
+        );
+    }
+}
+
 /// A `SKILL.md` that is there and declares no string `name` leaves the skill
 /// under its directory name, as one that is no regular file does.
 #[test]

@@ -109,49 +109,135 @@ pub fn in_first_use_order(names: impl IntoIterator<Item = String>) -> Vec<String
 /// The name a front-matter block declares, reading `lines` from just past the
 /// block's opening `---` through its closing one.
 fn front_matter_name<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<String> {
-    let mut name = None;
+    let mut block: Vec<&'a str> = Vec::new();
     for line in lines {
         if line.trim_end() == "---" {
-            return name;
+            let (at, value) = block
+                .iter()
+                .enumerate()
+                .find_map(|(at, line)| Some((at, name_key(line)?)))?;
+            return string_value(value, &block[at + 1..]);
         }
-        if name.is_none() {
-            name = line
-                .strip_prefix("name:")
-                .filter(|value| value.is_empty() || value.starts_with([' ', '\t']))
-                .and_then(string_scalar);
-        }
+        block.push(line);
     }
     None
 }
 
-/// A YAML value that is one string on one line: a quoted scalar, decoded, or
-/// a plain scalar up to its ` #` comment that YAML would not read as a null,
-/// boolean, number, collection, block scalar, alias or tag. Anything else
-/// yields `None`, and the skill keeps its directory's name.
-fn string_scalar(value: &str) -> Option<String> {
-    let value = value.trim();
-    let name = match value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
-        Some(quote) => {
-            let (contents, after) = quoted_scalar(&value[1..], quote)?;
-            let after = after.trim_start();
-            if !(after.is_empty() || after.starts_with('#')) {
+/// What follows the colon of a line that opens a top-level `name` key, plain
+/// or quoted.
+fn name_key<'a>(line: &&'a str) -> Option<&'a str> {
+    let after = ["name", "\"name\"", "'name'"]
+        .iter()
+        .find_map(|key| line.strip_prefix(key))?;
+    let value = after.trim_start_matches([' ', '\t']).strip_prefix(':')?;
+    (value.is_empty() || value.starts_with([' ', '\t'])).then_some(value)
+}
+
+/// The tags that make YAML read a scalar as a string whatever it looks like.
+const STRING_TAGS: [&str; 2] = ["!!str", "!<tag:yaml.org,2002:str>"];
+
+/// The string a top-level key's value is, when YAML reads it as one, exactly
+/// as YAML decodes it: a plain, single- or double-quoted scalar, folded over
+/// the lines it spans, or a literal or folded block scalar. `first` is the
+/// rest of the key's line and `following` the block's lines after it, where
+/// the value may also begin. `None` for an empty string and for any value
+/// YAML reads otherwise (a null, boolean, number, collection or alias), and
+/// the skill keeps its directory's name.
+fn string_value<'a>(first: &'a str, following: &[&'a str]) -> Option<String> {
+    let mut rest = first.trim();
+    let mut following = following.iter().copied();
+    let mut tagged_string = false;
+    loop {
+        let (word, after) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
+        if rest.is_empty() || rest.starts_with('#') {
+            let line = following.by_ref().find(|line| {
+                let line = line.trim();
+                !(line.is_empty() || line.starts_with('#'))
+            })?;
+            if !line.starts_with([' ', '\t']) {
                 return None;
             }
-            contents
+            rest = line.trim();
+        } else if word.len() > 1 && word.starts_with('&') {
+            rest = after.trim_start();
+        } else if STRING_TAGS.contains(&word) {
+            tagged_string = true;
+            rest = after.trim_start();
+        } else {
+            break;
         }
-        None => {
-            let plain = value.split(" #").next().unwrap_or(value).trim_end();
-            let not_a_string = plain
-                .starts_with(['[', '{', '|', '>', '&', '*', '!', '%', '@', '`', '#'])
-                || plain.contains(": ")
-                || is_yaml_non_string(plain);
-            if not_a_string {
+    }
+    let name = match rest.chars().next()? {
+        quote @ ('"' | '\'') => quoted_scalar(&rest[1..], following, quote)?,
+        style @ ('|' | '>') => block_scalar(&rest[1..], following, style == '>')?,
+        _ => {
+            let plain = plain_scalar(rest, following)?;
+            if !tagged_string && is_yaml_non_string(&plain) {
                 return None;
             }
-            plain.to_string()
+            plain
         }
     };
-    (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
+    (!name.is_empty()).then_some(name)
+}
+
+/// `breaks` blank lines between two lines of a flow scalar, as YAML folds
+/// them: a lone line break is a space, and each blank line a line feed.
+fn push_fold(scalar: &mut String, breaks: usize) {
+    if breaks == 0 {
+        scalar.push(' ');
+    } else {
+        scalar.push_str(&"\n".repeat(breaks));
+    }
+}
+
+/// A YAML plain scalar opening with `first` and continuing over each indented
+/// line of `following`, up to a ` #` comment. `None` when it opens as a
+/// collection, block scalar, alias or tag, or holds a mapping's `: `.
+fn plain_scalar<'a>(first: &'a str, following: impl Iterator<Item = &'a str>) -> Option<String> {
+    let opens_an_entry = ["-", "?", ":"].iter().any(|indicator| {
+        first
+            .strip_prefix(indicator)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    });
+    if opens_an_entry
+        || first.starts_with([
+            '[', ']', '{', '}', ',', '|', '>', '&', '*', '!', '%', '@', '`', '#',
+        ])
+    {
+        return None;
+    }
+    let continued =
+        following.take_while(|line| line.starts_with([' ', '\t']) || line.trim().is_empty());
+    let mut scalar = String::new();
+    let mut breaks = 0;
+    for line in std::iter::once(first).chain(continued) {
+        let line = line.trim();
+        if line.is_empty() {
+            breaks += 1;
+            continue;
+        }
+        if line.starts_with('#') {
+            break;
+        }
+        let comment = line
+            .match_indices('#')
+            .map(|(at, _)| at)
+            .find(|at| line[..*at].ends_with([' ', '\t']));
+        let text = comment.map_or(line, |at| line[..at].trim_end());
+        if text.contains(": ") || text.contains(":\t") || text.ends_with(':') {
+            return None;
+        }
+        if !scalar.is_empty() {
+            push_fold(&mut scalar, breaks);
+        }
+        scalar.push_str(text);
+        breaks = 0;
+        if comment.is_some() {
+            break;
+        }
+    }
+    Some(scalar)
 }
 
 /// Whether YAML's core schema reads the plain scalar `plain` as a null, a
@@ -178,27 +264,79 @@ fn is_yaml_non_string(plain: &str) -> bool {
 }
 
 /// The decoded contents of a YAML quoted scalar whose opening `quote` was just
-/// read, and the text after its closing quote. A single-quoted scalar spells a
-/// quote as two; a double-quoted one uses YAML's backslash escapes. `None`
-/// when it never closes or holds an escape YAML does not define.
-fn quoted_scalar(rest: &str, quote: char) -> Option<(String, &str)> {
+/// read: `first` is the rest of that line, and the scalar may run on over
+/// the lines of `following`, folded. `None` when it never closes, holds
+/// an escape YAML does not define, or is followed by anything but a comment.
+fn quoted_scalar<'a>(
+    first: &'a str,
+    mut following: impl Iterator<Item = &'a str>,
+    quote: char,
+) -> Option<String> {
     let mut contents = String::new();
-    let mut chars = rest.char_indices();
+    let mut line = first;
+    loop {
+        match quoted_line(line, quote, &mut contents)? {
+            QuotedLine::Closed(after) => {
+                let after = after.trim_start();
+                return (after.is_empty() || after.starts_with('#')).then_some(contents);
+            }
+            QuotedLine::Open { escaped_break } => {
+                let mut breaks = 0;
+                line = loop {
+                    let next = following.next()?;
+                    if !next.trim().is_empty() {
+                        break next.trim_start();
+                    }
+                    breaks += 1;
+                };
+                if escaped_break {
+                    contents.push_str(&"\n".repeat(breaks));
+                } else {
+                    push_fold(&mut contents, breaks);
+                }
+            }
+        }
+    }
+}
+
+/// How one line of a quoted scalar ended.
+enum QuotedLine<'a> {
+    /// At the closing quote, with the text after it.
+    Closed(&'a str),
+    /// Still open; a double-quoted line ending in `\` escapes its line break.
+    Open { escaped_break: bool },
+}
+
+/// Decodes one `line` of a quoted scalar into `contents`. A single-quoted
+/// scalar spells a quote as two; a double-quoted one uses YAML's backslash
+/// escapes. A line left open loses its trailing white space, as YAML folds it.
+/// `None` for an escape YAML does not define.
+fn quoted_line<'a>(line: &'a str, quote: char, contents: &mut String) -> Option<QuotedLine<'a>> {
+    let mut kept = contents.len();
+    let mut chars = line.char_indices();
     while let Some((at, c)) = chars.next() {
         if c == quote {
-            let after = &rest[at + c.len_utf8()..];
+            let after = &line[at + c.len_utf8()..];
             if quote == '\'' && after.starts_with('\'') {
                 chars.next();
                 contents.push('\'');
+                kept = contents.len();
                 continue;
             }
-            return Some((contents, after));
+            return Some(QuotedLine::Closed(after));
         }
         if c != '\\' || quote == '\'' {
             contents.push(c);
+            if !matches!(c, ' ' | '\t') {
+                kept = contents.len();
+            }
             continue;
         }
-        let (_, escape) = chars.next()?;
+        let Some((_, escape)) = chars.next() else {
+            return Some(QuotedLine::Open {
+                escaped_break: true,
+            });
+        };
         let code_point = |digits: usize, chars: &mut std::str::CharIndices<'_>| {
             let hex: String = chars.by_ref().take(digits).map(|(_, c)| c).collect();
             (hex.len() == digits)
@@ -226,8 +364,106 @@ fn quoted_scalar(rest: &str, quote: char) -> Option<(String, &str)> {
             'U' => code_point(8, &mut chars)?,
             _ => return None,
         });
+        kept = contents.len();
     }
-    None
+    contents.truncate(kept);
+    Some(QuotedLine::Open {
+        escaped_break: false,
+    })
+}
+
+/// A YAML block scalar, literal (`|`) or `folded` (`>`), whose indicator was
+/// just read: `header` is the rest of that line (an indentation digit, a
+/// chomping `+` or `-`, a comment) and the content is the lines of `following`
+/// indented under the key. Chomping decides the line feeds it ends with: none
+/// for `-`, every one written for `+`, else one. `None` for a header YAML
+/// does not define.
+fn block_scalar<'a>(
+    header: &str,
+    following: impl Iterator<Item = &'a str>,
+    folded: bool,
+) -> Option<String> {
+    let mut chomp = None;
+    let mut indent = None;
+    let mut rest = header;
+    while let Some(c) = rest.chars().next().filter(|c| !c.is_whitespace()) {
+        match c {
+            '+' | '-' if chomp.is_none() => chomp = Some(c),
+            '1'..='9' if indent.is_none() => indent = c.to_digit(10).map(|n| n as usize),
+            _ => return None,
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    if !(rest.trim_start().is_empty() || rest.trim_start().starts_with('#')) {
+        return None;
+    }
+
+    let mut lines: Vec<&str> = Vec::new();
+    for line in following {
+        let blank = line.trim().is_empty();
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        let width = match indent {
+            Some(width) => width,
+            None if blank => {
+                lines.push("");
+                continue;
+            }
+            // The first line with text sets the indentation.
+            None => *indent.insert(spaces),
+        };
+        if spaces >= width && width > 0 {
+            lines.push(&line[width..]);
+        } else if blank {
+            lines.push("");
+        } else {
+            break;
+        }
+    }
+    let trailing = lines
+        .iter()
+        .rev()
+        .take_while(|line| line.is_empty())
+        .count();
+    let body = &lines[..lines.len() - trailing];
+    let mut scalar = if folded {
+        folded_lines(body)
+    } else {
+        body.join("\n")
+    };
+    let final_breaks = match chomp {
+        Some('-') => 0,
+        Some(_) => trailing + usize::from(!body.is_empty()),
+        None => usize::from(!body.is_empty()),
+    };
+    scalar.push_str(&"\n".repeat(final_breaks));
+    Some(scalar)
+}
+
+/// The lines of a folded block scalar joined as YAML folds them: a line break
+/// between two lines of text is a space and each blank line between them a
+/// line feed, while a line indented further keeps every break around it.
+fn folded_lines(body: &[&str]) -> String {
+    let further_indented = |line: &str| line.starts_with([' ', '\t']);
+    let mut scalar = String::new();
+    let mut previous: Option<&str> = None;
+    let mut breaks = 0;
+    for line in body {
+        if line.is_empty() {
+            breaks += 1;
+            continue;
+        }
+        match previous {
+            None => scalar.push_str(&"\n".repeat(breaks)),
+            Some(previous) if further_indented(previous) || further_indented(line) => {
+                scalar.push_str(&"\n".repeat(breaks + 1));
+            }
+            Some(_) => push_fold(&mut scalar, breaks),
+        }
+        scalar.push_str(line);
+        previous = Some(line);
+        breaks = 0;
+    }
+    scalar
 }
 
 /// The name each front-matter block in `text` declares, in order. A block
@@ -685,13 +921,16 @@ mod tests {
                 "---\nname: \"nb\\_sp\\ l\\L\\P\"\n---\n",
                 Some("nb\u{a0}sp l\u{2028}\u{2029}"),
             ),
-            ("---\nname: \"next\\Nline\"\n---\n", None),
+            ("---\nname: \"next\\Nline\"\n---\n", Some("next\u{85}line")),
             (
                 "---\nname: 'it''s \\u002d raw'\n---\n",
                 Some("it's \\u002d raw"),
             ),
-            ("---\nname: \"tab\\there\"\n---\n", None),
-            ("---\nname: \"\\0\\a\\b\\n\\v\\f\\r\\e\"\n---\n", None),
+            ("---\nname: \"tab\\there\"\n---\n", Some("tab\there")),
+            (
+                "---\nname: \"\\0\\a\\b\\n\\v\\f\\r\\e\"\n---\n",
+                Some("\0\u{7}\u{8}\n\u{b}\u{c}\r\u{1b}"),
+            ),
             ("---\nname: \"bad \\q escape\"\n---\n", None),
             ("---\nname: \"short \\u00\"\n---\n", None),
             ("---\nname: \"not hex \\uzzzz\"\n---\n", None),
@@ -706,7 +945,6 @@ mod tests {
             ("---\nname:glued\n---\n", None),
             ("---\nname: [a, b]\n---\n", None),
             ("---\nname: {a: b}\n---\n", None),
-            ("---\nname: |\n  block\n---\n", None),
             ("---\nname: key: value\n---\n", None),
             ("---\nname: # only a comment\n---\n", None),
             ("---\nname: never-closed\n", None),
@@ -715,6 +953,89 @@ mod tests {
         ] {
             assert_eq!(declared_name(text).as_deref(), name, "{text:?}");
         }
+    }
+
+    /// Each style YAML writes a string in, over the lines it may span, read
+    /// as the string YAML decodes it to.
+    #[test]
+    fn a_name_is_read_in_every_yaml_string_style() {
+        for (value, name) in [
+            // Plain, folded over its indented lines.
+            (" tide-table", Some("tide-table")),
+            ("\n  tide-table", Some("tide-table")),
+            ("\n\n  # the name\n  tide-table", Some("tide-table")),
+            (" tide\n  table", Some("tide table")),
+            (" tide\n\n\n  table # c\n  ignored", Some("tide\n\ntable")),
+            (" tide\n  # c\n  ignored", Some("tide")),
+            (" tide#table", Some("tide#table")),
+            (" -dash ?q :c", Some("-dash ?q :c")),
+            (" tide\n  key: value", None),
+            (" tide:", None),
+            (" - item", None),
+            ("\n  - item", None),
+            (" -", None),
+            (" ? key", None),
+            ("\n  nested: value", None),
+            ("\n# only a comment", None),
+            (" *alias", None),
+            // Tags and anchors.
+            (" !!str 123", Some("123")),
+            (" !<tag:yaml.org,2002:str> true", Some("true")),
+            (" &anchor tide-table", Some("tide-table")),
+            (" &anchor !!str\n  tide-table", Some("tide-table")),
+            (" !!int 7", None),
+            (" !!str", None),
+            // Single-quoted.
+            (" 'tide-table'", Some("tide-table")),
+            ("\n  'tide-table'", Some("tide-table")),
+            (" 'tide \n  table'", Some("tide table")),
+            (" 'tide\n\n  it''s\n  table'  # c", Some("tide\nit's table")),
+            (" 'tide\ntable'", Some("tide table")),
+            (" 'tide'#glued", Some("tide")),
+            // Double-quoted.
+            (" \"tide-table\"", Some("tide-table")),
+            (" \"tide \t\n   table\"", Some("tide table")),
+            (" \"tide\\t\n  table\"", Some("tide\t table")),
+            (" \"tide-\\\n  table\"", Some("tide-table")),
+            (" \"tide \\\n\n  table\"", Some("tide \ntable")),
+            (" \"tide\n \n\n  table\"", Some("tide\n\ntable")),
+            (" \"tide\n  table", None),
+            // Literal block scalars.
+            (" |\n  tide-table", Some("tide-table\n")),
+            (" |-\n  tide-table", Some("tide-table")),
+            (" |+\n  tide-table\n", Some("tide-table\n\n")),
+            (
+                " |-\n  tide\n   table\n\n  end\n",
+                Some("tide\n table\n\nend"),
+            ),
+            (" |2-\n   tide", Some(" tide")),
+            (" |-2 # c\n   tide", Some(" tide")),
+            (" |-\n\n  tide", Some("\ntide")),
+            (" |-\n  tide\n \n  table", Some("tide\n\ntable")),
+            (" |+\n", Some("\n")),
+            (" |", None),
+            (" |-\n\ttabbed", None),
+            (" |x\n  tide", None),
+            (" |--\n  tide", None),
+            (" |- text\n  tide", None),
+            // Folded block scalars.
+            (" >-\n  tide-table", Some("tide-table")),
+            (" >\n  tide-table", Some("tide-table\n")),
+            (" >+\n  tide-table\n", Some("tide-table\n\n")),
+            (" >-\n  tide\n  table", Some("tide table")),
+            (" >-\n  tide\n\n\n  table", Some("tide\n\ntable")),
+            (" >-\n  tide\n   more\n  table", Some("tide\n more\ntable")),
+            (" >-\n\n  tide", Some("\ntide")),
+            (" >1-\n  tide", Some(" tide")),
+        ] {
+            let closed = format!("---\nname:{value}\ndescription: d\n---\nbody\n");
+            assert_eq!(declared_name(&closed).as_deref(), name, "{closed:?}");
+        }
+        for key in ["\"name\"", "'name'", "name \t"] {
+            let text = format!("---\n{key}: tide-table\n---\n");
+            assert_eq!(declared_name(&text).as_deref(), Some("tide-table"));
+        }
+        assert_eq!(declared_name("---\nnames: tide-table\n---\n"), None);
     }
 
     #[test]

@@ -109,3 +109,50 @@ fn domains_config_refuses_every_offending_entry_before_run() {
         }
     }
 }
+
+#[test]
+fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
+    let scratch = ScratchDir::new("domains-config-spawn").unwrap();
+    let path = scratch.join("role.toml");
+    let source = policy(&scratch)
+        .replace(
+            "\"codex:s1\", \"claude-code:s2\", \"claude-code\"",
+            "\"claude-code:s1\"",
+        )
+        .replace(
+            "[harness.claude-code.variant.s1]",
+            "[harness.claude-code.variant.s1]\nbin = 'subscription-must-not-spawn'",
+        )
+        .replace(
+            "[harness.claude-code.variant.k]",
+            &format!(
+                "[harness.claude-code.variant.k]\nbin = '{}'",
+                bin("oneharness-mock-harness").display()
+            ),
+        );
+    std::fs::write(&path, format!("domain = 'synthetic'\n{source}")).unwrap();
+    std::fs::write(scratch.join("key"), [7u8; 32]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(scratch.join("key"), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    let output = Command::new(bin("oneharness"))
+        .args(["run", "--config"]).arg(&path)
+        .args(["--prompt", "synthetic", "--format", "json", "--timeout", "5"])
+        .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
+        .env_remove("ONEHARNESS_HARNESSES").env_remove("ONEHARNESS_ALL")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
+        .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["harness_id"], "claude-code:k");
+    assert_eq!(report["results"][0]["status"], "ok");
+}

@@ -566,6 +566,154 @@ fn keyring_provider_child() {
     }
 }
 
+/// A domain's declared `key` decides which key store it resolves to: the
+/// keyring store for `{ keyring = { service, account } }`, the key-file store
+/// for `{ file }` and `{ file_from }`. In its own process, because the keyring
+/// crate's provider is process-global.
+#[test]
+fn key_store_resolution_follows_the_declared_key_in_isolated_process() {
+    let scratch = ScratchDir::new("domain-key-store").unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--ignored", "--exact", "key_store_resolution_child"]);
+    // The real loader reads the environment too: none of the host's
+    // `ONEHARNESS_*` settings may reshape (or switch off) what it loads here.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("ONEHARNESS_") {
+            child.env_remove(name);
+        }
+    }
+    let output = child
+        .env("SYNTHETIC_KEY_STORE_SCRATCH", &*scratch)
+        .env(
+            "SYNTHETIC_DOMAIN_KEY_FILE",
+            scratch.join("from-variable.key"),
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+#[ignore = "provider override is isolated by key_store_resolution_follows_the_declared_key_in_isolated_process"]
+fn key_store_resolution_child() {
+    use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
+    use oneharness_core::io::confidentiality::DomainKey;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    // Unless a caller swaps the provider, the keyring store is this platform's
+    // credential service (Windows' Credential Manager is pinned beside the
+    // store, where a non-unix target compiles).
+    let native = keyring::default::default_credential_builder();
+    #[cfg(target_os = "linux")]
+    assert!(native
+        .as_any()
+        .is::<keyring::secret_service::SsCredentialBuilder>());
+    #[cfg(target_os = "macos")]
+    assert!(native.as_any().is::<keyring::macos::MacCredentialBuilder>());
+    drop(native);
+
+    /// Every `(service, account)` the keyring store was asked for.
+    static ASKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    const KEYRING_KEY: [u8; 32] = [9; 32];
+    struct Recorder;
+    impl CredentialBuilderApi for Recorder {
+        fn build(
+            &self,
+            _: Option<&str>,
+            service: &str,
+            account: &str,
+        ) -> keyring::Result<Box<Credential>> {
+            ASKED
+                .lock()
+                .unwrap()
+                .push((service.to_string(), account.to_string()));
+            let mock = keyring::mock::MockCredential::default();
+            mock.set_secret(&KEYRING_KEY)?;
+            Ok(Box::new(mock))
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    keyring::set_default_credential_builder(Box::new(Recorder));
+
+    let scratch =
+        std::path::PathBuf::from(std::env::var_os("SYNTHETIC_KEY_STORE_SCRATCH").unwrap());
+    let declared_key = scratch.join("declared.key");
+    let variable_key =
+        std::path::PathBuf::from(std::env::var_os("SYNTHETIC_DOMAIN_KEY_FILE").unwrap());
+    let config = scratch.join("oneharness.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[domains.in-keyring]\nroot = '{root}/in-keyring'\n\
+             key = {{ keyring = {{ service = 'synthetic-key-service', account = 'synthetic-key-account' }} }}\n\
+             [domains.in-file]\nroot = '{root}/in-file'\nkey = {{ file = '{file}' }}\n\
+             [domains.in-variable]\nroot = '{root}/in-variable'\n\
+             key = {{ file_from = 'SYNTHETIC_DOMAIN_KEY_FILE' }}\n",
+            root = scratch.display(),
+            file = declared_key.display(),
+        ),
+    )
+    .unwrap();
+    let loaded = oneharness_core::io::config::load(&[config], false, &scratch).unwrap();
+    let domain =
+        |name: &str| Domain::new(name.to_string(), loaded.config.domains[name].clone()).unwrap();
+    // What a store sealed reads back under `key`, and under no other.
+    let opens_with = |domain: &Domain, key: [u8; 32]| {
+        let reference = domain
+            .store()
+            .unwrap()
+            .put("history", "id", b"key-store-content")
+            .unwrap();
+        let read = |key| {
+            domain
+                .store_with(DomainKey::from_bytes(key))
+                .unwrap()
+                .get(&reference, "key-store-reader")
+        };
+        let mut other = key;
+        other[0] ^= 1;
+        assert!(read(other).is_err());
+        assert_eq!(read(key).unwrap(), b"key-store-content");
+    };
+
+    // The keyring declaration: the key is the one the credential service holds
+    // under exactly the declared service and account, and no key file exists.
+    let keyring = domain("in-keyring");
+    keyring.init().unwrap_err(); // an entry already there is never overwritten
+    opens_with(&keyring, KEYRING_KEY);
+    let asked = std::mem::take(&mut *ASKED.lock().unwrap());
+    assert!(!asked.is_empty());
+    for pair in asked {
+        assert_eq!(
+            pair,
+            (
+                "synthetic-key-service".to_string(),
+                "synthetic-key-account".to_string()
+            )
+        );
+    }
+    assert!(!declared_key.exists() && !variable_key.exists());
+
+    // The two key-file declarations: `init` writes the key at the declared path
+    // (literal, or the one the variable holds), owner-only, the store opens
+    // with that file's bytes, and the credential service is never consulted.
+    for (name, key_file) in [("in-file", &declared_key), ("in-variable", &variable_key)] {
+        let domain = domain(name);
+        domain.init().unwrap();
+        let key: [u8; 32] = std::fs::read(key_file).unwrap().try_into().unwrap();
+        assert_eq!(
+            std::fs::metadata(key_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_ne!(key, KEYRING_KEY);
+        opens_with(&domain, key);
+    }
+    assert_eq!(*ASKED.lock().unwrap(), Vec::new());
+}
+
 #[test]
 fn event_wire_fields_match_schema_and_shape_counts_unicode() {
     use oneharness_core::domain::events::ToolCategory;

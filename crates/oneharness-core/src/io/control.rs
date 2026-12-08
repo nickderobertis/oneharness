@@ -2325,7 +2325,7 @@ mod imp {
     /// listening on it, so two concurrent runs of the same session name cannot
     /// silently steal each other's address.
     pub fn bind(path: &Path, starts_on: ControlShape) -> io::Result<ControlListener> {
-        bind_at(path, starts_on, false)
+        bind_at(path, starts_on, SocketPlacement::Shared)
     }
 
     /// [`bind`] for a sealed run, whose socket sits inside its domain's live
@@ -2333,7 +2333,7 @@ mod imp {
     /// rather than refused, because the root's depth is the domain's and no
     /// session name can buy it back.
     pub fn bind_sealed(path: &Path, starts_on: ControlShape) -> io::Result<ControlListener> {
-        bind_at(path, starts_on, true)
+        bind_at(path, starts_on, SocketPlacement::Sealed)
     }
 
     /// A short, private name for a directory whose own path is too long to
@@ -2422,7 +2422,23 @@ mod imp {
         Ok((address, Some(alias)))
     }
 
-    fn bind_at(path: &Path, starts_on: ControlShape, sealed: bool) -> io::Result<ControlListener> {
+    /// Where a control socket lives, which decides how its address is checked
+    /// and reached.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum SocketPlacement {
+        /// In the shared session store. Its path is the address a supervisor
+        /// is told, so one past the platform's limit is refused by name.
+        Shared,
+        /// Under a confidentiality domain's root, whose depth nobody chose.
+        /// It binds and is dialled through a short alias of its directory.
+        Sealed,
+    }
+
+    fn bind_at(
+        path: &Path,
+        starts_on: ControlShape,
+        placement: SocketPlacement,
+    ) -> io::Result<ControlListener> {
         // Canonicalize the directory before binding: the socket path is an
         // address handed to a *different* process, and a relative one resolves
         // differently depending on where that process runs.
@@ -2443,7 +2459,7 @@ mod imp {
         // re-checked on what will actually be bound. Said in the same words as
         // the pre-spawn refusal rather than as the kernel's bare
         // `ENAMETOOLONG`, which names no limit and suggests no remedy.
-        if !sealed {
+        if placement == SocketPlacement::Shared {
             crate::domain::control::socket_address_within_limit(path).map_err(|too_long| {
                 // The caller's diagnostic already names the path, so this states only
                 // what resolving it changed: the budget, and the length that broke it.
@@ -2591,7 +2607,7 @@ mod imp {
         request: &ControlRequest,
         observe: impl FnOnce(&str),
     ) -> ControlResponse {
-        send_at(path, false, request, observe)
+        send_at(path, SocketPlacement::Shared, request, observe)
     }
 
     /// [`send_observed`] to a socket [`bind_sealed`] bound: dialled through a
@@ -2601,20 +2617,21 @@ mod imp {
         request: &ControlRequest,
         observe: impl FnOnce(&str),
     ) -> ControlResponse {
-        send_at(path, true, request, observe)
+        send_at(path, SocketPlacement::Sealed, request, observe)
     }
 
     fn send_at(
         path: &Path,
-        sealed: bool,
+        placement: SocketPlacement,
         request: &ControlRequest,
         observe: impl FnOnce(&str),
     ) -> ControlResponse {
         use std::io::{BufRead, BufReader, Read, Write};
-        let connected = if sealed {
-            short_address(path).and_then(|(address, _alias)| UnixStream::connect(address))
-        } else {
-            UnixStream::connect(path)
+        let connected = match placement {
+            SocketPlacement::Sealed => {
+                short_address(path).and_then(|(address, _alias)| UnixStream::connect(address))
+            }
+            SocketPlacement::Shared => UnixStream::connect(path),
         };
         let mut stream = match connected {
             Ok(stream) => stream,

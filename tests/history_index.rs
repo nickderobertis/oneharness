@@ -396,7 +396,7 @@ fn the_contract_documents_exactly_the_fields_each_entry_serializes() {
     });
     // Fully populated, so every optional field is on the wire.
     let run = HistoryIndexEntry::Run(RunIndexEntry {
-        domain: None,
+        domain: Some("sealed".to_string()),
         schema_version: INDEX_SCHEMA_VERSION.to_string(),
         history_id: id,
         session_path: "p/s.jsonl".parse().unwrap(),
@@ -409,7 +409,7 @@ fn the_contract_documents_exactly_the_fields_each_entry_serializes() {
         span,
     });
     let event = HistoryIndexEntry::Event(EventIndexEntry {
-        domain: None,
+        domain: Some("sealed".to_string()),
         schema_version: INDEX_SCHEMA_VERSION.to_string(),
         run_id: id,
         event_index: 0,

@@ -1,5 +1,11 @@
 {
   "schema_version": "0.19",
+  "domain": {
+    "value": null,
+    "source": null
+  },
+  "domains": {},
+  "domain_replacements": [],
   "config_files": [
     "<dir>/base.toml",
     "<dir>/single.toml",
@@ -218,6 +224,14 @@
       "env": {},
       "variant": {
         "lean": {
+          "billing": {
+            "value": null,
+            "source": null
+          },
+          "cleared_domains": {
+            "value": null,
+            "source": null
+          },
           "model": {
             "value": null,
             "source": null

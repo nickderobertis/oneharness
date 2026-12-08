@@ -110,6 +110,7 @@ POPULATED: dict[str, Any] = {
     "control": True,
     "cwd": "/nowhere",
     "denyIfContains": "rm -rf",
+    "domain": "sealed",
     "env": {"MOCK_STDOUT": "hi"},
     "event": "{}",
     "events": True,
@@ -136,6 +137,7 @@ POPULATED: dict[str, Any] = {
     "mode": "bypass",
     "model": "gpt-5",
     "models": ["gpt-5"],
+    "name": "sealed",
     "noConfig": False,
     "noHistory": False,
     "noMcp": True,
@@ -1519,23 +1521,36 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             # `gate`/`mock` take their event on stdin rather than in argv.
             names = {binding["option"] for binding in capability["bindings"]}
             names.update(INPUT_KEYS[root][key] for key in SCHEMAS[root].get("required", []))
-            populated = {inverse.get(name, name): POPULATED[name] for name in names}
-            # Every option at once is a legal *document* but not a legal *call*:
-            # the manifest annotates mutually exclusive pairs `refuse`, and a
-            # caller setting both halves is the contradiction the client now
-            # rejects. So the contract is still walked over everything, while the
-            # argv walk drops the suppressed half of each refusing pair — the
-            # request the CLI itself would accept.
+            # A sealed read is its own arm of the lookup union, closed to every
+            # ordinary selector, so "every option at once" is two documents
+            # there: the sealed arm's own fields, and everything else. Between
+            # them each bound option is still walked exactly once or more.
+            sealed = SCHEMAS[root].get("$defs", {}).get("DomainHistoryLookup")
+            if sealed is None:
+                documents = [names]
+            else:
+                arm = {INPUT_KEYS[root][key] for key in sealed["properties"]}
+                documents = [names & arm, names - {"domain"}]
+                self.assertEqual(names, documents[0] | documents[1])
             bound = {binding["option"]: binding for binding in capability["bindings"]}
-            renderable = {
-                inverse.get(name, name): POPULATED[name]
-                for name in names
-                if not _contradicts(bound, name)
-            }
-            with self.subTest(method=method):
-                self.assertEqual(_validate(root, populated, "populated options"), populated)
-                rendered = _capability_arguments(method, _input(root, renderable, "populated"))
-                self.assertEqual(rendered[: len(capability["argv"])], capability["argv"])
+            for document in documents:
+                populated = {inverse.get(name, name): POPULATED[name] for name in document}
+                # Every option at once is a legal *document* but not a legal
+                # *call*: the manifest annotates mutually exclusive pairs
+                # `refuse`, and a caller setting both halves is the
+                # contradiction the client now rejects. So the contract is still
+                # walked over everything, while the argv walk drops the
+                # suppressed half of each refusing pair — the request the CLI
+                # itself would accept.
+                renderable = {
+                    inverse.get(name, name): POPULATED[name]
+                    for name in document
+                    if not _contradicts(bound, name)
+                }
+                with self.subTest(method=method, options=sorted(document)):
+                    self.assertEqual(_validate(root, populated, "populated options"), populated)
+                    rendered = _capability_arguments(method, _input(root, renderable, "populated"))
+                    self.assertEqual(rendered[: len(capability["argv"])], capability["argv"])
 
     async def test_additive_output_fields_are_preserved(self) -> None:
         """Accept a newer compatible CLI response without erasing its additions."""

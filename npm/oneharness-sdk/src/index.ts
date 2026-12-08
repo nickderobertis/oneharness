@@ -1033,7 +1033,12 @@ export class OneHarness {
 	): Promise<HistoryShowEntries>;
 	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string>;
 	async history(lookup: HistoryLookup): Promise<HistoryShowEntries | string> {
-		if ("domain" in lookup && lookup.domain !== undefined) {
+		// An untyped caller can hand over anything; only an object can name a
+		// domain, and everything else falls through to the contract's refusal.
+		const named: unknown = lookup;
+		const hasDomain =
+			typeof named === "object" && named !== null && "domain" in named;
+		if (hasDomain && lookup.domain !== undefined) {
 			const input = parseContract(
 				DomainHistoryLookupSchema,
 				lookup,
@@ -1049,12 +1054,11 @@ export class OneHarness {
 		// to "the most recent", and the manifest binds `session` with
 		// `unless: "last"` so the builder renders only `--last`. Rust, the
 		// generated Zod, and this call therefore agree by construction.
-		const ordinary =
-			"domain" in lookup
-				? Object.fromEntries(
-						Object.entries(lookup).filter(([key]) => key !== "domain"),
-					)
-				: lookup;
+		const ordinary = hasDomain
+			? Object.fromEntries(
+					Object.entries(lookup).filter(([key]) => key !== "domain"),
+				)
+			: lookup;
 		return await this.call(
 			"history",
 			ordinary,

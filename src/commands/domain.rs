@@ -7,10 +7,17 @@ use std::path::PathBuf;
 pub(crate) fn error() -> OneharnessError {
     OneharnessError::EnvConfigInvalid("confidentiality domain operation failed".into())
 }
-pub(crate) fn load(name: &str, files: &[PathBuf]) -> Result<Domain, OneharnessError> {
+/// The domain `name` as the layered configuration declares it. `no_config` is
+/// the caller's own `--no-config`: no file is read, so no domain is declared
+/// and the lookup is refused like any other undeclared name.
+pub(crate) fn load(
+    name: &str,
+    files: &[PathBuf],
+    no_config: bool,
+) -> Result<Domain, OneharnessError> {
     // Administration must work before a sealed role's chain has been provisioned.
     let cwd = std::env::current_dir().map_err(|_| error())?;
-    let layers = config::load_layers(files, false, &cwd)?;
+    let layers = config::load_layers(files, no_config, &cwd)?;
     let config = layers
         .into_iter()
         .fold(Default::default(), |merged, (_, layer)| {
@@ -23,7 +30,7 @@ pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
     let named = match &args.command {
         DomainCommand::Init(a) | DomainCommand::Show(a) | DomainCommand::Audit(a) => a,
     };
-    let domain = load(&named.name, &named.config)?;
+    let domain = load(&named.name, &named.config, false)?;
     let value = match &args.command {
         DomainCommand::Init(_) => {
             domain.init().map_err(|_| error())?;

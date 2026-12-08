@@ -339,7 +339,7 @@ fn list(args: &HistoryListArgs) -> Result<i32, OneharnessError> {
 
 fn show(args: &HistoryShowArgs) -> Result<i32, OneharnessError> {
     if let Some(name) = &args.domain {
-        let domain = crate::commands::domain::load(name, &args.config)?;
+        let domain = crate::commands::domain::load(name, &args.config, args.no_config)?;
         let id = args
             .session
             .as_deref()

@@ -22,6 +22,67 @@ fn cli(config: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 #[test]
+fn sealed_history_honors_no_config_and_recovers_through_discovery() {
+    // `--no-config` reads no file, so no domain is declared: a sealed read
+    // under it is refused before the store is opened, even where discovery
+    // from the working directory would have found the declaration.
+    let scratch = ScratchDir::new("domain-cli-no-config").unwrap();
+    let root = scratch.join("private");
+    let key = root.join("key");
+    let config_path = scratch.join("oneharness.toml");
+    let config = format!(
+        "[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        root.to_string_lossy(),
+        key.to_string_lossy()
+    );
+    std::fs::write(&config_path, &config).unwrap();
+    let user = scratch.join("user.toml");
+    std::fs::write(&user, "").unwrap();
+    assert!(cli(&config_path, &["domain", "init", "hidden", "--json"])
+        .status
+        .success());
+    let parsed: oneharness_core::domain::config::FileConfig = toml::from_str(&config).unwrap();
+    Domain::new("hidden".into(), parsed.domains["hidden"].clone())
+        .unwrap()
+        .store()
+        .unwrap()
+        .put("history", "session", b"synthetic-no-config-canary\n")
+        .unwrap();
+    let audits = || {
+        let audit = cli(&config_path, &["domain", "audit", "hidden", "--json"]);
+        assert!(audit.status.success());
+        serde_json::from_slice::<serde_json::Value>(&audit.stdout)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let discovered = |extra: &[&str]| {
+        Command::new(binary())
+            .args(["history", "show", "--domain", "hidden", "session"])
+            .args(extra)
+            .current_dir(&*scratch)
+            .env("ONEHARNESS_CONFIG", &user)
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .output()
+            .unwrap()
+    };
+    let refused = discovered(&["--no-config"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&refused.stderr).contains("synthetic-no-config-canary"));
+    assert_eq!(audits(), 0);
+    let shown = discovered(&[]);
+    assert!(
+        shown.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shown.stderr)
+    );
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("synthetic-no-config-canary"));
+    assert_eq!(audits(), 1);
+}
+#[test]
 fn domain_initialization_decryption_and_audited_wrong_key() {
     let scratch = ScratchDir::new("domain-cli-store").unwrap();
     let root = scratch.join("private");

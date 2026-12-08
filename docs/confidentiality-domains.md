@@ -88,6 +88,7 @@ The boundary's live-history export reads this ledger.
 `oneharness domain init NAME` creates a private root (0700) and file key
 (0600) or keyring entry, refusing overwrite. `domain show NAME` shows the
 declaration without key material; `domain audit NAME` lists unseal entries.
-`history show --domain NAME ID` decrypts and audits a session. Domain verbs
+`history show --domain NAME ID` decrypts and audits a session; under
+`--no-config` no domain is declared, so it is refused without a read. Domain verbs
 support JSON output. The boundary integration adds export, guard and exec;
 it owns export policies, cache, guard enforcement and live-history export.

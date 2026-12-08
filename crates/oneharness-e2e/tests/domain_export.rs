@@ -220,6 +220,30 @@ fn export_passes_what_every_check_passes_and_fails_closed() {
         "pass\n  count: pass\n  scan: pass\n"
     );
 
+    // What a check is given: the request on stdin, the domain's name and root
+    // and the kind in its environment, and the domain root to run in.
+    let contract = world.check(
+        "contract",
+        &format!(
+            r#"for part in '"schema_version":1' '"kind":"contract"' '"content":{{"text":"fine"}}' '"history_ids":["an-id"]'; do
+  case "$input" in *"$part"*) ;; *) exit 1;; esac
+done
+[ "$ONEHARNESS_DOMAIN" = priv ] || exit 2
+[ "$ONEHARNESS_DOMAIN_ROOT" = '{root}' ] || exit 3
+[ "$ONEHARNESS_EXPORT_KIND" = contract ] || exit 4
+[ "$(pwd -P)" = "$(cd '{root}' && pwd -P)" ] || exit 5"#,
+            root = world.root().display()
+        ),
+    );
+    let declared = std::fs::read_to_string(world.config()).unwrap();
+    std::fs::write(
+        world.config(),
+        format!("{declared}{}", table("contract", "contract", &contract, "")),
+    )
+    .unwrap();
+    let (code, verdict) = world.export("contract", &json!({"text": "fine"}), &["an-id"]);
+    assert_eq!(code, 0, "{verdict}");
+
     // One failing check fails the export, and every check still ran.
     let before = world.runs("count");
     let (code, verdict) = world.export("note", &json!({"text": "reject"}), &[]);

@@ -80,15 +80,29 @@ fn owned_file(root: &Path, path: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Owner-only options for the domain's own files.
+///
+/// Read access is part of every such handle because these files are locked:
+/// Windows refuses to lock a handle opened for append alone, and its locks are
+/// mandatory, so whatever is read under a lock is read through the handle that
+/// holds it ([`read_shared`], the ledger's read-check-append).
 fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.write(true);
+    options.read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     options
+}
+/// Read a domain file whole under a shared lock, through the locking handle:
+/// a second handle would be refused by a writer's lock on Windows.
+fn read_shared(mut file: fs::File) -> std::io::Result<String> {
+    FileExt::lock_shared(&file)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 #[derive(Clone, Debug)]
@@ -419,14 +433,14 @@ impl LiveArea {
         owned_file(&self.path, &self.path.join("history-ids"))?;
         // llmlint: ignore-block[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut file = private_options()
-            .read(true)
             .create(true)
             .append(true)
             .open(self.path.join("history-ids"))
             .map_err(|_| DomainError::Io)?;
         file.lock_exclusive().map_err(|_| DomainError::Io)?;
-        let existing =
-            fs::read_to_string(self.path.join("history-ids")).map_err(|_| DomainError::Io)?;
+        let mut existing = String::new();
+        file.read_to_string(&mut existing)
+            .map_err(|_| DomainError::Io)?;
         // llmlint: ignore-end[boundary_inputs_validated]
         if existing.lines().any(|line| !safe(line)) {
             return Err(DomainError::Invalid);
@@ -440,7 +454,7 @@ impl LiveArea {
     pub fn history_ids(&self) -> Result<Vec<String>> {
         owned_file(&self.path, &self.path.join("history-ids"))?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
-        match fs::read_to_string(self.path.join("history-ids")) {
+        match fs::File::open(self.path.join("history-ids")).and_then(read_shared) {
             Ok(text) => text
                 .lines()
                 .map(|id| {
@@ -585,11 +599,8 @@ impl DomainStore {
         writeln!(file, "{audit}").map_err(|_| DomainError::Io)?;
         owned_file(&self.domain.root, &path)?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
-        let mut session = fs::File::open(path).map_err(|_| DomainError::Io)?;
-        FileExt::lock_shared(&session).map_err(|_| DomainError::Io)?;
-        let mut records = String::new();
-        session
-            .read_to_string(&mut records)
+        let records = fs::File::open(path)
+            .and_then(read_shared)
             .map_err(|_| DomainError::Io)?;
         if records.is_empty() {
             return Err(DomainError::Authentication);
@@ -619,7 +630,7 @@ impl DomainStore {
     pub fn audit(&self) -> Result<Vec<AuditRecord>> {
         owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
-        match fs::read_to_string(self.domain.root.join("audit.jsonl")) {
+        match fs::File::open(self.domain.root.join("audit.jsonl")).and_then(read_shared) {
             Ok(text) => text
                 .lines()
                 .map(|line| {

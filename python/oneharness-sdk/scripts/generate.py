@@ -199,6 +199,7 @@ def output_types(name: str, schema: dict[str, Any]) -> list[str]:
     emitted: set[str] = set()
     lines: list[str] = []
 
+    # llmlint: ignore-block[structural_pattern_matching] This generator runs and is linted at the Python SDK's 3.9 floor (requires-python >=3.9, ruff target py39), where `match` is a syntax error; the key-presence and type chain is the 3.9 spelling of the schema alternatives.
     def render(node: dict[str, Any], label: str, annotation: bool = False) -> str:
         if "$ref" in node:
             reference: object = node["$ref"]
@@ -283,6 +284,8 @@ def output_types(name: str, schema: dict[str, Any]) -> list[str]:
         raise ValueError(
             f"unsupported domain result schema in {label}: {node}; extend output_types for that Rust schema and rerun just python-sdk-generate"
         )
+
+    # llmlint: ignore-end[structural_pattern_matching]
 
     result = render(schema, name)
     if result != name:

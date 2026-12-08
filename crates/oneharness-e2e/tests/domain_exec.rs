@@ -50,6 +50,7 @@ done"#,
                 seen = world.path("seen").display(),
             ),
         );
+        // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria call for sealed mock-harness runs inside the live area: the paid, authenticated Claude Code cannot run in the deterministic gate, so only that subprocess is replaced, through the variant's `bin`, and the built `oneharness` and every file are real.
         std::fs::write(
             world.config(),
             format!(
@@ -91,6 +92,7 @@ LLVM_PROFILE_FILE = '{profile}'
             ),
         )
         .unwrap();
+        // llmlint: ignore-end[e2e_not_mocked]
         let initialized = world
             .cli()
             .args(["domain", "init", "priv", "--json", "--config"])

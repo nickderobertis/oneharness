@@ -23,6 +23,13 @@ fn binary(name: &str) -> PathBuf {
         .join(name)
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name the mock harness as the process a run hands its rules and guard to: the paid, authenticated CLIs cannot run in the deterministic gate, so only that subprocess is replaced, at the existing `--bin` seam, and the built `oneharness` and every file are real.
+/// The `--bin` override standing the mock harness in for harness `id`.
+fn mock_bin(id: &str) -> String {
+    format!("{id}={}", binary("oneharness-mock-harness").display())
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
 /// The `initialize` account a sealed `api-key` run accepts.
 const VERIFIED_ACCOUNT: &str =
     r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
@@ -166,10 +173,8 @@ LLVM_PROFILE_FILE = '{profile}'
             .arg("--cwd")
             .arg(self.path("project"))
             .arg("--bin")
-            .arg(format!(
-                "{id}={}",
-                binary("oneharness-mock-harness").display()
-            ))
+            // llmlint: ignore[e2e_not_mocked] The `--bin` seam `mock_bin` documents: this node's acceptance criteria name the mock harness as the process handed these rules, and only that paid subprocess is replaced.
+            .arg(mock_bin(id))
             .args(extra)
             .envs(envs.iter().copied())
             .output()
@@ -377,6 +382,37 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         "{file} outlived its run"
     );
 
+    // A dry run shows where the settings would ride and writes none.
+    std::fs::create_dir_all(world.path("tmp")).unwrap();
+    let planned = world
+        .cli()
+        .args([
+            "run",
+            "--harness",
+            "claude-code",
+            "--prompt",
+            "work",
+            "--format",
+            "json",
+        ])
+        .args(["--print-command", "--config"])
+        .arg(world.config())
+        .env("TMPDIR", world.path("tmp"))
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&planned.stdout).unwrap();
+    let command: Vec<&str> = report["results"][0]["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    assert!(
+        command.ends_with(&["--settings", "<domain-settings>"]),
+        "{command:?}"
+    );
+    assert_eq!(std::fs::read_dir(world.path("tmp")).unwrap().count(), 0);
+
     // A configuration path a shell would split or expand reaches the guard
     // whole: the registered command quotes it.
     let spaced = world.path("a dir/it's here");
@@ -398,10 +434,8 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         .arg("--cwd")
         .arg(world.path("project"))
         .arg("--bin")
-        .arg(format!(
-            "claude-code={}",
-            binary("oneharness-mock-harness").display()
-        ))
+        // llmlint: ignore[e2e_not_mocked] The `--bin` seam `mock_bin` documents: this node's acceptance criteria name the mock harness as the process handed these rules, and only that paid subprocess is replaced.
+        .arg(mock_bin("claude-code"))
         .env("MOCK_SETTINGS_RECORD", &record)
         .output()
         .unwrap();
@@ -719,10 +753,46 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert!(!asked(&[], &format!("ls {root}/live")));
     assert!(asked(&[], "cat ~/vault/key"));
     // A variable holding a path the guard cannot place leaves no call checked.
-    for unplaceable in ["relative/root", "/a/root\nwith a line break"] {
+    use std::os::unix::ffi::OsStrExt;
+    for unplaceable in [
+        std::ffi::OsStr::new("relative/root"),
+        std::ffi::OsStr::new("/a/root\nwith a line break"),
+        std::ffi::OsStr::from_bytes(b"/a/root-\xff"),
+    ] {
+        let mut guard = world.cli();
+        guard
+            .args(["domain", "guard", "--format", "claude-code", "--config"])
+            .arg(world.path("spellings.toml"))
+            .env("GUARD_ROOT", unplaceable);
+        let output = piped(&mut guard, &shell_call(&unrelated).to_string());
         assert!(
-            asked(&[("GUARD_ROOT", unplaceable)], &unrelated),
+            denied(&String::from_utf8(output.stdout).unwrap(), &world),
             "{unplaceable:?}"
         );
     }
+    // A run is refused over the same kind of path, before any harness starts.
+    let refused = world
+        .cli()
+        .args([
+            "run",
+            "--harness",
+            "claude-code",
+            "--prompt",
+            "work",
+            "--format",
+            "json",
+        ])
+        .arg("--config")
+        .arg(world.path("spellings.toml"))
+        .arg("--bin")
+        // llmlint: ignore[e2e_not_mocked] The `--bin` seam `mock_bin` documents: this node's acceptance criteria name the mock harness as the process handed these rules, and only that paid subprocess is replaced.
+        .arg(mock_bin("claude-code"))
+        .env("GUARD_ROOT", &root)
+        .env("GUARD_KEY", "relative/key")
+        .env("MOCK_ARGV_FILE", world.path("argv"))
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("must be absolute"));
+    assert!(!world.path("argv").exists());
 }

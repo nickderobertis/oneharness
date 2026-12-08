@@ -1,6 +1,6 @@
 //! Resolving the declared domains' guarded paths, and the guard's own command.
 use super::{DomainError, Result};
-use crate::domain::boundary::{Guarded, GuardedPath};
+use crate::domain::boundary::{Guarded, GuardedPath, KeyringService};
 use crate::domain::config::{DomainKeyDeclaration, DomainName, FileConfig};
 use std::path::{Path, PathBuf};
 
@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 ///
 /// A root or key held by an environment variable that is unset here names no
 /// path this process could guard; a domain's other paths still are. A root,
-/// key or `protect` path that is not absolute, or holds a control character,
-/// is refused: a path the guard cannot place is a domain it would silently
-/// leave open.
+/// key or `protect` path that is not absolute, is not Unicode, or holds a
+/// control character is refused: a path the guard cannot place is a domain it
+/// would silently leave open.
 pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     config
@@ -33,7 +33,10 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
                 DomainKeyDeclaration::FileFrom { file_from } => {
                     (from(&Some(file_from.clone())), None)
                 }
-                DomainKeyDeclaration::Keyring { keyring } => (None, Some(keyring.service.clone())),
+                DomainKeyDeclaration::Keyring { keyring } => (
+                    None,
+                    Some(KeyringService::new(&keyring.service).ok_or(DomainError::Invalid)?),
+                ),
             };
             let mut paths = Vec::new();
             for path in root
@@ -44,7 +47,7 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
                 if !path.is_absolute() {
                     return Err(DomainError::Invalid);
                 }
-                for spelling in spellings(&path, home.as_deref()) {
+                for spelling in spellings(&path, home.as_deref())? {
                     let spelling = GuardedPath::new(&spelling).ok_or(DomainError::Invalid)?;
                     if !paths.contains(&spelling) {
                         paths.push(spelling);
@@ -61,22 +64,24 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
 }
 
 /// `path` as declared, as the filesystem resolves it, and as a shell spells
-/// it under the home directory.
-fn spellings(path: &Path, home: Option<&Path>) -> Vec<String> {
+/// it under the home directory. A path that is not Unicode has no spelling a
+/// tool input could be matched against, so it is refused rather than guarded
+/// under a different one.
+fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
     let mut found = vec![path.to_path_buf()];
     if let Ok(canonical) = std::fs::canonicalize(path) {
         found.push(canonical);
     }
     let mut spelled = Vec::new();
     for path in found {
-        spelled.push(path.to_string_lossy().into_owned());
+        spelled.push(path.to_str().ok_or(DomainError::Invalid)?.to_string());
         if let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) {
-            let rest = rest.to_string_lossy();
+            let rest = rest.to_str().ok_or(DomainError::Invalid)?;
             spelled.push(format!("~/{rest}"));
             spelled.push(format!("$HOME/{rest}"));
         }
     }
-    spelled
+    Ok(spelled)
 }
 
 /// The oneharness executable a per-run guard hook runs: `current` (this

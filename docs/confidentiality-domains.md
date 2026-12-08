@@ -195,7 +195,9 @@ input names:
 
 A payload that is not a hook payload carrying a tool's input object, a
 configuration it cannot load, or a declared root, key or `protect` path that is
-not absolute or holds a control character is denied: the guard never waves through a call it could not
+not absolute, is not Unicode or holds a control character is denied (and a
+`oneharness run` under that configuration exits 2 before any harness starts):
+the guard never waves through a call it could not
 check. A root or key held by an environment variable that is unset where the
 guard runs names no path there, so only that domain's other paths are guarded.
 The deny's reason names no path, domain or command.

@@ -43,6 +43,25 @@ impl GuardedPath {
     }
 }
 
+/// The service a domain's keyring entry is stored under: never empty, and free
+/// of control characters, so a lookup command can name it as a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyringService(String);
+
+impl KeyringService {
+    /// `service` as a keyring service, or `None` when it is not one.
+    #[must_use]
+    pub fn new(service: &str) -> Option<Self> {
+        (!service.is_empty() && !service.chars().any(char::is_control))
+            .then(|| Self(service.to_string()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// One declared domain as the boundary sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guarded {
@@ -51,7 +70,7 @@ pub struct Guarded {
     /// names it (declared, canonical, home-relative).
     pub paths: Vec<GuardedPath>,
     /// The keyring service holding the key, when the key is a keyring entry.
-    pub keyring_service: Option<String>,
+    pub keyring_service: Option<KeyringService>,
 }
 
 /// The domains a process inside `own` (or outside every domain) is held out of.
@@ -126,11 +145,11 @@ pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>)
             .flat_map(|domain| &domain.paths)
             .any(|path| names_path(text, path));
         let own_named = own_service
-            .as_deref()
-            .is_some_and(|own| names_word(text, own));
+            .as_ref()
+            .is_some_and(|own| names_word(text, own.as_str()));
         let other_named = others(domains, own)
             .filter_map(service)
-            .any(|other| names_word(text, &other));
+            .any(|other| names_word(text, other.as_str()));
         let keyring = keyring_lookup(text) && (!own_named || other_named);
         path || keyring
     })
@@ -231,12 +250,12 @@ mod tests {
             Guarded {
                 name: name("a"),
                 paths: paths(&["/d/a", "/keys/a"]),
-                keyring_service: Some("svc-a".into()),
+                keyring_service: KeyringService::new("svc-a"),
             },
             Guarded {
                 name: name("a-2"),
                 paths: paths(&["/d/a-2"]),
-                keyring_service: Some("svc-a-2".into()),
+                keyring_service: KeyringService::new("svc-a-2"),
             },
         ]
     }
@@ -267,6 +286,7 @@ mod tests {
         // A guarded path is one a tool input can name and a rule can quote.
         for refused in ["", "/d/a\n", "/d/\u{7}a"] {
             assert_eq!(GuardedPath::new(refused), None, "{refused:?}");
+            assert_eq!(KeyringService::new(refused), None, "{refused:?}");
         }
         // Every string of the input is read, however deep it sits.
         assert!(denies(

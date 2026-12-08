@@ -1700,14 +1700,12 @@ fn run_inner(
             if let Some(Ok(env)) = &billing_env {
                 job_env.extend(env.iter().cloned());
             }
-            if sealed.is_some()
-                && spec.id == "claude-code"
-                && cfg
-                    .domains
-                    .get(cfg.domain.as_deref().unwrap_or(""))
-                    .is_some_and(|d| d.billing == Some(crate::domain::config::Billing::ApiKey))
-            {
-                job_env.push((runner::CLAUDE_BILLING_GATE.to_string(), "1".to_string()));
+            if let Some(sealed) = sealed.filter(|_| spec.id == "claude-code") {
+                let policy = match sealed.domain.declaration().billing {
+                    Some(crate::domain::config::Billing::ApiKey) => "1",
+                    _ => "subscription",
+                };
+                job_env.push((runner::CLAUDE_BILLING_GATE.to_string(), policy.to_string()));
             }
             let mut env_remove = cfg
                 .variant_for(selected_id)

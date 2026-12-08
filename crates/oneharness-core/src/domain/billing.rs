@@ -35,3 +35,21 @@ pub fn claude_route_does_not_contradict_api_key(event: &Value) -> bool {
     }
     true
 }
+
+// The subscription capture lacks tokenSource; absence is not evidence of an API key.
+pub(crate) fn claude_account_is_subscription(response: &Value) -> bool {
+    let account = &response["response"]["response"]["account"];
+    response["response"]["subtype"] == "success"
+        && account["apiProvider"] == "firstParty"
+        && (account.get("apiKeySource").is_none() || account["apiKeySource"] == "none")
+}
+
+pub(crate) fn claude_route_does_not_contradict_subscription(event: &Value) -> bool {
+    if event["type"] == "system" && event["subtype"] == "init" {
+        return event.get("apiKeySource").is_none() || event["apiKeySource"] == "none";
+    }
+    if event["type"] == "api-request-route" {
+        return event["credential"] != "key";
+    }
+    true
+}

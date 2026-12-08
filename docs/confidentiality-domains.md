@@ -28,7 +28,9 @@ API-key billing is checked before a prompt leaves. Claude Code's stream-json
 `initialize` response must positively identify `ANTHROPIC_API_KEY`, `firstParty`
 and an absent or `none` token source. An incompatible init event or transcript
 `api-request-route` credential also fails billing. A billing failure never
-falls through. Sealed Codex API-key turns are refused before spawn until the
+falls through. Sealed Claude subscription turns also initialize before sending a
+prompt and refuse API-key credential evidence; ordinary unsealed turns keep
+their existing behavior. Sealed Codex API-key turns are refused before spawn until the
 separate Codex authentication integration replaces that refusal.
 `domain::billing::prepare` returns child environment for a cleared variant;
 interactive Claude sessions use a prompt-less Anthropic `GET /v1/models`

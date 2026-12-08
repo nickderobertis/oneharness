@@ -723,6 +723,10 @@ where
     // A controlled run always pipes stdin — the handle is the control channel,
     // not just a prompt delivery.
     let billing_gate = claude_billing_gate(job);
+    let subscription = job
+        .env
+        .iter()
+        .any(|(name, value)| name == CLAUDE_BILLING_GATE && value == "subscription");
     let (stdin_cfg, stdin_bytes) = if control.is_some() || billing_gate {
         (Stdio::piped(), None)
     } else {
@@ -812,7 +816,11 @@ where
     let mut on_line = |line: &str| {
         if billing_gate {
             if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
-                if !crate::domain::billing::claude_route_does_not_contradict_api_key(&event) {
+                if if subscription {
+                    !crate::domain::billing::claude_route_does_not_contradict_subscription(&event)
+                } else {
+                    !crate::domain::billing::claude_route_does_not_contradict_api_key(&event)
+                } {
                     billing_failed = true;
                     return StreamStep::Stop;
                 }
@@ -820,7 +828,11 @@ where
                     && event["type"] == "control_response"
                     && event["response"]["request_id"] == "oneharness-billing"
                 {
-                    if !crate::domain::billing::claude_account_is_api_key(&event) {
+                    if if subscription {
+                        !crate::domain::billing::claude_account_is_subscription(&event)
+                    } else {
+                        !crate::domain::billing::claude_account_is_api_key(&event)
+                    } {
                         billing_failed = true;
                         return StreamStep::Stop;
                     }
@@ -1563,9 +1575,9 @@ mod tests {
 pub(crate) const CLAUDE_BILLING_GATE: &str = "ONEHARNESS_INTERNAL_CLAUDE_BILLING_GATE";
 
 fn claude_billing_gate(job: &Job) -> bool {
-    job.env
-        .iter()
-        .any(|(name, value)| name == CLAUDE_BILLING_GATE && value == "1")
+    job.env.iter().any(|(name, value)| {
+        name == CLAUDE_BILLING_GATE && matches!(value.as_str(), "1" | "subscription")
+    })
 }
 
 #[cfg(all(test, unix))]

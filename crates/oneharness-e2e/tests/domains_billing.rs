@@ -135,6 +135,54 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
 }
 
 #[test]
+fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged() {
+    let scratch = ScratchDir::new("subscription-credential-mismatch").unwrap();
+    let path = config(&scratch, "claude-code");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("billing = \"api-key\"", "billing = \"subscription\"");
+    std::fs::write(&path, &text).unwrap();
+    let input = scratch.join("input");
+    let mut command = Command::new(bin("oneharness"));
+    command.args(["run", "--config"]).arg(&path)
+        .args(["--prompt", "synthetic-subscription-prompt", "--format", "json", "--timeout", "5"])
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
+        .env("MOCK_BILLING_INPUT", &input)
+        .env("MOCK_STDOUT", r#"{"type":"result","result":"synthetic-reply"}"#);
+    let output = command.output().unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["failure_kind"], "billing");
+    assert_eq!(report["results"].as_array().unwrap().len(), 1);
+    let frames = std::fs::read_to_string(&input).unwrap();
+    assert!(frames.contains("initialize"));
+    assert!(!frames.contains("synthetic-subscription-prompt"));
+    assert!(!scratch.join("later-spawned").exists());
+
+    command.env("MOCK_BILLING_ACCOUNT", r#"{"apiProvider":"firstParty"}"#);
+    let output = command.output().unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["status"], "ok");
+    assert!(std::fs::read_to_string(&input)
+        .unwrap()
+        .contains("synthetic-subscription-prompt"));
+
+    std::fs::write(&path, text.replace("domain = \"synthetic\"\n", "")).unwrap();
+    std::fs::remove_file(&input).unwrap();
+    command.env_remove("MOCK_BILLING_ACCOUNT");
+    let output = command.output().unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"][0]["status"], "ok");
+    assert!(
+        !input.exists(),
+        "unsealed run unexpectedly initialized billing"
+    );
+}
+
+#[test]
 fn sealed_codex_refuses_before_spawn() {
     let scratch = ScratchDir::new("billing-codex-refusal").unwrap();
     let config = config(&scratch, "codex");

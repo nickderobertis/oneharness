@@ -960,7 +960,6 @@ mod tests {
     #[test]
     fn a_name_is_read_in_every_yaml_string_style() {
         for (value, name) in [
-            // Plain, folded over its indented lines.
             (" tide-table", Some("tide-table")),
             ("\n  tide-table", Some("tide-table")),
             ("\n\n  # the name\n  tide-table", Some("tide-table")),
@@ -978,21 +977,18 @@ mod tests {
             ("\n  nested: value", None),
             ("\n# only a comment", None),
             (" *alias", None),
-            // Tags and anchors.
             (" !!str 123", Some("123")),
             (" !<tag:yaml.org,2002:str> true", Some("true")),
             (" &anchor tide-table", Some("tide-table")),
             (" &anchor !!str\n  tide-table", Some("tide-table")),
             (" !!int 7", None),
             (" !!str", None),
-            // Single-quoted.
             (" 'tide-table'", Some("tide-table")),
             ("\n  'tide-table'", Some("tide-table")),
             (" 'tide \n  table'", Some("tide table")),
             (" 'tide\n\n  it''s\n  table'  # c", Some("tide\nit's table")),
             (" 'tide\ntable'", Some("tide table")),
             (" 'tide'#glued", Some("tide")),
-            // Double-quoted.
             (" \"tide-table\"", Some("tide-table")),
             (" \"tide \t\n   table\"", Some("tide table")),
             (" \"tide\\t\n  table\"", Some("tide\t table")),
@@ -1000,7 +996,6 @@ mod tests {
             (" \"tide \\\n\n  table\"", Some("tide \ntable")),
             (" \"tide\n \n\n  table\"", Some("tide\n\ntable")),
             (" \"tide\n  table", None),
-            // Literal block scalars.
             (" |\n  tide-table", Some("tide-table\n")),
             (" |-\n  tide-table", Some("tide-table")),
             (" |+\n  tide-table\n", Some("tide-table\n\n")),
@@ -1018,7 +1013,6 @@ mod tests {
             (" |x\n  tide", None),
             (" |--\n  tide", None),
             (" |- text\n  tide", None),
-            // Folded block scalars.
             (" >-\n  tide-table", Some("tide-table")),
             (" >\n  tide-table", Some("tide-table\n")),
             (" >+\n  tide-table\n", Some("tide-table\n\n")),

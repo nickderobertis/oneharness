@@ -288,7 +288,8 @@ fn a_skill_md_name_written_with_yaml_escapes_is_reported_decoded() {
 
 /// A name is reported as the string YAML reads, in whichever style the
 /// `SKILL.md` writes it: plain, single- or double-quoted, each also run over
-/// several lines, and a literal or folded block scalar under each chomping.
+/// several lines, and a literal or folded block scalar under each chomping,
+/// as under a quoted key, an anchor, or a tag that makes a number a string.
 /// Codex's transcript shows the front matter itself, read the same way; its
 /// lines are composed in the recorded shape, one `cat` per style.
 #[test]
@@ -328,6 +329,20 @@ fn a_skill_md_name_is_reported_from_every_yaml_string_style() {
             "tide-table",
             "name: >\n  ledger\n  format",
             "ledger format\n",
+        ),
+        (
+            "folded-further-indented",
+            "name: >-\n  tide\n\n  table",
+            "tide\ntable",
+            "name: >-\n  ledger\n   more\n  format",
+            "ledger\n more\nformat",
+        ),
+        (
+            "quoted-key-tag-and-anchor",
+            "\"name\": &tide !!str 123",
+            "123",
+            "'name' : !<tag:yaml.org,2002:str> true",
+            "true",
         ),
         (
             "kept-and-indented",
@@ -384,6 +399,26 @@ fn a_skill_md_declaring_no_string_name_leaves_the_directory_name() {
             "number-and-escape",
             "---\nname: 0x2A\n---\nbody\n",
             "---\nname: \"led\\qger\"\n---\nbody\n",
+        ),
+        (
+            "null-and-boolean",
+            "---\nname: ~\n---\nbody\n",
+            "---\nname: True\n---\nbody\n",
+        ),
+        (
+            "decimal-and-octal",
+            "---\nname: -6.02e+23\n---\nbody\n",
+            "---\nname: 0o17\n---\nbody\n",
+        ),
+        (
+            "infinity-and-not-a-number",
+            "---\nname: -.inf\n---\nbody\n",
+            "---\nname: .NaN\n---\nbody\n",
+        ),
+        (
+            "null-word-and-block-header",
+            "---\nname: null\n---\nbody\n",
+            "---\nname: |x\n  ledger-format\n---\nbody\n",
         ),
         (
             "unclosed-and-plain",

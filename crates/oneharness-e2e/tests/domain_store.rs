@@ -48,6 +48,14 @@ fn domain_initialization_decryption_and_audited_wrong_key() {
         serde_json::from_slice::<serde_json::Value>(&declaration.stdout).unwrap()["root"],
         root.to_string_lossy().as_ref()
     );
+    let human = cli(&config_path, &["domain", "show", "hidden"]);
+    assert!(human.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&human.stdout).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(&declaration.stdout).unwrap()
+    );
+    assert!(String::from_utf8_lossy(&human.stdout).contains("\n  \"root\""));
+
     let parsed: oneharness_core::domain::config::FileConfig = toml::from_str(&config).unwrap();
     let domain = Domain::new("hidden".into(), parsed.domains["hidden"].clone()).unwrap();
     domain
@@ -80,6 +88,26 @@ fn domain_initialization_decryption_and_audited_wrong_key() {
     assert!(entries
         .iter()
         .all(|entry| entry["reader"] == "oneharness history show"));
+    let human = cli(&config_path, &["domain", "audit", "hidden"]);
+    assert!(human.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Vec<serde_json::Value>>(&human.stdout).unwrap(),
+        entries
+    );
+    let audit_path = root.join("audit.jsonl");
+    let original_audit = std::fs::read(&audit_path).unwrap();
+    std::fs::write(&audit_path, "malformed-audit-canary").unwrap();
+    let corrupt = cli(&config_path, &["domain", "audit", "hidden"]);
+    assert!(!corrupt.status.success());
+    assert!(corrupt.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&corrupt.stderr).contains("malformed-audit-canary"));
+    std::fs::write(&audit_path, original_audit).unwrap();
+    let recovered = cli(&config_path, &["domain", "audit", "hidden"]);
+    assert!(recovered.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Vec<serde_json::Value>>(&recovered.stdout).unwrap(),
+        entries
+    );
 }
 
 #[test]

@@ -723,10 +723,7 @@ where
     // A controlled run always pipes stdin — the handle is the control channel,
     // not just a prompt delivery.
     let billing_gate = claude_billing_gate(job);
-    let subscription = job
-        .env
-        .iter()
-        .any(|(name, value)| name == CLAUDE_BILLING_GATE && value == "subscription");
+    let billing_policy = ClaudeBillingGate::from_job(job);
     let (stdin_cfg, stdin_bytes) = if control.is_some() || billing_gate {
         (Stdio::piped(), None)
     } else {
@@ -816,11 +813,7 @@ where
     let mut on_line = |line: &str| {
         if billing_gate {
             if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
-                if if subscription {
-                    !crate::domain::billing::claude_route_does_not_contradict_subscription(&event)
-                } else {
-                    !crate::domain::billing::claude_route_does_not_contradict_api_key(&event)
-                } {
+                if !billing_policy.is_some_and(|policy| policy.accepts_route(&event)) {
                     billing_failed = true;
                     return StreamStep::Stop;
                 }
@@ -828,11 +821,7 @@ where
                     && event["type"] == "control_response"
                     && event["response"]["request_id"] == "oneharness-billing"
                 {
-                    if if subscription {
-                        !crate::domain::billing::claude_account_is_subscription(&event)
-                    } else {
-                        !crate::domain::billing::claude_account_is_api_key(&event)
-                    } {
+                    if !billing_policy.is_some_and(|policy| policy.accepts_account(&event)) {
                         billing_failed = true;
                         return StreamStep::Stop;
                     }
@@ -1574,10 +1563,65 @@ mod tests {
 /// Internal spawn-plan marker, consumed by the runner and never passed to children.
 pub(crate) const CLAUDE_BILLING_GATE: &str = "ONEHARNESS_INTERNAL_CLAUDE_BILLING_GATE";
 
+#[derive(Clone, Copy)]
+pub(crate) enum ClaudeBillingGate {
+    ApiKey,
+    Subscription,
+    Refuse,
+}
+
+impl From<crate::domain::config::Billing> for ClaudeBillingGate {
+    fn from(billing: crate::domain::config::Billing) -> Self {
+        match billing {
+            crate::domain::config::Billing::ApiKey => Self::ApiKey,
+            crate::domain::config::Billing::Subscription => Self::Subscription,
+        }
+    }
+}
+
+impl ClaudeBillingGate {
+    pub(crate) fn environment(self) -> (String, String) {
+        let value = match self {
+            Self::ApiKey => "1",
+            Self::Subscription => "subscription",
+            Self::Refuse => "refuse",
+        };
+        (CLAUDE_BILLING_GATE.into(), value.into())
+    }
+
+    fn from_job(job: &Job) -> Option<Self> {
+        job.env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == CLAUDE_BILLING_GATE)
+            .map(|(_, value)| match value.as_str() {
+                "1" => Self::ApiKey,
+                "subscription" => Self::Subscription,
+                _ => Self::Refuse,
+            })
+    }
+
+    fn accepts_account(self, event: &serde_json::Value) -> bool {
+        match self {
+            Self::ApiKey => crate::domain::billing::claude_account_is_api_key(event),
+            Self::Subscription => crate::domain::billing::claude_account_is_subscription(event),
+            Self::Refuse => false,
+        }
+    }
+
+    fn accepts_route(self, event: &serde_json::Value) -> bool {
+        match self {
+            Self::ApiKey => crate::domain::billing::claude_route_does_not_contradict_api_key(event),
+            Self::Subscription => {
+                crate::domain::billing::claude_route_does_not_contradict_subscription(event)
+            }
+            Self::Refuse => false,
+        }
+    }
+}
+
 fn claude_billing_gate(job: &Job) -> bool {
-    job.env.iter().any(|(name, value)| {
-        name == CLAUDE_BILLING_GATE && matches!(value.as_str(), "1" | "subscription")
-    })
+    ClaudeBillingGate::from_job(job).is_some()
 }
 
 #[cfg(all(test, unix))]
@@ -1585,6 +1629,10 @@ mod billing_tests {
     use super::*;
 
     fn handshake(account: serde_json::Value, buffered: bool) -> Capture {
+        handshake_with_policy(account, buffered, "1")
+    }
+
+    fn handshake_with_policy(account: serde_json::Value, buffered: bool, policy: &str) -> Capture {
         let response = serde_json::json!({"type":"control_response", "response":{
             "request_id":"oneharness-billing", "subtype":"success", "response":{"account":account}}});
         // The real pipe boundary blocks for initialization, then blocks again
@@ -1595,7 +1643,7 @@ mod billing_tests {
         let job = Job {
             argv: vec!["sh".into(), "-c".into(), script],
             cwd: None,
-            env: vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+            env: vec![(CLAUDE_BILLING_GATE.into(), policy.into())],
             env_remove: vec![],
             timeout: Duration::from_secs(2),
             stdin: Some("synthetic-secret-prompt\n".into()),
@@ -1604,6 +1652,20 @@ mod billing_tests {
             run_job(&job)
         } else {
             run_job_streaming(&job, |_| StreamStep::Continue)
+        }
+    }
+
+    #[test]
+    fn unknown_billing_policy_refuses_prompt_on_both_spawn_paths() {
+        for buffered in [false, true] {
+            let capture = handshake_with_policy(
+                serde_json::json!({"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}),
+                buffered,
+                "unknown-policy",
+            );
+            assert_eq!(capture.status, Status::Nonzero);
+            assert_eq!(capture.error.as_deref(), Some("billing"));
+            assert!(!capture.stdout.contains("synthetic-secret-prompt"));
         }
     }
 

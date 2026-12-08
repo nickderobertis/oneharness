@@ -50,6 +50,7 @@ pub fn dispatch(cli: Cli) -> i32 {
         Command::Mock(args) => commands::mock::run(&args),
         Command::MockHarness => mock_harness::run(),
         Command::History(args) => commands::history::run(&args),
+        Command::Domain(args) => commands::domain::run(&args),
         Command::Usage(args) => commands::usage::run(&args),
         Command::Interrupt(args) => commands::interrupt::run(&args),
         Command::Compact(args) => commands::compact::run(&args),

@@ -1,0 +1,159 @@
+//! Domain administration and decryption through the shipped CLI boundary.
+use oneharness_core::io::{confidentiality::Domain, scratch::ScratchDir};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+fn binary() -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("oneharness{}", std::env::consts::EXE_SUFFIX))
+}
+fn cli(config: &Path, args: &[&str]) -> Output {
+    Command::new(binary())
+        .args(args)
+        .arg("--config")
+        .arg(config)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .output()
+        .unwrap()
+}
+#[test]
+fn domain_initialization_decryption_and_audited_wrong_key() {
+    let scratch = ScratchDir::new("domain-cli-store").unwrap();
+    let root = scratch.join("private");
+    let key = root.join("key");
+    let config_path = scratch.join("oneharness.toml");
+    let config = format!(
+        "[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        root.to_string_lossy(),
+        key.to_string_lossy()
+    );
+    std::fs::write(&config_path, &config).unwrap();
+    let initialized = cli(&config_path, &["domain", "init", "hidden", "--json"]);
+    assert!(
+        initialized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    assert!(!cli(&config_path, &["domain", "init", "hidden"])
+        .status
+        .success());
+    let declaration = cli(&config_path, &["domain", "show", "hidden", "--json"]);
+    assert!(declaration.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&declaration.stdout).unwrap()["root"],
+        root.to_string_lossy().as_ref()
+    );
+    let parsed: oneharness_core::domain::config::FileConfig = toml::from_str(&config).unwrap();
+    let domain = Domain::new("hidden".into(), parsed.domains["hidden"].clone()).unwrap();
+    domain
+        .store()
+        .unwrap()
+        .put(
+            "history",
+            "session",
+            b"{\"content\":\"synthetic-canary\"}\n",
+        )
+        .unwrap();
+    let shown = cli(
+        &config_path,
+        &["history", "show", "--domain", "hidden", "session"],
+    );
+    assert!(shown.status.success());
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("synthetic-canary"));
+    let original = std::fs::read(&key).unwrap();
+    std::fs::write(&key, [0; 32]).unwrap();
+    let failed = cli(
+        &config_path,
+        &["history", "show", "--domain", "hidden", "session"],
+    );
+    assert!(!failed.status.success());
+    assert!(!String::from_utf8_lossy(&failed.stderr).contains("synthetic-canary"));
+    std::fs::write(&key, original).unwrap();
+    let audit = cli(&config_path, &["domain", "audit", "hidden", "--json"]);
+    let entries: Vec<serde_json::Value> = serde_json::from_slice(&audit.stdout).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|entry| entry["reader"] == "oneharness history show"));
+}
+
+#[test]
+fn hook_recorder_seals_content_and_shares_shape() {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    use std::process::Stdio;
+    let scratch = ScratchDir::new("domain-hook-store").unwrap();
+    let root = scratch.join("private");
+    let shared = scratch.join("shared");
+    let config_path = scratch.join("oneharness.toml");
+    let config = format!(
+        "history_dir = {:?}\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        shared.to_string_lossy(),
+        root.to_string_lossy(),
+        root.join("key").to_string_lossy()
+    );
+    std::fs::write(&config_path, &config).unwrap();
+    assert!(cli(&config_path, &["domain", "init", "hidden"])
+        .status
+        .success());
+    let payload = serde_json::json!({"session_id":"session-canary", "cwd":"/cwd-canary", "hook_event_name":"UserPromptSubmit", "prompt":"prompt-canary"});
+    for _ in 0..2 {
+        let mut child = Command::new(binary())
+            .current_dir(&*scratch)
+            .args(["history", "record", "claude-code"])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_LAUNCHED_RUN")
+            .env("ONEHARNESS_CONFIG", &config_path)
+            .env("ONEHARNESS_DOMAIN", "hidden")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+    }
+    fn sweep(path: &Path) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            assert!(!path.to_string_lossy().contains("canary"));
+            if path.is_dir() {
+                sweep(&path);
+            } else {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(!text.contains("canary"), "{}", path.display());
+            }
+        }
+    }
+    sweep(&shared);
+    let id = format!("{:x}", Sha256::digest(b"session-canary"));
+    let shown = cli(
+        &config_path,
+        &["history", "show", "--domain", "hidden", &id],
+    );
+    assert!(
+        shown.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shown.stderr)
+    );
+    let full = String::from_utf8(shown.stdout).unwrap();
+    assert!(full.contains("prompt-canary"));
+    assert!(full.contains("cwd-canary"));
+    assert!(full.contains("session-canary"));
+}

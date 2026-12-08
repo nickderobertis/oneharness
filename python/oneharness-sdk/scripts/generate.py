@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / "python" / "oneharness-sdk" / "src" / "oneharness_sdk" / "_generated"
@@ -149,7 +149,7 @@ def property_map(node: Any, result: dict[str, str]) -> None:
         property_map(value, result)
 
 
-def type_expression(schema: Union[dict[str, Any], bool]) -> str:
+def type_expression(schema: dict[str, Any] | bool) -> str:
     """Render the useful subset needed by strict SDK input TypedDicts."""
     if schema is True:
         # A bare `true` subschema takes any JSON: the caller's own content.

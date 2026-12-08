@@ -476,6 +476,15 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     assert!(world.run("codex", &[], &[]).status.success());
     assert!(!world.path("codex-home/hooks.json").exists());
 
+    // A Codex run that cannot be given an overlay says the rules are withheld.
+    let homeless = world.run("codex", &[("CODEX_HOME", &world.s("no-such-home"))], &[]);
+    assert!(homeless.status.success(), "{homeless:?}");
+    let warned = String::from_utf8_lossy(&homeless.stderr);
+    assert!(
+        warned.contains("the confidentiality domain rules and guard are withheld"),
+        "{warned}"
+    );
+
     // Sealed in alpha, Codex is refused `billing` before anything spawns (its
     // credential check is not this change's), so nothing is handed to a
     // process here. What a Codex run in alpha is handed is read through the

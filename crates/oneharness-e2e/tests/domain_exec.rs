@@ -74,6 +74,9 @@ billing = "api-key"
 cleared_domains = ["priv"]
 [harness.claude-code.variant.subscription]
 billing = "subscription"
+[harness.codex.variant.api-key]
+billing = "api-key"
+cleared_domains = ["priv"]
 [env]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
@@ -346,10 +349,13 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     // `billing`, with the stand-in never started.
     let (refusing, refused) = key_check(Some(401));
     let (unreachable, _) = key_check(None);
+    // So does a cleared Codex variant, whose credential check is not this
+    // change's: it is refused rather than run unverified.
     for (variant, url) in [
         ("claude-code:keyless", &url),
         ("claude-code:api-key", &refusing),
         ("claude-code:api-key", &unreachable),
+        ("codex:api-key", &url),
     ] {
         let mut envs = ambient.to_vec();
         envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", url));
@@ -359,5 +365,41 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     }
     refused.unwrap().join().unwrap();
     assert!(!world.path("claude-env").exists());
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn exec_stopped_by_a_signal_ends_its_command_and_closes_the_live_area() {
+    let world = World::new("signal");
+    let started = world.path("started");
+    let waiting = world.script(
+        "waiting",
+        &format!("echo started > '{}'\nexec sleep 60", started.display()),
+    );
+    let mut exec = world
+        .cli()
+        .args(["domain", "exec", "priv", "--config"])
+        .arg(world.config())
+        .arg("--")
+        .arg(&waiting)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !started.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the command never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(world.live_areas(), 1);
+    // The stop is asked of exec alone, by the pid this test started.
+    let asked = Command::new("kill")
+        .args(["-TERM", &exec.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(asked.success());
+    // The command was ended by the signal exec passed on, and the area is gone.
+    assert_eq!(exec.wait().unwrap().code(), Some(128 + 15));
     assert_eq!(world.live_areas(), 0);
 }

@@ -9,7 +9,7 @@ A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 `root_from` environment variable, and a `key` containing exactly one `keyring`
 (service and account), absolute `file`, or `file_from` variable. Optional
 `billing` selects `api-key` or `subscription` for every run. `protect` contains
-absolute protected paths and defaults to empty. Export kinds are arbitrary
+absolute paths guarded like the root and defaults to empty. Export kinds are arbitrary
 configured names matching `[a-z0-9-]+`; oneharness assigns them no meaning.
 Each `[[domains.NAME.export.KIND]]` supplies a name, command argv, timeout
 (default 300 seconds), cacheable flag (default false), and `cache_inputs`
@@ -101,7 +101,7 @@ history reads. A wrong key cannot decrypt.
 Before spawn, each run appends its sealed history id to the live area's ledger.
 `LiveArea::history_ids` returns these ids, once each. Sessions append encrypted
 lines as events arrive, so a running session can be read through domain history.
-The boundary's live-history export reads this ledger.
+`domain export --live-history` reads this ledger.
 A `--control` run also records, beside the ledger and before its harness
 spawns, which history id its session is writing. An interrupt is sealed under
 the session it addressed (the run's own evidence and the frames `oneharness
@@ -113,5 +113,129 @@ interrupting a session no run began in the area is refused with exit 2.
 declaration without key material; `domain audit NAME` lists unseal entries.
 `history show --domain NAME ID` decrypts and audits a session; under
 `--no-config` no domain is declared, so it is refused without a read. Domain verbs
-support JSON output. The boundary integration adds export, guard and exec;
-it owns export policies, cache, guard enforcement and live-history export.
+support JSON output.
+
+## The boundary
+
+Three things make a domain's edge: the checks content passes to leave it
+(`export`), the guard that holds agents outside it away from it (`guard` and
+the per-run rules), and the way a cleared person gets in (`exec`). With no
+domain declared none of them changes anything.
+
+### Export
+
+`Domain::export(ExportRequest { kind, content, history_ids })` returns
+`ExportVerdict { verdict: "pass" | "fail", checks: [{ name, verdict: "pass" |
+"fail" | "error" }] }`. `content` is the caller's own JSON: oneharness hands it
+to the checks and never reads it. `oneharness domain export --domain NAME
+--kind KIND --input PATH|- [--live-history] [--json]` is the same call over an
+input document `{"content": ..., "history_ids": [...]}`, printing the verdict
+and exiting 0 on a pass, 1 on a fail and 2 on an error (an undeclared domain,
+an input that is not that document, a malformed history id, an unavailable
+key). The SDKs' `domainExport` / `domain_export` send the document on stdin, so
+the content is on no argv.
+
+Each check of the kind runs in the domain root with `ONEHARNESS_DOMAIN`,
+`ONEHARNESS_DOMAIN_ROOT` and `ONEHARNESS_EXPORT_KIND` set, and reads the
+request `{"schema_version": 1, "kind", "content", "history_ids"}` on stdin.
+Exit 0 passes and any other exit fails. A check that gives no answer, by
+passing its `timeout_secs` or by not starting at all, is an `error`.
+
+**The verdict fails closed.** A kind the domain does not declare, or declares
+with no check, fails with no check run. Any `fail` or `error` makes the verdict
+`fail`; only every check passing makes it `pass`. Every check runs whatever an
+earlier one answered.
+
+**Caching is opt-in.** A `pass` is cached, in the domain store, only when every
+check of the kind declares `cacheable = true` (the default is `false`), so a
+kind holding one check without it is checked on every export. The cache key
+covers:
+
+- the kind and the content;
+- the domain's policy for the kind: its declared checks, the content of the
+  file each check's `command[0]` resolves to, and each `cache_inputs` path (a
+  directory recursively, by name and content);
+- the request's `history_ids`, and a digest of each named session's sealed
+  content.
+
+An identical repeat under an unchanged key runs no check and answers `pass`;
+anything else runs every check. If any input the key covers cannot be read
+(a `cache_inputs` path, a check's executable, a named session's sealed
+content), no key exists: the pass is not cached and none is looked up, so a
+pass cached while a session was readable is not reused once it is not.
+
+`--live-history` adds the history ids of the live area the process runs inside
+(`Domain::inherited_live()`, then `LiveArea::history_ids()`) to the input's
+own, each once, before any check runs or the key is taken. Outside a live area
+of that domain it exits 2 with no check run. A library caller passes
+`LiveArea::history_ids()` itself; `ExportRequest` has no field for it.
+
+Every export appends one encrypted record under `<root>/history/export/`: the
+kind, the content, the request's `history_ids`, the verdict, and each check's
+exit code, stdout and stderr. That record is the only place a check's output
+exists. The verdict, in every format, carries each check's configured name and
+its outcome and nothing else.
+
+### Keeping other agents out
+
+`oneharness domain guard --format claude-code|codex` is a PreToolUse hook. It
+reads the harness's hook payload on stdin and answers a deny in that harness's
+own shape (the nested `hookSpecificOutput` verdict both Claude Code and Codex
+read), or nothing at all for a call it allows. It denies a tool call whose
+input names:
+
+- a declared domain's root, its key file, or one of its `protect` paths (the
+  path or anything beneath it, in its declared, resolved or home-relative
+  spelling), unless the calling process is inside that domain
+  (`ONEHARNESS_DOMAIN`);
+- an OS keyring lookup (`secret-tool`, `security find-generic-password`,
+  `cmdkey`), unless the calling process is inside a domain whose key is a
+  keyring entry and the lookup names that domain's keyring service and no
+  other domain's.
+
+A payload it cannot parse, or a configuration it cannot load, is denied: the
+guard never waves through a call it could not check. The deny's reason names
+no path, domain or command.
+
+Isolation is per target domain. While any domain is declared, every
+`oneharness run`, whether outside every domain or sealed in another, is handed
+rules for each root, key and `protect` path of every declared domain but its
+own, plus the guard hook:
+
+- **Claude Code** gets a per-run `--settings` file: a `Read` and an `Edit`
+  deny for each path and everything beneath it, and the guard under
+  `hooks.PreToolUse`. A mocked run's own hook rides the same file. The file is
+  removed when the run ends; a sealed run's is inside its live area.
+- **Codex** gets them through its per-run overlay home (Linux, as the overlay
+  is): the run's rules file forbids each keyring lookup command and forbids
+  common file commands from taking a guarded path as their first argument, and
+  the overlay's `hooks.json` registers the guard beside the real home's own
+  hooks. An exec-policy rule matches whole leading words only, so the rules
+  stop the plain spelling and the guard is what matches a path anywhere in a
+  call. The overlay's hooks file never reaches the real home. Where a Codex
+  run cannot be given an overlay (off Linux, no state directory, a login in
+  the OS keyring), the rules and guard are withheld with a warning on stderr.
+
+The guard reloads exactly the configuration files the run loaded (they ride
+its command line), because a sealed child's relocated home discovers none of
+them. This is a boundary of blocked patterns, not an OS wall: a command that
+never names a guarded path in its arguments is not stopped by it.
+
+### Exec
+
+`oneharness domain exec NAME [--harness ID:VARIANT] -- COMMAND...` runs a
+person's command inside the domain (`Domain::exec`): it opens a live area,
+runs the command with the sealed environment above (the domain, the area, and
+temporary, home and XDG directories inside it, with the scrubbed variables
+removed), and removes the area when the command exits, also when a signal
+stops it. The command keeps the caller's working directory and standard
+streams, and its exit status is exec's. A `oneharness run` the command starts
+uses the same live area and leaves it in place.
+
+`--harness` takes only a variant the domain clears on its billing; any other
+exits 2. Its billing is verified before the command starts, through
+`domain::billing::prepare(.., interactive = true)`, which also adds the
+variant's credential and a fresh configuration directory to the environment. A
+failed check prints `billing` on stderr and exits 1 with the command never
+started and no live area left. `codex:` variants fail that check until Codex's
+own credential check lands.

@@ -37,12 +37,19 @@ bin = '{}'
 billing = "api-key"
 cleared_domains = ["synthetic"]
 env = {{ MOCK_ARGV_FILE = '{}' }}
+[env]
+LLVM_PROFILE_FILE = '{}'
 "#,
             root.display(),
             key.display(),
             bin("oneharness-mock-harness").display(),
             bin("oneharness-mock-harness").display(),
-            dir.join("later-spawned").display()
+            dir.join("later-spawned").display(),
+            // A billing refusal stops the harness child, which then never
+            // flushes its coverage profile; one truncated `.profraw` in the
+            // target directory fails the whole coverage merge. Keep the
+            // fixture's profile in this journey's own scratch instead.
+            dir.join("killed-mock-%p.profraw").display()
         ),
     )
     .unwrap();

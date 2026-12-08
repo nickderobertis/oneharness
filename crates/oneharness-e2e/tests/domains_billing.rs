@@ -61,7 +61,7 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
     // identities are omitted; billing evidence remains exactly as captured.
     let accounts: Value =
         serde_json::from_str(include_str!("fixtures/billing-accounts.json")).unwrap();
-    for (index, name) in ["none", "subscription", "both", "api-key"]
+    for (index, name) in ["none", "subscription", "both", "api-key", "api-key"]
         .iter()
         .enumerate()
     {
@@ -86,6 +86,14 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
             .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_BILLING_ACCOUNT", account.to_string())
+            .env(
+                "MOCK_STDOUT",
+                if index == 4 {
+                    "{\"type\":\"system\",\"subtype\":\"init\",\"apiKeySource\":\"none\"}"
+                } else {
+                    "{\"type\":\"result\",\"result\":\"synthetic-reply\"}"
+                },
+            )
             .env("MOCK_BILLING_INPUT", &input)
             .output()
             .unwrap();
@@ -97,7 +105,7 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
         assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-prompt-canary"));
         assert!(!scratch.join("later-spawned").exists());
         let result = &report["results"][0];
-        if passes {
+        if passes && index != 4 {
             assert_eq!(result["status"], "ok");
         } else {
             assert_eq!(result["failure_kind"], "billing");
@@ -134,6 +142,8 @@ fn interactive_billing_child() {
     let config_path = std::env::var("BILLING_TEST_CONFIG").unwrap();
     let text = std::fs::read_to_string(config_path).unwrap()
         + r#"
+[harness.claude-code.variant.api-key.env_from]
+ANTHROPIC_API_KEY = "BILLING_VARIANT_KEY"
 [harness.claude-code.variant.subscription]
 billing = "subscription"
 cleared_domains = ["synthetic"]
@@ -243,9 +253,13 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
             )
             .env_remove("BILLING_TEST_SUCCESS");
         if status == -1 {
-            child.env_remove("ANTHROPIC_API_KEY");
+            child
+                .env_remove("ANTHROPIC_API_KEY")
+                .env_remove("BILLING_VARIANT_KEY");
         } else {
-            child.env("ANTHROPIC_API_KEY", "synthetic-key");
+            child
+                .env("ANTHROPIC_API_KEY", "wrong-ambient-key")
+                .env("BILLING_VARIANT_KEY", "synthetic-key");
         }
         if status == 200 {
             child.env("BILLING_TEST_SUCCESS", "1");
@@ -261,4 +275,150 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn sealed_interrupt_cli_encrypts_socket_frames() {
+    use oneharness_core::domain::control::{socket_path, ControlReason, ControlResponse};
+    use oneharness_core::io::confidentiality::Domain;
+    use std::io::{BufRead, Write};
+    for passes in [false, true] {
+        let scratch = ScratchDir::new("int").unwrap();
+        let config_path = config(&scratch, "claude-code");
+        let config =
+            oneharness_core::domain::config::parse(&std::fs::read_to_string(&config_path).unwrap())
+                .unwrap();
+        let domain = Domain::from_config(&config).unwrap().unwrap();
+        let live = domain.open_live("turn").unwrap();
+        live.append_history_id("cli-interrupt").unwrap();
+        let path = socket_path(&live.path().join("session"), "s").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("interrupt CLI never connected: {error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let mut request = String::new();
+            std::io::BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut request)
+                .unwrap();
+            let response = if passes {
+                ControlResponse::served(
+                    oneharness_core::domain::control::ControlShape::ClaudeControlRequest,
+                )
+            } else {
+                ControlResponse::refused("synthetic-socket-canary", ControlReason::NotRunning)
+            };
+            let mut response = serde_json::to_value(response).unwrap();
+            response["diagnostic"] = Value::String("synthetic-socket-canary".into());
+            writeln!(stream, "{response}").unwrap();
+        });
+        let output = Command::new(bin("oneharness"))
+            .args(["interrupt", "--session", "s", "--format", "json"])
+            .current_dir(&*scratch)
+            .envs(live.child_env())
+            .env("ONEHARNESS_CONFIG", config_path)
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.success(), passes);
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-socket-canary"));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-socket-canary"));
+        let bytes = domain
+            .store()
+            .unwrap()
+            .get(
+                &"synthetic:history/cli-interrupt".parse().unwrap(),
+                "cli-interrupt-test",
+            )
+            .unwrap();
+        assert!(String::from_utf8(bytes)
+            .unwrap()
+            .contains("synthetic-socket-canary"));
+        live.close().unwrap();
+    }
+}
+
+#[test]
+fn sealed_child_gets_only_isolated_paths_and_scrubbed_authentication() {
+    use oneharness_core::io::confidentiality::Domain;
+    let scratch = ScratchDir::new("billing-env").unwrap();
+    let config_path = config(&scratch, "claude-code");
+    let config =
+        oneharness_core::domain::config::parse(&std::fs::read_to_string(&config_path).unwrap())
+            .unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    let live = domain.open_live("turn").unwrap();
+    let record = live.path().join("environment.json");
+    let paths = [
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "CLAUDE_CONFIG_DIR",
+    ];
+    let scrubbed = oneharness_core::io::billing::SCRUBBED_ENV;
+    let names = paths
+        .iter()
+        .chain(scrubbed.iter())
+        .copied()
+        .chain([
+            "ONEHARNESS_DOMAIN",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+        ])
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut command = Command::new(bin("oneharness"));
+    command.args(["run", "--config"]).arg(config_path)
+        .args(["--prompt", "synthetic-env-prompt", "--format", "json", "--timeout", "5"])
+        .envs(live.child_env()).env_remove("ONEHARNESS_NO_CONFIG")
+        .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
+        .env("MOCK_BILLING_ENV_FILE", &record).env("MOCK_BILLING_ENV_NAMES", names)
+        .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"));
+    for name in scrubbed {
+        command.env(name, "synthetic-forbidden-auth");
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let env: Value = serde_json::from_slice(&std::fs::read(record).unwrap()).unwrap();
+    assert_eq!(env["ONEHARNESS_DOMAIN"], "synthetic");
+    assert_eq!(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1");
+    for name in scrubbed {
+        assert!(env.get(name).is_none(), "{name}");
+    }
+    for name in paths {
+        assert!(
+            Path::new(env[name].as_str().unwrap()).starts_with(live.path()),
+            "{name}"
+        );
+    }
+    live.close().unwrap();
 }

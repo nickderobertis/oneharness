@@ -3186,6 +3186,27 @@ pub fn run() -> ! {
 
     // Replay a prompt-less initialize response before accepting any user frame.
     if let Ok(account) = std::env::var("MOCK_BILLING_ACCOUNT") {
+        if let (Ok(path), Ok(names)) = (
+            std::env::var("MOCK_BILLING_ENV_FILE"),
+            std::env::var("MOCK_BILLING_ENV_NAMES"),
+        ) {
+            let env: std::collections::BTreeMap<_, _> = names
+                .split(',')
+                .filter_map(|name| std::env::var(name).ok().map(|value| (name, value)))
+                .collect();
+            let _ = std::fs::write(path, serde_json::to_vec(&env).unwrap_or_default());
+        }
+        if let Ok(path) = std::env::var("MOCK_ENV_FILE") {
+            let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+            let _ = std::fs::write(path, serde_json::to_vec(&env).unwrap_or_default());
+        }
+        if let Ok(path) = std::env::var("MOCK_ARGV_FILE") {
+            let _ = std::fs::write(
+                path,
+                std::env::args().skip(1).collect::<Vec<_>>().join("\n"),
+            );
+        }
+
         let stdin = std::io::stdin();
         let mut lines = std::io::BufRead::lines(stdin.lock());
         if let Some(Ok(line)) = lines.next() {
@@ -3213,7 +3234,20 @@ pub fn run() -> ! {
                         .unwrap_or_else(|_| "{\"type\":\"result\",\"result\":\"ok\"}".into())
                 );
                 let _ = std::io::stdout().flush();
-                std::process::exit(0);
+                if let Ok(stderr) = std::env::var("MOCK_STDERR") {
+                    eprint!("{stderr}");
+                }
+                if let Ok(delay) = std::env::var("MOCK_SLEEP_MS") {
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        delay.parse().unwrap_or(0),
+                    ));
+                }
+                std::process::exit(
+                    std::env::var("MOCK_EXIT")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0),
+                );
             }
         }
         std::process::exit(0);

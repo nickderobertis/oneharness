@@ -5,6 +5,7 @@ use serde_json::Value;
 /// A billing refusal deliberately contains no credential or diagnostic content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("billing")]
+#[non_exhaustive]
 pub struct BillingFailure;
 
 /// Prepare the credential and isolated harness environment before any prompt leaves.

@@ -54,7 +54,22 @@ pub fn prepare(
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
     let mut env = live.child_env();
-    env.push(("TMPDIR".into(), live.tmp().to_string_lossy().into_owned()));
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        env.push((name.into(), live.tmp().to_string_lossy().into_owned()));
+    }
+    let home = live
+        .path()
+        .join("homes")
+        .join(uuid::Uuid::now_v7().to_string());
+    std::fs::create_dir_all(&home).map_err(|_| BillingFailure)?;
+    for name in ["HOME", "USERPROFILE"] {
+        env.push((name.into(), home.to_string_lossy().into_owned()));
+    }
+    for (name, directory) in [("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")] {
+        let path = home.join(directory);
+        std::fs::create_dir_all(&path).map_err(|_| BillingFailure)?;
+        env.push((name.into(), path.to_string_lossy().into_owned()));
+    }
     for kind in ["CACHE", "CONFIG", "DATA", "STATE"] {
         let path = live
             .path()
@@ -75,7 +90,32 @@ pub fn prepare(
             config.to_string_lossy().into_owned(),
         ));
         if api_key {
-            let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| BillingFailure)?;
+            let mut identity = crate::domain::config::FileConfig::default();
+            identity
+                .harness
+                .entry(harness.to_string())
+                .or_default()
+                .variant
+                .insert(
+                    name.parse().map_err(|_| BillingFailure)?,
+                    configured.clone(),
+                );
+            let cwd = std::env::current_dir().map_err(|_| BillingFailure)?;
+            let selected = crate::io::identity::variant_environment(&identity, variant, &cwd)
+                .map_err(|_| BillingFailure)?;
+            let key = selected
+                .into_iter()
+                .rev()
+                .find(|(name, _)| name == "ANTHROPIC_API_KEY")
+                .map(|(_, value)| value)
+                .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok())
+                .filter(|_| {
+                    !configured
+                        .unset_env
+                        .iter()
+                        .any(|name| name == "ANTHROPIC_API_KEY")
+                })
+                .ok_or(BillingFailure)?;
             if key.is_empty() || key.contains(['\r', '\n']) {
                 return Err(BillingFailure);
             }

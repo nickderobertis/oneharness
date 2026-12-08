@@ -21,7 +21,29 @@ use oneharness_core::io::session as session_io;
 use crate::cli::InterruptArgs;
 use crate::commands::{print_report, printable};
 
+type SealedContext = (
+    oneharness_core::io::confidentiality::Domain,
+    oneharness_core::io::confidentiality::LiveArea,
+);
+
 pub fn run(args: &InterruptArgs) -> Result<i32, OneharnessError> {
+    let cwd = args
+        .cwd
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let sealed = sealed_context(&cwd)?;
+    let is_sealed = sealed.is_some();
+    run_inner(args, sealed).map_err(|error| {
+        if is_sealed {
+            crate::commands::domain::error()
+        } else {
+            error
+        }
+    })
+}
+
+fn run_inner(args: &InterruptArgs, sealed: Option<SealedContext>) -> Result<i32, OneharnessError> {
     // Validated before anything is resolved: a redirection that cannot be
     // carried is the supervisor's mistake, and it should hear about it while the
     // turn it meant to redirect is still running. The format pair likewise —
@@ -50,7 +72,10 @@ pub fn run(args: &InterruptArgs) -> Result<i32, OneharnessError> {
         ),
         None => None,
     };
-    let dir = session_io::resolve_dir(configured).ok_or(OneharnessError::ControlNoSessionDir)?;
+    let dir = match &sealed {
+        Some((_, live)) => live.path().join("session"),
+        None => session_io::resolve_dir(configured).ok_or(OneharnessError::ControlNoSessionDir)?,
+    };
 
     // The same address the run built, from the same `(dir, name)`. An address
     // this platform cannot bind is a usage error here too: no run could be
@@ -58,8 +83,30 @@ pub fn run(args: &InterruptArgs) -> Result<i32, OneharnessError> {
     // store's depth.
     let path = socket_path(&dir, &args.session)
         .map_err(|source| OneharnessError::ControlSocketAddress { source })?;
-    let response = refuse_unsupported(&dir, &cwd, &args.session)
-        .unwrap_or_else(|| control::send(&path, &request));
+    let mut raw_response = String::new();
+    let mut response = refuse_unsupported(&dir, &cwd, &args.session).unwrap_or_else(|| {
+        control::send_observed(&path, &request, |frame| raw_response = frame.to_string())
+    });
+    if let Some((domain, live)) = sealed {
+        let id = live
+            .history_ids()
+            .map_err(|_| crate::commands::domain::error())?
+            .pop()
+            .ok_or_else(crate::commands::domain::error)?;
+        let mut evidence = serde_json::to_vec(
+            &serde_json::json!({"type":"interrupt","request":request,"response":response,"raw_response":raw_response}),
+        )
+        .map_err(|_| crate::commands::domain::error())?;
+        evidence.push(b'\n');
+        domain
+            .store()
+            .map_err(|_| crate::commands::domain::error())?
+            .put("history", &id, &evidence)
+            .map_err(|_| crate::commands::domain::error())?;
+        if let ControlResponse::Refused { error, .. } = &mut response {
+            *error = "interrupt refused".into();
+        }
+    }
 
     // Through the shared writer, not `println!`: a supervisor piping this into
     // `head`, or dying between the interrupt and reading its answer, closes
@@ -68,6 +115,26 @@ pub fn run(args: &InterruptArgs) -> Result<i32, OneharnessError> {
     // the way a report does.
     print_report(&response, args.stdout, render_text)?;
     Ok(i32::from(!response.is_ok()))
+}
+
+fn sealed_context(cwd: &std::path::Path) -> Result<Option<SealedContext>, OneharnessError> {
+    let loaded = match oneharness_core::io::config::load(&[], false, cwd) {
+        Ok(loaded) => loaded,
+        Err(_) if std::env::var_os("ONEHARNESS_DOMAIN").is_some() => {
+            return Err(crate::commands::domain::error())
+        }
+        Err(_) => return Ok(None),
+    };
+    let Some(domain) = oneharness_core::io::confidentiality::Domain::from_config(&loaded.config)
+        .map_err(|_| crate::commands::domain::error())?
+    else {
+        return Ok(None);
+    };
+    let live = domain
+        .inherited_live()
+        .map_err(|_| crate::commands::domain::error())?
+        .ok_or_else(crate::commands::domain::error)?;
+    Ok(Some((domain, live)))
 }
 
 /// The answer for a person: served (by which mechanism, and whether the

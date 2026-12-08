@@ -61,12 +61,30 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
     // identities are omitted; billing evidence remains exactly as captured.
     let accounts: Value =
         serde_json::from_str(include_str!("fixtures/billing-accounts.json")).unwrap();
-    for (index, name) in ["none", "subscription", "both", "api-key", "api-key"]
-        .iter()
-        .enumerate()
+    for (index, name) in [
+        "none",
+        "subscription",
+        "both",
+        "api-key",
+        "api-key",
+        "third-party",
+        "provider-absent",
+        "token-other",
+        "route-other",
+    ]
+    .iter()
+    .enumerate()
     {
-        let account = &accounts[*name];
-        let passes = *name == "api-key";
+        let mut account = accounts.get(*name).unwrap_or(&accounts["api-key"]).clone();
+        match *name {
+            "third-party" => account["apiProvider"] = Value::String("thirdParty".into()),
+            "provider-absent" => {
+                account.as_object_mut().unwrap().remove("apiProvider");
+            }
+            "token-other" => account["tokenSource"] = Value::String("unexpected".into()),
+            _ => (),
+        }
+        let passes = matches!(*name, "api-key" | "route-other");
         let scratch = ScratchDir::new(&format!("billing-account-{index}")).unwrap();
         let config = config(&scratch, "claude-code");
         let input = scratch.join("input");
@@ -88,7 +106,9 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
             .env("MOCK_BILLING_ACCOUNT", account.to_string())
             .env(
                 "MOCK_STDOUT",
-                if index == 4 {
+                if *name == "route-other" {
+                    "{\"type\":\"api-request-route\",\"credential\":\"subscription\"}"
+                } else if index == 4 {
                     "{\"type\":\"system\",\"subtype\":\"init\",\"apiKeySource\":\"none\"}"
                 } else {
                     "{\"type\":\"result\",\"result\":\"synthetic-reply\"}"
@@ -105,7 +125,8 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
         assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-prompt-canary"));
         assert!(!scratch.join("later-spawned").exists());
         let result = &report["results"][0];
-        if passes && index != 4 {
+        assert_eq!(report["results"].as_array().unwrap().len(), 1);
+        if passes && index != 4 && *name != "route-other" {
             assert_eq!(result["status"], "ok");
         } else {
             assert_eq!(result["failure_kind"], "billing");

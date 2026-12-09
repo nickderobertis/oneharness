@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.36.0](https://github.com/nickderobertis/oneharness/compare/v0.35.0...v0.36.0) - 2026-12-09
+
+### Added
+
+- *(domain)* [**breaking**] check what leaves a confidentiality domain, guard it from outside agents, and run commands inside it ([#1714](https://github.com/nickderobertis/oneharness/pull/1714))
+
 ## [0.35.0](https://github.com/nickderobertis/oneharness/compare/v0.34.0...v0.35.0) - 2026-12-08
 
 ### Added

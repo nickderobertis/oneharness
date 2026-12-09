@@ -29,7 +29,7 @@ pub const CODEX_API_KEY_HARNESS: &str = "codex";
 /// The Codex `config.toml` a sealed `api-key` home is given before its login:
 /// the stored key is the only login Codex may use, it stays in the home's
 /// `auth.json`, and nothing is reported to Codex's analytics.
-// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The three settings are spike-codex-api-key's measured overlay (its predicate-login capture), and `domain::billing::codex_overlay_is_api_key_only` re-reads this file after the login, so a drift between the two refuses every sealed Codex run in the domain_codex journeys.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Codex publishes no schema for these three config.toml settings, and `domain::billing::codex_overlay_is_api_key_only` re-reads this file after the login, so a drift between the two refuses every sealed Codex run in the domain_codex journeys.
 const CODEX_API_KEY_OVERLAY: &str = "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n\n[analytics]\nenabled = false\n";
 
 /// Prepare a cleared variant's isolated environment. Errors carry classification only.
@@ -186,7 +186,7 @@ pub(crate) fn prepare_in(
             let stored = codex_stored_login(&config)?;
             // `sealed_environment` never sets a scrubbed name, so the second
             // clause holds by construction (and the caller removes each from
-            // the child); it stays so the check reads as the task states it.
+            // the child); it stays as a guard against a future routed variable.
             // The `domain exec` journey asserts the child holds none.
             if stored != key
                 || env
@@ -248,7 +248,7 @@ fn log_codex_in(
     use crate::io::runner::{run_job, Job};
     std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY).map_err(|_| BillingFailure)?;
     let job = Job {
-        // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] `codex login --with-api-key` with the key on stdin is the login spike-codex-api-key ran against the real CLI and this task's contract fixes; the real CLI is reachable only in the paid live suite, and the mock answers only this exact argv, so any change here fails every domain_codex journey.
+        // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] `codex login --with-api-key` with the key on stdin is the real CLI's own login argv, which no Codex artifact exports for this crate to read; the real CLI is reachable only in the paid live suite, and the mock answers only this exact argv, so any change here fails every domain_codex journey.
         argv: vec![bin.into(), "login".into(), "--with-api-key".into()],
         cwd: Some(home.to_path_buf()),
         env: env.to_vec(),
@@ -350,7 +350,7 @@ fn check_anthropic_key(
     // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the prompt-less GET /v1/models preflight; https://platform.claude.com/docs/en/api/models/list is the provider source, and domains_billing observes the real HTTP request without a credentialed live probe.
     let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.anthropic.com/v1/models".into());
-    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the API-key preflight; x-api-key and anthropic-version are documented at https://platform.claude.com/docs/en/api/overview and the pinned 2023-06-01 version at https://platform.claude.com/docs/en/api/versioning; the local HTTP journey verifies the request.
+    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] x-api-key and anthropic-version are documented at https://platform.claude.com/docs/en/api/overview and the pinned 2023-06-01 version at https://platform.claude.com/docs/en/api/versioning; the local HTTP journey verifies the request.
     check_key(
         domain,
         &url,
@@ -368,7 +368,7 @@ fn check_openai_key(
     key: &str,
     evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
-    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] spike-codex-api-key's measured predicate (its key_check, 200 in 856 ms) is this request; https://platform.openai.com/docs/api-reference/models/list is the provider source, and domain_codex observes the real HTTP request at a local stub.
+    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] https://platform.openai.com/docs/api-reference/models/list is this request's provider source, which publishes no machine-readable schema, and domain_codex observes the real HTTP request at a local stub.
     let url = std::env::var("ONEHARNESS_CODEX_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.openai.com/v1/models".into());
     check_key(

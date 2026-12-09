@@ -64,7 +64,7 @@ pub(crate) fn claude_route_does_not_contradict_subscription(event: &Value) -> bo
 /// `auth_mode` `apikey`, a non-empty `OPENAI_API_KEY`, and no non-empty
 /// `tokens` (a ChatGPT login's). Anything else, absent fields included, is
 /// no evidence and yields `None`.
-// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The auth.json fields are spike-codex-api-key's captured `codex login --with-api-key` store (explore/auth-writes on that branch); the domain_codex journeys replay a passing store and each refused shape through the real binary.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The auth.json fields are the store a real `codex login --with-api-key` writes, which Codex publishes no schema for; the domain_codex journeys replay a passing store and each refused shape through the real binary.
 pub(crate) fn codex_stored_api_key(auth: &Value) -> Option<&str> {
     let empty_tokens = match auth.get("tokens") {
         None | Some(Value::Null) => true,
@@ -83,7 +83,7 @@ pub(crate) fn codex_stored_api_key(auth: &Value) -> Option<&str> {
 
 /// The Codex `config.toml` keys that would route a turn to another provider
 /// or endpoint, refused wherever they appear in the overlay (a profile's too).
-// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] This task's frozen plan contract names exactly these four keys as the refusal set, from spike-codex-api-key's reading of Codex's config; Codex ships no machine-readable config schema this crate could derive them from, and domain_codex refuses each one, top-level, in a profile and in an array of tables, through the built binary.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Codex ships no machine-readable config schema this crate could derive these keys from, so the list is written out once here and read by every caller, and domain_codex refuses each one, top-level, in a profile and in an array of tables, through the built binary.
 pub(crate) const CODEX_ROUTING_KEYS: [&str; 4] = [
     "model_provider",
     "model_providers",
@@ -128,7 +128,7 @@ pub(crate) fn codex_overlay_is_api_key_only(config: &toml::Table) -> bool {
 /// key: an `error` or `turn.failed` event (or the app-server's `error`
 /// notification) naming `401` or `invalid_api_key`. A key revoked after the
 /// pre-spawn check surfaces here first, while Codex is still retrying.
-// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The event shapes are spike-codex-api-key's invalid-key capture (codex-delivery-login-invalid-nano.stdout.jsonl), checked in as a fixture the domain_codex journey replays through the real runner.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The event shapes are those of a real `codex exec --json` turn on a refused key, which Codex publishes no schema for; that turn is checked in as crates/oneharness-e2e/tests/fixtures/codex-invalid-key.stdout.jsonl, which the domain_codex journey replays through the real runner.
 pub(crate) fn codex_event_rejects_key(event: &Value) -> bool {
     let failure = match (event["type"].as_str(), event["method"].as_str()) {
         (Some("error"), _) => &event["message"],

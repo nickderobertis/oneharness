@@ -29,7 +29,7 @@ fn binary(name: &str) -> PathBuf {
 /// The key every cleared variant here bills.
 const KEY: &str = "openai-synthetic-key";
 
-/// spike-codex-api-key's capture of `codex exec --json` billed by a stored
+/// A captured real `codex exec --json` turn billed by a stored
 /// API key: the turn every passing run here replays.
 const TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
 
@@ -104,7 +104,7 @@ impl World {
         for sub in ["shared", "tmp", "project"] {
             std::fs::create_dir_all(world.path(sub)).unwrap();
         }
-        // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name the mock harness as the Codex a sealed run logs in and starts: the paid, authenticated CLI cannot run in the deterministic gate, so only that subprocess is replaced, through the variant's `bin`, and the built `oneharness`, the key check's `curl` and every file are real.
+        // llmlint: ignore-block[e2e_not_mocked] The mock harness stands in for the Codex a sealed run logs in and starts because the paid, authenticated CLI cannot run in the deterministic gate, so only that subprocess is replaced, through the variant's `bin`, and the built `oneharness`, the key check's `curl` and every file are real.
         let mock = binary("oneharness-mock-harness");
         std::fs::write(
             world.config(),
@@ -613,7 +613,7 @@ fn print_command_plans_a_sealed_codex_turn_without_logging_in() {
 
 #[test]
 fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
-    // spike-codex-api-key's capture of `codex exec` on a key the provider
+    // A captured real `codex exec` turn on a key the provider
     // refuses: retries naming 401 / invalid_api_key, then `turn.failed`.
     let capture = include_str!("fixtures/codex-invalid-key.stdout.jsonl");
     let world = World::new("revoked");
@@ -760,7 +760,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
     let world = World::new("canaries");
     // The key check's client writes a canary to stderr before it runs, so
     // its stderr is a channel this journey can watch.
-    // llmlint: ignore-block[e2e_not_mocked] The criterion needs a canary on the key check's stderr, and the real curl run `--silent` against a real stub writes none; this wrapper only prepends one line and then execs the real curl, which still makes the real request the stub answers.
+    // llmlint: ignore-block[e2e_not_mocked] This journey watches the key check's stderr for a canary, and the real curl run `--silent` against a real stub writes none; this wrapper only prepends one line and then execs the real curl, which still makes the real request the stub answers.
     let client = world.path("client");
     std::fs::create_dir(&client).unwrap();
     let real =

@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.37.0](https://github.com/nickderobertis/oneharness/compare/v0.36.1...v0.37.0) - 2026-12-09
+
+### Added
+
+- *(domain)* [**breaking**] hold sealed turns in their harness sandbox with only the domain's skills and shared files ([#1721](https://github.com/nickderobertis/oneharness/pull/1721))
+
 ## [0.36.1](https://github.com/nickderobertis/oneharness/compare/v0.36.0...v0.36.1) - 2026-12-09
 
 ### Added

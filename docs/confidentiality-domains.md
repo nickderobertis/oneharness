@@ -336,7 +336,8 @@ or key.
   and a call naming no tool are denied. A pipe, `&&`, `||`, `;`, `&` or a
   newline joining granted commands of literal words passes. Any word carrying
   an expansion or substitution — `$NAME`, `${NAME}`, `${X@P}`, `$(…)`,
-  `` `…` ``, `$((…))`, `<(…)` — or any redirection (`<`, `>`, `2>&1`) is
+  `` `…` ``, `$((…))`, `<(…)`, or unquoted, a pathname pattern, tilde or
+  brace (`*`, `?`, `[…]`, `~`, `{a,b}`) — or any redirection (`<`, `>`, `2>&1`) is
   denied whatever the executable, even when its value would be only text, as
   are a subshell or group, `eval`, a granted shell given anything but a
   literal script as its first argument (`sh -c '…'`, or a bare `sh` reading

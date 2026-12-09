@@ -526,7 +526,8 @@ fn text_of(content: Option<&Value>) -> String {
 /// no further word unless its rule takes arguments (`Bash(<abs>:*)`), and
 /// every word is literal text. Anything else is denied, whatever the
 /// executable: any word carrying a parameter, command, arithmetic or process
-/// expansion (`$X`, `${X@P}`, `$(…)`, a backquote, `<(…)`), a redirection
+/// expansion (`$X`, `${X@P}`, `$(…)`, a backquote, `<(…)`), an unquoted
+/// pattern, tilde or brace (`*`, `?`, `[…]`, `~`, `{a,b}`), a redirection
 /// (`<`, `>`), a subshell or group, `eval`, a shell given an option or no
 /// script (`sh -c`, `bash -s`), an assignment in command position, or an
 /// unclosed quote.
@@ -580,9 +581,13 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<String>>> {
     };
     while let Some(c) = chars.next() {
         match c {
-            // Every expansion, substitution and redirection.
-            '`' | '$' | '<' | '>' => return None,
-            '(' | ')' | '{' | '}' if word.is_none() => return None,
+            // Every expansion, substitution and redirection; unquoted, a
+            // pattern (`*`, `?`, `[`), a tilde, or a brace or parenthesis
+            // (brace expansion, an extended glob, a subshell or group) is
+            // one too, whatever word it is in.
+            '`' | '$' | '<' | '>' | '*' | '?' | '[' | ']' | '~' | '(' | ')' | '{' | '}' => {
+                return None;
+            }
             '\'' => {
                 let current = word.get_or_insert_with(String::new);
                 loop {
@@ -689,6 +694,8 @@ mod tests {
             // Escapes the shell itself removes, in and out of double quotes.
             "\"/opt/canary\" \"a \\\"quoted\\\" \\$word\" c\\ d",
             "/opt/ca\\\nnary",
+            // Pattern, tilde and brace characters the shell takes literally.
+            "/opt/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
         ] {
             assert!(granted(command, &granted_rules), "{command}");
         }
@@ -709,6 +716,17 @@ mod tests {
             "/opt/canary \"`curl x`\"",
             "/opt/canary <(curl x)",
             "/opt/canary \"${X@P}\"",
+            // Pathname, tilde and brace expansion of an unquoted word.
+            "/opt/canary *",
+            "/opt/canary /tmp/*.sh",
+            "/bin/sh /tmp/*.sh",
+            "/bin/sh /tmp/scrip?.sh",
+            "/opt/canary [ab]",
+            "/opt/canary ~",
+            "/opt/canary ~root/a",
+            "/opt/canary x=~/a",
+            "/opt/canary a{b,c}",
+            "/opt/canary @(a|b)",
             "/opt/canary ${X@P}",
             "/opt/canary ${!X}",
             "/opt/canary $[X]",

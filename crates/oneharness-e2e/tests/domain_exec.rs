@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
@@ -299,6 +299,51 @@ exit 7"#,
     // A command that cannot be started is an error, with no area left open.
     let missing = world.exec(&[], &[&world.path("no-such-command")], &[]);
     assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// The command is the caller's own: it reads exec's stdin, writes to exec's
+/// stdout and stderr, and starts in the caller's directory, not the domain's.
+#[test]
+fn exec_hands_its_command_the_callers_streams_and_directory() {
+    let world = World::new("streams");
+    let caller = world.path("caller");
+    std::fs::create_dir(&caller).unwrap();
+    let command = world.script(
+        "streams",
+        r#"read -r line
+echo "out:$line"
+echo "err:$line" >&2
+pwd -P"#,
+    );
+    let mut exec = world.cli();
+    exec.current_dir(&caller)
+        .args(["domain", "exec", "priv", "--config"])
+        .arg(world.config())
+        .arg("--")
+        .arg(&command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = exec.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"stdin-marker\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "out:stdin-marker\n{}\n",
+            caller.canonicalize().unwrap().display()
+        )
+    );
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("err:stdin-marker\n"));
     assert_eq!(world.live_areas(), 0);
 }
 

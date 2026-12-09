@@ -1,0 +1,582 @@
+//! Domain journeys for a sealed Codex run billed by an OpenAI API key: the
+//! built `oneharness` logs the key into the run's own Codex home, checks it at
+//! a real local HTTP stub, and only then starts `codex exec`.
+//!
+//! The Codex process is the repository's mock harness at the variant's `bin`
+//! seam (its `login --with-api-key` and its turn), since the paid,
+//! authenticated CLI cannot run in the deterministic gate; the key check is
+//! the real `curl` against a real socket, and every file is real.
+#![cfg(unix)]
+
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(name)
+}
+
+/// The key every cleared variant here bills.
+const KEY: &str = "openai-synthetic-key";
+
+/// spike-codex-api-key's capture of `codex exec --json` billed by a stored
+/// API key: the turn every passing run here replays.
+const TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
+
+/// A local stand-in for OpenAI's prompt-less key check, answering every
+/// request with `status` and `body`. It lives as long as the test process;
+/// `requests` is what each request it served carried, lowercased.
+struct KeyCheck {
+    url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl KeyCheck {
+    fn answering(status: u16, body: &'static str) -> KeyCheck {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                seen.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&request).to_ascii_lowercase());
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        KeyCheck { url, requests }
+    }
+
+    /// A URL nothing listens at.
+    fn unreachable() -> KeyCheck {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        drop(listener);
+        KeyCheck {
+            url,
+            requests: Arc::default(),
+        }
+    }
+
+    fn served(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+struct World {
+    dir: ScratchDir,
+}
+
+impl World {
+    /// One `api-key` domain whose chain is a cleared Codex variant and a
+    /// second cleared twin a `billing` end must never fall through to.
+    fn new(tag: &str) -> World {
+        let dir = ScratchDir::new(&format!("domain-codex-{tag}")).unwrap();
+        let world = World { dir };
+        for sub in ["shared", "tmp", "project"] {
+            std::fs::create_dir_all(world.path(sub)).unwrap();
+        }
+        // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name the mock harness as the Codex a sealed run logs in and starts: the paid, authenticated CLI cannot run in the deterministic gate, so only that subprocess is replaced, through the variant's `bin`, and the built `oneharness`, the key check's `curl` and every file are real.
+        let mock = binary("oneharness-mock-harness");
+        std::fs::write(
+            world.config(),
+            format!(
+                r#"
+domain = "sealed"
+harnesses = ["codex:api-key", "codex:later"]
+history_dir = '{shared}'
+history_pointer_file = '{pointer}'
+[domains.sealed]
+root = '{root}'
+key = {{ file = '{key}' }}
+billing = "api-key"
+[harness.codex.variant.api-key]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["sealed"]
+env = {{ OPENAI_API_KEY = "{KEY}" }}
+[harness.codex.variant.later]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["sealed"]
+env = {{ OPENAI_API_KEY = "{KEY}", MOCK_ARGV_FILE = '{later}' }}
+[env]
+LLVM_PROFILE_FILE = '{profile}'
+"#,
+                shared = world.path("shared").display(),
+                pointer = world.path("shared/pointer").display(),
+                root = world.root().display(),
+                key = world.path("key").display(),
+                mock = mock.display(),
+                later = world.path("later-spawned").display(),
+                // A stopped mock never flushes its coverage profile; keep it
+                // out of the target directory's merge.
+                profile = world.path("killed-mock-%p.profraw").display(),
+            ),
+        )
+        .unwrap();
+        // llmlint: ignore-end[e2e_not_mocked]
+        std::fs::write(world.path("key"), [5u8; 32]).unwrap();
+        std::fs::set_permissions(world.path("key"), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.path("oneharness.toml")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.path("root")
+    }
+
+    /// The built CLI with no ambient oneharness, mock, OpenAI key or Codex
+    /// home: every key a journey bills is one it names.
+    fn cli(&self) -> Command {
+        let mut command = Command::new(binary("oneharness"));
+        for (key, _) in std::env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") {
+                command.env_remove(&*key);
+            }
+        }
+        for name in ["OPENAI_API_KEY", "CODEX_HOME", "CODEX_API_KEY"] {
+            command.env_remove(name);
+        }
+        command
+            .env("TMPDIR", self.path("tmp"))
+            .current_dir(self.path("project"));
+        command
+    }
+
+    /// One sealed `oneharness run` of the chain, its key checked at `check`.
+    fn run(&self, check: &KeyCheck, envs: &[(&str, &str)], extra: &[&str]) -> Output {
+        self.cli()
+            .args(["run", "--config"])
+            .arg(self.config())
+            .args(["--prompt", "synthetic-prompt", "--timeout", "60"])
+            .args(extra)
+            .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &check.url)
+            .env("MOCK_CODEX_EXEC_COUNT", self.path("execs"))
+            .env("MOCK_CODEX_LOGIN_LOG", self.path("logins.jsonl"))
+            .env("MOCK_STDOUT", TURN)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap()
+    }
+
+    /// How many `codex exec` turns have started.
+    fn execs(&self) -> usize {
+        std::fs::read_to_string(self.path("execs")).map_or(0, |text| text.lines().count())
+    }
+
+    fn live_areas(&self) -> usize {
+        std::fs::read_dir(self.root().join("live")).map_or(0, Iterator::count)
+    }
+}
+
+fn result(output: &Output) -> Value {
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "a billing end fell through: {report}");
+    results[0].clone()
+}
+
+#[test]
+fn a_sealed_codex_turn_runs_only_on_a_logged_in_and_checked_api_key() {
+    let world = World::new("journey");
+    let passing = KeyCheck::answering(200, "{}");
+    let snapshot = world.path("home-snapshot.jsonl");
+    let output = world.run(
+        &passing,
+        &[
+            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", world.path("argv").to_str().unwrap()),
+            ("CODEX_ACCESS_TOKEN", "scrubbed-marker"),
+            ("OPENAI_BASE_URL", "scrubbed-marker"),
+        ],
+        &["--format", "json"],
+    );
+    let ran = result(&output);
+    assert_eq!(ran["status"], "ok", "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(ran["harness_id"], "codex:api-key");
+    assert_eq!(world.execs(), 1);
+    // Both candidates' keys were checked before anything ran, each with the
+    // key the login stored, as a bearer credential.
+    let served = passing.served();
+    assert!(!served.is_empty());
+    for request in &served {
+        assert!(request.starts_with("get /v1/models "), "{request}");
+        assert!(request.contains(&format!("authorization: bearer {KEY}")));
+    }
+    // What the Codex home held while the turn ran: the API-key login and
+    // the overlay, inside the run's live area.
+    let taken: Value = serde_json::from_str(
+        std::fs::read_to_string(&snapshot)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    let home = taken["home"].as_str().unwrap();
+    let live = world.root().canonicalize().unwrap().join("live");
+    assert!(home.starts_with(live.to_str().unwrap()), "{home}");
+    let auth: Value =
+        serde_json::from_str(taken["entries"]["auth.json"]["file"].as_str().unwrap()).unwrap();
+    assert_eq!(auth["auth_mode"], "apikey");
+    assert_eq!(auth["OPENAI_API_KEY"], KEY);
+    let overlay: toml::Table = taken["entries"]["config.toml"]["file"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(overlay["forced_login_method"].as_str(), Some("api"));
+    assert_eq!(overlay["cli_auth_credentials_store"].as_str(), Some("file"));
+    assert_eq!(overlay["analytics"]["enabled"].as_bool(), Some(false));
+    // The key travelled on no process's argv: not the turn's, not the login's.
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(argv.lines().any(|arg| arg == "exec"), "{argv}");
+    let logins = std::fs::read_to_string(world.path("logins.jsonl")).unwrap();
+    assert!(logins.contains("--with-api-key"), "{logins}");
+    for spawned in [&argv, &logins] {
+        assert!(!spawned.contains(KEY), "{spawned}");
+    }
+    assert!(!world.path("later-spawned").exists());
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// One refusal case: its label, the key check it meets, and the environment
+/// that makes the login or the overlay refuse.
+type Refusal<'a> = (&'a str, &'a KeyCheck, &'a [(&'a str, &'a str)]);
+
+#[test]
+fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
+    let world = World::new("refusals");
+    let passing = KeyCheck::answering(200, "{}");
+    let refusing = KeyCheck::answering(401, "{}");
+    let unreachable = KeyCheck::unreachable();
+    // Each refusal at a key check answering 200 is one the stored login or
+    // the overlay gives before the check is reached; the rest are the check's.
+    let cases: [Refusal<'_>; 10] = [
+        ("refused key", &refusing, &[]),
+        ("unreachable key check", &unreachable, &[]),
+        (
+            "ChatGPT login",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"auth_mode":"chatgpt"}"#)],
+        ),
+        (
+            "login tokens",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_AUTH",
+                r#"{"tokens":{"access_token":"synthetic-token"}}"#,
+            )],
+        ),
+        (
+            "model_provider",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_CONFIG", r#"model_provider = "synthetic""#)],
+        ),
+        (
+            "model_providers",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG",
+                r#"model_providers = { synthetic = { name = "synthetic" } }"#,
+            )],
+        ),
+        (
+            "chatgpt_base_url",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG",
+                r#"chatgpt_base_url = "http://127.0.0.1:1/""#,
+            )],
+        ),
+        (
+            "openai_base_url",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG",
+                r#"openai_base_url = "http://127.0.0.1:1/v1""#,
+            )],
+        ),
+        ("failed login", &passing, &[("MOCK_CODEX_LOGIN_EXIT", "1")]),
+        (
+            "stored key differs",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"OPENAI_API_KEY":"another"}"#)],
+        ),
+    ];
+    for (label, check, envs) in cases {
+        let output = world.run(check, envs, &["--format", "json"]);
+        let ended = result(&output);
+        assert_eq!(ended["failure_kind"], "billing", "{label}: {output:?}");
+        assert_eq!(ended["harness_id"], "codex:api-key", "{label}");
+        assert!(!output.status.success(), "{label}");
+        assert_eq!(world.execs(), 0, "{label}: codex exec started");
+        assert!(!world.path("later-spawned").exists(), "{label}");
+        assert_eq!(world.live_areas(), 0, "{label}");
+    }
+    // The passing stub was asked nothing: every refusal there came first.
+    assert!(passing.served().is_empty(), "{:?}", passing.served());
+    assert!(!refusing.served().is_empty());
+
+    // No key at all: nothing is logged in, checked or started.
+    std::fs::write(
+        world.config(),
+        std::fs::read_to_string(world.config())
+            .unwrap()
+            .replace(&format!("env = {{ OPENAI_API_KEY = \"{KEY}\" }}"), ""),
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(world.path("logins.jsonl"));
+    let output = world.run(&passing, &[], &["--format", "json"]);
+    assert_eq!(result(&output)["failure_kind"], "billing", "{output:?}");
+    // Only the later twin, which keeps its key, was logged in (every chain
+    // entry is vetted before the first one starts).
+    let logins = std::fs::read_to_string(world.path("logins.jsonl")).unwrap();
+    assert_eq!(logins.lines().count(), 1, "{logins}");
+    assert_eq!(world.execs(), 0);
+    assert!(!world.path("later-spawned").exists());
+}
+
+#[test]
+fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
+    // spike-codex-api-key's capture of `codex exec` on a key the provider
+    // refuses: retries naming 401 / invalid_api_key, then `turn.failed`.
+    let capture = include_str!("fixtures/codex-invalid-key.stdout.jsonl");
+    let world = World::new("revoked");
+    let passing = KeyCheck::answering(200, "{}");
+    // One line a second: the turn is stopped at the first 401, long before
+    // the stream's end, so the mock never records that it completed.
+    let streamed = world.path("streamed");
+    let output = world.run(
+        &passing,
+        &[
+            ("MOCK_STDOUT", capture),
+            ("MOCK_STREAM_DELAY_MS", "1000"),
+            ("MOCK_LOG_FILE", streamed.to_str().unwrap()),
+        ],
+        &["--format", "json"],
+    );
+    let ended = result(&output);
+    assert_eq!(ended["failure_kind"], "billing", "{output:?}");
+    assert_eq!(ended["status"], "nonzero");
+    assert!(ended["duration_ms"].as_u64().unwrap() < 10_000, "{ended}");
+    let log = std::fs::read_to_string(&streamed).unwrap_or_default();
+    assert!(!log.contains("COMPLETE"), "{log}");
+    assert_eq!(world.execs(), 1);
+    assert!(!world.path("later-spawned").exists());
+    assert_eq!(world.live_areas(), 0);
+
+    // The same stream without a key failure runs to its end.
+    let benign: String = capture
+        .lines()
+        .filter(|line| !line.contains("401"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let output = world.run(&passing, &[("MOCK_STDOUT", &benign)], &["--format", "json"]);
+    assert_eq!(result(&output)["status"], "ok", "{output:?}");
+}
+
+/// Every file under `path`, with its content.
+fn listing(path: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() && !path.is_symlink() {
+            found.extend(listing(&path));
+        } else {
+            let content =
+                String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+            found.insert(path, content);
+        }
+    }
+    found
+}
+
+#[test]
+fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
+    let world = World::new("canaries");
+    // The key check's client writes a canary to stderr before it runs, so
+    // its stderr is a channel this journey can watch.
+    let client = world.path("client");
+    std::fs::create_dir(&client).unwrap();
+    let real =
+        String::from_utf8(Command::new("which").arg("curl").output().unwrap().stdout).unwrap();
+    let wrapper = client.join("curl");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$CHECK_STDERR_CANARY\" >&2\nexec '{}' \"$@\"\n",
+            real.trim()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        client.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let passing = KeyCheck::answering(200, "passing-check-stdout-canary");
+    let failing = KeyCheck::answering(401, "failing-check-stdout-canary");
+    let mut canaries = Vec::new();
+    let before = listing(&world.dir);
+    for (phase, check) in [("passing", &passing), ("failing", &failing)] {
+        let phased = |channel: &str| format!("{phase}-{channel}-canary");
+        canaries.extend(
+            [
+                "login-stdout",
+                "login-stderr",
+                "check-stdout",
+                "check-stderr",
+            ]
+            .map(phased),
+        );
+        for (format, stream) in [
+            ("json", "--no-stream"),
+            ("text", "--no-stream"),
+            ("json", "--stream"),
+            ("text", "--stream"),
+        ] {
+            let output = world.run(
+                check,
+                &[
+                    ("PATH", &path),
+                    ("MOCK_CODEX_LOGIN_STDOUT", &phased("login-stdout")),
+                    ("MOCK_CODEX_LOGIN_STDERR", &phased("login-stderr")),
+                    ("CHECK_STDERR_CANARY", &phased("check-stderr")),
+                ],
+                &["--format", format, stream],
+            );
+            assert_eq!(output.status.success(), phase == "passing", "{output:?}");
+            let outward = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!outward.contains("canary"), "CLI leaked: {outward}");
+            if format == "json" && stream == "--no-stream" {
+                let kind = &result(&output)["failure_kind"];
+                assert_eq!(kind.is_null(), phase == "passing", "{output:?}");
+            }
+        }
+    }
+    // The library's refusal names nothing it saw either.
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "codex_preflight_library_child"])
+        .env("CODEX_CHILD_CONFIG", world.config())
+        .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &failing.url)
+        .env("PATH", &path)
+        .env("MOCK_CODEX_LOGIN_STDOUT", "library-login-stdout-canary")
+        .env("MOCK_CODEX_LOGIN_STDERR", "library-login-stderr-canary")
+        .env("CHECK_STDERR_CANARY", "library-check-stderr-canary")
+        .env("TMPDIR", world.path("tmp"))
+        .env_remove("OPENAI_API_KEY")
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{child:?}");
+    let refusal = std::fs::read_to_string(world.path("library-error")).unwrap();
+    assert!(!refusal.contains("canary"), "{refusal}");
+    // Outside the root, only shared history and its pointer changed, and no
+    // file anywhere outside it holds a canary.
+    for (file, content) in listing(&world.dir) {
+        if file.starts_with(world.root()) {
+            assert!(!content.contains("canary"), "{} holds one", file.display());
+            continue;
+        }
+        if before.get(&file) != Some(&content) {
+            assert!(
+                file.starts_with(world.path("shared"))
+                    || file == world.path("library-error")
+                    || file == world.path("execs")
+                    || file == world.path("logins.jsonl")
+                    || file.to_string_lossy().ends_with(".profraw"),
+                "{} changed",
+                file.display()
+            );
+        }
+        assert!(!content.contains("canary"), "{} leaked", file.display());
+    }
+    assert_eq!(world.live_areas(), 0);
+    // Every canary reads back, with the key, from the runs' sealed records.
+    let pointers = std::fs::read_to_string(world.path("shared/pointer")).unwrap();
+    let mut records = String::new();
+    for line in pointers.lines() {
+        let pointer: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(pointer["domain"], "sealed");
+        let shown = world
+            .cli()
+            .args(["history", "show", "--domain", "sealed"])
+            .arg(pointer["history_id"].as_str().unwrap())
+            .arg("--config")
+            .arg(world.config())
+            .output()
+            .unwrap();
+        assert!(shown.status.success(), "{shown:?}");
+        records.push_str(&String::from_utf8(shown.stdout).unwrap());
+    }
+    for canary in &canaries {
+        assert!(
+            records.contains(canary.as_str()),
+            "the records lack {canary}"
+        );
+    }
+}
+
+/// The library half of the canary journey: `domain::billing::prepare` of a
+/// Codex variant whose key check refuses, its error written beside the config.
+#[test]
+#[ignore = "spawned by what_a_codex_preflight_prints_stays_in_the_domain_record"]
+fn codex_preflight_library_child() {
+    use oneharness_core::domain::{billing::prepare, config::parse};
+    use oneharness_core::io::confidentiality::Domain;
+    let Some(path) = std::env::var_os("CODEX_CHILD_CONFIG") else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let config = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    let live = domain.open_live("library").unwrap();
+    let error = prepare(&domain, "codex:api-key", &live, true).unwrap_err();
+    live.close().unwrap();
+    std::fs::write(
+        path.with_file_name("library-error"),
+        format!("{error} {error:?}"),
+    )
+    .unwrap();
+}

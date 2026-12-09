@@ -359,12 +359,16 @@ LLVM_PROFILE_FILE = '{profile}'
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child
+        // A guard refusing its arguments exits without reading the payload,
+        // so a closed pipe is its answer, not the test's failure.
+        let written = child
             .stdin
             .take()
             .unwrap()
-            .write_all(payload.to_string().as_bytes())
-            .unwrap();
+            .write_all(payload.to_string().as_bytes());
+        if let Err(error) = written {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
         child.wait_with_output().unwrap()
     }
 

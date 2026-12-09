@@ -186,10 +186,13 @@ pub(crate) fn guard_command(config_files: &[PathBuf]) -> String {
 
 /// A sealed Codex turn's guard: the domain boundary, and every shell command
 /// held to the executables `rules` (the run's resolved `allowed_tools`) grant.
-pub(crate) fn sealed_codex_guard(config_files: &[PathBuf], rules: &[String]) -> String {
+pub(crate) fn sealed_codex_guard(
+    config_files: &[PathBuf],
+    rules: &[crate::domain::grant::ResolvedRule],
+) -> String {
     let mut guard = format!("{} codex --allowlist", guard_command(config_files));
     for rule in rules {
-        guard.push_str(&format!(" --grant {}", shell_word(rule)));
+        guard.push_str(&format!(" --grant {}", shell_word(&rule.resolved())));
     }
     guard
 }

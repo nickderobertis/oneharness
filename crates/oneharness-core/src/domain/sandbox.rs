@@ -84,10 +84,11 @@ pub fn claude_args() -> Vec<String> {
 /// settings (the person's command line is theirs): `dontAsk`, the resolved
 /// rules allowed and the web tools denied, and no project MCP server enabled.
 #[must_use]
-pub fn claude_exec_settings(live: &str, rules: &[String]) -> Value {
+pub fn claude_exec_settings(live: &str, rules: &[ResolvedRule]) -> Value {
     let mut settings = claude_settings(live);
     settings["permissions"]["defaultMode"] = json!("dontAsk");
-    settings["permissions"]["allow"] = json!(rules);
+    settings["permissions"]["allow"] =
+        json!(rules.iter().map(ResolvedRule::resolved).collect::<Vec<_>>());
     settings["permissions"]["deny"] = json!(CLAUDE_DISALLOWED_TOOLS);
     settings["enableAllProjectMcpServers"] = json!(false);
     settings

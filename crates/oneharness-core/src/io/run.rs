@@ -6865,7 +6865,7 @@ enum UnitGrant {
     /// over every shell command, with no rules file written.
     SealedCodex {
         statement: Option<String>,
-        rules: Vec<String>,
+        rules: Vec<grant::ResolvedRule>,
     },
     /// A Codex grant, applied through an overlay of `real_home`.
     #[cfg(target_os = "linux")]
@@ -7044,11 +7044,7 @@ fn plan_unit_grant(
             grant::GrantPlan::Codex { statement, .. } => {
                 return Ok(UnitGrant::SealedCodex {
                     statement,
-                    rules: resolved
-                        .rules()
-                        .iter()
-                        .map(grant::ResolvedRule::resolved)
-                        .collect(),
+                    rules: resolved.rules().to_vec(),
                 });
             }
             _ => {}

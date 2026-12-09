@@ -247,7 +247,7 @@ pub(crate) fn seal_codex_home(
 pub(crate) fn seal_claude_config(
     config: &std::path::Path,
     live: &std::path::Path,
-    rules: &[String],
+    rules: &[crate::domain::grant::ResolvedRule],
 ) -> std::io::Result<()> {
     std::fs::write(
         config.join("settings.json"),

@@ -186,7 +186,10 @@ impl Domain {
     /// The run-level `allowed_tools` a session of `harness` applies, each
     /// `$NAME` command resolved against the environment its variant sets
     /// over this process's.
-    fn resolved_rules(&self, harness: &str) -> Result<Vec<String>, ExecError> {
+    fn resolved_rules(
+        &self,
+        harness: &str,
+    ) -> Result<Vec<crate::domain::grant::ResolvedRule>, ExecError> {
         let rules = self.environment().allowed_tools_for(harness);
         if rules.is_empty() {
             return Ok(Vec::new());
@@ -209,13 +212,7 @@ impl Domain {
                 .or_else(|| std::env::var(name).ok())
         };
         crate::domain::grant::resolve(rules, crate::domain::mode::PermissionMode::Default, &lookup)
-            .map(|resolved| {
-                resolved
-                    .rules()
-                    .iter()
-                    .map(crate::domain::grant::ResolvedRule::resolved)
-                    .collect()
-            })
+            .map(|resolved| resolved.rules().to_vec())
             .map_err(|_| ExecError::Allowlist)
     }
 
@@ -227,7 +224,7 @@ impl Domain {
         harness: &str,
         environment: &[(String, String)],
         live: &LiveArea,
-        rules: &[String],
+        rules: &[crate::domain::grant::ResolvedRule],
     ) -> Result<(), DomainError> {
         let named = |name: &str| {
             environment

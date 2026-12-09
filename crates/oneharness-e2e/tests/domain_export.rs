@@ -400,6 +400,20 @@ fn an_export_input_that_cannot_be_read_is_an_error_with_nothing_checked_or_recor
     }
 }
 
+/// A domain whose key is gone cannot keep a check's output, so nothing is
+/// checked: the CLI exits 2 with no verdict.
+#[test]
+fn an_export_from_a_domain_whose_store_cannot_open_is_an_error_with_nothing_checked() {
+    let world = World::new("store");
+    let count = world.check("count", "exit 0");
+    world.declare(&table("note", "count", &count, ""));
+    std::fs::remove_file(world.path("key")).unwrap();
+    let output = world.export_with("note", &json!({"content": "fine"}), &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(world.runs("count"), 0);
+}
+
 #[test]
 fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
     let world = World::new("reuse");

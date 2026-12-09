@@ -661,6 +661,31 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     assert!(world.run("codex", &[], &[]).status.success());
     assert!(!world.path("codex-home/hooks.json").exists());
 
+    // A mocked run's own hook asks Codex for the same hook flags the guard
+    // does: the argv carries each once, and the guard still rides the overlay.
+    let output = world.run(
+        "codex",
+        &[
+            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &["--spy-file", &world.s("spy.jsonl")],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    for flag in ["features.hooks=true\n", "--dangerously-bypass-hook-trust\n"] {
+        assert_eq!(argv.matches(flag).count(), 1, "{flag}: {argv}");
+    }
+    let taken = std::fs::read_to_string(&snapshot).unwrap();
+    let home: Value = serde_json::from_str(taken.lines().last().unwrap()).unwrap();
+    assert!(
+        home["entries"]["hooks.json"]["file"]
+            .as_str()
+            .unwrap()
+            .contains("domain guard"),
+        "{home}"
+    );
+
     // A run-level grant and the isolation share the overlay's one rules file.
     std::fs::create_dir_all(world.path("bin")).unwrap();
     std::fs::write(world.path("bin/granted"), "#!/bin/sh\n").unwrap();

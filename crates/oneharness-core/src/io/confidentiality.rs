@@ -279,7 +279,12 @@ impl Domain {
         } else {
             Some(files::FilesBinding {
                 store: self.store()?,
-                names: self.declaration.files.clone(),
+                names: self
+                    .declaration
+                    .files
+                    .iter()
+                    .map(|name| files::DeclaredFile::new(name).ok_or(DomainError::Invalid))
+                    .collect::<Result<_>>()?,
             })
         };
         let path = self.root.join("live").join(id);

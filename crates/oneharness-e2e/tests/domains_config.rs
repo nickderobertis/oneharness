@@ -368,6 +368,63 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
 }
 
 #[test]
+fn domain_skills_and_files_are_refused_unless_each_names_one_plain_entry() {
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-skills").unwrap();
+    let path = scratch.join("oneharness.toml");
+    let base = format!(
+        "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        scratch.join("private").to_string_lossy(),
+        scratch.join("key").to_string_lossy()
+    );
+    let skill = |name: &str| scratch.join(name).to_string_lossy().into_owned();
+    let skills = "skills must be absolute directory paths";
+    let files = "has invalid or repeated file";
+    let invalid = [
+        // A relative skill, one with no directory name, one with a control
+        // character, and two skills that would land in one directory.
+        (format!("{base}skills = ['skills/one']"), skills),
+        (format!("{base}skills = ['/']"), skills),
+        (
+            format!("{base}skills = [\"{}\\u0007\"]", skill("bell")),
+            skills,
+        ),
+        (
+            format!(
+                "{base}skills = [{:?}, {:?}]",
+                skill("a/same"),
+                skill("b/same")
+            ),
+            "declares two skills with one directory name",
+        ),
+        // A path, a traversal, a hidden name, a repeat, and the suffix a
+        // conflicting copy is stored under.
+        (format!("{base}files = ['dir/terms.yaml']"), files),
+        (format!("{base}files = ['..']"), files),
+        (format!("{base}files = ['.hidden']"), files),
+        (format!("{base}files = ['terms.yaml', 'terms.yaml']"), files),
+        (format!("{base}files = ['terms.yaml.conflict-0a']"), files),
+    ];
+    for (index, (invalid, named)) in invalid.iter().enumerate() {
+        std::fs::write(&path, invalid).unwrap();
+        let output = call(&path, None, "config");
+        assert_eq!(output.status.code(), Some(2), "case {index}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(named), "case {index}: {stderr}");
+    }
+    std::fs::write(
+        &path,
+        format!(
+            "{base}skills = [{:?}, {:?}]\nfiles = ['terms.yaml', 'b_2-x.json']",
+            skill("a/one"),
+            skill("b/two")
+        ),
+    )
+    .unwrap();
+    let accepted = call(&path, None, "config");
+    assert!(accepted.status.success(), "{accepted:?}");
+}
+
+#[test]
 fn sealed_all_resolves_every_registry_entry_and_refuses_missing_clearance() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-all").unwrap();
     let path = scratch.join("oneharness.toml");

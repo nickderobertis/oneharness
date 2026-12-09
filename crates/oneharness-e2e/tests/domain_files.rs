@@ -25,12 +25,16 @@ const CANARY: &str = "SHARED-FILE-CANARY-7f3c";
 
 struct World {
     dir: ScratchDir,
+    races: std::cell::Cell<u32>,
 }
 
 impl World {
     fn new(tag: &str) -> World {
         let dir = ScratchDir::new(&format!("domain-files-{tag}")).unwrap();
-        let world = World { dir };
+        let world = World {
+            dir,
+            races: std::cell::Cell::new(0),
+        };
         std::fs::create_dir_all(world.path("tmp")).unwrap();
         // The check reads the shared file where its export says it is, and
         // passes whatever it finds: every run of it is logged.
@@ -168,6 +172,53 @@ cacheable = true
 
     fn live_areas(&self) -> usize {
         std::fs::read_dir(self.root().join("live")).map_or(0, Iterator::count)
+    }
+
+    /// Two areas open at once, running `first` and then `second` while both
+    /// are open; `first` closes before `second`. Each script sees its tag in
+    /// `$TAG`. Returns both closes' stderr and the second area's id.
+    fn race(&self, first: &str, second: &str) -> (String, String, String) {
+        let tag = self.races.get() + 1;
+        self.races.set(tag);
+        let marker = |name: &str| self.path(&format!("race{tag}-{name}"));
+        let wrap = |script: &str, side: &str| {
+            format!(
+                r#"basename "$_ONEHARNESS_DOMAIN_LIVE" > '{id}' && {{ {script}; }} && touch '{ready}' && while [ ! -e '{go}' ]; do sleep 0.05; done"#,
+                id = marker(&format!("{side}-id")).display(),
+                ready = marker(&format!("{side}-ready")).display(),
+                go = marker(&format!("{side}-go")).display(),
+            )
+        };
+        let spawn = |script: String| self.exec(&script).stderr(Stdio::piped()).spawn().unwrap();
+        let a = spawn(wrap(first, "a"));
+        self.wait_for(&format!("race{tag}-a-ready"));
+        let b = spawn(wrap(second, "b"));
+        self.wait_for(&format!("race{tag}-b-ready"));
+        std::fs::write(marker("a-go"), "").unwrap();
+        let a = a.wait_with_output().unwrap();
+        assert!(a.status.success(), "{a:?}");
+        std::fs::write(marker("b-go"), "").unwrap();
+        let b = b.wait_with_output().unwrap();
+        assert!(b.status.success(), "{b:?}");
+        let id = std::fs::read_to_string(marker("b-id")).unwrap();
+        (
+            String::from_utf8_lossy(&a.stderr).trim().to_string(),
+            String::from_utf8_lossy(&b.stderr).trim().to_string(),
+            id.trim().to_string(),
+        )
+    }
+
+    /// The names the domain store holds for shared files.
+    fn stored(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root().join("files"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort();
+        names
     }
 
     fn wait_for(&self, name: &str) {
@@ -384,4 +435,163 @@ chmod 600 "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
     );
     assert_eq!(world.cached_passes(), 2);
     assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn a_conflicting_copy_is_edited_raced_and_deleted_like_the_file_it_stands_for() {
+    let world = World::new("copies");
+    world.run(r#"printf 'base\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    let (_, said, id) = world.race(
+        r#"printf 'first\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+        r#"printf 'second\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+    );
+    let conflict = format!("terms.yaml.conflict-{id}");
+    assert_eq!(
+        said,
+        format!("oneharness: domain files conflicted: {conflict}")
+    );
+    // A later area edits the conflicting copy: it seals back under its own
+    // name, as the file it stands for would.
+    let edited = world.run(&format!(
+        r#"printf 'merged\n' > "$ONEHARNESS_DOMAIN_FILES/{conflict}""#
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&edited.stderr).trim(),
+        format!("oneharness: domain files sealed: {conflict}")
+    );
+    let read = world.run(&format!(r#"cat "$ONEHARNESS_DOMAIN_FILES/{conflict}""#));
+    assert_eq!(String::from_utf8_lossy(&read.stdout), "merged\n");
+    // Two areas edit that copy at once: the second keeps a copy of its own
+    // of the declared file, so the first's edit is not overwritten.
+    let (first, second, id2) = world.race(
+        &format!(r#"printf 'copy-a\n' > "$ONEHARNESS_DOMAIN_FILES/{conflict}""#),
+        &format!(r#"printf 'copy-b\n' > "$ONEHARNESS_DOMAIN_FILES/{conflict}""#),
+    );
+    let conflict2 = format!("terms.yaml.conflict-{id2}");
+    assert_eq!(
+        first,
+        format!("oneharness: domain files sealed: {conflict}")
+    );
+    assert_eq!(
+        second,
+        format!("oneharness: domain files conflicted: {conflict2}")
+    );
+    let both = world.run(&format!(
+        r#"cat "$ONEHARNESS_DOMAIN_FILES/{conflict}" "$ONEHARNESS_DOMAIN_FILES/{conflict2}""#
+    ));
+    assert_eq!(String::from_utf8_lossy(&both.stdout), "copy-a\ncopy-b\n");
+    let mut expected = vec![
+        "terms.yaml".to_string(),
+        conflict.clone(),
+        conflict2.clone(),
+    ];
+    expected.sort();
+    assert_eq!(world.stored(), expected);
+    // Deleting the file and its copies in an area removes each from the
+    // store, and the next area finds none of them.
+    let deleted = world.run(r#"rm "$ONEHARNESS_DOMAIN_FILES"/terms.yaml*"#);
+    let said = String::from_utf8_lossy(&deleted.stderr);
+    for name in &expected {
+        assert!(said.contains(name.as_str()), "{said}");
+    }
+    assert!(world.stored().is_empty(), "{:?}", world.stored());
+    let empty = world.run(r#"ls -A "$ONEHARNESS_DOMAIN_FILES""#);
+    assert_eq!(String::from_utf8_lossy(&empty.stdout), "");
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn a_tampered_stored_file_opens_no_area_and_reveals_nothing() {
+    let world = World::new("tampered");
+    world.run(&format!(
+        r#"printf '{CANARY}\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#
+    ));
+    let stored = world.root().join("files/terms.yaml");
+    let original = std::fs::read(&stored).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let with = |field: &str, value: serde_json::Value| {
+        let mut changed = record.clone();
+        changed[field] = value;
+        serde_json::to_vec(&changed).unwrap()
+    };
+    let mut flipped = record["data"].as_array().unwrap().clone();
+    flipped[0] = serde_json::json!((flipped[0].as_u64().unwrap() + 1) % 256);
+    for (label, tampered) in [
+        ("not a stored record", b"not json".to_vec()),
+        ("a short nonce", with("nonce", serde_json::json!([1, 2, 3]))),
+        (
+            "a changed ciphertext",
+            with("data", serde_json::json!(flipped)),
+        ),
+        (
+            "another version's binding",
+            with("version", serde_json::json!("forged-version")),
+        ),
+    ] {
+        std::fs::write(&stored, &tampered).unwrap();
+        let ran = world.path("ran");
+        let output = world
+            .exec(&format!(r#"touch '{}'"#, ran.display()))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{label}: {output:?}");
+        assert!(!ran.exists(), "{label}: the command ran");
+        assert!(
+            !holds(&output.stdout, CANARY) && !holds(&output.stderr, CANARY),
+            "{label}"
+        );
+        assert_eq!(world.live_areas(), 0, "{label}");
+        assert_eq!(std::fs::read(&stored).unwrap(), tampered, "{label}");
+    }
+    std::fs::write(&stored, &original).unwrap();
+    assert_eq!(world.read_shared(), format!("{CANARY}\n"));
+}
+
+#[test]
+fn a_close_whose_record_is_missing_or_forged_seals_nothing_and_still_removes_the_area() {
+    let world = World::new("record");
+    world.run(r#"printf 'kept\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    let stored = world.root().join("files/terms.yaml");
+    let before = std::fs::read(&stored).unwrap();
+    let edit = format!(r#"printf '{CANARY}\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    // With no record of what the area read, nothing is known to have
+    // changed: the close seals nothing and the stored version stands.
+    let missing = world.run(&format!(
+        r#"{edit} && rm "$_ONEHARNESS_DOMAIN_LIVE/files-state.json""#
+    ));
+    assert!(!String::from_utf8_lossy(&missing.stderr).contains("domain files"));
+    assert_eq!(std::fs::read(&stored).unwrap(), before);
+    // A record that is not one, or that names anything but a declared file
+    // or a copy of one, fails the close — and the area, with every
+    // plaintext in it, is removed all the same.
+    for (label, record) in [
+        ("not a record", "not json".to_string()),
+        (
+            "a path out of the files",
+            r#"{"../files/evil":{"state":"absent"}}"#.to_string(),
+        ),
+        (
+            "an undeclared name",
+            r#"{"evil":{"state":"absent"}}"#.to_string(),
+        ),
+        (
+            "a copy with no area id",
+            r#"{"terms.yaml.conflict-":{"state":"absent"}}"#.to_string(),
+        ),
+    ] {
+        let output = world
+            .exec(&format!(
+                r#"{edit} && printf x > "$ONEHARNESS_DOMAIN_FILES/evil" && printf 'x' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml.conflict-" && printf '%s' '{record}' > "$_ONEHARNESS_DOMAIN_LIVE/files-state.json""#
+            ))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{label}: {output:?}");
+        assert_eq!(world.live_areas(), 0, "{label}");
+        assert_eq!(world.stored(), ["terms.yaml"], "{label}");
+        assert_eq!(std::fs::read(&stored).unwrap(), before, "{label}");
+        for (path, bytes) in files(&world.dir) {
+            assert!(!holds(&bytes, CANARY), "{label}: {}", path.display());
+        }
+    }
+    assert_eq!(world.read_shared(), "kept\n");
 }

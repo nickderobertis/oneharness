@@ -1,6 +1,8 @@
 //! A domain's shared files: each one kept encrypted in the domain store,
 //! decrypted into a live area when it opens, and sealed back when it closes.
-use super::{directory, owned_file, private_options, DomainError, DomainStore, LiveArea, Result};
+use super::{
+    directory, owned_file, private_options, safe, DomainError, DomainStore, LiveArea, Result,
+};
 use chacha20poly1305::{
     aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
     XChaCha20Poly1305, XNonce,
@@ -32,12 +34,74 @@ pub struct CloseOutcome {
     pub conflicted: Vec<String>,
 }
 
+/// A shared file name the domain declares: validated once, so every path
+/// joined from one is a single plain component of the store or the area.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct DeclaredFile(String);
+
+impl DeclaredFile {
+    /// `name` when it is one a domain may declare, else `None`.
+    pub(super) fn new(name: &str) -> Option<Self> {
+        crate::domain::config::valid_domain_file_name(name).then(|| Self(name.to_string()))
+    }
+}
+
+/// A file the store keeps for a declared name: the file itself, or a
+/// conflicting copy of it that live area `live` stored.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StoredName {
+    Declared(DeclaredFile),
+    Conflict { of: DeclaredFile, live: String },
+}
+
+impl StoredName {
+    /// The one path component this name is stored and materialized under.
+    fn component(&self) -> String {
+        match self {
+            Self::Declared(DeclaredFile(name)) => name.clone(),
+            Self::Conflict {
+                of: DeclaredFile(name),
+                live,
+            } => format!("{name}{CONFLICT}{live}"),
+        }
+    }
+
+    /// The conflicting copy area `live` stores of this name's file: of the
+    /// declared file it stands for, never a copy of a copy.
+    fn conflict(&self, live: String) -> Self {
+        match self {
+            Self::Declared(of) | Self::Conflict { of, .. } => Self::Conflict {
+                of: of.clone(),
+                live,
+            },
+        }
+    }
+}
+
 /// The shared files a live area this process opened materialized, with the
 /// store it seals them back into.
 #[derive(Clone)]
 pub(super) struct FilesBinding {
     pub(super) store: DomainStore,
-    pub(super) names: Vec<String>,
+    pub(super) names: Vec<DeclaredFile>,
+}
+
+impl FilesBinding {
+    /// `text` read back as a name this binding materializes: a declared
+    /// file, or a conflicting copy of one carrying a live area id. Anything
+    /// else — another name, a path, a traversal — is `None`.
+    fn parse(&self, text: &str) -> Option<StoredName> {
+        self.names.iter().find_map(|declared| {
+            if text == declared.0 {
+                return Some(StoredName::Declared(declared.clone()));
+            }
+            let live = text.strip_prefix(&declared.0)?.strip_prefix(CONFLICT)?;
+            safe(live).then(|| StoredName::Conflict {
+                of: declared.clone(),
+                live: live.to_string(),
+            })
+        })
+    }
 }
 
 impl std::fmt::Debug for FilesBinding {
@@ -49,10 +113,13 @@ impl std::fmt::Debug for FilesBinding {
     }
 }
 
+/// What a live area read of one stored file: nothing, or one version whose
+/// plaintext had this digest — never one without the other.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
-struct Materialized {
-    version: Option<String>,
-    digest: Option<String>,
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Materialized {
+    Absent,
+    Present { version: String, digest: String },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -80,8 +147,9 @@ impl DomainStore {
 
     /// The stored version of shared file `name` and its plaintext, or `None`
     /// when the store holds none.
-    fn read_file(&self, name: &str) -> Result<Option<(String, Vec<u8>)>> {
-        let path = self.files_dir().join(name);
+    fn read_file(&self, name: &StoredName) -> Result<Option<(String, Vec<u8>)>> {
+        let name = name.component();
+        let path = self.files_dir().join(&name);
         owned_file(&self.domain.root, &path)?;
         let text = match fs::read(&path) {
             Ok(text) => text,
@@ -98,7 +166,7 @@ impl DomainStore {
                 XNonce::from_slice(&stored.nonce),
                 chacha20poly1305::aead::Payload {
                     msg: &stored.data,
-                    aad: self.aad(name, &stored.version).as_bytes(),
+                    aad: self.aad(&name, &stored.version).as_bytes(),
                 },
             )
             .map_err(|_| DomainError::Authentication)?;
@@ -107,7 +175,8 @@ impl DomainStore {
 
     /// Store `bytes` as a new version of shared file `name`, replacing the
     /// whole file at once (a rename), so a reader sees one version or the other.
-    fn write_file(&self, name: &str, bytes: &[u8]) -> Result<()> {
+    fn write_file(&self, name: &StoredName, bytes: &[u8]) -> Result<()> {
+        let name = name.component();
         let dir = self.files_dir();
         directory(&dir)?;
         let version = uuid::Uuid::now_v7().to_string();
@@ -120,7 +189,7 @@ impl DomainStore {
                 XNonce::from_slice(&nonce),
                 chacha20poly1305::aead::Payload {
                     msg: bytes,
-                    aad: self.aad(name, &version).as_bytes(),
+                    aad: self.aad(&name, &version).as_bytes(),
                 },
             )
             .map_err(|_| DomainError::Authentication)?;
@@ -137,7 +206,7 @@ impl DomainStore {
             .open(&staged)
             .and_then(|mut file| file.write_all(&encoded))
             .map_err(|_| DomainError::Io)?;
-        let target = dir.join(name);
+        let target = dir.join(&name);
         owned_file(&self.domain.root, &target)?;
         fs::rename(&staged, &target).map_err(|_| {
             let _ = fs::remove_file(&staged);
@@ -145,8 +214,8 @@ impl DomainStore {
         })
     }
 
-    fn remove_file(&self, name: &str) -> Result<()> {
-        let path = self.files_dir().join(name);
+    fn remove_file(&self, name: &StoredName) -> Result<()> {
+        let path = self.files_dir().join(name.component());
         owned_file(&self.domain.root, &path)?;
         match fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(DomainError::Io),
@@ -155,8 +224,7 @@ impl DomainStore {
     }
 
     /// The conflicting copies stored beside `name`.
-    fn conflicts_of(&self, name: &str) -> Result<Vec<String>> {
-        let prefix = format!("{name}{CONFLICT}");
+    fn conflicts_of(&self, name: &DeclaredFile) -> Result<Vec<StoredName>> {
         let entries = match fs::read_dir(self.files_dir()) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -165,10 +233,20 @@ impl DomainStore {
         let mut found = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|_| DomainError::Io)?;
-            if let Some(stored) = entry.file_name().to_str() {
-                if stored.starts_with(&prefix) && entry.file_type().is_ok_and(|kind| kind.is_file())
-                {
-                    found.push(stored.to_string());
+            let live = entry.file_name().to_str().and_then(|stored| {
+                Some(
+                    stored
+                        .strip_prefix(&name.0)?
+                        .strip_prefix(CONFLICT)?
+                        .to_string(),
+                )
+            });
+            if let Some(live) = live.filter(|live| safe(live)) {
+                if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    found.push(StoredName::Conflict {
+                        of: name.clone(),
+                        live,
+                    });
                 }
             }
         }
@@ -216,13 +294,13 @@ impl LiveArea {
         let mut state = BTreeMap::new();
         let _lock = binding.store.lock_files()?;
         for name in &binding.names {
-            let mut names = vec![name.clone()];
+            let mut names = vec![StoredName::Declared(name.clone())];
             names.extend(binding.store.conflicts_of(name)?);
             for name in names {
                 let read = binding.store.read_file(&name)?;
                 let entry = match read {
                     Some((version, plaintext)) => {
-                        let path = dir.join(&name);
+                        let path = dir.join(name.component());
                         owned_file(&self.path, &path)?;
                         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
                         private_options()
@@ -230,17 +308,14 @@ impl LiveArea {
                             .open(&path)
                             .and_then(|mut file| file.write_all(&plaintext))
                             .map_err(|_| DomainError::Io)?;
-                        Materialized {
-                            version: Some(version),
-                            digest: Some(digest(&plaintext)),
+                        Materialized::Present {
+                            version,
+                            digest: digest(&plaintext),
                         }
                     }
-                    None => Materialized {
-                        version: None,
-                        digest: None,
-                    },
+                    None => Materialized::Absent,
                 };
-                state.insert(name, entry);
+                state.insert(name.component(), entry);
             }
         }
         let path = self.path.join(STATE);
@@ -259,33 +334,43 @@ impl LiveArea {
     pub(super) fn seal_files(&self, binding: &FilesBinding) -> Result<CloseOutcome> {
         let path = self.path.join(STATE);
         owned_file(&self.path, &path)?;
-        let state: BTreeMap<String, Materialized> = match fs::read(&path) {
+        let raw: BTreeMap<String, Materialized> = match fs::read(&path) {
             Ok(text) => serde_json::from_slice(&text).map_err(|_| DomainError::Invalid)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(_) => return Err(DomainError::Io),
         };
+        // The record sits in the area a child can write, so each name is
+        // read back only as one this binding materializes: no other name, and
+        // never a path, reaches the store or the area.
+        let state = raw
+            .into_iter()
+            .map(|(name, read)| Some((binding.parse(&name)?, read)))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(DomainError::Invalid)?;
         let mut outcome = CloseOutcome::default();
         let _lock = binding.store.lock_files()?;
         for (name, read) in state {
-            let current = current_file(&self.files_dir().join(&name))?;
-            if current.as_deref().map(digest) == read.digest {
+            let current = current_file(&self.files_dir().join(name.component()))?;
+            let (read_version, read_digest) = match &read {
+                Materialized::Absent => (None, None),
+                Materialized::Present { version, digest } => (Some(version), Some(digest)),
+            };
+            if current.as_deref().map(digest).as_ref() == read_digest {
                 continue;
             }
             let stored = binding.store.read_file(&name)?.map(|(version, _)| version);
-            if stored == read.version {
+            if stored.as_ref() == read_version {
                 match &current {
                     Some(bytes) => binding.store.write_file(&name, bytes)?,
                     None => binding.store.remove_file(&name)?,
                 }
-                outcome.sealed.push(name);
+                outcome.sealed.push(name.component());
             } else if let Some(bytes) = current {
-                let copy = if name.contains(CONFLICT) {
-                    name
-                } else {
-                    format!("{name}{CONFLICT}{}", self.id())
-                };
+                // A copy of its own, even over a conflicting copy another
+                // area changed first, so neither area's edit is lost.
+                let copy = name.conflict(self.id());
                 binding.store.write_file(&copy, &bytes)?;
-                outcome.conflicted.push(copy);
+                outcome.conflicted.push(copy.component());
             }
         }
         Ok(outcome)

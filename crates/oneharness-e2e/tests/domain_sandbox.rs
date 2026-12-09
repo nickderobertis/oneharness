@@ -995,3 +995,43 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
         "{codex:?}"
     );
 }
+
+#[test]
+fn a_link_inside_a_declared_skill_is_refused_rather_than_followed() {
+    let world = World::new("skill-link");
+    world.initialize();
+    // A link out of a declared skill to a user-level canary: copying it would
+    // bring the canary into the sealed configuration.
+    std::os::unix::fs::symlink(
+        world.path("fakehome/.claude/CLAUDE.md"),
+        world.path("skills/domain-one/linked.md"),
+    )
+    .unwrap();
+    // Each run is one the domain's checks otherwise pass, so the copy is
+    // what refuses it.
+    let claude_turn = [
+        ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+        (
+            "MOCK_STDOUT",
+            r#"{"type":"result","result":"synthetic-reply"}"#,
+        ),
+    ];
+    let codex_turn = [("MOCK_STDOUT", CODEX_TURN)];
+    for (harness, envs) in [
+        ("claude-code:api-key", &claude_turn[..]),
+        ("codex:api-key", &codex_turn[..]),
+    ] {
+        let output = world.sealed_run(&[harness], &[], envs);
+        let report = report(&output);
+        let first = &report["results"][0];
+        assert_eq!(first["failure_kind"], "billing", "{harness}: {report}");
+        assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+        assert!(world.records().is_empty(), "{harness} spawned a harness");
+        assert!(!world.path("later-spawned").exists());
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains(CANARY_MARK),
+            "{harness}: {report}"
+        );
+    }
+    assert_eq!(world.live_areas(), 0);
+}

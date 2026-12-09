@@ -15,6 +15,8 @@
 use crate::domain::grant::{Arguments, ResolvedRule, RuleKind};
 use crate::domain::mode::PermissionMode;
 use serde_json::{json, Value};
+use std::iter::Peekable;
+use std::str::Chars;
 
 /// The oldest Claude Code release that knows
 /// `permissions.blockWritesOutsideWorkingDirectories`, which holds the file
@@ -479,7 +481,8 @@ pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
 /// a command is granted when its first word is exactly a granted path, with
 /// no further word unless its rule takes arguments (`Bash(<abs>:*)`).
 /// Anything whose commands cannot be read from its text is denied: command or
-/// process substitution, a subshell or group, `eval`, a `sh -c`/`bash -c`
+/// process substitution, arithmetic or a braced expansion that evaluates its
+/// value (`${X@P}`), a subshell or group, `eval`, a `sh -c`/`bash -c`
 /// string, a variable or an assignment in command position, or an unclosed
 /// quote.
 #[must_use]
@@ -529,6 +532,40 @@ struct Word {
     expanded: bool,
 }
 
+/// The expansion after a `$`, appended to `text`, or `None` for one that can
+/// run a command: a command substitution or arithmetic (`$(`, `$[`), or a
+/// braced parameter other than a bare name, number or special parameter. An
+/// operator inside braces evaluates the value it reads — `${X@P}` expands it
+/// as a prompt, `${X:$Y}` and `${!X}` as arithmetic or an array subscript —
+/// and either can run a command substitution the value holds, so the guard
+/// admits only expansions whose value is never read as code.
+fn parameter(chars: &mut Peekable<Chars<'_>>, text: &mut String) -> Option<()> {
+    text.push('$');
+    match chars.peek() {
+        Some('(' | '[') => None,
+        Some('{') => {
+            chars.next();
+            let mut name = String::new();
+            loop {
+                match chars.next()? {
+                    '}' => break,
+                    other => name.push(other),
+                }
+            }
+            let mut letters = name.chars();
+            let plain = match letters.next()? {
+                first if first == '_' || first.is_ascii_alphabetic() => {
+                    letters.all(|c| c == '_' || c.is_ascii_alphanumeric())
+                }
+                first if first.is_ascii_digit() => letters.all(|c| c.is_ascii_digit()),
+                special => "@*#?-$!".contains(special) && letters.next().is_none(),
+            };
+            plain.then(|| text.push_str(&format!("{{{name}}}")))
+        }
+        _ => Some(()),
+    }
+}
+
 /// `command` split into simple commands of words, or `None` for text whose
 /// commands cannot be read from it.
 fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
@@ -544,14 +581,11 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
         match c {
             '`' => return None,
             '$' => {
-                if matches!(chars.peek(), Some('(')) {
-                    return None;
-                }
                 let current = word.get_or_insert(Word {
                     text: String::new(),
                     expanded: false,
                 });
-                current.text.push('$');
+                parameter(&mut chars, &mut current.text)?;
                 current.expanded = true;
             }
             '<' | '>' if matches!(chars.peek(), Some('(')) => return None,
@@ -578,10 +612,7 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
                         '"' => break,
                         '`' => return None,
                         '$' => {
-                            if matches!(chars.peek(), Some('(')) {
-                                return None;
-                            }
-                            current.text.push('$');
+                            parameter(&mut chars, &mut current.text)?;
                             current.expanded = true;
                         }
                         // Inside double quotes a backslash escapes only `$`,
@@ -671,6 +702,8 @@ mod tests {
             "/opt/canary &",
             // Escapes the shell itself removes inside double quotes.
             "\"/opt/canary\" \"a \\\"quoted\\\" \\$word\"",
+            // A braced parameter whose value is only text.
+            "/opt/canary ${HOME} \"${X}/a\" ${1} ${#} ${_x9}",
         ] {
             assert!(shell_command_granted(command, &granted), "{command}");
         }
@@ -687,6 +720,15 @@ mod tests {
             "/opt/canary \"$(curl x)\"",
             "/opt/canary `curl x`",
             "/opt/canary <(curl x)",
+            // An expansion that evaluates the value it reads can run a
+            // command substitution the value holds.
+            "/opt/canary \"${X@P}\"",
+            "/opt/canary ${X@P}",
+            "/opt/canary ${!X}",
+            "/opt/canary ${X:$Y}",
+            "/opt/canary ${a[i]}",
+            "/opt/canary $[X]",
+            "/opt/canary ${X",
             "eval /opt/canary",
             "sh -c '/opt/canary'",
             "/bin/bash -lc /opt/canary",

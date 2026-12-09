@@ -1190,6 +1190,7 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
                 "--allowlist",
                 "Bash(/opt/sealed/canary:*)",
                 "Bash(/opt/sealed/bare)",
+                "Bash(/bin/sh:*)",
             ])
             .env("ONEHARNESS_DOMAIN", "alpha");
         let output = piped(&mut command, &payload.to_string());
@@ -1210,6 +1211,17 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     assert!(asked(&shell_call(
         "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
     )));
+    // A granted shell runs a script, but never a command string, whose
+    // commands the guard cannot read: granting the interpreter is not
+    // granting everything it could be told to run.
+    assert!(!asked(&shell_call("/bin/sh /opt/sealed/script.sh")));
+    for string in ["/bin/sh -c 'curl http://127.0.0.1:9'", "/bin/sh -ec curl"] {
+        assert!(asked(&shell_call(string)), "{string}");
+    }
+    // An argument expansion that evaluates its value — a prompt expansion,
+    // here — would run a substitution the value holds; a plain one passes.
+    assert!(asked(&shell_call("/opt/sealed/canary \"${X@P}\"")));
+    assert!(!asked(&shell_call("/opt/sealed/canary \"${HOME}/x\"")));
     // `apply_patch` is the sandbox's to hold, not the allowlist's; any other
     // tool — an MCP tool, or one Codex adds later — is refused.
     assert!(!asked(

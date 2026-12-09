@@ -386,7 +386,11 @@ fn domain_skills_and_files_are_refused_unless_each_names_one_plain_entry() {
         (format!("{base}skills = ['skills/one']"), skills),
         (format!("{base}skills = ['/']"), skills),
         (
-            format!("{base}skills = [\"{}\\u0007\"]", skill("bell")),
+            // A TOML basic string: a Windows path's backslashes escaped.
+            format!(
+                "{base}skills = [\"{}\\u0007\"]",
+                skill("bell").replace('\\', "\\\\")
+            ),
             skills,
         ),
         (

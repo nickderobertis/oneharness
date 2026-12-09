@@ -343,6 +343,15 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             Some("alpha"),
             "secret-tool lookup service svc-alpha; secret-tool lookup service svc-beta"
         ));
+        // Even one plain lookup held to its own service, once it also names
+        // another domain's service in some other argument.
+        for crossing in [
+            "secret-tool lookup service svc-alpha account svc-beta",
+            "security find-generic-password -s svc-alpha -a svc-beta -w",
+        ] {
+            assert!(!keyring(Some("alpha"), &crossing.replace("svc-beta", "a")));
+            assert!(keyring(Some("alpha"), crossing), "{format}: {crossing}");
+        }
         // Nor does its own service named anywhere but the one lookup's own
         // service argument: a second command, or a lookup it does not hold.
         for unheld in [

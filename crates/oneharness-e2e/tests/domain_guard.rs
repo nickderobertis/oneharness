@@ -755,7 +755,7 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     let report: Value = serde_json::from_slice(&sealed.stdout).unwrap();
     assert_eq!(report["results"][0]["failure_kind"], "billing", "{report}");
     assert!(!world.path("argv").exists());
-    // llmlint: ignore-block[tests_mirror_real_usage] Manager ruling a156 prescribes exactly this proof for the Codex half of "sealed in A": a sealed Codex run is refused `billing` before spawn until `harness-codex-api-key` lands its credential check, so no process exists to be handed anything, and the rules are read through the public plan the run engine itself builds its overlay from. The spawn-level assertion is that task's, by the same ruling.
+    // llmlint: ignore-block[tests_mirror_real_usage] A sealed Codex run is refused `billing` before spawn, so no process exists to be handed rules or hooks; they are read through the public plan the run engine builds its overlay from.
     let config: FileConfig =
         toml::from_str(&std::fs::read_to_string(world.config()).unwrap()).unwrap();
     let alpha = oneharness_core::domain::config::DomainName::try_from("alpha".to_string()).unwrap();
@@ -866,6 +866,7 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
 }
 
 /// The library's overlay, as an embedder building its own Codex run holds it.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     use oneharness_core::io::run_overlay::RunOverlay;

@@ -360,6 +360,46 @@ done
     );
 }
 
+/// An input that cannot be read is an error, never a verdict: the CLI exits 2
+/// with nothing on stdout, starts no check and writes no export record.
+#[test]
+fn an_export_input_that_cannot_be_read_is_an_error_with_nothing_checked_or_recorded() {
+    let world = World::new("input");
+    let count = world.check("count", "exit 0");
+    world.declare(&table("note", "count", &count, ""));
+    let (code, _) = world.export("note", &json!("fine"), &[]);
+    assert_eq!(code, 0);
+    let exports =
+        || std::fs::read_dir(world.root().join("history/export")).map_or(0, Iterator::count);
+    let (ran, recorded) = (world.runs("count"), exports());
+    assert_eq!((ran, recorded), (1, 1));
+
+    let locked = world.path("locked.json");
+    std::fs::write(&locked, r#"{"content": "fine"}"#).unwrap();
+    unreadable(&locked);
+    let binary_input = world.path("not-utf8.json");
+    std::fs::write(&binary_input, b"{\"content\": \"\xff\xfe\"}").unwrap();
+    for input in [world.path("missing.json"), locked, binary_input] {
+        let output = world
+            .cli()
+            .args(["domain", "export", "--domain", "priv", "--kind", "note"])
+            .arg("--input")
+            .arg(&input)
+            .arg("--config")
+            .arg(world.config())
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{input:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{input:?}: {output:?}");
+        assert_eq!(
+            (world.runs("count"), exports()),
+            (ran, recorded),
+            "{input:?}"
+        );
+    }
+}
+
 #[test]
 fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
     let world = World::new("reuse");

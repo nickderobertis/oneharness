@@ -534,6 +534,38 @@
       }
     },
     {
+      "name": "history record v1.14 rejects sandbox failure",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.14", "history_id": "0198f0d0-7b31-7000-8000-0000000000f2",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-09T00:00:01Z", "harness": "codex", "harness_id": "codex",
+        "model": null, "prompt": "describe", "permission_mode": "default",
+        "status": "nonzero", "exit_code": 1, "duration_ms": null, "finished_at": null,
+        "text": null, "text_source": null,
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "events": null, "failure_kind": "sandbox",
+        "error": "sandbox unavailable"
+      }
+    },
+    {
+      "name": "history record v1.15 accepts sandbox failure",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.15", "history_id": "0198f0d0-7b31-7000-8000-0000000000f2",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-09T00:00:01Z", "harness": "codex", "harness_id": "codex",
+        "model": null, "prompt": "describe", "permission_mode": "default",
+        "status": "nonzero", "exit_code": 1, "duration_ms": null, "finished_at": null,
+        "text": null, "text_source": null,
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "events": null, "failure_kind": "sandbox",
+        "error": "sandbox unavailable"
+      }
+    },
+    {
       "name": "history record rejects invocation bounds carrying a provider finish but no split",
       "root": "history_record",
       "accepted": false,

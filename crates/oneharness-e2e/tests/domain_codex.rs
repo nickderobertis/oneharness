@@ -182,17 +182,40 @@ LLVM_PROFILE_FILE = '{profile}'
     }
 
     /// One sealed `oneharness run` of the chain, its key checked at `check`.
+    ///
+    /// A sealed run works only from inside a live area of its domain, so it
+    /// runs in the `work` directory of the area `domain exec` opens (and
+    /// removes once the run exits). Its own environment is set after exec's,
+    /// through `env`, so what exec scrubs or relocates (`OPENAI_BASE_URL`,
+    /// `TMPDIR`, ...) still reaches the run exactly as the journey names it.
     fn run(&self, check: &KeyCheck, envs: &[(&str, &str)], extra: &[&str]) -> Output {
+        let tmp = format!("TMPDIR={}", self.path("tmp").display());
+        let execs = format!("MOCK_CODEX_EXEC_COUNT={}", self.path("execs").display());
+        let logins = format!(
+            "MOCK_CODEX_LOGIN_LOG={}",
+            self.path("logins.jsonl").display()
+        );
+        let url = format!("ONEHARNESS_CODEX_KEY_CHECK_URL={}", check.url);
+        let turn = format!("MOCK_STDOUT={TURN}");
+        let mut assignments = vec![tmp, url, execs, logins, turn];
+        assignments.extend(envs.iter().map(|(key, value)| format!("{key}={value}")));
         self.cli()
+            .args(["domain", "exec", "sealed", "--config"])
+            .arg(self.config())
+            .args([
+                "--",
+                "sh",
+                "-c",
+                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+                "sh",
+                "env",
+            ])
+            .args(&assignments)
+            .arg(binary("oneharness"))
             .args(["run", "--config"])
             .arg(self.config())
             .args(["--prompt", "synthetic-prompt", "--timeout", "60"])
             .args(extra)
-            .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &check.url)
-            .env("MOCK_CODEX_EXEC_COUNT", self.path("execs"))
-            .env("MOCK_CODEX_LOGIN_LOG", self.path("logins.jsonl"))
-            .env("MOCK_STDOUT", TURN)
-            .envs(envs.iter().copied())
             .output()
             .unwrap()
     }

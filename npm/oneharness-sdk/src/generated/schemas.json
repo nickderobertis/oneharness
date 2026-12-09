@@ -2379,6 +2379,11 @@
             "const": "billing"
           },
           {
+            "description": "A sealed turn's harness could not run inside its built-in sandbox (the\nsandbox reported unavailable, or a release too old to hold it), so the\nturn ended before or as it started. Like `billing`, it never falls\nthrough to a later candidate.",
+            "type": "string",
+            "const": "sandbox"
+          },
+          {
             "description": "Authentication / authorization rejected the request (401/403, missing or\ninvalid credentials).",
             "type": "string",
             "const": "auth"
@@ -3816,6 +3821,11 @@
             "description": "The selected credential does not satisfy the confidentiality domain billing policy.",
             "type": "string",
             "const": "billing"
+          },
+          {
+            "description": "A sealed turn's harness could not run inside its built-in sandbox (the\nsandbox reported unavailable, or a release too old to hold it), so the\nturn ended before or as it started. Like `billing`, it never falls\nthrough to a later candidate.",
+            "type": "string",
+            "const": "sandbox"
           },
           {
             "description": "Authentication / authorization rejected the request (401/403, missing or\ninvalid credentials).",
@@ -5827,7 +5837,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session_name": {
@@ -5868,7 +5879,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -5999,7 +6011,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -6089,7 +6102,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           }
                         },
@@ -6157,7 +6171,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "status": {
@@ -6210,7 +6225,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     },
@@ -6236,7 +6252,8 @@
                         "type": "string",
                         "enum": [
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       },
                       "skills": {
@@ -6287,7 +6304,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     },
@@ -6531,6 +6549,39 @@
                     "required": [
                       "schema_version"
                     ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "failure_kind": {
+                        "enum": [
+                          null,
+                          "billing",
+                          "sandbox",
+                          "auth",
+                          "rate_limit",
+                          "model_not_found",
+                          "quota",
+                          "session_not_found",
+                          "tool_deferred",
+                          "untrusted_directory",
+                          "input_too_large",
+                          "model_mismatch",
+                          "server_overloaded",
+                          "app_server_lost",
+                          "unsupported_input"
+                        ]
+                      },
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.15"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "schema_version"
+                    ]
                   }
                 ]
               }
@@ -6649,7 +6700,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session": {
@@ -6773,7 +6825,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -6939,7 +6992,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session": {
@@ -7066,7 +7120,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -7227,7 +7282,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session": {
@@ -7332,7 +7388,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -7496,7 +7553,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session": {
@@ -7607,7 +7665,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -7764,7 +7823,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session": {
@@ -7885,7 +7945,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -8049,7 +8110,8 @@
                               "1.11",
                               "1.12",
                               "1.13",
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           },
                           "session": {
@@ -8157,7 +8219,8 @@
                               "schema_version": {
                                 "type": "string",
                                 "enum": [
-                                  "1.14"
+                                  "1.14",
+                                  "1.15"
                                 ]
                               }
                             }
@@ -8330,6 +8393,11 @@
             "description": "The selected credential does not satisfy the confidentiality domain billing policy.",
             "type": "string",
             "const": "billing"
+          },
+          {
+            "description": "A sealed turn's harness could not run inside its built-in sandbox (the\nsandbox reported unavailable, or a release too old to hold it), so the\nturn ended before or as it started. Like `billing`, it never falls\nthrough to a later candidate.",
+            "type": "string",
+            "const": "sandbox"
           },
           {
             "description": "Authentication / authorization rejected the request (401/403, missing or\ninvalid credentials).",
@@ -8679,7 +8747,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 },
@@ -8747,7 +8816,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "status": {
@@ -8800,7 +8870,8 @@
                   "1.11",
                   "1.12",
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               }
             },
@@ -8826,7 +8897,8 @@
                 "type": "string",
                 "enum": [
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               },
               "skills": {
@@ -8877,7 +8949,8 @@
                   "1.11",
                   "1.12",
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               }
             },
@@ -9115,6 +9188,39 @@
                 "type": "string",
                 "enum": [
                   "1.14"
+                ]
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "failure_kind": {
+                "enum": [
+                  null,
+                  "billing",
+                  "sandbox",
+                  "auth",
+                  "rate_limit",
+                  "model_not_found",
+                  "quota",
+                  "session_not_found",
+                  "tool_deferred",
+                  "untrusted_directory",
+                  "input_too_large",
+                  "model_mismatch",
+                  "server_overloaded",
+                  "app_server_lost",
+                  "unsupported_input"
+                ]
+              },
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.15"
                 ]
               }
             },
@@ -9541,7 +9647,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -9664,7 +9771,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -10202,7 +10310,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -10422,7 +10531,8 @@
                   "1.11",
                   "1.12",
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               },
               "session": {
@@ -10533,7 +10643,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -10705,7 +10816,8 @@
                   "1.11",
                   "1.12",
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               },
               "session": {
@@ -10813,7 +10925,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -10986,7 +11099,8 @@
                   "1.11",
                   "1.12",
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               },
               "session": {
@@ -11100,7 +11214,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -11268,7 +11383,8 @@
                   "1.11",
                   "1.12",
                   "1.13",
-                  "1.14"
+                  "1.14",
+                  "1.15"
                 ]
               },
               "session": {
@@ -11392,7 +11508,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -11677,7 +11794,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -12006,7 +12124,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -12340,7 +12459,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 }
@@ -12507,6 +12627,11 @@
             "description": "The selected credential does not satisfy the confidentiality domain billing policy.",
             "type": "string",
             "const": "billing"
+          },
+          {
+            "description": "A sealed turn's harness could not run inside its built-in sandbox (the\nsandbox reported unavailable, or a release too old to hold it), so the\nturn ended before or as it started. Like `billing`, it never falls\nthrough to a later candidate.",
+            "type": "string",
+            "const": "sandbox"
           },
           {
             "description": "Authentication / authorization rejected the request (401/403, missing or\ninvalid credentials).",
@@ -12975,6 +13100,11 @@
             "const": "billing"
           },
           {
+            "description": "A sealed turn's harness could not run inside its built-in sandbox (the\nsandbox reported unavailable, or a release too old to hold it), so the\nturn ended before or as it started. Like `billing`, it never falls\nthrough to a later candidate.",
+            "type": "string",
+            "const": "sandbox"
+          },
+          {
             "description": "Authentication / authorization rejected the request (401/403, missing or\ninvalid credentials).",
             "type": "string",
             "const": "auth"
@@ -13079,7 +13209,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       },
                       "session_name": {
@@ -13115,7 +13246,8 @@
                           "schema_version": {
                             "type": "string",
                             "enum": [
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           }
                         }
@@ -13241,7 +13373,8 @@
                           "schema_version": {
                             "type": "string",
                             "enum": [
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           }
                         }
@@ -13347,7 +13480,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     },
@@ -13415,7 +13549,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       },
                       "status": {
@@ -13468,7 +13603,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 },
@@ -13494,7 +13630,8 @@
                     "type": "string",
                     "enum": [
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "skills": {
@@ -13545,7 +13682,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 },
@@ -13783,6 +13921,39 @@
                     "type": "string",
                     "enum": [
                       "1.14"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "billing",
+                      "sandbox",
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost",
+                      "unsupported_input"
+                    ]
+                  },
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.15"
                     ]
                   }
                 },
@@ -14209,7 +14380,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       },
                       "session": {
@@ -14332,7 +14504,8 @@
                           "schema_version": {
                             "type": "string",
                             "enum": [
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           }
                         }
@@ -14870,7 +15043,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -15090,7 +15264,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -15201,7 +15376,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -15373,7 +15549,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -15481,7 +15658,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -15654,7 +15832,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -15768,7 +15947,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -15936,7 +16116,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -16060,7 +16241,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -16345,7 +16527,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -16674,7 +16857,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -17008,7 +17192,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -17411,6 +17596,11 @@
             "const": "billing"
           },
           {
+            "description": "A sealed turn's harness could not run inside its built-in sandbox (the\nsandbox reported unavailable, or a release too old to hold it), so the\nturn ended before or as it started. Like `billing`, it never falls\nthrough to a later candidate.",
+            "type": "string",
+            "const": "sandbox"
+          },
+          {
             "description": "Authentication / authorization rejected the request (401/403, missing or\ninvalid credentials).",
             "type": "string",
             "const": "auth"
@@ -17526,7 +17716,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     },
@@ -17594,7 +17785,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       },
                       "status": {
@@ -17647,7 +17839,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 },
@@ -17673,7 +17866,8 @@
                     "type": "string",
                     "enum": [
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "skills": {
@@ -17724,7 +17918,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   }
                 },
@@ -17962,6 +18157,39 @@
                     "type": "string",
                     "enum": [
                       "1.14"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "failure_kind": {
+                    "enum": [
+                      null,
+                      "billing",
+                      "sandbox",
+                      "auth",
+                      "rate_limit",
+                      "model_not_found",
+                      "quota",
+                      "session_not_found",
+                      "tool_deferred",
+                      "untrusted_directory",
+                      "input_too_large",
+                      "model_mismatch",
+                      "server_overloaded",
+                      "app_server_lost",
+                      "unsupported_input"
+                    ]
+                  },
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.15"
                     ]
                   }
                 },
@@ -18388,7 +18616,8 @@
                           "1.11",
                           "1.12",
                           "1.13",
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       },
                       "session": {
@@ -18511,7 +18740,8 @@
                           "schema_version": {
                             "type": "string",
                             "enum": [
-                              "1.14"
+                              "1.14",
+                              "1.15"
                             ]
                           }
                         }
@@ -19049,7 +19279,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -19269,7 +19500,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -19380,7 +19612,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -19552,7 +19785,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -19660,7 +19894,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -19833,7 +20068,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -19947,7 +20183,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -20115,7 +20352,8 @@
                       "1.11",
                       "1.12",
                       "1.13",
-                      "1.14"
+                      "1.14",
+                      "1.15"
                     ]
                   },
                   "session": {
@@ -20239,7 +20477,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -20524,7 +20763,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -20853,7 +21093,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -21187,7 +21428,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.14"
+                          "1.14",
+                          "1.15"
                         ]
                       }
                     }
@@ -22367,6 +22609,13 @@
             },
             "default": {}
           },
+          "files": {
+            "description": "Shared domain files, by name ([`DOMAIN_FILE_NAME_PATTERN`]), kept\nencrypted in the domain store and materialized in each live area.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "key": {
             "$ref": "#/$defs/DomainKeyDeclaration"
           },
@@ -22388,6 +22637,13 @@
               "string",
               "null"
             ]
+          },
+          "skills": {
+            "description": "Absolute skill directories, each copied whole into every sealed run's\nfresh harness configuration directory (`<config dir>/skills/<name>/`).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false,
@@ -25431,6 +25687,13 @@
         },
         "default": {}
       },
+      "files": {
+        "description": "Shared domain files, by name ([`DOMAIN_FILE_NAME_PATTERN`]), kept\nencrypted in the domain store and materialized in each live area.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
       "key": {
         "$ref": "#/$defs/DomainKeyDeclaration"
       },
@@ -25452,6 +25715,13 @@
           "string",
           "null"
         ]
+      },
+      "skills": {
+        "description": "Absolute skill directories, each copied whole into every sealed run's\nfresh harness configuration directory (`<config dir>/skills/<name>/`).",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "additionalProperties": false,

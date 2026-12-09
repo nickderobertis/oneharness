@@ -214,7 +214,9 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
     async def test_domain_administration_round_trip_and_refuses_overwrite(self) -> None:
         directory = scratch(self, "domain-sdk")
         with without_ambient_overrides():
-            root = directory / "sealed"
+            # Short, under `/tmp` on unix: a sealed Claude Code turn binds its
+            # sandbox socket inside the live area, within a `sun_path` budget.
+            root = control_scratch(self, "d") / "s"
             config = directory / "domain.toml"
             config.write_text(
                 f"[domains.hidden]\nroot = '{root}'\nkey = {{ file = '{directory / 'key'}' }}\n",
@@ -308,9 +310,32 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 "[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
                 encoding="utf-8",
             )
+            # A sealed run works only inside a live area of its domain: one
+            # `domain exec` holds open while its command waits on stdin.
+            holder = await asyncio.create_subprocess_exec(
+                str(BINARY),
+                "domain",
+                "exec",
+                "hidden",
+                "--config",
+                str(config),
+                "--",
+                sys.executable,
+                "-c",
+                "import os, sys; print(os.environ['_ONEHARNESS_DOMAIN_LIVE'], flush=True); "
+                "sys.stdin.read()",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+            )
+            assert holder.stdin is not None and holder.stdout is not None
+            live = (await holder.stdout.readline()).decode().strip()
             runner = OneHarness(
                 executable=str(BINARY),
                 env={
+                    "_ONEHARNESS_DOMAIN_LIVE": live,
+                    # A sealed Claude Code turn spawns only a release that
+                    # names a sandbox-capable version.
+                    "MOCK_CLAUDE_VERSION": "2.1.337",
                     "ANTHROPIC_API_KEY": "synthetic-key",
                     "MOCK_BILLING_ACCOUNT": json.dumps(
                         {
@@ -348,9 +373,12 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                     "history_pointer_file": str(pointer),
                     "bins": {"claude-code": str(MOCK)},
                     "timeout_seconds": 5,
+                    "cwd": live,
                     "env": {"MOCK_STDOUT": '{"type":"result","result":"domain-sdk-reply"}'},
                 }
             )
+            holder.stdin.close()
+            self.assertEqual(await holder.wait(), 0)
             lookup["session"] = json.loads(pointer.read_text(encoding="utf-8"))["history_id"]
             archive = await runner.history(lookup)
             # Returning the archive as text is the manifest's declaration, not a

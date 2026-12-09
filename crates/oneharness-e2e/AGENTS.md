@@ -11,6 +11,13 @@ Subtree rules for the binary e2e journeys (`tests/cli.rs`), which drive the buil
   deliberately **out** of `just check` and CI: it needs installed binaries, auth,
   and network and makes real model calls. It stays opt-in and skips cleanly when
   no harness is installed.
+- **A journey that needs a real harness CLI goes in `tests/skill_isolation.rs`,
+  `#[ignore]`d, and doubles only the paid model** with a local scripted server:
+  the plain `test` target must stay runnable with no harness installed.
+- **A sealed Claude Code journey needs a short domain root** (at most 47 bytes on
+  Linux, 56 on macOS: its sandbox binds a unix socket under the live area's
+  `tmp`), so make its scratch with `ScratchDir::under(&short_temp_root(), tag)`
+  (`/tmp` on Unix; macOS's own temp directory is too deep) and a short tag.
 - **Pin command construction with `--print-command`.** Every harness adapter has
   an argv assertion in `cli.rs`; that dry-run path is the deterministic proof and
   needs no binary at all. Add one when you add a harness.

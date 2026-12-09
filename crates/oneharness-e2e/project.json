@@ -6,7 +6,7 @@
     "type:e2e",
     "lang:rust"
   ],
-  "//": "llmlint: ignore-file[new_command_or_client_gets_its_own_project] Confidentiality journeys exercise the existing binary and mock harness together, so the integration project owns them.",
+  "//": "llmlint: ignore-file[new_command_or_client_gets_its_own_project, expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] Confidentiality journeys exercise the existing binary and mock harness together, so the integration project owns them. JSON has no comment to scope the other two to `skill-isolation`, which is what they are about: that target is this project's by the task's own acceptance criteria (a new `skill-isolation` test target of oneharness-e2e). Its journeys are `#[ignore]`, so the offline `test` never runs them; the target depends only on `oneharness:build`, is uncached and in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name (`just skill-isolation`) after installing the pinned CLIs, so no unrelated script edit pays for the real-CLI suite.",
   "implicitDependencies": [
     "oneharness-core",
     "oneharness",
@@ -86,6 +86,19 @@
       "dependsOn": [
         "oneharness:build",
         "oneharness-mock-harness:build"
+      ]
+    },
+    "skill-isolation": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "bash scripts/check-temp-leaks.sh cargo test -p oneharness-e2e --locked --test skill_isolation -- --ignored --test-threads 1"
+        ],
+        "parallel": false
+      },
+      "cache": false,
+      "dependsOn": [
+        "oneharness:build"
       ]
     }
   }

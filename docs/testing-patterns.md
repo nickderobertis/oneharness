@@ -59,6 +59,7 @@ const report = await new OneHarness().runMock(
 | `MOCK_DELIVERY_FILE` | Append that delivery record as one JSON line, then continue normal scripted output (including retries). |
 | `MOCK_SYSTEM_FILE_RECORD` | Record `{path, contents}` for Claude's native system file before starting a control protocol. |
 | `MOCK_SETTINGS_RECORD` | Record what the per-run file after `--settings` held while the harness ran, on a sealed turn too. |
+| `MOCK_SEALED_RECORD` | Append one JSON line per invocation of what a sealed child is handed: `argv`, `cwd`, its home, git identity and configuration variables, the `--settings` document, and what its configuration directory and `$HOME` hold while it runs. |
 | `MOCK_CRUSH_HTTP_LOG` | On Unix, serve the Crush HTTP workspace/session/turn protocol on the launched socket and record each request as `{path, body}`. |
 | `MOCK_CRUSH_STORE` | Keep a crush-style session store in this directory (or the argv's `-D`/`--data-dir`): a `run` records its turn with `MOCK_CRUSH_REPLY` as the whole reply (a JSON array of strings is several assistant messages around tool calls) while stdout stays `MOCK_STDOUT`, and `session list --json` / `session show <id> --json` print it as crush does. `MOCK_CRUSH_STORE_READ=fail` makes every `session` read fail like an unopenable store; `=malformed` prints the document cut off mid-JSON; `=bad-id` / `=bad-time` list one session whose id or creation time is invalid; `=silent-fail` exits 1 with nothing on stderr. `-c`/`--cwd` moves the store to `<cwd>/.crush`, crush's default. |
 | `MOCK_LONG_RECEIPT` | Answer the live delivery helper's inert marker turns; `MOCK_LONG_OMIT_USER` / `MOCK_LONG_OMIT_SYSTEM` deliberately omit a marker to verify failure detection. |
@@ -73,6 +74,7 @@ const report = await new OneHarness().runMock(
 | `MOCK_TICK_FILE` | In native-descendant mode, append one byte per tick. |
 | `MOCK_CODEX_PLUGINS_LOG` | Record what each `exec`/`app-server` launch did about Codex plugins, one JSON line per launch; the fields and the feature resolution are documented in the header of `tests/support/mock_harness.rs`. |
 | `MOCK_CODEX_VERSION` | Answer `--version` as `codex-cli <it>` and stamp the catalog cache with it; unset, `--version` names no Codex version, so oneharness keeps no shared catalog for the mock. |
+| `MOCK_CLAUDE_VERSION` | Answer `--version` as Claude Code `<it>` (`<it> (Claude Code)`), the release a sealed Claude Code turn is held to. |
 | `MOCK_CODEX_CATALOG_LOG` | Act like Codex about its model catalog (fetch into `$CODEX_HOME/models_cache.json` unless started with `-c model_catalog_json=`) and record each `exec`/`app-server` launch, one JSON line each; `MOCK_CODEX_CATALOG_FETCH_MS` and `MOCK_CODEX_CATALOG_FAULT` (`fail`, `hang`) shape the fetch. Fields in the header of `tests/support/mock_harness.rs`. |
 
 A `--control` Codex turn under `--mock-harness codex` runs on the mock's

@@ -434,6 +434,12 @@ pub enum OneharnessError {
     #[error("invalid environment-variable config override: {0}")]
     EnvConfigInvalid(String),
 
+    /// A confidentiality domain refused a request before anything was
+    /// spawned. The text names configuration (a flag, a mode, a reason),
+    /// never anything the domain holds.
+    #[error("{0}")]
+    DomainRefused(String),
+
     #[error("invalid --bin override `{0}`: expected the form ID=PATH")]
     BadBinOverride(String),
 

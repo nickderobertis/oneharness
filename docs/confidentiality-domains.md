@@ -2,14 +2,19 @@
 
 A named `domain` seals a configuration. Domain names match `[a-z0-9-]+`. `ONEHARNESS_DOMAIN` applies the same
 selection to nested calls. Configuration and `extends` retain their normal
-layering. The report schema is 0.19 and history schema is 1.14. Without a domain,
-behavior is unchanged apart from schema versions.
+layering. The report schema is 0.20 and history schema is 1.15 (domains arrived
+in 1.14, the `sandbox` failure kind in 1.15). Without a domain, behavior is
+unchanged apart from schema versions.
 
 A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 `root_from` environment variable, and a `key` containing exactly one `keyring`
 (service and account), absolute `file`, or `file_from` variable. Optional
 `billing` selects `api-key` or `subscription` for every run. `protect` contains
-absolute paths guarded like the root and defaults to empty. Export kinds are arbitrary
+absolute paths guarded like the root and defaults to empty. `skills` lists
+absolute skill directories (no two with one directory name) copied into each
+sealed run's fresh configuration directory, and `files` names shared domain
+files (`[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}`, never holding `.conflict-`); both
+default to empty (*Sealed sandbox, skills and files* below). Export kinds are arbitrary
 configured names matching `[a-z0-9-]+`; oneharness assigns them no meaning.
 Each `[[domains.NAME.export.KIND]]` supplies a name, command argv, timeout
 (default 300 seconds), cacheable flag (default false), and `cache_inputs`
@@ -108,18 +113,24 @@ aliases on the way to it (macOS's `/var`) are followed, so its live areas, its
 records, `ONEHARNESS_DOMAIN_ROOT` and every path a sealed child inherits spell
 one location one way, whichever spelling the declaration used.
 
-Plaintext lives in `<root>/live/<id>`. `Domain::open_live` creates a live area;
-`LiveArea` exposes `path`, `tmp`, `harness_dir`, `work_dir`, `child_env`, and
-`close`. `child_env` propagates the domain and an internal area reference;
+Plaintext lives in `<root>/live/<id>`, where oneharness mints `<id>` as 16
+random hex characters. `Domain::open_live` creates a live area;
+`LiveArea` exposes `path`, `tmp`, `harness_dir`, `work_dir`, `files_dir`,
+`child_env`, and `close`. `child_env` propagates the domain, an internal area
+reference and `ONEHARNESS_DOMAIN_FILES`;
 `Domain::inherited_live` accepts only areas under that domain's live directory.
-Inherited areas remain owned by their caller; a run removes its own area.
+Inherited areas remain owned by their caller. A sealed run's working directory
+must be inside its live area (below), so in practice a run inherits the area a
+`domain exec` opened; `close` returns a `CloseOutcome`.
 TMPDIR, harness configuration, the four XDG home directories, and the Codex
 overlay are inside it, as is a `--control` run's socket, owner-only, whatever
 the root's depth: where its address would pass the platform's unix-socket
 limit (104 bytes on macOS, 108 on Linux) the run binds it, and `oneharness
 interrupt` dials it, through a private alias under `/tmp` (a `0700` directory
-holding one symlink) that is removed at once. Routing does not contain an agent's arbitrary tool
-writes: the boundary guard and safety instructions do that. **macOS sealed
+holding one symlink) that is removed at once. Routing does not by itself
+contain an agent's arbitrary tool writes: each harness's own sandbox does
+(*Sealed sandbox, skills and files* below), with the boundary guard and
+safety instructions beside it. **macOS sealed
 writes were not measured.** Concurrent adversarial symlink swaps by
 another process running as the same user are out of scope: guard rules,
 instructions and encryption address this local model, rather than a hard OS
@@ -127,7 +138,9 @@ boundary.
 
 Every outward string carries classification and activity only: failure kind,
 exit status or signal, identity, kinds, counts, usage and timing. No content,
-child output, or path under the root leaves through CLI stdout/stderr,
+child output, or path under the root leaves through CLI stdout/stderr (the
+one exception is the sandbox socket refusal below, which names the socket's
+path with its random parts masked),
 interrupt output, shared history/index/pointer, result text, failure summaries
 or accounts, report diagnostics, library/CLI errors, or export verdicts.
 `RunResult` carries `domain` and `text_chars`, with empty outward text.
@@ -165,6 +178,280 @@ declaration without key material; `domain audit NAME` lists unseal entries.
 `history show --domain NAME ID` decrypts and audits a session; under
 `--no-config` no domain is declared, so it is refused without a read. Domain verbs
 support JSON output.
+
+## Sealed sandbox, skills and files
+
+A sealed turn's writes, instructions and shared files are the domain's own.
+oneharness writes every setting below into the per-run configuration it
+already owns, so no role file states them. The keys come from each harness's
+own documentation and are confirmed present in Claude Code 2.1.337 and
+codex-cli 0.159.2.
+
+### Write containment (the harness's own sandbox)
+
+Every sealed turn runs inside its harness's built-in sandbox, writable only
+inside its live area.
+
+**Claude Code** is handed, in its per-run `--settings` document:
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": false,
+    "excludedCommands": [],
+    "filesystem": { "allowWrite": ["<live>"] },
+    "network": { "allowedDomains": [], "strictAllowlist": true }
+  },
+  "permissions": {
+    "additionalDirectories": ["<live>"],
+    "blockWritesOutsideWorkingDirectories": true
+  }
+}
+```
+
+and on its argv `--disallowedTools WebFetch,WebSearch`, `--strict-mcp-config`
+(with no MCP config, so no server), and `--permission-mode dontAsk` (the
+`default` mode's mapping) with the run's `--allowedTools`.
+`blockWritesOutsideWorkingDirectories` holds the Edit, Write and NotebookEdit
+tools, which the OS sandbox does not cover; `autoAllowBashIfSandboxed` stays
+false because true would approve every sandboxed command past the allowlist;
+sealed tool commands reach no host. Before a sealed Claude Code turn is
+spawned, `<bin> --version` is read: a release older than 2.1.314 (no
+`blockWritesOutsideWorkingDirectories`), or output naming no release at all,
+ends the turn `sandbox` unspawned.
+
+**Codex** gets sandbox mode `workspace-write` through the existing
+fresh/resumed handling — `-s workspace-write` on a fresh `codex exec`, `-c
+sandbox_mode=workspace-write` on `codex exec resume`, which rejects
+`--sandbox` (under `read-only`/`plan` the read-only sandbox stays) — and its
+sealed home's `config.toml` gains, merged key by key:
+
+```toml
+sandbox_mode = "workspace-write"
+approval_policy = "never"
+web_search = "disabled"
+
+[sandbox_workspace_write]
+writable_roots = ["<live>"]
+network_access = false
+exclude_slash_tmp = true
+exclude_tmpdir_env_var = true
+
+[features]
+hooks = true
+```
+
+MCP is off through the `Setting::LoadMcp` lean mechanism, which disables each
+server the home and the working directory's project configuration declare (an
+empty `mcp_servers` table would disable nothing); the fresh home also trusts no
+project, so Codex loads no project `.codex/config.toml` at all. No `--search`
+is passed and `web_search` is disabled. Codex keeps `.git` and a worktree's
+gitdir read-only, so a sealed Codex worker's `git commit` is refused; the
+sealed session's work is committed at release and close (onevcs
+`session prepare-release` and `close`), never inside a sealed turn — oneharness
+adds no sandbox bypass.
+
+**Refusals.** A sealed run whose role or variant carries a flag or setting that
+escapes the sandbox — `--dangerously-bypass-approvals-and-sandbox`, `-s` /
+`--sandbox danger-full-access` (or `-c sandbox_mode=danger-full-access`),
+`--approve-for-me`, an `approvals_reviewer` override at any depth, any other
+Codex `-c` override of the tables the containment is made of
+(`sandbox_mode` other than `workspace-write` or `read-only`,
+`sandbox_workspace_write`, `approval_policy`, `features`, `hooks`,
+`mcp_servers`, `tools`, `profile`, `profiles`), a Codex `--enable` or
+`--disable` feature switch, a directory the harness would treat as its own
+to write (`--add-dir`, Codex's `-C` / `--cd`), a non-empty
+`excludedCommands`, `--dangerously-skip-permissions`, `--permission-mode
+bypassPermissions` (or `--permission-mode=bypassPermissions`), `--search` or a
+`web_search` other than `disabled` — or
+that runs under the `bypass` mode, exits 2 naming it, before anything is
+spawned. So does a sealed `oneharness run` whose working directory (`--cwd`,
+else its own) is outside its live area. A sandbox the harness reports
+unavailable ends the turn with `failure_kind: "sandbox"`, which never falls
+through to a later chain entry: Claude Code's `failIfUnavailable` refusal
+(`startup_failure_reason: "sandbox_required_unavailable"`, e.g. bubblewrap or
+socat missing on Linux, or native Windows) or a command result saying "Sandbox
+is required but failed to initialize" or carrying its seccomp helper's
+`apply-seccomp: ` failure; Codex's "failed to verify Linux sandbox
+capabilities", "failed to prepare process sandbox" or "failed to start fs
+sandbox helper runtime" on its stderr, in an error event or in a command's
+output. Only the harness's own reports count: the model's text quoting one of
+these markers does not end the turn.
+
+A sandbox that starts but cannot confine a command is the sandbox's failure
+too: on Ubuntu 26.04, AppArmor's `bwrap-userns-restrict` profile denies
+bubblewrap's children every capability, so Claude Code's seccomp helper
+cannot set up its nested user namespace and each sandboxed command exits 1
+(`apply-seccomp: write /proc/self/setgroups … Permission denied`). Claude
+Code itself goes on and ends the turn successfully; oneharness reads the
+helper's failure from the command's result and ends the turn
+`failure_kind: "sandbox"`, never falling through. On such a host, unload the profile (`sudo apparmor_parser -R
+/etc/apparmor.d/bwrap-userns-restrict`) for sealed Claude Code turns to run
+commands; `bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user -- unshare
+--user --map-root-user true` succeeding shows the nested namespace starts.
+
+**The socket limit.** Claude Code's sandbox binds unix sockets under the
+`TMPDIR` it is handed — the live area's `tmp` — and a unix-socket address is
+limited by `sun_path`, the terminating NUL included. The longest socket, its
+budget and the domain root that fits it, per platform:
+
+| Platform | Socket under `<root>/live/<16 hex>/tmp/` | `sun_path` budget | Longest domain root |
+|---|---|---|---|
+| Linux | `claude-http-<16 hex>.sock`, the HTTP bridge to the bubblewrap sandbox's proxy | 108 bytes | 47 bytes |
+| macOS | `srt-mux-<pid>-<n>.sock`, the proxy mux's HTTP backend (`<pid>` at most five digits, `<n>` the base-36 count of the process's proxies, `0` for its first) | 104 bytes | 56 bytes |
+
+Both are `join(os.tmpdir(), name)` in Claude Code 2.1.331 and 2.1.337: the
+mux socket is bound on every platform but Windows (whose proxy is TCP), and
+the bridge only on Linux, where it is the longer one (its `claude-socks-`
+twin is bound only beside an external proxy, which a sealed turn never has).
+The Linux figure is measured (a 74-byte `TMPDIR` binds it, a 75-byte one
+fails "Failed to create bridge sockets"); the macOS one is read from the
+bundle and was not measured on a macOS host. A sealed Claude Code run, or
+`domain exec --harness claude-code:…`, whose socket path would pass its
+platform's budget is refused with exit 2 before anything spawns, naming the
+path (live-area id and random parts masked as `X`, length kept), its length
+and the limit. So **declare a domain root of at most 47 bytes on Linux and
+56 on macOS**, as the filesystem resolves it (macOS resolves `/tmp` to
+`/private/tmp` and `/var` to `/private/var`) — e.g.
+`/var/lib/oneharness/domains/phi` on Linux, or a directory directly under
+`/tmp` — rather than one nested in a home, a workspace or macOS's own
+temporary directory (`/var/folders/<..>/T/`, already about 49 bytes). Windows
+binds no such socket and has no check.
+
+**Gaps** (from each harness's own documentation): neither sandbox confines the
+harness process itself, its hooks, or MCP or LSP servers; Claude Code's file
+tools are held by its permission setting, not the OS; reads are not confined
+(outbound traffic is: sealed tool commands reach no host). Claude Code reads
+project and local settings beside the per-run `--settings`, so a project's
+`.claude/settings.json` inside the area is read too.
+
+### The allowlist
+
+A sealed run applies the run-level `allowed_tools` it resolves
+(`domain::grant`, unchanged: `Bash(<abs>)` / `Bash(<abs>:*)`, `$NAME`
+resolved per run, the grant statement in the system instructions) beside the
+sandbox, so an unlisted command or tool is refused rather than run. No new list
+or key.
+
+- **Claude Code:** `dontAsk` with the resolved rules as `--allowedTools`; an
+  unlisted tool or command is denied and the turn continues.
+- **Codex:** no grant rules file is written — a granted `prefix_rule` would run
+  outside the sandbox, and Codex 0.159.2 has no default deny. Instead the
+  sealed home's `hooks.json` registers `oneharness domain guard --format codex
+  --allowlist <rule>...` (each rule resolved, so one naming a `$NAME` is a
+  usage error), which denies a shell command (`Bash` tool) unless every
+  executable in command position is one the rules grant, by the grant's
+  exact-path matching. `apply_patch` is left to the sandbox; any other tool
+  (an MCP tool, which a sealed turn starts none of, or one Codex adds later)
+  and a call naming no tool are denied. A pipe, `&&`, `||`, `;`, `&` or a
+  newline joining granted commands of literal words passes. Any word carrying
+  an expansion or substitution — `$NAME`, `${NAME}`, `${X@P}`, `$(…)`,
+  `` `…` ``, `$((…))`, `<(…)`, or unquoted, a pathname pattern, tilde or
+  brace (`*`, `?`, `[…]`, `~`, `{a,b}`) — or any redirection (`<`, `>`, `2>&1`) is
+  denied whatever the executable, even when its value would be only text, as
+  are a subshell or group, `eval`, a granted shell given anything but a
+  literal script as its first argument (`sh -c '…'`, or a bare `sh` reading
+  its standard input), an assignment or a variable in command position, and
+  an unclosed quote.
+- **Limits:** a sealed run whose grant `grant::plan` withholds (off Linux, or a
+  harness other than Claude Code and Codex) exits 2 naming the reason. Not
+  command-gated: Claude Code's file tools (held by
+  `blockWritesOutsideWorkingDirectories`) and Codex's `apply_patch` (held by its
+  sandbox); a granted executable's own children are its own.
+
+### Skills, and no user-level setup
+
+A sealed run's harness configuration directory is fresh, and its child gets
+`HOME=<live>/home` and, on every platform, `USERPROFILE=<live>/home`, with
+`HOMEDRIVE` and `HOMEPATH` removed (`APPDATA` and `LOCALAPPDATA` are
+`<live>/appdata` and `<live>/localappdata`). That home is an empty directory
+holding only what the domain declares, so no user-level source loads: not
+`~/.claude`, `~/.codex` or `$HOME/.agents/skills` (which Codex reads
+independently of `CODEX_HOME`), nor anything else a harness reads under the
+home. oneharness copies each `skills` directory of the domain whole into the
+configuration directory, `<config dir>/skills/<dir name>/` for both Claude Code
+and Codex, before spawn, and nothing else (a link inside a skill is refused).
+A declared skill that is not a readable directory exits 2 before spawn. The
+child also gets `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
+`GIT_COMMITTER_EMAIL`, each from the environment when it already names one,
+else from the host's `git config` `user.name` / `user.email`, read before
+`HOME` is replaced. `domain exec --harness` does the same for Claude Code and
+Codex alike.
+
+### Shared domain files
+
+Each name in `files` is one file kept encrypted in the domain store
+(`<root>/files/<name>`, XChaCha20-Poly1305, each version replacing the last
+whole). Opening a live area decrypts each stored file into
+`<live>/files/<name>` (`LiveArea::files_dir()`, `ONEHARNESS_DOMAIN_FILES`); an
+inherited area is not re-materialized. Closing an area seals back each file
+whose content changed since it was materialized: when the stored version is
+still the one the area read it replaces it; otherwise the area's copy is stored
+as `<name>.conflict-<live id>` and materialized beside it in later areas, for a
+cleared person to merge. A conflict copy is sealed like the file it stands for:
+an edit replaces it, deleting it removes it from the store, and an edit that
+loses a race on it is stored as a copy of its own rather than over the other
+area's. A deletion whose area read a version another area has since
+replaced has no content to keep as a copy: it changes nothing, and the newer
+version stays stored. The close reads its record of what the area materialized (which sits in
+the area) back only as declared names and their copies, and fails on anything
+else — removing the area all the same. `CloseOutcome` carries only the names sealed and conflicted, which
+`domain exec` prints on stderr (`domain files sealed: …`, `domain files
+conflicted: …`). No plaintext of a file remains outside an open live area.
+
+### Export and exec
+
+Export checks also get `ONEHARNESS_DOMAIN_FILES`: the inherited live area's
+files, else those of a live area the export opens for its checks and closes
+after them. The export cache key adds a digest of the domain files the checks
+see; when they cannot be read, no key exists and no pass is cached or looked up.
+
+`domain exec <name> [--harness <id:variant>] -- <command...>` runs inside an
+inherited live area of the same domain when there is one (leaving it open)
+and opens its own otherwise. With `--harness` the harness runs under the
+sandbox and allowlist above whose one writable directory is the live area, so
+its working directory must be inside an area it inherits (else exit 2, nothing
+spawned), with the domain's skills. The person's own command line is theirs,
+so the settings ride the fresh configuration directory: Claude Code's
+`settings.json` holds the sandbox keys above plus `permissions.defaultMode =
+"dontAsk"`, the resolved rules as `permissions.allow`, `WebFetch` and
+`WebSearch` as `permissions.deny`, and `enableAllProjectMcpServers = false`;
+the Codex home holds the `config.toml` settings and guard hook above, and
+declares the session's starting directory and its git worktree root
+untrusted projects, since `codex exec` otherwise trusts its directory itself
+and loads that project's `.codex/config.toml` (MCP servers included); a
+project the person enters after `cd`-ing elsewhere is Codex's own to trust.
+
+### An annotated declaration
+
+```toml
+domain = "phi"                         # seal this config's runs (ONEHARNESS_DOMAIN does the same from the environment)
+
+[domains.phi]
+root_from = "PHI_DOMAIN_ROOT"          # or root = "/var/lib/oneharness/domains/phi"; the live area is always <root>/live/
+key = { file_from = "PHI_DOMAIN_KEY" } # or { file = "/abs/key" } or { keyring = { service = "oneharness", account = "phi" } }
+billing = "api-key"                    # every run of the domain must bill an API key
+skills = ["/abs/skills/sealed-domain"] # copied into each sealed run's fresh config dir
+files = ["privateterms.yaml"]          # shared, encrypted; at $ONEHARNESS_DOMAIN_FILES/privateterms.yaml while a live area is open
+protect = ["/home/me/.config/chromium"] # more paths guarded like the root
+
+[[domains.phi.export.branch]]          # a caller-named export kind, e.g. `branch`
+name = "deidentify"
+command = ["/abs/scripts/phi-export-check.sh"]  # request JSON on stdin; exit 0 passes
+timeout_secs = 300
+cacheable = true                       # reads only what the cache key covers
+
+[variants.claude-code.api-key]         # a cleared twin: same harness and model as the subscription entry it replaces
+billing = "api-key"
+cleared_domains = ["phi"]
+allowed_tools = ["Read", "Edit", "Bash($GIT:*)"] # the existing run-level allowlist, applied as above
+```
+
+(The variant table is written `[harness.claude-code.variant.api-key]` in a
+`oneharness.toml`.)
 
 ## The boundary
 
@@ -293,7 +580,8 @@ never names a guarded path in its arguments is not stopped by it.
 ### Exec
 
 `oneharness domain exec NAME [--harness ID:VARIANT] -- COMMAND...` runs a
-person's command inside the domain (`Domain::exec`): it opens a live area,
+person's command inside the domain (`Domain::exec`): it opens a live area (or
+inherits the one it runs inside, which it leaves open),
 runs the command with the sealed environment above (the domain, the area, and
 temporary, home and XDG directories inside it, with the scrubbed variables
 removed), and removes the area when the command exits, also when a signal

@@ -9,7 +9,7 @@
 //! layering — and the env layer's parsing — is resolved here, with no I/O (the
 //! env reader is injected), so it is unit-testable.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -517,6 +517,14 @@ pub struct DomainDeclaration {
     pub protect: Vec<std::path::PathBuf>,
     #[serde(default)]
     pub export: BTreeMap<String, Vec<ExportCheck>>,
+    /// Absolute skill directories, each copied whole into every sealed run's
+    /// fresh harness configuration directory (`<config dir>/skills/<name>/`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<std::path::PathBuf>,
+    /// Shared domain files, by name ([`DOMAIN_FILE_NAME_PATTERN`]), kept
+    /// encrypted in the domain store and materialized in each live area.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 // llmlint: ignore-end[invalid_states_unrepresentable]
 
@@ -888,6 +896,22 @@ macro_rules! sealed_component_pattern {
 /// One component of a sealed reference (`<domain>:<kind>/<id>`): a single
 /// portable file name, so no reference can name a path.
 pub const SEALED_COMPONENT_PATTERN: &str = sealed_component_pattern!();
+
+/// A shared domain file's name: one path component that starts with no dot
+/// (so never `.` or `..`) and never holds `.conflict-`, the suffix a
+/// conflicting copy is stored under.
+pub const DOMAIN_FILE_NAME_PATTERN: &str = "[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}";
+
+/// Whether `name` is a declarable shared domain file name.
+#[must_use]
+pub fn valid_domain_file_name(name: &str) -> bool {
+    static PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    PATTERN
+        .get_or_init(|| regex::Regex::new(&format!(r"\A(?:{DOMAIN_FILE_NAME_PATTERN})\z")).ok())
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(name))
+        && !name.contains(".conflict-")
+}
 pub(crate) const SEALED_COMPONENT_SCHEMA_PATTERN: &str =
     concat!("^", sealed_component_pattern!(), r"(?![\s\S])");
 
@@ -1053,6 +1077,37 @@ pub(crate) fn validate(config: &FileConfig) -> Result<(), String> {
                 ))
             }
             _ => {}
+        }
+        if declaration.skills.iter().any(|skill| {
+            !skill.is_absolute()
+                || skill.file_name().is_none()
+                || skill
+                    .to_str()
+                    .is_none_or(|text| text.chars().any(char::is_control))
+        }) {
+            return Err(format!(
+                "domain `{name}` skills must be absolute directory paths"
+            ));
+        }
+        let mut skill_names = BTreeSet::new();
+        if !declaration
+            .skills
+            .iter()
+            .filter_map(|skill| skill.file_name())
+            .all(|skill| skill_names.insert(skill))
+        {
+            return Err(format!(
+                "domain `{name}` declares two skills with one directory name"
+            ));
+        }
+        let mut file_names = BTreeSet::new();
+        for file in &declaration.files {
+            if !valid_domain_file_name(file) || !file_names.insert(file) {
+                return Err(format!(
+                    "domain `{name}` has invalid or repeated file `{file}`; expected \
+                     {DOMAIN_FILE_NAME_PATTERN} without `.conflict-`"
+                ));
+            }
         }
         for (kind, checks) in &declaration.export {
             if kind.is_empty()
@@ -2611,6 +2666,8 @@ mod tests {
             "protect",
             "cache_inputs",
             "cleared_domains",
+            "skills",
+            "files",
             "ONEHARNESS_DOMAIN",
         ] {
             assert!(
@@ -2659,6 +2716,7 @@ mod tests {
         for version in [
             crate::domain::report::SCHEMA_VERSION,
             crate::domain::history::FIRST_DOMAIN_SCHEMA_VERSION,
+            crate::domain::history::FIRST_SANDBOX_SCHEMA_VERSION,
         ] {
             assert!(
                 document.contains(version),

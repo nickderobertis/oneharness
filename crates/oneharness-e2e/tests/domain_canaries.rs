@@ -20,6 +20,7 @@ fn cli() -> Command {
             command.env_remove(key);
         }
     }
+    command.env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
     command
 }
 
@@ -37,7 +38,7 @@ fn files(path: &Path) -> Vec<PathBuf> {
 }
 #[test]
 fn sealed_cli_content_is_only_in_the_audited_domain_record() {
-    let scratch = ScratchDir::new("domain-canary-sweep").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcs").unwrap();
     let root = scratch.join("root-path-canary");
     let key = scratch.join("key");
     let shared = scratch.join("shared");
@@ -97,7 +98,11 @@ cleared_domains = ["hidden"]
         ("json", "--stream"),
         ("text", "--stream"),
     ] {
-        let output = cli().args(["run", "--config"]).arg(&cfg)
+        // The run starts inside the live area `domain exec` opens for it.
+        let output = cli().args(["domain", "exec", "hidden", "--config"]).arg(&cfg)
+            .args(["--", "sh", "-c", r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#, "sh"])
+            .arg(binary("oneharness"))
+            .args(["run", "--config"]).arg(&cfg)
             .args([stream, "--prompt", "prompt-canary", "--format", format, "--timeout", "5"])
             .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
             .env("ANTHROPIC_API_KEY", "synthetic-key")
@@ -212,7 +217,7 @@ fn export_content_and_check_output_are_only_in_the_audited_domain_record() {
     use oneharness_core::io::confidentiality::{Domain, ExportRequest};
     use std::os::unix::fs::PermissionsExt;
 
-    let scratch = ScratchDir::new("domain-export-canary-sweep").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dce").unwrap();
     // What the journey itself holds the canaries in: the caller's input and
     // the check that prints them. Everything else is what the export wrote.
     let fixtures = scratch.join("fixtures");
@@ -315,7 +320,8 @@ fn export_content_and_check_output_are_only_in_the_audited_domain_record() {
             );
         }
     }
-    assert!(!root.join("live").exists());
+    // The checks ran in a live area the export opened and closed.
+    assert_eq!(std::fs::read_dir(root.join("live")).unwrap().count(), 0);
     // A library error names nothing of the request it refused.
     let request = ExportRequest {
         kind: "note".into(),

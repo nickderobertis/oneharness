@@ -1770,6 +1770,26 @@ pub struct DomainGuardArgs {
     pub format: GuardFormat,
     #[arg(long, value_name = "PATH")]
     pub config: Vec<PathBuf>,
+    /// Also deny every shell command that runs anything but an executable
+    /// one of these resolved run-level rules (`Bash(<absolute path>)` or
+    /// `Bash(<absolute path>:*)`) grants: a sealed Codex turn's allowlist.
+    /// Given with no rule, it grants nothing.
+    #[arg(long, value_name = "RULE", num_args = 0.., value_parser = grant_rule_parser)]
+    pub allowlist: Option<Vec<oneharness_core::domain::grant::ResolvedRule>>,
+}
+/// One `--allowlist` rule, already resolved: a `$NAME` command or any rule
+/// `grant::resolve` refuses is a usage error, never a rule granting nothing.
+fn grant_rule_parser(rule: &str) -> Result<oneharness_core::domain::grant::ResolvedRule, String> {
+    oneharness_core::domain::grant::resolve(
+        &[rule.to_string()],
+        oneharness_core::domain::mode::PermissionMode::Default,
+        &|_| None,
+    )
+    .map_err(|refusal| refusal.reason())?
+    .rules()
+    .first()
+    .cloned()
+    .ok_or_else(|| format!("`{rule}` is no rule"))
 }
 #[derive(Debug, Args)]
 pub struct DomainExecArgs {

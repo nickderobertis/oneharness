@@ -42,7 +42,8 @@ struct World {
 
 impl World {
     fn new(tag: &str) -> World {
-        let dir = ScratchDir::new(&format!("domain-guard-{tag}")).unwrap();
+        let dir =
+            ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("dg-{tag}")).unwrap();
         let world = World { dir };
         for sub in ["project", "state", "home", "codex-home/rules"] {
             std::fs::create_dir_all(world.path(sub)).unwrap();
@@ -134,6 +135,7 @@ LLVM_PROFILE_FILE = '{profile}'
             }
         }
         command
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env("ONEHARNESS_CONFIG", self.path("user.toml"))
@@ -161,8 +163,49 @@ LLVM_PROFILE_FILE = '{profile}'
 
     /// `oneharness run` of `harness`, the mock standing in for its process.
     fn run(&self, harness: &str, envs: &[(&str, &str)], extra: &[&str]) -> Output {
+        let mut command = self.cli();
+        self.run_args(&mut command, harness, self.path("project").as_os_str());
+        command
+            .args(extra)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap()
+    }
+
+    /// [`World::run`] sealed in alpha: started by `oneharness domain exec
+    /// alpha` from the `work` directory of the live area it opens, where a
+    /// sealed run must work.
+    fn sealed_run(&self, harness: &str, envs: &[(&str, &str)], extra: &[&str]) -> Output {
+        let mut command = self.cli();
+        command
+            .args(["domain", "exec", "alpha", "--config"])
+            .arg(self.config())
+            .args([
+                "--",
+                "sh",
+                "-c",
+                "cd \"$_ONEHARNESS_DOMAIN_LIVE/work\" && exec \"$@\"",
+                "sh",
+            ])
+            .arg(binary("oneharness"));
+        self.run_args(&mut command, harness, ".".as_ref());
+        let output = command
+            .args(extra)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        // The area the run worked in closed with the exec.
+        assert_eq!(
+            std::fs::read_dir(self.path("alpha/live")).map_or(0, Iterator::count),
+            0,
+            "{output:?}"
+        );
+        output
+    }
+
+    fn run_args(&self, command: &mut Command, harness: &str, cwd: &std::ffi::OsStr) {
         let id = harness.split(':').next().unwrap();
-        self.cli()
+        command
             .args([
                 "run",
                 "--harness",
@@ -175,14 +218,10 @@ LLVM_PROFILE_FILE = '{profile}'
             .args(["--timeout", "30", "--config"])
             .arg(self.config())
             .arg("--cwd")
-            .arg(self.path("project"))
+            .arg(cwd)
             .arg("--bin")
             // llmlint: ignore[e2e_not_mocked] The `--bin` seam `mock_bin` documents: this node's acceptance criteria name the mock harness as the process handed these rules, and only that paid subprocess is replaced.
-            .arg(mock_bin(id))
-            .args(extra)
-            .envs(envs.iter().copied())
-            .output()
-            .unwrap()
+            .arg(mock_bin(id));
     }
 }
 
@@ -581,7 +620,7 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
     assert!(denies(&spied, "beta"));
 
     // Sealed in alpha: beta's paths and the guard, and none of alpha's.
-    let sealed = settings(&world.run(
+    let sealed = settings(&world.sealed_run(
         "claude-code:cleared",
         &[
             ("ONEHARNESS_DOMAIN", "alpha"),
@@ -778,7 +817,7 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     let (url, served) = key_check_answering_200();
     std::fs::remove_file(&snapshot).unwrap();
     let _ = std::fs::remove_file(world.path("argv"));
-    let sealed = world.run(
+    let sealed = world.sealed_run(
         "codex:cleared",
         &[
             ("ONEHARNESS_DOMAIN", "alpha"),
@@ -824,9 +863,11 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     let guard = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
+    // A sealed turn's guard also holds its shell commands to the run's grant
+    // (`--allowlist`, here granting nothing).
     assert!(
         guard.contains("domain guard")
-            && guard.ends_with("--format codex")
+            && guard.ends_with("--format codex --allowlist")
             && guard.contains(&world.config().display().to_string()),
         "{guard}"
     );
@@ -988,7 +1029,7 @@ fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
 }
 
 #[test]
-fn a_run_with_no_other_domain_declared_is_handed_nothing() {
+fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() {
     let world = World::new("none");
     // Only alpha is declared, and the run is sealed inside it.
     let config = std::fs::read_to_string(world.config()).unwrap();
@@ -1001,18 +1042,32 @@ fn a_run_with_no_other_domain_declared_is_handed_nothing() {
         format!("{}{}", &config[..beta], &config[harness..]),
     )
     .unwrap();
-    let output = world.run(
+    let output = world.sealed_run(
         "claude-code:cleared",
         &[
             ("ONEHARNESS_DOMAIN", "alpha"),
             ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
             ("MOCK_ARGV_FILE", &world.s("argv")),
+            ("MOCK_SETTINGS_RECORD", &world.s("settings.json")),
         ],
         &[],
     );
     assert!(output.status.success(), "{output:?}");
+    // The one settings document a sealed turn rides is its sandbox's alone:
+    // no deny rule and no guard hook beside it.
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
-    assert!(!argv.lines().any(|arg| arg == "--settings"), "{argv}");
+    assert_eq!(
+        argv.lines().filter(|arg| *arg == "--settings").count(),
+        1,
+        "{argv}"
+    );
+    let settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(world.path("settings.json")).unwrap())
+            .unwrap();
+    let keys: Vec<&String> = settings.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["permissions", "sandbox"], "{settings}");
+    assert_eq!(settings["permissions"].get("deny"), None, "{settings}");
+    assert!(!settings.to_string().contains("domain guard"), "{settings}");
 }
 
 #[test]

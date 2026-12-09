@@ -101,6 +101,11 @@ pub struct UsageReading {
 pub enum FailureKind {
     /// The selected credential does not satisfy the confidentiality domain billing policy.
     Billing,
+    /// A sealed turn's harness could not run inside its built-in sandbox (the
+    /// sandbox reported unavailable, or a release too old to hold it), so the
+    /// turn ended before or as it started. Like `billing`, it never falls
+    /// through to a later candidate.
+    Sandbox,
     /// Authentication / authorization rejected the request (401/403, missing or
     /// invalid credentials).
     Auth,
@@ -168,8 +173,9 @@ impl FailureKind {
     /// against the enum's own generated schema (the registry test), so a kind added
     /// without being listed here fails the gate rather than shipping an SDK that
     /// accepts it at a version whose reader refuses it.
-    pub const ALL: [FailureKind; 13] = [
+    pub const ALL: [FailureKind; 14] = [
         FailureKind::Billing,
+        FailureKind::Sandbox,
         FailureKind::Auth,
         FailureKind::RateLimit,
         FailureKind::ModelNotFound,
@@ -209,6 +215,7 @@ impl FailureKind {
     pub fn is_refusal(self) -> bool {
         match self {
             FailureKind::Billing
+            | FailureKind::Sandbox
             | FailureKind::Auth
             | FailureKind::RateLimit
             | FailureKind::ModelNotFound
@@ -228,6 +235,7 @@ impl FailureKind {
     pub fn as_str(self) -> &'static str {
         match self {
             FailureKind::Billing => "billing",
+            FailureKind::Sandbox => "sandbox",
             FailureKind::Auth => "auth",
             FailureKind::RateLimit => "rate_limit",
             FailureKind::ModelNotFound => "model_not_found",

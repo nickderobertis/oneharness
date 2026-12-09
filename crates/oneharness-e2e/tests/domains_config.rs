@@ -31,6 +31,32 @@ fn call(path: &Path, domain: Option<&str>, verb: &str) -> Output {
     }
     command.output().unwrap()
 }
+/// `oneharness domain exec synthetic --config <path> -- <wrapper>
+/// [env <envs>] <oneharness>`: what the caller appends runs from the `work`
+/// directory of the live area exec opens, as a sealed run must, with `envs`
+/// set past exec's own sealed environment.
+fn sealed(path: &Path, envs: &[(&str, &Path)]) -> Command {
+    let mut command = Command::new(bin("oneharness"));
+    command
+        .args(["domain", "exec", "synthetic", "--config"])
+        .arg(path)
+        .args([
+            "--",
+            "sh",
+            "-c",
+            r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+            "sh",
+            "env",
+        ])
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+        .args(envs.iter().map(|(key, value)| {
+            let mut assignment = std::ffi::OsString::from(format!("{key}="));
+            assignment.push(value);
+            assignment
+        }))
+        .arg(bin("oneharness"));
+    command
+}
 fn policy(dir: &Path) -> String {
     format!(
         r#"harnesses = ["claude-code:s1", "codex:s1", "claude-code:s2", "claude-code"]
@@ -61,7 +87,7 @@ cleared_domains = ["synthetic"]
 }
 #[test]
 fn domains_config_layers_env_twins_and_unsealed_selection() {
-    let scratch = ScratchDir::new("domains-config").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf").unwrap();
     std::fs::write(scratch.join("parent.toml"), policy(&scratch)).unwrap();
     let role = scratch.join("role.toml");
     std::fs::write(&role, "extends = 'parent.toml'\ndomain = 'synthetic'").unwrap();
@@ -101,7 +127,7 @@ fn domains_config_layers_env_twins_and_unsealed_selection() {
 }
 #[test]
 fn domains_config_refuses_every_offending_entry_before_run() {
-    let scratch = ScratchDir::new("domains-config-refusal").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-refuse").unwrap();
     let path = scratch.join("role.toml");
     let base = policy(&scratch);
     for (changed, names) in [
@@ -126,7 +152,7 @@ fn domains_config_refuses_every_offending_entry_before_run() {
 
 #[test]
 fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
-    let scratch = ScratchDir::new("domains-config-spawn").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-spawn").unwrap();
     let path = scratch.join("role.toml");
     let source = policy(&scratch)
         .replace(
@@ -152,14 +178,14 @@ fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
         std::fs::set_permissions(scratch.join("key"), std::fs::Permissions::from_mode(0o600))
             .unwrap();
     }
-    let output = Command::new(bin("oneharness"))
+    let shared = scratch.join("shared");
+    let output = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)])
         .args(["run", "--config"]).arg(&path)
         .args(["--prompt", "synthetic", "--format", "json", "--timeout", "5"])
         .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
         .env_remove("ONEHARNESS_HARNESSES").env_remove("ONEHARNESS_ALL")
         .env("ANTHROPIC_API_KEY", "synthetic-key")
         .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
-        .env("ONEHARNESS_HISTORY_DIR", scratch.join("shared"))
         .output().unwrap();
     assert!(
         output.status.success(),
@@ -173,7 +199,7 @@ fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
 
 #[test]
 fn domain_declarations_replace_whole_and_clearance_can_be_revoked() {
-    let scratch = ScratchDir::new("domain-replacement").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-repl").unwrap();
     std::fs::write(scratch.join("parent.toml"), policy(&scratch)).unwrap();
     let role = scratch.join("role.toml");
     let inherited = "extends = 'parent.toml'\ndomain = 'synthetic'\n[harness.claude-code.variant.k]\nmodel = 'm1'\n";
@@ -228,7 +254,7 @@ fn domain_declarations_replace_whole_and_clearance_can_be_revoked() {
 
 #[test]
 fn domain_environment_sources_cache_paths_and_protect_are_validated_by_loader() {
-    let scratch = ScratchDir::new("domain-environment-paths").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-env").unwrap();
     let parent_dir = scratch.join("parent");
     std::fs::create_dir(&parent_dir).unwrap();
     let parent = parent_dir.join("policy.toml");
@@ -297,7 +323,7 @@ cache_inputs = ["rules", {path_from = "DOMAIN_TEST_RULES"}]
 
 #[test]
 fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
-    let scratch = ScratchDir::new("domain-invalid-policy-fields").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-invalid").unwrap();
     let path = scratch.join("oneharness.toml");
     let base = format!(
         "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
@@ -343,8 +369,69 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
 }
 
 #[test]
+fn domain_skills_and_files_are_refused_unless_each_names_one_plain_entry() {
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-skills").unwrap();
+    let path = scratch.join("oneharness.toml");
+    let base = format!(
+        "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        scratch.join("private").to_string_lossy(),
+        scratch.join("key").to_string_lossy()
+    );
+    let skill = |name: &str| scratch.join(name).to_string_lossy().into_owned();
+    let skills = "skills must be absolute directory paths";
+    let files = "has invalid or repeated file";
+    let invalid = [
+        // A relative skill, one with no directory name, one with a control
+        // character, and two skills that would land in one directory.
+        (format!("{base}skills = ['skills/one']"), skills),
+        (format!("{base}skills = ['/']"), skills),
+        (
+            // A TOML basic string: a Windows path's backslashes escaped.
+            format!(
+                "{base}skills = [\"{}\\u0007\"]",
+                skill("bell").replace('\\', "\\\\")
+            ),
+            skills,
+        ),
+        (
+            format!(
+                "{base}skills = [{:?}, {:?}]",
+                skill("a/same"),
+                skill("b/same")
+            ),
+            "declares two skills with one directory name",
+        ),
+        // A path, a traversal, a hidden name, a repeat, and the suffix a
+        // conflicting copy is stored under.
+        (format!("{base}files = ['dir/terms.yaml']"), files),
+        (format!("{base}files = ['..']"), files),
+        (format!("{base}files = ['.hidden']"), files),
+        (format!("{base}files = ['terms.yaml', 'terms.yaml']"), files),
+        (format!("{base}files = ['terms.yaml.conflict-0a']"), files),
+    ];
+    for (index, (invalid, named)) in invalid.iter().enumerate() {
+        std::fs::write(&path, invalid).unwrap();
+        let output = call(&path, None, "config");
+        assert_eq!(output.status.code(), Some(2), "case {index}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(named), "case {index}: {stderr}");
+    }
+    std::fs::write(
+        &path,
+        format!(
+            "{base}skills = [{:?}, {:?}]\nfiles = ['terms.yaml', 'b_2-x.json']",
+            skill("a/one"),
+            skill("b/two")
+        ),
+    )
+    .unwrap();
+    let accepted = call(&path, None, "config");
+    assert!(accepted.status.success(), "{accepted:?}");
+}
+
+#[test]
 fn sealed_all_resolves_every_registry_entry_and_refuses_missing_clearance() {
-    let scratch = ScratchDir::new("sealed-all-twins").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-all").unwrap();
     let path = scratch.join("oneharness.toml");
     let mut text = format!("domain = 'synthetic'\n[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n",
                            scratch.join("private").to_string_lossy(),scratch.join("key").to_string_lossy());
@@ -360,7 +447,7 @@ fn sealed_all_resolves_every_registry_entry_and_refuses_missing_clearance() {
         .unwrap();
     // A print-command selection still resolves the real CLI override before any spawn.
     let invoke = || {
-        Command::new(bin("oneharness"))
+        sealed(&path, &[])
             .args(["run", "--config"])
             .arg(&path)
             .args([

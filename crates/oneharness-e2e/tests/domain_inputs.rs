@@ -26,6 +26,25 @@ fn cli() -> Command {
             command.env_remove(key);
         }
     }
+    command.env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
+    command
+}
+
+/// `oneharness domain exec hidden` running `prelude` and then `oneharness
+/// <args>` from inside the live area it opens (a sealed run starts only
+/// there). `prelude` runs in the area's `work` directory, with `$0` set to
+/// `operand`.
+fn in_live_area(config: &Path, prelude: &str, operand: &Path) -> Command {
+    let mut command = cli();
+    command
+        .args(["domain", "exec", "hidden", "--config"])
+        .arg(config)
+        .args(["--", "sh", "-c"])
+        .arg(format!(
+            "cd \"$_ONEHARNESS_DOMAIN_LIVE/work\" && {prelude} && exec \"$@\""
+        ))
+        .arg(operand)
+        .arg(binary("oneharness"));
     command
 }
 
@@ -128,12 +147,14 @@ impl Sealed {
 
 #[test]
 fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
-    let scratch = ScratchDir::new("domain-file-input").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dif").unwrap();
     let sealed = sealed(&scratch);
     let record = scratch.join("system-file-record.json");
     let host_tmp = scratch.join("host-tmp");
     std::fs::create_dir_all(&host_tmp).unwrap();
-    let output = cli()
+    // The host's temporary directory is the run's own to replace: it is set
+    // again inside the area, past the one `domain exec` routes there.
+    let output = in_live_area(&sealed.config, "export TMPDIR=\"$0\"", &host_tmp)
         .args(["run", "--config"])
         .arg(&sealed.config)
         .args([
@@ -143,7 +164,6 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
             "prompt-canary",
         ])
         .args(["--format", "json", "--timeout", "5"])
-        .env("TMPDIR", &host_tmp)
         .env("ANTHROPIC_API_KEY", "synthetic-key")
         .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
         .env("MOCK_SYSTEM_FILE_RECORD", &record)
@@ -182,7 +202,7 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
         path.display()
     );
     assert_eq!(path.parent().unwrap().file_name().unwrap(), "tmp");
-    // …which is gone with the area once the run returns, leaving the host's
+    // …which is gone with the area once the exec returns, leaving the host's
     // temporary directory and every shared place without it.
     assert!(!path.exists());
     assert_eq!(std::fs::read_dir(&live).unwrap().count(), 0);
@@ -207,7 +227,7 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
 /// with, and where that was logged are all content.
 #[test]
 fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() {
-    let scratch = ScratchDir::new("domain-run-inputs").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dir").unwrap();
     let sealed = sealed(&scratch);
     let repo = scratch.join("repo");
     std::fs::create_dir_all(repo.join(".git")).unwrap();
@@ -226,12 +246,12 @@ fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() 
     )
     .unwrap();
     let spy = scratch.join("spy-path-canary.jsonl");
+    // The sealed run works in a copy of the repository inside its live area.
     let run = |extra: &[&str]| {
-        let output = cli()
+        let output = in_live_area(&sealed.config, "cp -R \"$0\" repo", &repo)
             .args(["run", "--config"])
             .arg(&sealed.config)
-            .arg("--cwd")
-            .arg(&repo)
+            .args(["--cwd", "repo"])
             .args(["--prompt", "prompt-canary", "--format", "json"])
             .args(["--compact", "--timeout", "5"])
             .args(extra)
@@ -345,13 +365,14 @@ fn wait_until(label: &str, mut condition: impl FnMut() -> bool) {
 fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
     use oneharness_core::io::confidentiality::Domain;
     use std::process::Stdio;
-    // The control socket is bound inside the live area, under a domain root
-    // deeper than any unix-socket address (104 bytes on macOS, 108 on Linux):
-    // the run binds it there and the interrupt reaches it there.
-    let scratch = ScratchDir::new("si").unwrap();
-    let deep = scratch.join("d".repeat(120));
-    std::fs::create_dir(&deep).unwrap();
-    let sealed = sealed(&deep);
+    // The control socket is bound inside the live area at an address longer
+    // than any unix-socket address (104 bytes on macOS, 108 on Linux) — here
+    // through a long session name, since a root that deep leaves no room for
+    // Claude Code's own sandbox socket: the run binds it there and the
+    // interrupt reaches it there.
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "si").unwrap();
+    let sealed = sealed(&scratch);
+    let session = "w".repeat(60);
     let config =
         oneharness_core::domain::config::parse(&std::fs::read_to_string(&sealed.config).unwrap())
             .unwrap();
@@ -364,13 +385,13 @@ fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
         command
             .envs(live.child_env())
             .env("ONEHARNESS_CONFIG", &sealed.config)
-            .current_dir(&*scratch);
+            .current_dir(live.work_dir());
         command
     };
 
     let run = sealed_cli()
-        .args(["run", "--control", "--session", "w", "--cwd"])
-        .arg(&*scratch)
+        .args(["run", "--control", "--session", &session, "--cwd"])
+        .arg(live.work_dir())
         .args(["--prompt", "prompt-canary", "--format", "json"])
         .env("ANTHROPIC_API_KEY", "synthetic-key")
         .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
@@ -395,7 +416,7 @@ fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
 
     let interrupt = |input: Option<&str>| {
         let mut command = sealed_cli();
-        command.args(["interrupt", "--session", "w", "--format", "json"]);
+        command.args(["interrupt", "--session", &session, "--format", "json"]);
         if let Some(input) = input {
             command.args(["--input", input]);
         }
@@ -485,7 +506,7 @@ fn interrupt_lines(sealed: &Sealed, id: &str) -> Vec<Value> {
 fn an_interrupt_is_sealed_under_its_own_session_among_several_sharing_a_live_area() {
     use oneharness_core::io::confidentiality::Domain;
     use std::process::Stdio;
-    let scratch = ScratchDir::new("sm").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "sm").unwrap();
     let sealed = sealed(&scratch);
     let config =
         oneharness_core::domain::config::parse(&std::fs::read_to_string(&sealed.config).unwrap())
@@ -499,14 +520,14 @@ fn an_interrupt_is_sealed_under_its_own_session_among_several_sharing_a_live_are
         command
             .envs(live.child_env())
             .env("ONEHARNESS_CONFIG", &sealed.config)
-            .current_dir(&*scratch);
+            .current_dir(live.work_dir());
         command
     };
     let start = |session: &str| {
         let turn_log = scratch.join(format!("{session}.log"));
         let run = sealed_cli()
             .args(["run", "--control", "--session", session, "--cwd"])
-            .arg(&*scratch)
+            .arg(live.work_dir())
             .args(["--prompt", "prompt-canary", "--format", "json"])
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)

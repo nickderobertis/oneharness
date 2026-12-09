@@ -13,7 +13,7 @@ export type HistoryRecord = (
   | ({
       error: string;
       schema_version:
-        "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+        "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
       [k: string]: unknown;
     } & (
       | {
@@ -32,7 +32,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+        schema_version: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
         status?: "nonzero" | "timeout" | "cancelled" | undefined;
         work: "done" | "none";
         [k: string]: unknown;
@@ -45,7 +45,7 @@ export type HistoryRecord = (
       }
     | {
         observed_model: string;
-        schema_version: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+        schema_version: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
         [k: string]: unknown;
       }
   ) &
@@ -55,7 +55,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version: "1.13" | "1.14";
+        schema_version: "1.13" | "1.14" | "1.15";
         skills: {
           [k: string]: unknown;
         }[];
@@ -68,7 +68,8 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version: "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+        schema_version:
+          "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
         [k: string]: unknown;
       }
   ) &
@@ -183,6 +184,26 @@ export type HistoryRecord = (
         schema_version: "1.14";
         [k: string]: unknown;
       }
+    | {
+        failure_kind?:
+          | null
+          | "billing"
+          | "sandbox"
+          | "auth"
+          | "rate_limit"
+          | "model_not_found"
+          | "quota"
+          | "session_not_found"
+          | "tool_deferred"
+          | "untrusted_directory"
+          | "input_too_large"
+          | "model_mismatch"
+          | "server_overloaded"
+          | "app_server_lost"
+          | "unsupported_input" | undefined;
+        schema_version: "1.15";
+        [k: string]: unknown;
+      }
   ) &
   (
     | (({
@@ -292,7 +313,20 @@ export type HistoryRecord = (
          */
         prompt: string;
         schema_version:
-          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+          | "1.2"
+          | "1.3"
+          | "1.4"
+          | "1.5"
+          | "1.6"
+          | "1.7"
+          | "1.8"
+          | "1.9"
+          | "1.10"
+          | "1.11"
+          | "1.12"
+          | "1.13"
+          | "1.14"
+          | "1.15";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -346,7 +380,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -572,7 +606,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -692,7 +726,20 @@ export type HistoryRecord = (
          */
         prompt: string;
         schema_version:
-          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+          | "1.2"
+          | "1.3"
+          | "1.4"
+          | "1.5"
+          | "1.6"
+          | "1.7"
+          | "1.8"
+          | "1.9"
+          | "1.10"
+          | "1.11"
+          | "1.12"
+          | "1.13"
+          | "1.14"
+          | "1.15";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -746,7 +793,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -852,7 +899,20 @@ export type HistoryRecord = (
          */
         prompt: string;
         schema_version:
-          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+          | "1.2"
+          | "1.3"
+          | "1.4"
+          | "1.5"
+          | "1.6"
+          | "1.7"
+          | "1.8"
+          | "1.9"
+          | "1.10"
+          | "1.11"
+          | "1.12"
+          | "1.13"
+          | "1.14"
+          | "1.15";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -906,7 +966,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1012,7 +1072,20 @@ export type HistoryRecord = (
          */
         prompt: string;
         schema_version:
-          "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+          | "1.2"
+          | "1.3"
+          | "1.4"
+          | "1.5"
+          | "1.6"
+          | "1.7"
+          | "1.8"
+          | "1.9"
+          | "1.10"
+          | "1.11"
+          | "1.12"
+          | "1.13"
+          | "1.14"
+          | "1.15";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -1066,7 +1139,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1172,7 +1245,7 @@ export type HistoryRecord = (
          */
         prompt: string;
         schema_version:
-          "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14";
+          "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -1226,7 +1299,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1390,7 +1463,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1566,7 +1639,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1740,7 +1813,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | undefined;
+            schema_version?: "1.14" | "1.15" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1784,6 +1857,7 @@ export type TimingSource = "provider_measured" | "stdout_observed";
  */
 export type FailureKind =
   | "billing"
+  | "sandbox"
   | "auth"
   | "rate_limit"
   | "model_not_found"

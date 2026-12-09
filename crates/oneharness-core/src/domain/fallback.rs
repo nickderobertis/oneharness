@@ -316,7 +316,7 @@ pub fn startup_failure_reason(
         return None;
     }
     match (status, failure_kind) {
-        (_, Some(FailureKind::Billing)) => None,
+        (_, Some(FailureKind::Billing | FailureKind::Sandbox)) => None,
         (_, Some(FailureKind::Auth))
             if matches!(status, Status::Ok | Status::Nonzero | Status::Skipped) =>
         {

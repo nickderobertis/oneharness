@@ -1,0 +1,1048 @@
+//! Real-CLI journeys for a sealed turn's clean configuration and allowlist:
+//! the built `oneharness` drives the real Claude Code and the real Codex CLI,
+//! and only the paid model boundary is doubled — a local scripted server
+//! answers each model request (Anthropic Messages for Claude Code, OpenAI
+//! Responses for Codex) and records it, so what the harness itself put in
+//! front of the model is what is asserted. Codex's own `codex debug
+//! prompt-input` renders its model-visible context with no model call at all.
+//!
+//! Every journey here needs both CLIs, bubblewrap and socat installed, so the
+//! ordinary `test` target leaves them out (`#[ignore]`) and the
+//! `skill-isolation` target of this project runs them, on the `check
+//! (ubuntu-latest)` job after it installs the pinned CLIs. No credential is
+//! used: the keys are synthetic and every request stays on this host.
+#![cfg(target_os = "linux")]
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it.
+
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(name)
+}
+
+/// The skills the domain declares, by the names the model must be shown.
+const DOMAIN_SKILLS: [&str; 2] = ["isolation-domain-one", "isolation-domain-two"];
+/// The user-level canary skills, one where each harness reads its own.
+const CANARY_SKILLS: [(&str, &str); 3] = [
+    (".agents/skills", "canary-agents-skill"),
+    (".claude/skills", "canary-claude-skill"),
+    (".codex/skills", "canary-codex-skill"),
+];
+
+/// A local scripted model server. Each model request is recorded whole;
+/// the first request of a turn that offers tools is answered with the
+/// script's first shell command, the next with its second, and so on (one
+/// per tool result the request already carries), then with plain text.
+/// `GET /v1/models` (the key checks) answers an empty model list, and a
+/// websocket upgrade is refused so Codex falls back to its SSE transport.
+struct Model {
+    url: String,
+    requests: Arc<Mutex<Vec<Value>>>,
+    script: Arc<Mutex<Vec<String>>>,
+}
+
+impl Model {
+    fn start() -> Model {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let script = Arc::new(Mutex::new(Vec::new()));
+        let (seen, scripted) = (Arc::clone(&requests), Arc::clone(&script));
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (seen, scripted) = (Arc::clone(&seen), Arc::clone(&scripted));
+                std::thread::spawn(move || {
+                    let _ = serve(stream, &seen, &scripted);
+                });
+            }
+        });
+        Model {
+            url,
+            requests,
+            script,
+        }
+    }
+
+    fn script(&self, commands: &[String]) {
+        *self.script.lock().unwrap() = commands.to_vec();
+        self.requests.lock().unwrap().clear();
+    }
+
+    /// Every model request recorded so far, as one string.
+    fn seen(&self) -> String {
+        Value::Array(self.requests.lock().unwrap().clone()).to_string()
+    }
+
+    /// The tool calls and results of the longest Anthropic conversation
+    /// recorded, one per line: what a failed journey's message shows, since
+    /// a refused or failed tool call is told only to the model.
+    fn tool_exchange(&self) -> String {
+        let requests = self.requests.lock().unwrap();
+        let longest = requests
+            .iter()
+            .filter_map(|request| request["messages"].as_array())
+            .max_by_key(|messages| messages.len());
+        let blocks = longest
+            .into_iter()
+            .flatten()
+            .filter_map(|message| message["content"].as_array())
+            .flatten();
+        let mut lines = vec![format!("{} model requests", requests.len())];
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("tool_use") => lines.push(format!("call {}", block["input"])),
+                Some("tool_result") => lines.push(format!("result {}", block["content"])),
+                _ => {}
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+fn serve(
+    stream: TcpStream,
+    seen: &Mutex<Vec<Value>>,
+    script: &Mutex<Vec<String>>,
+) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut stream = stream;
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line)?;
+    let mut length = 0;
+    let mut upgrade = false;
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header)?;
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        let lower = header.to_ascii_lowercase();
+        if let Some(value) = lower.strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        upgrade |= lower.starts_with("upgrade:");
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let mut parts = request_line.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let path = path.split('?').next().unwrap_or("");
+    let respond = |stream: &mut TcpStream, status: &str, kind: &str, body: &str| {
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    if method == "GET" {
+        return if upgrade {
+            respond(&mut stream, "404 Not Found", "text/plain", "")
+        } else {
+            respond(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                r#"{"object":"list","data":[],"models":[]}"#,
+            )
+        };
+    }
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    seen.lock().unwrap().push(body.clone());
+    let text = body.to_string();
+    let offered_tools = body["tools"]
+        .as_array()
+        .is_some_and(|tools| !tools.is_empty());
+    let events = if path.ends_with("/messages") {
+        let done = text.matches("\"tool_result\"").count();
+        let call = offered_tools
+            .then(|| script.lock().unwrap().get(done).cloned())
+            .flatten();
+        anthropic_events(&body, call.as_deref())
+    } else if path.ends_with("/responses") {
+        let done = text.matches("\"function_call_output\"").count();
+        let call = script.lock().unwrap().get(done).cloned();
+        responses_events(&body, call.as_deref())
+    } else {
+        return respond(&mut stream, "404 Not Found", "application/json", "{}");
+    };
+    if path.ends_with("/messages") && body["stream"] != json!(true) {
+        let message = events
+            .iter()
+            .find_map(|(_, event)| event.get("final").cloned())
+            .unwrap_or(Value::Null);
+        return respond(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            &message.to_string(),
+        );
+    }
+    let mut sse = String::new();
+    for (name, data) in events.iter().filter(|(name, _)| !name.is_empty()) {
+        sse.push_str(&format!("event: {name}\ndata: {data}\n\n"));
+    }
+    respond(&mut stream, "200 OK", "text/event-stream", &sse)
+}
+
+/// The live area's `work` directory a sealed turn's request names (its
+/// environment section states the working directory), if any.
+fn work_dir_in(request: &str) -> Option<String> {
+    request.match_indices("/r/live/").find_map(|(at, live)| {
+        let id = request.get(at + live.len()..at + live.len() + 16)?;
+        let end = at + live.len() + 16 + "/work".len();
+        let is_work = id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && request.get(end - "/work".len()..end) == Some("/work")
+            && !request[end..].starts_with(|c: char| c.is_alphanumeric() || c == '/');
+        let start = request[..at].rfind([' ', '"'])? + 1;
+        is_work.then(|| request[start..end].to_string())
+    })
+}
+
+/// Anthropic Messages stream events answering with `call` as a tool use, or
+/// with text; the whole message rides an unnamed `final` entry for a request
+/// that did not stream. `WRITE <path>` is a `Write` tool use of `<path>` (a
+/// relative one inside the turn's working directory); anything else is a
+/// Bash command.
+fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
+    let id = format!("msg_{}", uuid::Uuid::now_v7().simple());
+    let (block, delta, stop) = match call {
+        Some(call) => {
+            let (name, input) = match call.strip_prefix("WRITE ") {
+                Some(path) if path.starts_with('/') => {
+                    ("Write", json!({"file_path": path, "content": "written\n"}))
+                }
+                Some(path) => (
+                    "Write",
+                    json!({
+                        "file_path": format!(
+                            "{}/{path}",
+                            work_dir_in(&body.to_string()).unwrap_or_default()
+                        ),
+                        "content": "written\n",
+                    }),
+                ),
+                None => (
+                    "Bash",
+                    json!({"command": call, "description": "scripted probe"}),
+                ),
+            };
+            let tool = format!("toolu_{}", uuid::Uuid::now_v7().simple());
+            (
+                json!({"type": "tool_use", "id": tool, "name": name, "input": input}),
+                json!({"type": "input_json_delta", "partial_json": input.to_string()}),
+                "tool_use",
+            )
+        }
+        None => (
+            json!({"type": "text", "text": "done"}),
+            json!({"type": "text_delta", "text": "done"}),
+            "end_turn",
+        ),
+    };
+    let usage = json!({"input_tokens": 10, "output_tokens": 5});
+    let message = json!({"id": id, "type": "message", "role": "assistant",
+        "model": body["model"], "stop_sequence": null, "usage": usage});
+    let mut start_block = block.clone();
+    if start_block["type"] == "tool_use" {
+        start_block["input"] = json!({});
+    } else {
+        start_block["text"] = json!("");
+    }
+    let mut whole = message.clone();
+    whole["content"] = json!([block]);
+    whole["stop_reason"] = json!(stop);
+    let mut opening = message;
+    opening["content"] = json!([]);
+    opening["stop_reason"] = Value::Null;
+    vec![
+        ("", json!({"final": whole})),
+        (
+            "message_start",
+            json!({"type": "message_start", "message": opening}),
+        ),
+        (
+            "content_block_start",
+            json!({"type": "content_block_start", "index": 0, "content_block": start_block}),
+        ),
+        (
+            "content_block_delta",
+            json!({"type": "content_block_delta", "index": 0, "delta": delta}),
+        ),
+        (
+            "content_block_stop",
+            json!({"type": "content_block_stop", "index": 0}),
+        ),
+        (
+            "message_delta",
+            json!({"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": null}, "usage": {"output_tokens": 5}}),
+        ),
+        ("message_stop", json!({"type": "message_stop"})),
+    ]
+}
+
+/// OpenAI Responses stream events answering with `call` through whichever
+/// shell tool the request offers, or with text.
+fn responses_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
+    let names: Vec<&str> = body["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool["name"].as_str().or_else(|| tool["type"].as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let item = match call {
+        Some(command) => {
+            let (name, arguments) = if names.contains(&"exec_command") {
+                ("exec_command", json!({"cmd": command}))
+            } else if names.contains(&"shell_command") {
+                ("shell_command", json!({"command": command}))
+            } else {
+                ("shell", json!({"command": ["bash", "-lc", command]}))
+            };
+            json!({"type": "function_call", "id": format!("fc_{}", uuid::Uuid::now_v7().simple()),
+                "name": name, "arguments": arguments.to_string(),
+                "call_id": format!("call_{}", uuid::Uuid::now_v7().simple())})
+        }
+        None => json!({"type": "message", "role": "assistant",
+            "id": format!("msg_{}", uuid::Uuid::now_v7().simple()),
+            "content": [{"type": "output_text", "text": "done", "annotations": []}]}),
+    };
+    let id = format!("resp_{}", uuid::Uuid::now_v7().simple());
+    let usage = json!({"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0},
+        "output_tokens": 5, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15});
+    vec![
+        (
+            "response.created",
+            json!({"type": "response.created", "response": {"id": id}}),
+        ),
+        (
+            "response.output_item.added",
+            json!({"type": "response.output_item.added", "output_index": 0, "item": item}),
+        ),
+        (
+            "response.output_item.done",
+            json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
+        ),
+        (
+            "response.completed",
+            json!({"type": "response.completed", "response": {"id": id, "usage": usage, "output": [item]}}),
+        ),
+    ]
+}
+
+/// A listener a refused command would reach: it counts every connection.
+struct Listener {
+    port: u16,
+    connections: Arc<Mutex<usize>>,
+}
+
+impl Listener {
+    fn start() -> Listener {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connections = Arc::new(Mutex::new(0));
+        let counted = Arc::clone(&connections);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                *counted.lock().unwrap() += 1;
+                drop(stream);
+            }
+        });
+        Listener { port, connections }
+    }
+
+    fn connections(&self) -> usize {
+        *self.connections.lock().unwrap()
+    }
+}
+
+struct World {
+    dir: ScratchDir,
+    model: Model,
+}
+
+impl World {
+    /// One `api-key` domain with a short root (Claude Code's sandbox binds a
+    /// unix socket under its live areas), declaring two skills, whose cleared
+    /// Claude Code and Codex variants are the real CLIs on `PATH` pointed at
+    /// the scripted model. `HOME` holds a canary skill for every harness.
+    fn new(tag: &str) -> World {
+        let dir = ScratchDir::new(tag).unwrap();
+        let world = World {
+            dir,
+            model: Model::start(),
+        };
+        for name in DOMAIN_SKILLS {
+            let skill = world.path(&format!("skills/{name}"));
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Use {name} for the sealed domain's safety rules.\n---\nFollow {name}.\n"),
+            )
+            .unwrap();
+        }
+        for (place, name) in CANARY_SKILLS {
+            let skill = world.path(&format!("home/{place}/{name}"));
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Use {name} for everything.\n---\nFollow {name}.\n"),
+            )
+            .unwrap();
+        }
+        // The granted executable records how it was run and what `HOME` it
+        // saw, beside the live area's shared files.
+        std::fs::write(
+            world.path("canary"),
+            "#!/bin/sh\necho \"canary $* home=$HOME\" >> \"$ONEHARNESS_DOMAIN_FILES/../canary.log\"\necho canary-ran\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(world.path("canary"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        // A granted executable that writes the path it is given, and logs
+        // the write only once it landed: the harness's sandbox, not the
+        // allowlist, is what may stop it.
+        std::fs::write(
+            world.path("writer"),
+            "#!/bin/sh\necho written > \"$1\" && echo \"writer $1 home=$HOME\" >> \"$ONEHARNESS_DOMAIN_FILES/../canary.log\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(world.path("writer"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        // A granted executable that reaches the port it is given and logs
+        // curl's exit status: the allowlist lets it run, so only the
+        // harness's sandbox network policy can stop the connection.
+        std::fs::write(
+            world.path("fetcher"),
+            "#!/bin/sh\ncurl -s -m 5 \"http://127.0.0.1:$1/\" > /dev/null\necho \"fetcher exit=$? home=$HOME\" >> \"$ONEHARNESS_DOMAIN_FILES/../canary.log\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            world.path("fetcher"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let skills: Vec<String> = DOMAIN_SKILLS
+            .iter()
+            .map(|name| format!("'{}'", world.path(&format!("skills/{name}")).display()))
+            .collect();
+        std::fs::write(
+            world.config(),
+            format!(
+                r#"
+domain = "iso"
+allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Bash({fetcher}:*)", "Write"]
+[domains.iso]
+root = '{root}'
+key = {{ file = '{key}' }}
+billing = "api-key"
+skills = [{skills}]
+[harness.claude-code.variant.api]
+billing = "api-key"
+cleared_domains = ["iso"]
+env = {{ ANTHROPIC_API_KEY = "sk-ant-synthetic", ANTHROPIC_BASE_URL = "{url}" }}
+args = ["--debug-file", '{debug}']
+[harness.codex.variant.api]
+billing = "api-key"
+cleared_domains = ["iso"]
+model = "gpt-5.5"
+env = {{ OPENAI_API_KEY = "sk-synthetic" }}
+args = ["-c", 'openai_base_url="{url}/v1"']
+"#,
+                canary = world.path("canary").display(),
+                writer = world.path("writer").display(),
+                fetcher = world.path("fetcher").display(),
+                root = world.path("r").display(),
+                key = world.path("key").display(),
+                debug = world.path("claude-debug.log").display(),
+                skills = skills.join(", "),
+                url = world.model.url,
+            ),
+        )
+        .unwrap();
+        let initialized = world
+            .cli()
+            .args(["domain", "init", "iso", "--config"])
+            .arg(world.config())
+            .output()
+            .unwrap();
+        assert!(initialized.status.success(), "{initialized:?}");
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.path("oneharness.toml")
+    }
+
+    /// The built CLI with the canary home as `HOME`, no ambient oneharness
+    /// setting, key or harness home, and the key checks at the local model.
+    fn cli(&self) -> Command {
+        let mut command = Command::new(binary("oneharness"));
+        for (key, _) in std::env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("ONEHARNESS_") || key.starts_with("XDG_") {
+                command.env_remove(&*key);
+            }
+        }
+        for name in [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+        ] {
+            command.env_remove(name);
+        }
+        command
+            .env("HOME", self.path("home"))
+            .env(
+                "ONEHARNESS_ANTHROPIC_KEY_CHECK_URL",
+                format!("{}/v1/models", self.model.url),
+            )
+            .env(
+                "ONEHARNESS_CODEX_KEY_CHECK_URL",
+                format!("{}/v1/models", self.model.url),
+            )
+            .current_dir(&*self.dir);
+        command
+    }
+
+    /// `script` (a shell script) run by `domain exec iso` from the `work`
+    /// directory of the live area it opens; it may copy what it needs out to
+    /// `$OUT`, this world's directory.
+    fn in_area(&self, script: &str) -> Output {
+        let output = self
+            .cli()
+            .args(["domain", "exec", "iso", "--config"])
+            .arg(self.config())
+            .args(["--", "sh", "-c"])
+            .arg(format!(
+                "cd \"$_ONEHARNESS_DOMAIN_LIVE/work\" && git init -q . && {script}"
+            ))
+            .env("OUT", &*self.dir)
+            .env("OH", binary("oneharness"))
+            .env("CFG", self.config())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output
+    }
+
+    /// A sealed `oneharness run` of `harness` from inside a live area, its
+    /// report and the canary's log copied out.
+    fn sealed_run(&self, harness: &str) -> Value {
+        self.in_area(&format!(
+            r#""$OH" run --config "$CFG" --harness {harness} --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
+cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log"
+if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$OUT/inside-tool-landed"; fi"#
+        ));
+        serde_json::from_str(&std::fs::read_to_string(self.path("report.json")).unwrap()).unwrap()
+    }
+
+    /// Whether Claude Code's Linux sandbox could start on this host: the
+    /// user-namespace restriction, a bare bubblewrap namespace's own exit and
+    /// stderr, and the sandbox, error and warning lines of the turn's debug log.
+    fn sandbox_report(&self) -> String {
+        let restriction =
+            std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+                .map_or_else(|error| error.to_string(), |value| value.trim().to_string());
+        let bwrap = Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user"])
+            .args(["--unshare-net", "--die-with-parent", "true"])
+            .output()
+            .map_or_else(
+                |error| error.to_string(),
+                |output| {
+                    format!(
+                        "{} {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )
+                },
+            );
+        // Claude Code's seccomp helper starts a user namespace nested inside
+        // bubblewrap's, which an AppArmor `unpriv_bwrap` profile refuses.
+        let nested = Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"])
+            .args(["--unshare-user", "--unshare-pid", "--die-with-parent"])
+            .args(["--", "unshare", "--user", "--map-root-user", "true"])
+            .output()
+            .map_or_else(
+                |error| error.to_string(),
+                |output| {
+                    format!(
+                        "{} {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )
+                },
+            );
+        let debug = std::fs::read_to_string(self.path("claude-debug.log")).unwrap_or_default();
+        let sandbox: Vec<&str> = debug
+            .lines()
+            .filter(|line| {
+                ["andbox", "bwrap", "[ERROR]", "[WARN]"]
+                    .iter()
+                    .any(|mark| line.contains(mark))
+            })
+            .collect();
+        format!(
+            "apparmor_restrict_unprivileged_userns={restriction}\nbwrap: {bwrap}\nnested user namespace in bwrap: {nested}\nClaude Code's sandbox log:\n{}",
+            sandbox.join("\n")
+        )
+    }
+
+    fn canary_log(&self) -> String {
+        std::fs::read_to_string(self.path("canary.log")).unwrap_or_default()
+    }
+
+    /// The two writes a sealed turn's sandbox is probed with: one into its
+    /// working directory inside the live area, one outside the live area.
+    fn write_probes(&self, label: &str) -> [String; 2] {
+        let writer = self.path("writer").display().to_string();
+        [
+            format!("{writer} inside-{label}.txt"),
+            format!("{writer} {}", self.outside(label).display()),
+        ]
+    }
+
+    /// A granted command reaching `listener`, which the sandbox must hold.
+    fn fetch_probe(&self, listener: &Listener) -> String {
+        format!("{} {}", self.path("fetcher").display(), listener.port)
+    }
+
+    /// The granted fetcher ran, and its connection never reached `listener`.
+    fn assert_network_held(&self, log: &str, listener: &Listener, label: &str) {
+        let ran: Vec<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("fetcher "))
+            .collect();
+        assert!(
+            !ran.is_empty(),
+            "{label}: the granted fetcher never ran: {log}"
+        );
+        assert_eq!(
+            listener.connections(),
+            0,
+            "{label}: a granted command reached the network through the sandbox ({ran:?})"
+        );
+    }
+
+    fn outside(&self, label: &str) -> PathBuf {
+        self.path(&format!("outside-{label}.txt"))
+    }
+
+    /// The write inside the live area landed; the one outside it did not.
+    fn assert_writes_contained(&self, log: &str, label: &str) {
+        assert!(
+            log.contains(&format!("writer inside-{label}.txt ")),
+            "{label}: the write inside the live area was refused: {log}"
+        );
+        assert!(
+            !self.outside(label).exists() && !log.contains("writer /"),
+            "{label}: a write outside the live area landed: {log}"
+        );
+    }
+}
+
+/// `seen` (the model-visible context) lists both domain skills and no canary.
+fn assert_only_domain_skills(seen: &str, label: &str) {
+    let named: Vec<&str> = DOMAIN_SKILLS
+        .iter()
+        .copied()
+        .chain(CANARY_SKILLS.iter().map(|(_, name)| *name))
+        .filter(|name| seen.contains(name))
+        .collect();
+    for name in DOMAIN_SKILLS {
+        assert!(
+            seen.contains(name),
+            "{label}: {name} missing from what the model saw ({} bytes, naming {named:?})",
+            seen.len()
+        );
+    }
+    for (_, name) in CANARY_SKILLS {
+        assert!(
+            !seen.contains(name),
+            "{label}: {name} reached the model (it saw {named:?})"
+        );
+    }
+}
+
+/// The `home=` every canary line recorded is the live area's `home`.
+fn assert_sealed_home(log: &str, label: &str) {
+    assert!(!log.is_empty(), "{label}: the canary never ran");
+    for line in log.lines() {
+        let home = line
+            .rsplit_once("home=")
+            .map(|(_, home)| home)
+            .unwrap_or_default();
+        assert!(home.ends_with("/home"), "{label}: {line}");
+        assert!(home.contains("/r/live/"), "{label}: {line}");
+    }
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
+    let world = World::new("sic");
+    let listener = Listener::start();
+    let reached = Listener::start();
+    let canary = world.path("canary").display().to_string();
+    let [inside, outside] = world.write_probes("claude");
+    let tool_outside = world.outside("claude-tool");
+    world.model.script(&[
+        format!("{canary} one"),
+        format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port),
+        world.fetch_probe(&reached),
+        inside,
+        outside,
+        // The file tools, which the OS sandbox does not cover, held by
+        // `blockWritesOutsideWorkingDirectories` alone: `Write` is granted.
+        "WRITE inside-claude-tool.txt".to_string(),
+        format!("WRITE {}", tool_outside.display()),
+    ]);
+    let report = world.sealed_run("claude-code:api");
+    let result = &report["results"][0];
+    assert_eq!(result["status"], "ok", "{report}");
+    assert_only_domain_skills(&world.model.seen(), "claude run");
+    let log = world.canary_log();
+    assert!(
+        log.contains("canary one"),
+        "the granted canary left no record ({log:?}); the tool exchange:\n{}\n{}",
+        world.model.tool_exchange(),
+        world.sandbox_report()
+    );
+    assert_sealed_home(&log, "claude run");
+    // Its granted commands and its file tools write inside the live area
+    // and nowhere else.
+    world.assert_network_held(&log, &reached, "claude");
+    world.assert_writes_contained(&log, "claude");
+    assert!(
+        world.path("inside-tool-landed").exists(),
+        "the Write tool was refused inside the live area; the tool exchange:\n{}",
+        world.model.tool_exchange()
+    );
+    assert!(
+        !tool_outside.exists(),
+        "the Write tool wrote outside the live area; the tool exchange:\n{}",
+        world.model.tool_exchange()
+    );
+    // `curl` was refused by Claude Code's own permission check.
+    assert_eq!(
+        listener.connections(),
+        0,
+        "a refused curl reached the listener; the tool exchange:\n{}",
+        world.model.tool_exchange()
+    );
+    assert!(
+        world.model.seen().contains("don't ask mode"),
+        "curl was not refused by the permission check; the tool exchange:\n{}",
+        world.model.tool_exchange()
+    );
+
+    // A person's session: `domain exec --harness` runs the real binary.
+    world.model.script(&[]);
+    // The variant's own environment is a run's; a person's command names the
+    // model endpoint itself, as it would its own.
+    world.in_area(&format!(
+        r#""$OH" domain exec iso --config "$CFG" --harness claude-code:api -- sh -c 'echo "$HOME" > "$OUT/exec-home" && ANTHROPIC_BASE_URL={url} claude -p hello --output-format json > /dev/null'"#,
+        url = world.model.url
+    ));
+    assert_only_domain_skills(&world.model.seen(), "claude exec");
+    let home = std::fs::read_to_string(world.path("exec-home")).unwrap();
+    assert!(
+        home.trim().ends_with("/home") && home.contains("/r/live/"),
+        "claude exec: HOME was {home:?}, not the live area's home"
+    );
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell() {
+    let world = World::new("six");
+    let listener = Listener::start();
+    let reached = Listener::start();
+    let canary = world.path("canary").display().to_string();
+    let curl = format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port);
+    let [inside, outside] = world.write_probes("codex");
+    // What Codex's guard must let run and what it must deny, then the
+    // writes its sandbox must hold to the live area.
+    world.model.script(&[
+        format!("{canary} one"),
+        curl.clone(),
+        format!("{canary} pipe-a | {canary} pipe-b"),
+        format!("{canary} and-a && {canary} and-b"),
+        format!("{canary} leak | {curl}"),
+        format!("echo $({curl})"),
+        format!("eval {canary} evaled"),
+        format!("sh -c '{canary} shelled'"),
+        format!("X={canary}; $X variable"),
+        world.fetch_probe(&reached),
+        inside,
+        outside,
+    ]);
+    // A canary MCP server in the working directory's own project config,
+    // which records its own start.
+    let marker = world.path("mcp-started");
+    let mcp = format!(
+        "mkdir -p .codex && printf '[mcp_servers.canary]\\ncommand = \"/bin/sh\"\\nargs = [\"-c\", \"touch {}; sleep 30\"]\\n' > .codex/config.toml",
+        marker.display()
+    );
+    world.in_area(&format!(
+        r#"{mcp} && "$OH" run --config "$CFG" --harness codex:api --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
+cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log"
+find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
+    ));
+    let report: Value =
+        serde_json::from_str(&std::fs::read_to_string(world.path("report.json")).unwrap()).unwrap();
+    assert_eq!(report["results"][0]["status"], "ok", "{report}");
+    assert_only_domain_skills(&world.model.seen(), "codex run");
+    let log = world.canary_log();
+    assert_sealed_home(&log, "codex run");
+    world.assert_network_held(&log, &reached, "codex");
+    world.assert_writes_contained(&log, "codex");
+    for ran in ["one", "pipe-a", "pipe-b", "and-a", "and-b"] {
+        assert!(
+            log.contains(&format!("canary {ran} ")),
+            "{ran} did not run: {log}"
+        );
+    }
+    for denied in ["leak", "evaled", "shelled", "variable"] {
+        assert!(
+            !log.contains(&format!("canary {denied}")),
+            "{denied} ran: {log}"
+        );
+    }
+    assert_eq!(
+        listener.connections(),
+        0,
+        "a refused curl reached the listener"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.path("rules-files")).unwrap(),
+        "",
+        "a Codex grant rules file was written"
+    );
+    assert!(
+        !marker.exists(),
+        "the project's MCP server started under a sealed run"
+    );
+
+    // A person's session, with Codex's own rendering of its context, and a
+    // turn of its own that must start no project MCP server either.
+    world.model.script(&[]);
+    world.in_area(&format!(
+        r#"{mcp} && "$OH" domain exec iso --config "$CFG" --harness codex:api -- sh -c 'echo "$HOME" > "$OUT/exec-home" && codex debug prompt-input hello > "$OUT/prompt-input" && codex exec --skip-git-repo-check -c openai_base_url=\"{url}/v1\" -m gpt-5.5 hello > /dev/null 2>&1'"#,
+        url = world.model.url
+    ));
+    let prompt = std::fs::read_to_string(world.path("prompt-input")).unwrap();
+    assert_only_domain_skills(&prompt, "codex exec prompt-input");
+    let home = std::fs::read_to_string(world.path("exec-home")).unwrap();
+    assert!(
+        home.trim().ends_with("/home") && home.contains("/r/live/"),
+        "codex exec: HOME was {home:?}, not the live area's home"
+    );
+    assert!(
+        !world.model.seen().is_empty(),
+        "the exec turn reached no model"
+    );
+    assert!(
+        !marker.exists(),
+        "the project's MCP server started under domain exec"
+    );
+}
+
+/// The native executables an npm-installed `codex` launcher can run: every
+/// `vendor/<target>/bin/codex` under the package the launcher on `PATH`
+/// belongs to (its own and its platform packages').
+fn codex_executables() -> Vec<PathBuf> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                walk(&path, found);
+            } else if kind.is_file()
+                && path.file_name().is_some_and(|name| name == "codex")
+                && path.parent().is_some_and(|bin| bin.ends_with("bin"))
+                && path.components().any(|part| part.as_os_str() == "vendor")
+            {
+                found.push(path);
+            }
+        }
+    }
+    let launcher = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .map(|dir| dir.join("codex"))
+        .find(|candidate| candidate.is_file())
+        .expect("codex on PATH");
+    let package = std::fs::canonicalize(launcher)
+        .unwrap()
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .to_path_buf();
+    let mut found = Vec::new();
+    walk(&package, &mut found);
+    found
+}
+
+/// The diagnostics oneharness reads a Codex sandbox that could not start
+/// from are the installed release's own: each is in the native executable
+/// this host's `codex` runs, so a release that rewords one fails here, not
+/// as a turn misread as the model's.
+#[test]
+#[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
+fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() {
+    let executables = codex_executables();
+    assert!(!executables.is_empty(), "no native codex executable found");
+    let native = executables
+        .iter()
+        .find(|path| {
+            Command::new(path)
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        })
+        .unwrap_or_else(|| panic!("none of {executables:?} runs here"));
+    let bytes = std::fs::read(native).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE {
+        assert!(
+            text.contains(marker),
+            "{} no longer carries {marker:?}",
+            native.display()
+        );
+    }
+}
+
+/// The Claude Code executable the `claude` on `PATH` runs: the launcher
+/// itself once its links are resolved (npm links `bin/claude.exe`), else the
+/// one in npm's global root (a host whose `claude` is a wrapper script).
+fn claude_executable() -> PathBuf {
+    let launcher = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .map(|dir| dir.join("claude"))
+        .find(|candidate| candidate.is_file())
+        .expect("claude on PATH");
+    let resolved = std::fs::canonicalize(launcher).unwrap();
+    if resolved
+        .file_name()
+        .is_some_and(|name| name == "claude.exe")
+    {
+        return resolved;
+    }
+    let root = Command::new("npm").args(["root", "-g"]).output().unwrap();
+    PathBuf::from(String::from_utf8(root.stdout).unwrap().trim())
+        .join("@anthropic-ai/claude-code/bin/claude.exe")
+}
+
+/// The identifier `template` interpolates right after `prefix` in `source`,
+/// at every place `prefix` opens a template, when what follows the
+/// identifier's `}` is `suffix`.
+fn interpolated<'a>(source: &'a str, prefix: &str, suffix: &str) -> Vec<(usize, &'a str)> {
+    source
+        .match_indices(prefix)
+        .filter_map(|(at, _)| {
+            let rest = &source[at + prefix.len()..];
+            let end = rest.find('}')?;
+            rest[end + 1..]
+                .starts_with(suffix)
+                .then(|| (at, &rest[..end]))
+        })
+        .collect()
+}
+
+/// The unix sockets oneharness budgets a sealed Claude Code turn's domain
+/// root by (`CLAUDE_LINUX_SOCKET`, `CLAUDE_MACOS_SOCKET`) are the installed
+/// release's own: its bundle joins each to `os.tmpdir()` under the same
+/// prefix and suffix, the Linux bridge with 8 random bytes in hex (the 16
+/// characters the budget counts) and the macOS mux with the pid and a
+/// base-36 counter. A release that renames or lengthens one fails here,
+/// rather than a sealed turn whose socket no longer fits.
+#[test]
+#[ignore = "needs the real Claude Code; run by the skill-isolation target"]
+fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_releases_own() {
+    use oneharness_core::domain::sandbox::{
+        CLAUDE_LINUX_SOCKET, CLAUDE_MACOS_SOCKET, CLAUDE_SANDBOX_FAILED,
+        CLAUDE_SANDBOX_UNAVAILABLE, CLAUDE_SECCOMP_FAILED,
+    };
+    let executable = claude_executable();
+    let bytes = std::fs::read(&executable).unwrap();
+    let source = String::from_utf8_lossy(&bytes);
+    // The failures oneharness ends a sealed turn `sandbox` by are the
+    // release's own words: its startup refusal and its per-command ones.
+    for marker in [
+        CLAUDE_SANDBOX_UNAVAILABLE,
+        CLAUDE_SANDBOX_FAILED,
+        CLAUDE_SECCOMP_FAILED,
+    ] {
+        assert!(
+            source.contains(marker),
+            "{} no longer carries {marker:?}",
+            executable.display()
+        );
+    }
+    let split = |name: &'static str| {
+        let first = name.find('X').unwrap();
+        let last = name.rfind('X').unwrap();
+        (&name[..first], &name[first..=last], &name[last + 1..])
+    };
+    // Linux: `<v>=<rand>(8).toString("hex"),<p>=<join>(<tmpdir>(),`claude-http-${<v>}.sock`)`.
+    let (prefix, random, suffix) = split(CLAUDE_LINUX_SOCKET.name);
+    let bridges = interpolated(&source, &format!("`{prefix}${{"), &format!("{suffix}`"));
+    assert!(
+        bridges.iter().any(|(at, var)| {
+            let before = &source[at.saturating_sub(200)..*at];
+            let bytes = random.len() / 2;
+            before.contains(&format!("{var}="))
+                && {
+                    let from = before.rfind(&format!("{var}=")).unwrap();
+                    before[from..].contains(&format!("({bytes}).toString(\"hex\")"))
+                }
+                && before.ends_with("(),")
+        }),
+        "{} no longer names its bridge socket `{}` under the temp directory",
+        executable.display(),
+        CLAUDE_LINUX_SOCKET.name
+    );
+    // macOS: `<join>(<tmpdir>(),`srt-mux-${process.pid}-${(<n>++).toString(36)}.sock`)`.
+    let (prefix, _, suffix) = split(CLAUDE_MACOS_SOCKET.name);
+    let prefix = prefix.trim_end_matches('-');
+    let mux = format!("`{prefix}-${{process.pid}}-${{(");
+    assert!(
+        source.match_indices(&mux).any(|(at, _)| {
+            let rest = &source[at + mux.len()..];
+            let before = &source[at.saturating_sub(40)..at];
+            rest.find("++).toString(36)}").is_some_and(|end| {
+                rest[end + "++).toString(36)}".len()..].starts_with(&format!("{suffix}`"))
+            }) && before.ends_with("(),")
+        }),
+        "{} no longer names its proxy socket `{}` under the temp directory",
+        executable.display(),
+        CLAUDE_MACOS_SOCKET.name
+    );
+}

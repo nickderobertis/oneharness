@@ -152,17 +152,22 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
         .ok()
         .and_then(|_| serde_json::from_str::<serde_json::Value>(&payload).ok())
         .and_then(|payload| {
+            let tool = payload
+                .get("tool_name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
             payload
                 .get("tool_input")
                 .filter(|input| input.is_object())
                 .cloned()
+                .map(|input| (tool, input))
         })
         .zip(
             merged(&args.config, false)
                 .ok()
                 .and_then(|config| confidentiality::guarded(&config).ok()),
         )
-        .map(|(tool_input, domains)| {
+        .map(|((tool, tool_input), domains)| {
             // A value that is no domain name is inside no domain.
             let own = std::env::var("ONEHARNESS_DOMAIN")
                 .ok()
@@ -171,7 +176,10 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
                 &confidentiality::resolving(&tool_input),
                 &domains,
                 own.as_ref(),
-            )
+            ) || args
+                .allowlist
+                .as_ref()
+                .is_some_and(|rules| !allowlisted(tool.as_deref(), &tool_input, rules))
         });
     if decided != Some(false) {
         print_text(&format!(
@@ -180,6 +188,40 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
         ))?;
     }
     Ok(0)
+}
+
+/// Whether a tool call passes a sealed turn's allowlist: a shell command
+/// (Codex's `Bash` tool) runs only granted executables, and `apply_patch`,
+/// whose writes the sandbox holds, is left to it and the boundary checks.
+/// Any other tool — an MCP tool (`mcp__<server>__<tool>`, which a sealed turn
+/// starts none of) or a name Codex adds later — is refused.
+fn allowlisted(
+    tool: Option<&str>,
+    tool_input: &serde_json::Value,
+    rules: &[oneharness_core::domain::grant::ResolvedRule],
+) -> bool {
+    let Some(tool) = tool.filter(|tool| !tool.is_empty()) else {
+        return false;
+    };
+    match tool {
+        "Bash" => {}
+        "apply_patch" => return true,
+        _ => return false,
+    }
+    let Some(command) = tool_input.get("command") else {
+        return false;
+    };
+    command.as_str().is_some_and(|command| {
+        oneharness_core::domain::sandbox::shell_command_granted(command, rules)
+    })
+}
+
+fn names(names: &[confidentiality::SharedFileName]) -> String {
+    names
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
@@ -194,15 +236,46 @@ fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
     // A stop asked of this process ends the command, and the area is closed
     // behind it, instead of ending this process with the area left open.
     oneharness_core::io::cancel::install_signal_cancel().map_err(|_| error())?;
-    match domain.exec(args.harness.as_ref(), &args.command) {
-        Ok(ExecOutcome::Exited(code)) => Ok(code),
-        Ok(_) => {
+    let (outcome, closed) = match domain.exec_reporting(args.harness.as_ref(), &args.command) {
+        Ok(reported) => reported,
+        Err(ExecError::NotCleared) => {
+            return Err(OneharnessError::EnvConfigInvalid(
+                "`--harness` takes only a variant this domain clears on its billing".into(),
+            ))
+        }
+        Err(ExecError::OutsideLive) => {
+            return Err(OneharnessError::DomainRefused(
+                "`--harness` runs its harness sandboxed to the domain's live area, so it starts \
+                 only from a working directory inside an area this command inherits"
+                    .into(),
+            ))
+        }
+        Err(ExecError::SandboxSocket(why)) => return Err(OneharnessError::DomainRefused(why)),
+        Err(ExecError::Allowlist) => {
+            return Err(OneharnessError::DomainRefused(
+                "the run-level `allowed_tools` the harness session applies does not resolve".into(),
+            ))
+        }
+        Err(_) => return Err(error()),
+    };
+    // Names only: which shared files the close sealed back, and which
+    // conflicting copies it stored.
+    if let Some(closed) = closed {
+        if !closed.sealed.is_empty() {
+            eprintln!("oneharness: domain files sealed: {}", names(&closed.sealed));
+        }
+        if !closed.conflicted.is_empty() {
+            eprintln!(
+                "oneharness: domain files conflicted: {}",
+                names(&closed.conflicted)
+            );
+        }
+    }
+    match outcome {
+        ExecOutcome::Exited(code) => Ok(code),
+        _ => {
             eprintln!("oneharness: billing: the command was not started");
             Ok(1)
         }
-        Err(ExecError::NotCleared) => Err(OneharnessError::EnvConfigInvalid(
-            "`--harness` takes only a variant this domain clears on its billing".into(),
-        )),
-        Err(_) => Err(error()),
     }
 }

@@ -16,6 +16,31 @@ pub const SCRUBBED_ENV: [&str; 8] = [
     "OPENAI_BASE_URL",
 ];
 
+/// The Windows home spelling a sealed child must not inherit: a harness that
+/// resolves its home from these would find the user's own beside the
+/// `USERPROFILE` it is handed.
+pub const UNSET_HOME_ENV: [&str; 2] = ["HOMEDRIVE", "HOMEPATH"];
+
+/// The git identity variables a sealed child gets from the host's own git
+/// configuration, read before its `HOME` is replaced.
+pub const GIT_IDENTITY_ENV: [&str; 4] = [
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+];
+
+/// The git identity variables a sealed child must not inherit: each one
+/// `env` (its sealed environment) does not set, because no valid value
+/// was found for it, so a rejected ambient value never reaches the child.
+pub(crate) fn unset_git_identity(env: &[(String, String)]) -> Vec<String> {
+    GIT_IDENTITY_ENV
+        .iter()
+        .filter(|name| !env.iter().any(|(key, _)| key == *name))
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
 /// The harnesses whose sealed credential this crate verifies under every
 /// billing. Codex is verified too, but only for an `api-key` domain
 /// ([`CODEX_API_KEY_HARNESS`]); every other registered harness, and Codex
@@ -62,24 +87,27 @@ pub fn prepare(
 }
 
 /// The environment every process sealed in `live` runs with, whatever it is:
-/// the domain and its area, and temporary, home and XDG directories inside
-/// the area, each created here. A harness adds its own configuration
-/// directory and credential ([`prepare`]); [`SCRUBBED_ENV`] is removed beside.
+/// the host's git identity, the domain and its area, and temporary, home and
+/// XDG directories inside the area, each created here. `HOME` and
+/// `USERPROFILE` are both the area's `home`, an empty directory, so no
+/// user-level harness setup loads. A harness adds its own configuration
+/// directory and credential ([`prepare`]); [`SCRUBBED_ENV`] and
+/// [`UNSET_HOME_ENV`] are removed beside.
 pub fn sealed_environment(
     live: &LiveArea,
 ) -> Result<Vec<(String, String)>, crate::io::confidentiality::DomainError> {
-    let mut env = live.child_env();
+    let mut env = host_git_identity();
+    env.extend(live.child_env());
     let tmp = live.child_directory(&["tmp"])?;
     for name in ["TMPDIR", "TMP", "TEMP"] {
         env.push((name.into(), tmp.to_string_lossy().into_owned()));
     }
-    let home_id = uuid::Uuid::now_v7().to_string();
-    let home = live.child_directory(&["homes", &home_id])?;
+    let home = live.child_directory(&["home"])?;
     for name in ["HOME", "USERPROFILE"] {
         env.push((name.into(), home.to_string_lossy().into_owned()));
     }
     for (name, directory) in [("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")] {
-        let path = live.child_directory(&["homes", &home_id, directory])?;
+        let path = live.child_directory(&[directory])?;
         env.push((name.into(), path.to_string_lossy().into_owned()));
     }
     for kind in ["CACHE", "CONFIG", "DATA", "STATE"] {
@@ -94,6 +122,148 @@ pub fn sealed_environment(
         "1".into(),
     ));
     Ok(env)
+}
+
+/// The author and committer a sealed child commits as: each from the
+/// environment when it already names one, else the host's `git config`
+/// `user.name` / `user.email`, read here, before the child's `HOME` is the
+/// live area's. A value git does not hold, or one with a control character,
+/// is left out.
+fn host_git_identity() -> Vec<(String, String)> {
+    let configured = |key: &str| {
+        std::process::Command::new("git")
+            .args(["config", "--get", key])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|value| value.trim_end_matches(['\r', '\n']).to_string())
+    };
+    let name = configured("user.name");
+    let email = configured("user.email");
+    GIT_IDENTITY_ENV
+        .iter()
+        .filter_map(|variable| {
+            let fallback = if variable.ends_with("NAME") {
+                name.clone()
+            } else {
+                email.clone()
+            };
+            std::env::var(variable)
+                .ok()
+                .or(fallback)
+                .filter(|value| !value.is_empty() && !value.chars().any(char::is_control))
+                .map(|value| ((*variable).to_string(), value))
+        })
+        .collect()
+}
+
+/// Copy each of the domain's declared `skills` directories whole into
+/// `<config>/skills/<directory name>/`, and nothing else. A link inside one is
+/// refused rather than followed, so a skill brings only its own files.
+pub(crate) fn copy_skills(
+    domain: &Domain,
+    config: &std::path::Path,
+) -> Result<(), crate::io::confidentiality::DomainError> {
+    use crate::io::confidentiality::DomainError;
+    fn copy(from: &std::path::Path, to: &std::path::Path) -> Result<(), DomainError> {
+        std::fs::create_dir(to).map_err(|_| DomainError::Io)?;
+        for entry in std::fs::read_dir(from).map_err(|_| DomainError::Invalid)? {
+            let entry = entry.map_err(|_| DomainError::Io)?;
+            let kind = entry.file_type().map_err(|_| DomainError::Io)?;
+            let target = to.join(entry.file_name());
+            if kind.is_dir() {
+                copy(&entry.path(), &target)?;
+            } else if kind.is_file() {
+                std::fs::copy(entry.path(), target).map_err(|_| DomainError::Io)?;
+            } else {
+                return Err(DomainError::Invalid);
+            }
+        }
+        Ok(())
+    }
+    let skills = &domain.declaration().skills;
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let into = config.join("skills");
+    std::fs::create_dir_all(&into).map_err(|_| DomainError::Io)?;
+    for skill in skills {
+        let name = skill.file_name().ok_or(DomainError::Invalid)?;
+        copy(skill, &into.join(name))?;
+    }
+    Ok(())
+}
+
+/// The first declared skill that is not a directory this process can read, so
+/// a sealed start can refuse it before anything is created.
+#[must_use]
+pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathBuf> {
+    domain
+        .declaration()
+        .skills
+        .iter()
+        .find(|skill| std::fs::read_dir(skill).is_err())
+        .cloned()
+}
+
+/// Give a sealed Codex home its sandbox (`workspace-write`, the live area its
+/// one writable root, no network, approval `never`) after its login was
+/// checked, and the guard hook `guard` that holds its shell commands to the
+/// run's grant.
+/// Each of `untrusted` is declared an untrusted Codex project: `codex exec`
+/// otherwise trusts its working directory itself and loads that project's
+/// `.codex/config.toml` (its MCP servers included), which a person's session
+/// has no argv of oneharness's to disable.
+pub(crate) fn seal_codex_home(
+    home: &std::path::Path,
+    live: &std::path::Path,
+    guard: &str,
+    untrusted: &[std::path::PathBuf],
+) -> std::io::Result<()> {
+    let path = home.join("config.toml");
+    let mut config: toml::Table = std::fs::read_to_string(&path)?
+        .parse()
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    crate::domain::sandbox::apply_codex_config(&mut config, &live.to_string_lossy());
+    for project in untrusted {
+        let projects = config
+            .entry("projects")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let toml::Value::Table(projects) = projects {
+            let mut entry = toml::Table::new();
+            entry.insert(
+                "trust_level".into(),
+                toml::Value::String("untrusted".into()),
+            );
+            projects.insert(
+                project.to_string_lossy().into_owned(),
+                toml::Value::Table(entry),
+            );
+        }
+    }
+    std::fs::write(&path, config.to_string())?;
+    std::fs::write(
+        home.join("hooks.json"),
+        crate::domain::boundary::codex_hooks(None, guard).to_string(),
+    )
+}
+
+/// Give a sealed Claude Code configuration directory the user settings a
+/// person's session (`domain exec --harness`) runs under: the sandbox, the
+/// live area its one writable directory, `dontAsk` with `rules` allowed, and
+/// the web tools denied.
+pub(crate) fn seal_claude_config(
+    config: &std::path::Path,
+    live: &std::path::Path,
+    rules: &[crate::domain::grant::ResolvedRule],
+) -> std::io::Result<()> {
+    std::fs::write(
+        config.join("settings.json"),
+        crate::domain::sandbox::claude_exec_settings(&live.to_string_lossy(), rules).to_string(),
+    )
 }
 
 /// How a cleared variant's credential is verified before its prompt leaves.
@@ -162,6 +332,7 @@ pub(crate) fn prepare_in(
     let config = live
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
+    copy_skills(domain, &config).map_err(|_| BillingFailure)?;
     let mut env = sealed_environment(live).map_err(|_| BillingFailure)?;
     if harness == "claude-code" {
         env.push((
@@ -254,6 +425,7 @@ fn log_codex_in(
         env: env.to_vec(),
         env_remove: SCRUBBED_ENV
             .iter()
+            .chain(&UNSET_HOME_ENV)
             .chain(&["OPENAI_API_KEY"])
             .map(|name| name.to_string())
             .collect(),

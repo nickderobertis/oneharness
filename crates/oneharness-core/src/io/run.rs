@@ -1397,14 +1397,15 @@ fn run_inner(
         let resolved = detect::resolve_named(spec, selected_id, &overrides);
         let mut preflight = Vec::new();
         let identity = selected_id.parse::<HarnessIdentity>().ok();
-        // A Claude Code release too old to hold the file tools to the live
-        // area cannot run a sealed turn; it ends `sandbox`, unspawned.
+        // A Claude Code release not known to hold the file tools to the live
+        // area — too old, or naming no version — cannot run a sealed turn; it
+        // ends `sandbox`, unspawned.
         let too_old = sealed.is_some()
             && spec.id == "claude-code"
             && !args.print_command
             && resolved.available
-            && detect::probe_version(&resolved.bin)
-                .is_some_and(|version| crate::domain::sandbox::claude_version_too_old(&version));
+            && !detect::probe_version(&resolved.bin)
+                .is_some_and(|version| crate::domain::sandbox::claude_version_supported(&version));
         let sandbox_refused = too_old;
         let billing_env = sealed.filter(|_| !sandbox_refused).map(|sealed| {
             let identity = identity

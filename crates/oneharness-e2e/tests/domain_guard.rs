@@ -135,6 +135,7 @@ LLVM_PROFILE_FILE = '{profile}'
             }
         }
         command
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env("ONEHARNESS_CONFIG", self.path("user.toml"))

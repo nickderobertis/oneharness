@@ -48,6 +48,7 @@ fn sealed(path: &Path, envs: &[(&str, &Path)]) -> Command {
             "sh",
             "env",
         ])
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
         .args(envs.iter().map(|(key, value)| {
             let mut assignment = std::ffi::OsString::from(format!("{key}="));
             assignment.push(value);

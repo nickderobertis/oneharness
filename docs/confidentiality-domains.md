@@ -220,7 +220,8 @@ tools, which the OS sandbox does not cover; `autoAllowBashIfSandboxed` stays
 false because true would approve every sandboxed command past the allowlist;
 sealed tool commands reach no host. Before a sealed Claude Code turn is
 spawned, `<bin> --version` is read: a release older than 2.1.314 (no
-`blockWritesOutsideWorkingDirectories`) ends the turn `sandbox` unspawned.
+`blockWritesOutsideWorkingDirectories`), or output naming no release at all,
+ends the turn `sandbox` unspawned.
 
 **Codex** gets sandbox mode `workspace-write` through the existing
 fresh/resumed handling — `-s workspace-write` on a fresh `codex exec`, `-c

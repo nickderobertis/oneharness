@@ -26,6 +26,7 @@ fn cli() -> Command {
             command.env_remove(key);
         }
     }
+    command.env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
     command
 }
 

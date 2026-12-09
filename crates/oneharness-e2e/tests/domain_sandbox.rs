@@ -247,6 +247,7 @@ LLVM_PROFILE_FILE = '{profile}'
             command.env_remove(name);
         }
         command
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
             .env("HOME", self.path("fakehome"))
             .env("USERPROFILE", self.path("fakeprofile"))
             .env("HOMEDRIVE", "C:")
@@ -756,6 +757,18 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
     );
     ended_sandbox(&old, "claude too old");
     assert!(world.records().is_empty(), "an old Claude Code was spawned");
+    // One whose `--version` names no release cannot be shown to hold the
+    // file tools either: refused the same way.
+    let unknown = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &[],
+        &[("MOCK_CLAUDE_VERSION", "unknown")],
+    );
+    ended_sandbox(&unknown, "claude version unreadable");
+    assert!(
+        world.records().is_empty(),
+        "a Claude Code of unknown version was spawned"
+    );
     // Codex failing to prepare its Linux sandbox.
     let codex = world.sealed_run(
         &["codex:api-key", "codex:later"],

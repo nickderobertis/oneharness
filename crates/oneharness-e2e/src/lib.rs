@@ -15,3 +15,9 @@ pub fn short_temp_root() -> std::path::PathBuf {
         std::env::temp_dir()
     }
 }
+
+/// The Claude Code release the mock harness reports (`MOCK_CLAUDE_VERSION`)
+/// to a sealed run, which spawns only a release whose `--version` names one
+/// at or past `sandbox::CLAUDE_MIN_VERSION`: the mock otherwise answers
+/// `--version` with its turn's output, which names none.
+pub const SEALED_CLAUDE_VERSION: &str = "2.1.337";

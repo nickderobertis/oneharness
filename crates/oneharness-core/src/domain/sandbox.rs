@@ -98,19 +98,19 @@ pub fn claude_exec_settings(live: &str, rules: &[ResolvedRule]) -> Value {
     settings
 }
 
-/// `version_output` (`claude --version`) names a release that knows every
-/// setting [`claude_settings`] relies on. Only a parsed release older than
-/// [`CLAUDE_MIN_VERSION`] is refused: output naming no version is not a
-/// Claude Code release this can judge.
+/// Whether `version_output` (`claude --version`) names a release that knows
+/// every setting [`claude_settings`] relies on: only a parsed release at or
+/// past [`CLAUDE_MIN_VERSION`] does. Output naming no version is a release
+/// whose containment cannot be established, so a sealed turn does not run it.
 #[must_use]
-pub fn claude_version_too_old(version_output: &str) -> bool {
+pub fn claude_version_supported(version_output: &str) -> bool {
     let Some(word) = version_output.split_whitespace().next() else {
         return false;
     };
     let mut parts = word.split('.').map(str::parse::<u64>);
     match (parts.next(), parts.next(), parts.next()) {
         (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => {
-            (major, minor, patch) < CLAUDE_MIN_VERSION
+            (major, minor, patch) >= CLAUDE_MIN_VERSION
         }
         _ => false,
     }
@@ -791,13 +791,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_parsed_older_release_is_too_old() {
-        assert!(claude_version_too_old("2.1.313 (Claude Code)"));
-        assert!(claude_version_too_old("1.9.999"));
-        assert!(!claude_version_too_old("2.1.314 (Claude Code)"));
-        assert!(!claude_version_too_old("2.2.0"));
-        assert!(!claude_version_too_old("{\"result\":\"mock ok\"}"));
-        assert!(!claude_version_too_old(""));
+    fn only_a_parsed_current_release_is_supported() {
+        assert!(!claude_version_supported("2.1.313 (Claude Code)"));
+        assert!(!claude_version_supported("1.9.999"));
+        assert!(claude_version_supported("2.1.314 (Claude Code)"));
+        assert!(claude_version_supported("2.2.0"));
+        assert!(!claude_version_supported("{\"result\":\"mock ok\"}"));
+        assert!(!claude_version_supported(""));
     }
 
     #[test]

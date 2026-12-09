@@ -48,6 +48,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         .envs(live.child_env())
         .env("OH_DOMAIN_RUNNING_CONFIG", &config_path)
         .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
         // A sealed run works only from inside the area it inherits.
         .current_dir(live.work_dir())
         .output()

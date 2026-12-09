@@ -142,7 +142,9 @@ LLVM_PROFILE_FILE = '{profile}'
         for name in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_HOME"] {
             command.env_remove(name);
         }
-        command.current_dir(&*self.dir);
+        command
+            .current_dir(&*self.dir)
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
         command
     }
 

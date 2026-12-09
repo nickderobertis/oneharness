@@ -86,6 +86,7 @@ fn sealed_cli(config: &Path, prelude: &str) -> Command {
             "sh",
         ])
         .arg(bin("oneharness"))
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
         .env_remove("ONEHARNESS_NO_CONFIG")
         .env_remove("ONEHARNESS_DOMAIN");
     command
@@ -940,7 +941,10 @@ fn sealed_child_gets_only_isolated_paths_and_scrubbed_authentication() {
         .collect::<Vec<_>>()
         .join(",");
     let mut command = Command::new(bin("oneharness"));
-    command.args(["run", "--config"]).arg(config_path)
+    command
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+        .args(["run", "--config"])
+        .arg(config_path)
         .args(["--prompt", "synthetic-env-prompt", "--format", "json", "--timeout", "5"])
         .envs(live.child_env()).current_dir(live.work_dir()).env_remove("ONEHARNESS_NO_CONFIG")
         .env("ANTHROPIC_API_KEY", "synthetic-key")
@@ -1481,6 +1485,7 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
     let spawned = scratch.join("spawned");
     let run = || {
         Command::new(bin("oneharness"))
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
             .args(["run", "--config"])
             .arg(&path)
             .args([

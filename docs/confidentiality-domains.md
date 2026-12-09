@@ -256,9 +256,14 @@ adds no sandbox bypass.
 **Refusals.** A sealed run whose role or variant carries a flag or setting that
 escapes the sandbox — `--dangerously-bypass-approvals-and-sandbox`, `-s` /
 `--sandbox danger-full-access` (or `-c sandbox_mode=danger-full-access`),
-`--approve-for-me`, an `approvals_reviewer` override, a non-empty
+`--approve-for-me`, an `approvals_reviewer` override at any depth, any other
+Codex `-c` override of the tables the containment is made of
+(`sandbox_mode` other than `workspace-write` or `read-only`,
+`sandbox_workspace_write`, `approval_policy`, `features`, `hooks`,
+`mcp_servers`, `tools`, `profile`, `profiles`), a non-empty
 `excludedCommands`, `--dangerously-skip-permissions`, `--permission-mode
-bypassPermissions`, `--search` or a `web_search` other than `disabled` — or
+bypassPermissions` (or `--permission-mode=bypassPermissions`), `--search` or a
+`web_search` other than `disabled` — or
 that runs under the `bypass` mode, exits 2 naming it, before anything is
 spawned. So does a sealed `oneharness run` whose working directory (`--cwd`,
 else its own) is outside its live area. A sandbox the harness reports
@@ -359,8 +364,12 @@ inherited area is not re-materialized. Closing an area seals back each file
 whose content changed since it was materialized: when the stored version is
 still the one the area read it replaces it; otherwise the area's copy is stored
 as `<name>.conflict-<live id>` and materialized beside it in later areas, for a
-cleared person to merge (deleting a materialized conflict copy removes it from
-the store). `CloseOutcome` carries only the names sealed and conflicted, which
+cleared person to merge. A conflict copy is sealed like the file it stands for:
+an edit replaces it, deleting it removes it from the store, and an edit that
+loses a race on it is stored as a copy of its own rather than over the other
+area's. The close reads its record of what the area materialized (which sits in
+the area) back only as declared names and their copies, and fails on anything
+else — removing the area all the same. `CloseOutcome` carries only the names sealed and conflicted, which
 `domain exec` prints on stderr (`domain files sealed: …`, `domain files
 conflicted: …`). No plaintext of a file remains outside an open live area.
 

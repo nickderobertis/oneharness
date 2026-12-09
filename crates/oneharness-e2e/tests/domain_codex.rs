@@ -412,6 +412,43 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     assert_eq!(result(&output)["status"], "ok", "{output:?}");
 }
 
+#[test]
+fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
+    // A pooled app-server runs on the user's own Codex home, outside the
+    // domain, so a sealed controlled turn starts one of its own instead.
+    let world = World::new("control");
+    let passing = KeyCheck::answering(200, "{}");
+    let frames = world.path("frames.log");
+    let output = world.run(
+        &passing,
+        &[
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_ARGV_FILE", world.path("argv").to_str().unwrap()),
+            ("MOCK_ENV_FILE", world.path("env.json").to_str().unwrap()),
+        ],
+        &["--format", "json", "--control", "--session", "sealed-turn"],
+    );
+    let ran = result(&output);
+    assert_eq!(ran["status"], "ok", "{output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(argv.lines().any(|arg| arg == "app-server"), "{argv}");
+    assert!(!argv.contains("--listen"), "{argv}");
+    let env: Value =
+        serde_json::from_str(&std::fs::read_to_string(world.path("env.json")).unwrap()).unwrap();
+    let live = world.root().canonicalize().unwrap().join("live");
+    assert!(
+        env["CODEX_HOME"]
+            .as_str()
+            .unwrap()
+            .starts_with(live.to_str().unwrap()),
+        "{env}"
+    );
+    assert!(std::fs::read_to_string(&frames)
+        .unwrap()
+        .contains("turn/start"));
+}
+
 /// Every file under `path`, with its content.
 fn listing(path: &Path) -> std::collections::BTreeMap<PathBuf, String> {
     let mut found = std::collections::BTreeMap::new();

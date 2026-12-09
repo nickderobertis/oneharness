@@ -19,7 +19,7 @@ use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
@@ -343,6 +343,29 @@ LLVM_PROFILE_FILE = '{profile}'
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .filter(|record| record["argv"][0] != "login")
             .collect()
+    }
+
+    /// `oneharness domain guard --format codex` from inside the domain, with
+    /// `args`, asked about `payload` on stdin.
+    fn guard(&self, args: &[&str], payload: &Value) -> Output {
+        let mut child = self
+            .cli()
+            .args(["domain", "guard", "--format", "codex", "--config"])
+            .arg(self.config())
+            .args(args)
+            .env("ONEHARNESS_DOMAIN", "phi")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
     }
 
     fn live_areas(&self) -> usize {
@@ -1453,4 +1476,151 @@ fn the_streaming_and_parallel_drivers_end_a_sandbox_failure_as_sealed_runs_do() 
         assert_eq!(result["status"], "nonzero", "{report}");
     }
     assert_eq!(world.live_areas(), 0);
+}
+
+/// `text` with each `/opt/` and `/bin/` path made absolute on this
+/// platform, so a rule naming one resolves as an executable wherever the
+/// journey runs.
+fn host(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace("/opt/", "C:/opt/").replace("/bin/", "C:/bin/")
+    } else {
+        text.to_string()
+    }
+}
+
+/// A Codex hook payload asking to run shell `command`, its paths made
+/// absolute on this platform.
+fn shell_call(command: &str) -> Value {
+    json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": host(command)}})
+}
+
+/// Whether the guard's `output` is the deny Codex reads, nested under
+/// `hookSpecificOutput`, with a reason naming no domain.
+fn denied(output: &Output) -> bool {
+    if output.stdout.is_empty() {
+        return false;
+    }
+    let verdict: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let nested = &verdict["hookSpecificOutput"];
+    assert_eq!(nested["hookEventName"], "PreToolUse");
+    assert_eq!(nested["permissionDecision"], "deny");
+    let reason = nested["permissionDecisionReason"].as_str().unwrap();
+    assert!(
+        !reason.contains("phi"),
+        "the deny names its domain: {reason}"
+    );
+    true
+}
+
+#[test]
+fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_tool() {
+    let world = World::new("allowlist");
+    let asked = |payload: &Value| {
+        let output = world.guard(
+            &[
+                "--allowlist",
+                &host("Bash(/opt/sealed/canary:*)"),
+                &host("Bash(/opt/sealed/bare)"),
+                &host("Bash(/bin/sh:*)"),
+            ],
+            payload,
+        );
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        denied(&output)
+    };
+    // A granted executable runs; anything else in command position does not.
+    assert!(!asked(&shell_call("/opt/sealed/canary --flag")));
+    assert!(asked(&shell_call("curl http://127.0.0.1:9")));
+    // A grant with no `:*` runs its executable bare, never with arguments.
+    assert!(!asked(&shell_call("/opt/sealed/bare")));
+    assert!(!asked(&shell_call(
+        "/opt/sealed/bare | /opt/sealed/canary x"
+    )));
+    assert!(asked(&shell_call("/opt/sealed/bare --flag")));
+    // A backslash-newline the shell removes would join `$` to the `(` of a
+    // substitution running curl.
+    assert!(asked(&shell_call(
+        "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
+    )));
+    // Granted commands of literal words pass joined by every operator,
+    // quoted and escaped as the shell removes it.
+    for passes in [
+        "/opt/sealed/canary a || /opt/sealed/canary b",
+        "/opt/sealed/canary a; /opt/sealed/canary b",
+        "/opt/sealed/canary a & /opt/sealed/canary b",
+        "/opt/sealed/canary a\n/opt/sealed/canary b",
+        "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
+        "/opt/sealed/canary '$HOME' x=1",
+        // A granted shell runs a literal script.
+        "/bin/sh /opt/sealed/script.sh -c",
+    ] {
+        assert!(!asked(&shell_call(passes)), "{passes}");
+    }
+    // Anything whose commands cannot be read from its text is denied.
+    for denied_call in [
+        // Any expansion or substitution in any word of a granted
+        // command, even one whose value is only text, and any redirection.
+        "/opt/sealed/canary \"${HOME}/x\"",
+        "/opt/sealed/canary $HOME",
+        "/opt/sealed/canary > out.txt",
+        "/opt/sealed/canary 2>&1",
+        "/opt/sealed/canary \"$(curl http://127.0.0.1:9)\"",
+        "/opt/sealed/canary `curl http://127.0.0.1:9`",
+        "/opt/sealed/canary $((1 + 1))",
+        "/opt/sealed/canary $[1 + 1]",
+        "/opt/sealed/canary <(curl http://127.0.0.1:9)",
+        "/opt/sealed/canary >(curl http://127.0.0.1:9)",
+        "/opt/sealed/canary \"${X@P}\"",
+        "/opt/sealed/canary ${X:$Y}",
+        // A subshell or group, and a malformed quote or operator.
+        "( /opt/sealed/canary )",
+        "{ /opt/sealed/canary; }",
+        "/opt/sealed/canary 'unclosed",
+        "/opt/sealed/canary \"unclosed",
+        "/opt/sealed/canary && && /opt/sealed/canary",
+        // A double-quoted backslash the shell keeps names another program.
+        "\"/opt/sealed/can\\ary\"",
+        // A granted shell told to read a command string or its standard
+        // input.
+        "/bin/sh -c 'curl http://127.0.0.1:9'",
+        "/bin/sh -ec curl",
+        "/bin/sh $FLAGS 'curl http://127.0.0.1:9'",
+        "/opt/sealed/canary | /bin/sh",
+        "eval /opt/sealed/canary",
+    ] {
+        assert!(asked(&shell_call(denied_call)), "{denied_call}");
+    }
+    // `apply_patch` is the sandbox's to hold, not the allowlist's; any other
+    // tool — an MCP tool, or one Codex adds later — is refused.
+    assert!(!asked(
+        &json!({"tool_name": "apply_patch", "tool_input": {"patch": "x"}})
+    ));
+    for tool in ["mcp__canary__fetch", "web_fetch"] {
+        assert!(
+            asked(&json!({"tool_name": tool, "tool_input": {"url": "http://127.0.0.1:9"}})),
+            "{tool}"
+        );
+    }
+    // A call naming no tool, or an empty one, is no call the allowlist can
+    // place: it is refused rather than passed as some other tool.
+    assert!(asked(
+        &json!({"tool_input": {"command": "curl http://127.0.0.1:9"}})
+    ));
+    assert!(asked(
+        &json!({"tool_name": "", "tool_input": {"command": "curl http://127.0.0.1:9"}})
+    ));
+    assert!(asked(
+        &json!({"tool_name": 7, "tool_input": {"command": "curl http://127.0.0.1:9"}})
+    ));
+}
+
+#[test]
+fn an_allowlist_rule_the_grant_does_not_resolve_is_a_usage_error() {
+    let world = World::new("allowlist-usage");
+    for rule in ["Bash($UNRESOLVED:*)", "Bash($UNRESOLVED)"] {
+        let output = world.guard(&["--allowlist", rule], &shell_call("/bin/true"));
+        assert_eq!(output.status.code(), Some(2), "{rule}: {output:?}");
+        assert!(output.stdout.is_empty(), "{rule}: {output:?}");
+    }
 }

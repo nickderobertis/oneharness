@@ -12,6 +12,7 @@
 //! (ubuntu-latest)` job after it installs the pinned CLIs. No credential is
 //! used: the keys are synthetic and every request stays on this host.
 #![cfg(target_os = "linux")]
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -693,4 +694,97 @@ fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() 
             native.display()
         );
     }
+}
+
+/// The Claude Code executable the `claude` on `PATH` runs: the launcher
+/// itself once its links are resolved (npm links `bin/claude.exe`), else the
+/// one in npm's global root (a host whose `claude` is a wrapper script).
+fn claude_executable() -> PathBuf {
+    let launcher = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .map(|dir| dir.join("claude"))
+        .find(|candidate| candidate.is_file())
+        .expect("claude on PATH");
+    let resolved = std::fs::canonicalize(launcher).unwrap();
+    if resolved
+        .file_name()
+        .is_some_and(|name| name == "claude.exe")
+    {
+        return resolved;
+    }
+    let root = Command::new("npm").args(["root", "-g"]).output().unwrap();
+    PathBuf::from(String::from_utf8(root.stdout).unwrap().trim())
+        .join("@anthropic-ai/claude-code/bin/claude.exe")
+}
+
+/// The identifier `template` interpolates right after `prefix` in `source`,
+/// at every place `prefix` opens a template, when what follows the
+/// identifier's `}` is `suffix`.
+fn interpolated<'a>(source: &'a str, prefix: &str, suffix: &str) -> Vec<(usize, &'a str)> {
+    source
+        .match_indices(prefix)
+        .filter_map(|(at, _)| {
+            let rest = &source[at + prefix.len()..];
+            let end = rest.find('}')?;
+            rest[end + 1..]
+                .starts_with(suffix)
+                .then(|| (at, &rest[..end]))
+        })
+        .collect()
+}
+
+/// The unix sockets oneharness budgets a sealed Claude Code turn's domain
+/// root by (`CLAUDE_LINUX_SOCKET`, `CLAUDE_MACOS_SOCKET`) are the installed
+/// release's own: its bundle joins each to `os.tmpdir()` under the same
+/// prefix and suffix, the Linux bridge with 8 random bytes in hex (the 16
+/// characters the budget counts) and the macOS mux with the pid and a
+/// base-36 counter. A release that renames or lengthens one fails here,
+/// rather than a sealed turn whose socket no longer fits.
+#[test]
+#[ignore = "needs the real Claude Code; run by the skill-isolation target"]
+fn the_claude_sandbox_sockets_oneharness_budgets_are_the_installed_releases_own() {
+    use oneharness_core::domain::sandbox::{CLAUDE_LINUX_SOCKET, CLAUDE_MACOS_SOCKET};
+    let executable = claude_executable();
+    let bytes = std::fs::read(&executable).unwrap();
+    let source = String::from_utf8_lossy(&bytes);
+    let split = |name: &'static str| {
+        let first = name.find('X').unwrap();
+        let last = name.rfind('X').unwrap();
+        (&name[..first], &name[first..=last], &name[last + 1..])
+    };
+    // Linux: `<v>=<rand>(8).toString("hex"),<p>=<join>(<tmpdir>(),`claude-http-${<v>}.sock`)`.
+    let (prefix, random, suffix) = split(CLAUDE_LINUX_SOCKET.name);
+    let bridges = interpolated(&source, &format!("`{prefix}${{"), &format!("{suffix}`"));
+    assert!(
+        bridges.iter().any(|(at, var)| {
+            let before = &source[at.saturating_sub(200)..*at];
+            let bytes = random.len() / 2;
+            before.contains(&format!("{var}="))
+                && {
+                    let from = before.rfind(&format!("{var}=")).unwrap();
+                    before[from..].contains(&format!("({bytes}).toString(\"hex\")"))
+                }
+                && before.ends_with("(),")
+        }),
+        "{} no longer names its bridge socket `{}` under the temp directory",
+        executable.display(),
+        CLAUDE_LINUX_SOCKET.name
+    );
+    // macOS: `<join>(<tmpdir>(),`srt-mux-${process.pid}-${(<n>++).toString(36)}.sock`)`.
+    let (prefix, _, suffix) = split(CLAUDE_MACOS_SOCKET.name);
+    let prefix = prefix.trim_end_matches('-');
+    let mux = format!("`{prefix}-${{process.pid}}-${{(");
+    assert!(
+        source.match_indices(&mux).any(|(at, _)| {
+            let rest = &source[at + mux.len()..];
+            let before = &source[at.saturating_sub(40)..at];
+            rest.find("++).toString(36)}").is_some_and(|end| {
+                rest[end + "++).toString(36)}".len()..].starts_with(&format!("{suffix}`"))
+            }) && before.ends_with("(),")
+        }),
+        "{} no longer names its proxy socket `{}` under the temp directory",
+        executable.display(),
+        CLAUDE_MACOS_SOCKET.name
+    );
 }

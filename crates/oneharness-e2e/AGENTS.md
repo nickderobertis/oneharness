@@ -11,13 +11,9 @@ Subtree rules for the binary e2e journeys (`tests/cli.rs`), which drive the buil
   deliberately **out** of `just check` and CI: it needs installed binaries, auth,
   and network and makes real model calls. It stays opt-in and skips cleanly when
   no harness is installed.
-- **`skill-isolation` is the one target that drives real harness CLIs, and it
-  calls no paid model.** `tests/skill_isolation.rs` runs the real Claude Code and
-  Codex (the `.harness-cli-versions` pins, with bubblewrap and socat) against a
-  local scripted model that doubles only the paid boundary, so a sealed turn's
-  model-visible skills, sandbox and allowlist are what the harnesses themselves
-  do. Its journeys are `#[ignore]` in `test`; `just skill-isolation` (Linux) runs
-  them, and `check (ubuntu-latest)` installs the CLIs first.
+- **A journey that needs a real harness CLI goes in `tests/skill_isolation.rs`,
+  `#[ignore]`d, and doubles only the paid model** with a local scripted server:
+  the plain `test` target must stay runnable with no harness installed.
 - **A sealed Claude Code journey needs a short domain root** (at most 47 bytes on
   Linux, 56 on macOS: its sandbox binds a unix socket under the live area's
   `tmp`), so make its scratch with `ScratchDir::under(&short_temp_root(), tag)`

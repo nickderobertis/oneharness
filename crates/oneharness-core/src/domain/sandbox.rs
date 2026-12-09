@@ -139,6 +139,9 @@ pub struct SandboxSocket {
 /// an external proxy; the proxy mux's `srt-mux-<pid>-<n>.sock` beside it is
 /// shorter. Read from the Claude Code 2.1.331 and 2.1.337 bundles, and
 /// measured on Linux: a 74-byte `TMPDIR` binds it, a 75-byte one fails.
+/// Both sockets' layouts are drift-gated against the installed bundle by the
+/// `skill-isolation` target
+/// (`the_claude_sandbox_sockets_oneharness_budgets_are_the_installed_releases_own`).
 pub const CLAUDE_LINUX_SOCKET: SandboxSocket = SandboxSocket {
     name: "claude-http-XXXXXXXXXXXXXXXX.sock",
     limit: 108,

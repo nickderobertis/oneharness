@@ -146,7 +146,7 @@ impl Sealed {
 
 #[test]
 fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
-    let scratch = ScratchDir::new("dif").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dif").unwrap();
     let sealed = sealed(&scratch);
     let record = scratch.join("system-file-record.json");
     let host_tmp = scratch.join("host-tmp");
@@ -226,7 +226,7 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
 /// with, and where that was logged are all content.
 #[test]
 fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() {
-    let scratch = ScratchDir::new("dir").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dir").unwrap();
     let sealed = sealed(&scratch);
     let repo = scratch.join("repo");
     std::fs::create_dir_all(repo.join(".git")).unwrap();
@@ -369,7 +369,7 @@ fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
     // through a long session name, since a root that deep leaves no room for
     // Claude Code's own sandbox socket: the run binds it there and the
     // interrupt reaches it there.
-    let scratch = ScratchDir::new("si").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "si").unwrap();
     let sealed = sealed(&scratch);
     let session = "w".repeat(60);
     let config =
@@ -505,7 +505,7 @@ fn interrupt_lines(sealed: &Sealed, id: &str) -> Vec<Value> {
 fn an_interrupt_is_sealed_under_its_own_session_among_several_sharing_a_live_area() {
     use oneharness_core::io::confidentiality::Domain;
     use std::process::Stdio;
-    let scratch = ScratchDir::new("sm").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "sm").unwrap();
     let sealed = sealed(&scratch);
     let config =
         oneharness_core::domain::config::parse(&std::fs::read_to_string(&sealed.config).unwrap())

@@ -42,7 +42,7 @@ struct World {
 
 impl World {
     fn new(tag: &str) -> World {
-        let dir = ScratchDir::new(&format!("dg-{tag}")).unwrap();
+        let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("dg-{tag}")).unwrap();
         let world = World { dir };
         for sub in ["project", "state", "home", "codex-home/rules"] {
             std::fs::create_dir_all(world.path(sub)).unwrap();

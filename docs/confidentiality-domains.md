@@ -270,18 +270,33 @@ is required but failed to initialize"; Codex's "failed to verify Linux sandbox
 capabilities", "failed to prepare process sandbox" or "failed to start fs
 sandbox helper runtime".
 
-**The socket limit.** On Linux Claude Code's sandbox binds unix sockets under
-the `TMPDIR` it is handed — the live area's `tmp` — the longest being
-`<root>/live/<16 hex>/tmp/claude-http-<16 hex>.sock`. A unix-socket address
-is limited by `sun_path`: 108 bytes on Linux (104 on macOS), the terminating
-NUL included. A sealed Claude Code run, or `domain exec --harness
-claude-code:…`, whose socket path would pass the limit is refused with exit 2
-before anything spawns, naming the path (live-area id and random part masked
-as `X`, length kept), its length and the limit. The socket path is the root
-plus 61 bytes, so **declare a domain root of at most 47 bytes on Linux** —
-e.g. `/var/lib/oneharness/domains/phi`, or a directory made directly under
-`/tmp` — rather than one nested deep in a home or workspace. The check is made
-on Linux, the one platform where the sockets were measured.
+**The socket limit.** Claude Code's sandbox binds unix sockets under the
+`TMPDIR` it is handed — the live area's `tmp` — and a unix-socket address is
+limited by `sun_path`, the terminating NUL included. The longest socket, its
+budget and the domain root that fits it, per platform:
+
+| Platform | Socket under `<root>/live/<16 hex>/tmp/` | `sun_path` budget | Longest domain root |
+|---|---|---|---|
+| Linux | `claude-http-<16 hex>.sock`, the HTTP bridge to the bubblewrap sandbox's proxy | 108 bytes | 47 bytes |
+| macOS | `srt-mux-<pid>-<n>.sock`, the proxy mux's HTTP backend (`<pid>` at most five digits, `<n>` the base-36 count of the process's proxies, `0` for its first) | 104 bytes | 56 bytes |
+
+Both are `join(os.tmpdir(), name)` in Claude Code 2.1.331 and 2.1.337: the
+mux socket is bound on every platform but Windows (whose proxy is TCP), and
+the bridge only on Linux, where it is the longer one (its `claude-socks-`
+twin is bound only beside an external proxy, which a sealed turn never has).
+The Linux figure is measured (a 74-byte `TMPDIR` binds it, a 75-byte one
+fails "Failed to create bridge sockets"); the macOS one is read from the
+bundle and was not measured on a macOS host. A sealed Claude Code run, or
+`domain exec --harness claude-code:…`, whose socket path would pass its
+platform's budget is refused with exit 2 before anything spawns, naming the
+path (live-area id and random parts masked as `X`, length kept), its length
+and the limit. So **declare a domain root of at most 47 bytes on Linux and
+56 on macOS**, as the filesystem resolves it (macOS resolves `/tmp` to
+`/private/tmp` and `/var` to `/private/var`) — e.g.
+`/var/lib/oneharness/domains/phi` on Linux, or a directory directly under
+`/tmp` — rather than one nested in a home, a workspace or macOS's own
+temporary directory (`/var/folders/<..>/T/`, already about 49 bytes). Windows
+binds no such socket and has no check.
 
 **Gaps** (from each harness's own documentation): neither sandbox confines the
 harness process itself, its hooks, or MCP or LSP servers; Claude Code's file

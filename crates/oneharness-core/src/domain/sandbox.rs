@@ -111,37 +111,100 @@ pub fn claude_version_too_old(version_output: &str) -> bool {
     }
 }
 
-/// The longest unix socket Claude Code's Linux sandbox binds under the
-/// `TMPDIR` it is handed: `claude-http-<16 hex>.sock`, its HTTP bridge
-/// (2.1.337, captured beside `cc-socks/<pid>.sock` and
-/// `srt-mux-<pid>-0.sock`, both shorter). A `TMPDIR` that puts it past the
-/// platform's `sun_path` budget leaves every sandboxed command unable to run.
-pub const CLAUDE_BRIDGE_SOCKET: &str = "claude-http-XXXXXXXXXXXXXXXX.sock";
+/// The longest unix socket Claude Code's sandbox binds under the `TMPDIR` it
+/// is handed, on one platform, and that platform's `sun_path` budget (the
+/// terminating NUL included). A `TMPDIR` that puts the socket past the budget
+/// leaves the sandbox unable to start its network proxy, so no sandboxed
+/// command can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SandboxSocket {
+    /// The socket's file name, its random parts spelled `X` at their length.
+    pub name: &'static str,
+    /// The platform's unix-socket address budget, in bytes.
+    pub limit: usize,
+    /// What the socket is, as a refusal names it.
+    pub role: &'static str,
+}
 
-/// Why a sealed Claude Code turn whose `TMPDIR` is `tmp` cannot run on this
-/// platform: the bridge socket its sandbox would bind under it is past the
-/// unix-socket address budget. `None` where it fits, and off Linux, the one
-/// platform whose sandbox is measured to bind it there. The path is spelled
-/// as `shown` (its random parts masked) and measured on the real one, which
-/// has the same length.
+/// Linux: the HTTP bridge, `join(os.tmpdir(), "claude-http-<16 hex>.sock")`,
+/// which only Linux starts (a socat `UNIX-LISTEN` the bubblewrap sandbox
+/// reaches its proxy through). Its `claude-socks-<16 hex>.sock` twin is bound
+/// only when the HTTP and SOCKS proxy ports differ, which they do not without
+/// an external proxy; the proxy mux's `srt-mux-<pid>-<n>.sock` beside it is
+/// shorter. Read from the Claude Code 2.1.331 and 2.1.337 bundles, and
+/// measured on Linux: a 74-byte `TMPDIR` binds it, a 75-byte one fails.
+pub const CLAUDE_LINUX_SOCKET: SandboxSocket = SandboxSocket {
+    name: "claude-http-XXXXXXXXXXXXXXXX.sock",
+    limit: 108,
+    role: "HTTP bridge socket",
+};
+
+/// macOS: the proxy mux's HTTP backend,
+/// `join(os.tmpdir(), "srt-mux-<pid>-<n>.sock")` (`<n>` its base-36
+/// counter, `0` for a process's first proxy), which every platform but
+/// Windows binds; the Linux bridge is never started there. A macOS pid has at
+/// most five digits. Read from the Claude Code 2.1.331 and 2.1.337 bundles
+/// (`listenHttpBackend` binds it unless the platform is Windows); not
+/// measured on a macOS host.
+pub const CLAUDE_MACOS_SOCKET: SandboxSocket = SandboxSocket {
+    name: "srt-mux-XXXXX-X.sock",
+    limit: 104,
+    role: "proxy socket",
+};
+
+/// The socket Claude Code's sandbox binds under `TMPDIR` on this platform,
+/// or `None` where it binds none there (Windows, whose proxy is TCP).
 #[must_use]
-pub fn claude_bridge_socket_too_long(tmp: &std::path::Path, shown: &str) -> Option<String> {
-    if !cfg!(target_os = "linux") {
-        return None;
+pub fn claude_sandbox_socket() -> Option<SandboxSocket> {
+    if cfg!(target_os = "linux") {
+        Some(CLAUDE_LINUX_SOCKET)
+    } else if cfg!(target_os = "macos") {
+        Some(CLAUDE_MACOS_SOCKET)
+    } else {
+        None
     }
-    let socket = tmp.join(CLAUDE_BRIDGE_SOCKET);
-    crate::domain::control::socket_address_within_limit(&socket)
-        .err()
-        .map(|too_long| {
-            format!(
-                "Claude Code's sandbox would bind its bridge socket at `{shown}`, {} bytes \
-                 (terminating NUL included), past this platform's {}-byte unix-socket address \
-                 limit; declare a domain root of at most {} bytes",
-                too_long.bytes(),
-                too_long.limit(),
-                too_long.limit().saturating_sub(SEALED_TMP_OVERHEAD + CLAUDE_BRIDGE_SOCKET.len() + 2)
-            )
-        })
+}
+
+/// Why `socket` cannot be bound under `tmp`: its address, `tmp` joined to its
+/// name, is past its platform's budget. The path is named as `shown_tmp`
+/// joined to the name (`shown_tmp` masks the live area's id at its length),
+/// so the length named is the real one. `None` where it fits.
+#[must_use]
+pub fn sandbox_socket_too_long(
+    socket: SandboxSocket,
+    tmp: &std::path::Path,
+    shown_tmp: &std::path::Path,
+) -> Option<String> {
+    let bytes = tmp.join(socket.name).as_os_str().len() + 1;
+    (bytes > socket.limit).then(|| {
+        format!(
+            "Claude Code's sandbox would bind its {} at `{}`, {bytes} bytes (terminating NUL \
+             included), past this platform's {}-byte unix-socket address limit; declare a domain \
+             root of at most {} bytes",
+            socket.role,
+            shown_tmp.join(socket.name).display(),
+            socket.limit,
+            max_root(socket)
+        )
+    })
+}
+
+/// The longest domain root under which `socket` still fits.
+#[must_use]
+pub fn max_root(socket: SandboxSocket) -> usize {
+    socket
+        .limit
+        .saturating_sub(SEALED_TMP_OVERHEAD + 1 + socket.name.len() + 1)
+}
+
+/// [`sandbox_socket_too_long`] for this platform's [`claude_sandbox_socket`].
+#[must_use]
+pub fn claude_sandbox_socket_too_long(
+    tmp: &std::path::Path,
+    shown_tmp: &std::path::Path,
+) -> Option<String> {
+    claude_sandbox_socket().and_then(|socket| sandbox_socket_too_long(socket, tmp, shown_tmp))
 }
 
 /// What a sealed turn's `TMPDIR` adds to its domain root:
@@ -595,18 +658,48 @@ mod tests {
         assert!(!codex_sandbox_unavailable("sandbox denied the write", ""));
     }
 
-    #[cfg(target_os = "linux")]
+    /// Each platform's socket refused one byte past its budget, named with
+    /// its masked path, length and limit, and fitting exactly at it.
     #[test]
-    fn a_bridge_socket_past_the_address_budget_is_named_with_its_length_and_limit() {
-        // A 47-byte root: its socket is 108 bytes with its NUL, the budget.
+    fn a_sandbox_socket_past_its_platform_budget_is_named_with_its_length_and_limit() {
         let tmp = |root: &str| std::path::PathBuf::from(format!("{root}/live/{}/tmp", "a".repeat(16)));
-        let fits = format!("/{}", "r".repeat(46));
-        assert_eq!(claude_bridge_socket_too_long(&tmp(&fits), "shown"), None);
-        let deep = format!("/{}", "r".repeat(47));
-        let refusal = claude_bridge_socket_too_long(&tmp(&deep), "SHOWN").unwrap();
-        assert!(refusal.contains("`SHOWN`, 109 bytes"), "{refusal}");
-        assert!(refusal.contains("108-byte"), "{refusal}");
-        assert!(refusal.contains("at most 47 bytes"), "{refusal}");
+        let shown = std::path::Path::new("/SHOWN");
+        for (socket, root_budget) in [(CLAUDE_LINUX_SOCKET, 47), (CLAUDE_MACOS_SOCKET, 56)] {
+            assert_eq!(max_root(socket), root_budget, "{socket:?}");
+            let fits = format!("/{}", "r".repeat(root_budget - 1));
+            assert_eq!(sandbox_socket_too_long(socket, &tmp(&fits), shown), None, "{socket:?}");
+            let deep = format!("/{}", "r".repeat(root_budget));
+            let refusal = sandbox_socket_too_long(socket, &tmp(&deep), shown).unwrap();
+            let named = format!("`/SHOWN/{}`, {} bytes", socket.name, socket.limit + 1);
+            assert!(refusal.contains(&named), "{refusal}");
+            assert!(
+                refusal.contains(&format!("{}-byte unix-socket address limit", socket.limit)),
+                "{refusal}"
+            );
+            assert!(refusal.contains(&format!("at most {root_budget} bytes")), "{refusal}");
+        }
+        assert_eq!(CLAUDE_MACOS_SOCKET.name, "srt-mux-XXXXX-X.sock");
+        assert!(CLAUDE_LINUX_SOCKET.name.starts_with("claude-http-"));
+    }
+
+    /// The budgets restate the platform's own `sun_path`
+    /// ([`crate::domain::control::SOCKET_ADDRESS_MAX`]) where this build runs.
+    #[test]
+    fn this_platforms_sandbox_socket_uses_its_sun_path_budget() {
+        match claude_sandbox_socket() {
+            Some(socket) => {
+                assert_eq!(socket.limit, crate::domain::control::SOCKET_ADDRESS_MAX);
+                assert_eq!(
+                    Some(socket),
+                    if cfg!(target_os = "macos") {
+                        Some(CLAUDE_MACOS_SOCKET)
+                    } else {
+                        Some(CLAUDE_LINUX_SOCKET)
+                    }
+                );
+            }
+            None => assert!(!cfg!(any(target_os = "linux", target_os = "macos"))),
+        }
     }
 
     #[test]

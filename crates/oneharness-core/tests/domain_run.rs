@@ -38,7 +38,14 @@ fn library_full_content_and_inherited_live_ledger() {
         return;
     }
     use std::os::unix::fs::PermissionsExt;
-    let scratch = ScratchDir::new("domain-library").unwrap();
+    // Under `/tmp` on Unix: Claude Code's sandbox binds a unix socket under
+    // the live area's `tmp`, and macOS's own temp directory is too deep for it.
+    let short = if cfg!(unix) {
+        std::path::PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let scratch = ScratchDir::under(&short, "domain-library").unwrap();
     let root = scratch.join("private");
     let script = scratch.join("harness");
     // A sealed run starts only on a verified credential, so the stand-in

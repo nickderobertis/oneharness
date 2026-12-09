@@ -37,7 +37,7 @@ fn files(path: &Path) -> Vec<PathBuf> {
 }
 #[test]
 fn sealed_cli_content_is_only_in_the_audited_domain_record() {
-    let scratch = ScratchDir::new("dcs").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcs").unwrap();
     let root = scratch.join("root-path-canary");
     let key = scratch.join("key");
     let shared = scratch.join("shared");
@@ -216,7 +216,7 @@ fn export_content_and_check_output_are_only_in_the_audited_domain_record() {
     use oneharness_core::io::confidentiality::{Domain, ExportRequest};
     use std::os::unix::fs::PermissionsExt;
 
-    let scratch = ScratchDir::new("dce").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dce").unwrap();
     // What the journey itself holds the canaries in: the caller's input and
     // the check that prints them. Everything else is what the export wrote.
     let fixtures = scratch.join("fixtures");

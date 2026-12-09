@@ -19,8 +19,9 @@ Subtree rules for the binary e2e journeys (`tests/cli.rs`), which drive the buil
   do. Its journeys are `#[ignore]` in `test`; `just skill-isolation` (Linux) runs
   them, and `check (ubuntu-latest)` installs the CLIs first.
 - **A sealed Claude Code journey needs a short domain root** (at most 47 bytes on
-  Linux: its sandbox binds a unix socket under the live area's `tmp`), so give it
-  a short scratch tag rather than a deep one.
+  Linux, 56 on macOS: its sandbox binds a unix socket under the live area's
+  `tmp`), so make its scratch with `ScratchDir::under(&short_temp_root(), tag)`
+  (`/tmp` on Unix; macOS's own temp directory is too deep) and a short tag.
 - **Pin command construction with `--print-command`.** Every harness adapter has
   an argv assertion in `cli.rs`; that dry-run path is the deterministic proof and
   needs no binary at all. Add one when you add a harness.

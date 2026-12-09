@@ -77,7 +77,7 @@ impl World {
     /// fake `HOME` and `USERPROFILE` each hold a canary skill, instruction file
     /// and MCP server for every harness, and `HOME` a git identity.
     fn new(tag: &str) -> World {
-        let dir = ScratchDir::new(&format!("ds-{tag}")).unwrap();
+        let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("ds-{tag}")).unwrap();
         let world = World {
             dir,
             key_check: key_check(),
@@ -870,10 +870,12 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
 }
 
 /// A domain root so deep that Claude Code's sandbox could not bind its
-/// bridge socket under the live area's `tmp` refuses a sealed Claude Code
-/// turn before anything spawns, naming the socket's path, its length and the
+/// socket under the live area's `tmp` refuses a sealed Claude Code turn
+/// before anything spawns, naming the socket's path, its length and the
 /// platform's limit — for a run and for a `domain exec --harness` session.
-#[cfg(target_os = "linux")]
+/// Linux's socket is the HTTP bridge (108-byte budget), macOS's the proxy
+/// mux's (104-byte budget).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
     let world = World::new("deep");
@@ -891,6 +893,10 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
         .output()
         .unwrap();
     assert!(initialized.status.success(), "{initialized:?}");
+    // The root as the engine spells it (macOS resolves `/tmp` to `/private/tmp`).
+    let deep = std::fs::canonicalize(&deep).unwrap();
+    let socket = oneharness_core::domain::sandbox::claude_sandbox_socket()
+        .expect("Linux and macOS each bind a sandbox socket");
     let oh = binary("oneharness");
     let mock = binary("oneharness-mock-harness");
     let in_deep_area = |command: &[&str]| {
@@ -915,8 +921,9 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         // The socket path, masked where it is random but as long as it is.
         let shown = format!(
-            "{}/live/XXXXXXXXXXXXXXXX/tmp/claude-http-XXXXXXXXXXXXXXXX.sock",
-            deep.display()
+            "{}/live/XXXXXXXXXXXXXXXX/tmp/{}",
+            deep.display(),
+            socket.name
         );
         assert!(stderr.contains(&format!("`{shown}`")), "{label}: {stderr}");
         assert!(
@@ -924,7 +931,7 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
             "{label}: {stderr}"
         );
         assert!(
-            stderr.contains("108-byte unix-socket address limit"),
+            stderr.contains(&format!("{}-byte unix-socket address limit", socket.limit)),
             "{label}: {stderr}"
         );
         assert!(world.records().is_empty(), "{label} spawned a harness");

@@ -25,7 +25,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         concurrent_runs(&config_path, cli, mock);
         return;
     }
-    let scratch = ScratchDir::new("dr-hist").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dr-hist").unwrap();
     let root = scratch.join("private");
     let config_path = scratch.join("oneharness.toml");
     let config = format!(

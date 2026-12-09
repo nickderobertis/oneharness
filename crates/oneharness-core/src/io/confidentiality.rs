@@ -495,8 +495,8 @@ impl LiveArea {
     pub fn tmp(&self) -> PathBuf {
         self.path.join("tmp")
     }
-    /// Why Claude Code's sandbox could not bind its bridge socket under this
-    /// area's `tmp`, naming the socket's path (the area id and the socket's
+    /// Why Claude Code's sandbox could not bind its socket under this area's
+    /// `tmp` on this platform, naming the socket's path (the area id and the socket's
     /// random part masked, its length kept), its length and the limit.
     pub(crate) fn claude_socket_refusal(&self) -> Option<String> {
         let id = self.path.file_name().map_or(0, |name| name.len());
@@ -504,12 +504,8 @@ impl LiveArea {
             .path
             .parent()
             .map(|live| live.join("X".repeat(id)).join("tmp"))
-            .unwrap_or_default()
-            .join(crate::domain::sandbox::CLAUDE_BRIDGE_SOCKET);
-        crate::domain::sandbox::claude_bridge_socket_too_long(
-            &self.tmp(),
-            &shown.to_string_lossy(),
-        )
+            .unwrap_or_default();
+        crate::domain::sandbox::claude_sandbox_socket_too_long(&self.tmp(), &shown)
     }
     pub fn work_dir(&self) -> PathBuf {
         self.path.join("work")

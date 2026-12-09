@@ -86,7 +86,7 @@ cleared_domains = ["synthetic"]
 }
 #[test]
 fn domains_config_layers_env_twins_and_unsealed_selection() {
-    let scratch = ScratchDir::new("dcf").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf").unwrap();
     std::fs::write(scratch.join("parent.toml"), policy(&scratch)).unwrap();
     let role = scratch.join("role.toml");
     std::fs::write(&role, "extends = 'parent.toml'\ndomain = 'synthetic'").unwrap();
@@ -126,7 +126,7 @@ fn domains_config_layers_env_twins_and_unsealed_selection() {
 }
 #[test]
 fn domains_config_refuses_every_offending_entry_before_run() {
-    let scratch = ScratchDir::new("dcf-refuse").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-refuse").unwrap();
     let path = scratch.join("role.toml");
     let base = policy(&scratch);
     for (changed, names) in [
@@ -151,7 +151,7 @@ fn domains_config_refuses_every_offending_entry_before_run() {
 
 #[test]
 fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
-    let scratch = ScratchDir::new("dcf-spawn").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-spawn").unwrap();
     let path = scratch.join("role.toml");
     let source = policy(&scratch)
         .replace(
@@ -198,7 +198,7 @@ fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
 
 #[test]
 fn domain_declarations_replace_whole_and_clearance_can_be_revoked() {
-    let scratch = ScratchDir::new("dcf-repl").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-repl").unwrap();
     std::fs::write(scratch.join("parent.toml"), policy(&scratch)).unwrap();
     let role = scratch.join("role.toml");
     let inherited = "extends = 'parent.toml'\ndomain = 'synthetic'\n[harness.claude-code.variant.k]\nmodel = 'm1'\n";
@@ -253,7 +253,7 @@ fn domain_declarations_replace_whole_and_clearance_can_be_revoked() {
 
 #[test]
 fn domain_environment_sources_cache_paths_and_protect_are_validated_by_loader() {
-    let scratch = ScratchDir::new("dcf-env").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-env").unwrap();
     let parent_dir = scratch.join("parent");
     std::fs::create_dir(&parent_dir).unwrap();
     let parent = parent_dir.join("policy.toml");
@@ -322,7 +322,7 @@ cache_inputs = ["rules", {path_from = "DOMAIN_TEST_RULES"}]
 
 #[test]
 fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
-    let scratch = ScratchDir::new("dcf-invalid").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-invalid").unwrap();
     let path = scratch.join("oneharness.toml");
     let base = format!(
         "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
@@ -369,7 +369,7 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
 
 #[test]
 fn sealed_all_resolves_every_registry_entry_and_refuses_missing_clearance() {
-    let scratch = ScratchDir::new("dcf-all").unwrap();
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-all").unwrap();
     let path = scratch.join("oneharness.toml");
     let mut text = format!("domain = 'synthetic'\n[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'subscription'\n",
                            scratch.join("private").to_string_lossy(),scratch.join("key").to_string_lossy());

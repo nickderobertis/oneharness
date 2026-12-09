@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.36.1](https://github.com/nickderobertis/oneharness/compare/v0.36.0...v0.36.1) - 2026-12-09
+
+### Added
+
+- *(domain)* bill a sealed Codex run by its OpenAI API key ([#1719](https://github.com/nickderobertis/oneharness/pull/1719))
+
 ## [0.36.0](https://github.com/nickderobertis/oneharness/compare/v0.35.0...v0.36.0) - 2026-12-09
 
 ### Added

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.39.0...oneharness-core-v0.39.1) - 2026-12-09
+
+### Added
+
+- *(domain)* bill a sealed Codex run by its OpenAI API key ([#1719](https://github.com/nickderobertis/oneharness/pull/1719))
+
 ## [0.39.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.38.0...oneharness-core-v0.39.0) - 2026-12-09
 
 ### Added

@@ -39,6 +39,14 @@ pub const CLAUDE_SANDBOX_UNAVAILABLE: &str = "sandbox_required_unavailable";
 /// on, but no command can run, so the turn is the sandbox's failure too.
 pub const CLAUDE_SANDBOX_FAILED: &str = "Sandbox is required but failed to initialize";
 
+/// What Claude Code's seccomp helper prints, in a command's result, when it
+/// could not apply the Bash sandbox and the command did not run — on a host
+/// that denies the nested user namespace it needs, `apply-seccomp: write
+/// /proc/self/setgroups (nested userns is capability-restricted; …):
+/// Permission denied` (2.1.337, captured on ubuntu-latest). The helper prints
+/// this prefix only on its failures, so any of them is the sandbox's failure.
+pub const CLAUDE_SECCOMP_FAILED: &str = "apply-seccomp: ";
+
 /// What Codex prints when its Linux sandbox cannot be prepared (strings of the
 /// codex-cli binary's sandbox setup errors, present from 0.159.2 through the
 /// 0.172.0 CI pins). Drift-gated against the installed release's own native
@@ -453,7 +461,8 @@ fn excluded_commands_empty(arg: &str) -> bool {
 
 /// Whether a finished Claude Code turn's output says its required sandbox
 /// could not start: its `result` event's startup refusal, its stderr
-/// refusal, or a command's `tool_result` carrying [`CLAUDE_SANDBOX_FAILED`].
+/// refusal, or a command's `tool_result` carrying [`CLAUDE_SANDBOX_FAILED`]
+/// or [`CLAUDE_SECCOMP_FAILED`].
 /// Only the harness's own reports count — the model's text quoting a marker
 /// is never read as one.
 #[must_use]
@@ -471,7 +480,11 @@ pub fn claude_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
                         .filter(|block| {
                             block.get("type").and_then(Value::as_str) == Some("tool_result")
                         })
-                        .any(|block| text_of(block.get("content")).contains(CLAUDE_SANDBOX_FAILED)))
+                        .any(|block| {
+                            let text = text_of(block.get("content"));
+                            text.contains(CLAUDE_SANDBOX_FAILED)
+                                || text.contains(CLAUDE_SECCOMP_FAILED)
+                        }))
         })
 }
 
@@ -877,6 +890,8 @@ mod tests {
         assert!(!claude_sandbox_unavailable(r#"{"type":"result"}"#, ""));
         let tool_result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"Sandbox is required but failed to initialize: Failed to create bridge sockets after 5 attempts."}]}}"#;
         assert!(claude_sandbox_unavailable(tool_result, ""));
+        let seccomp = r#"{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied"}]}}"#;
+        assert!(claude_sandbox_unavailable(seccomp, ""));
         assert!(codex_sandbox_unavailable(
             "",
             "error: failed to verify Linux sandbox capabilities: bwrap"

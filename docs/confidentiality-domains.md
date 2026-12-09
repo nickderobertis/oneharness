@@ -274,19 +274,21 @@ unavailable ends the turn with `failure_kind: "sandbox"`, which never falls
 through to a later chain entry: Claude Code's `failIfUnavailable` refusal
 (`startup_failure_reason: "sandbox_required_unavailable"`, e.g. bubblewrap or
 socat missing on Linux, or native Windows) or a command result saying "Sandbox
-is required but failed to initialize"; Codex's "failed to verify Linux sandbox
+is required but failed to initialize" or carrying its seccomp helper's
+`apply-seccomp: ` failure; Codex's "failed to verify Linux sandbox
 capabilities", "failed to prepare process sandbox" or "failed to start fs
 sandbox helper runtime" on its stderr, in an error event or in a command's
 output. Only the harness's own reports count: the model's text quoting one of
 these markers does not end the turn.
 
-A sandbox that starts but cannot confine a command fails closed rather than
-being reported unavailable: on Ubuntu 26.04, AppArmor's
-`bwrap-userns-restrict` profile denies bubblewrap's children every
-capability, so Claude Code's seccomp helper cannot set up its nested user
-namespace and each sandboxed command exits 1 (`apply-seccomp: write
-/proc/self/setgroups … Permission denied`) while the turn itself ends `ok`.
-On such a host, unload the profile (`sudo apparmor_parser -R
+A sandbox that starts but cannot confine a command is the sandbox's failure
+too: on Ubuntu 26.04, AppArmor's `bwrap-userns-restrict` profile denies
+bubblewrap's children every capability, so Claude Code's seccomp helper
+cannot set up its nested user namespace and each sandboxed command exits 1
+(`apply-seccomp: write /proc/self/setgroups … Permission denied`). Claude
+Code itself goes on and ends the turn successfully; oneharness reads the
+helper's failure from the command's result and ends the turn
+`failure_kind: "sandbox"`, never falling through. On such a host, unload the profile (`sudo apparmor_parser -R
 /etc/apparmor.d/bwrap-userns-restrict`) for sealed Claude Code turns to run
 commands; `bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user -- unshare
 --user --map-root-user true` succeeding shows the nested namespace starts.

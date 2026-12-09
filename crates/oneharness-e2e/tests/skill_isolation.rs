@@ -945,14 +945,19 @@ fn interpolated<'a>(source: &'a str, prefix: &str, suffix: &str) -> Vec<(usize, 
 #[ignore = "needs the real Claude Code; run by the skill-isolation target"]
 fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_releases_own() {
     use oneharness_core::domain::sandbox::{
-        CLAUDE_LINUX_SOCKET, CLAUDE_MACOS_SOCKET, CLAUDE_SANDBOX_FAILED, CLAUDE_SANDBOX_UNAVAILABLE,
+        CLAUDE_LINUX_SOCKET, CLAUDE_MACOS_SOCKET, CLAUDE_SANDBOX_FAILED,
+        CLAUDE_SANDBOX_UNAVAILABLE, CLAUDE_SECCOMP_FAILED,
     };
     let executable = claude_executable();
     let bytes = std::fs::read(&executable).unwrap();
     let source = String::from_utf8_lossy(&bytes);
     // The failures oneharness ends a sealed turn `sandbox` by are the
-    // release's own words: its startup refusal and its per-command one.
-    for marker in [CLAUDE_SANDBOX_UNAVAILABLE, CLAUDE_SANDBOX_FAILED] {
+    // release's own words: its startup refusal and its per-command ones.
+    for marker in [
+        CLAUDE_SANDBOX_UNAVAILABLE,
+        CLAUDE_SANDBOX_FAILED,
+        CLAUDE_SECCOMP_FAILED,
+    ] {
         assert!(
             source.contains(marker),
             "{} no longer carries {marker:?}",

@@ -965,6 +965,31 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         ],
     );
     ended_sandbox(&failed, "claude sandbox failed for a command");
+    // Claude Code whose seccomp helper could not apply the Bash sandbox, by
+    // the diagnostic the hosted ubuntu-latest runner printed: the command
+    // exited 1 and the turn went on to an ordinary result, exit 0.
+    std::fs::remove_file(world.record()).unwrap();
+    let seccomp = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &[],
+        &[
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            (
+                "MOCK_STDOUT",
+                concat!(
+                    r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"/opt/sealed/canary"}}]}}"#,
+                    "\n",
+                    r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied"}]}}"#,
+                    "\n",
+                    r#"{"type":"result","subtype":"success","is_error":false,"result":"the canary ran"}"#
+                ),
+            ),
+        ],
+    );
+    ended_sandbox(
+        &seccomp,
+        "claude seccomp helper could not apply the sandbox",
+    );
     // A Claude Code release older than 2.1.314: refused before it is spawned.
     std::fs::remove_file(world.record()).unwrap();
     let old = world.sealed_run(
@@ -1037,10 +1062,12 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         r#"{{"type":"item.completed","item":{{"type":"agent_message","text":"it said {marker}"}}}}"#
     );
     let quoted_claude = format!(
-        r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"it said {}"}}]}}}}
-{{"type":"result","result":"it said {}"}}"#,
+        r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"it said {} and {}write /proc/self/setgroups"}}]}}}}
+{{"type":"result","result":"it said {} and {}write /proc/self/setgroups"}}"#,
         oneharness_core::domain::sandbox::CLAUDE_SANDBOX_FAILED,
-        oneharness_core::domain::sandbox::CLAUDE_SANDBOX_FAILED
+        oneharness_core::domain::sandbox::CLAUDE_SECCOMP_FAILED,
+        oneharness_core::domain::sandbox::CLAUDE_SANDBOX_FAILED,
+        oneharness_core::domain::sandbox::CLAUDE_SECCOMP_FAILED
     );
     for (harness, stdout) in [
         ("codex:api-key", quoted_codex.as_str()),

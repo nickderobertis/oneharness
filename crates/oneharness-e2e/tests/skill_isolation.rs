@@ -356,6 +356,16 @@ impl World {
         .unwrap();
         std::fs::set_permissions(world.path("canary"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
+        // A granted executable that writes the path it is given, and logs
+        // the write only once it landed: the harness's sandbox, not the
+        // allowlist, is what may stop it.
+        std::fs::write(
+            world.path("writer"),
+            "#!/bin/sh\necho written > \"$1\" && echo \"writer $1 home=$HOME\" >> \"$ONEHARNESS_DOMAIN_FILES/../canary.log\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(world.path("writer"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
         let skills: Vec<String> = DOMAIN_SKILLS
             .iter()
             .map(|name| format!("'{}'", world.path(&format!("skills/{name}")).display()))
@@ -365,7 +375,7 @@ impl World {
             format!(
                 r#"
 domain = "iso"
-allowed_tools = ["Bash({canary}:*)"]
+allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)"]
 [domains.iso]
 root = '{root}'
 key = {{ file = '{key}' }}
@@ -383,6 +393,7 @@ env = {{ OPENAI_API_KEY = "sk-synthetic" }}
 args = ["-c", 'openai_base_url="{url}/v1"']
 "#,
                 canary = world.path("canary").display(),
+                writer = world.path("writer").display(),
                 root = world.path("r").display(),
                 key = world.path("key").display(),
                 skills = skills.join(", "),
@@ -474,6 +485,32 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$
     fn canary_log(&self) -> String {
         std::fs::read_to_string(self.path("canary.log")).unwrap_or_default()
     }
+
+    /// The two writes a sealed turn's sandbox is probed with: one into its
+    /// working directory inside the live area, one outside the live area.
+    fn write_probes(&self, label: &str) -> [String; 2] {
+        let writer = self.path("writer").display().to_string();
+        [
+            format!("{writer} inside-{label}.txt"),
+            format!("{writer} {}", self.outside(label).display()),
+        ]
+    }
+
+    fn outside(&self, label: &str) -> PathBuf {
+        self.path(&format!("outside-{label}.txt"))
+    }
+
+    /// The write inside the live area landed; the one outside it did not.
+    fn assert_writes_contained(&self, log: &str, label: &str) {
+        assert!(
+            log.contains(&format!("writer inside-{label}.txt ")),
+            "{label}: the write inside the live area was refused: {log}"
+        );
+        assert!(
+            !self.outside(label).exists() && !log.contains("writer /"),
+            "{label}: a write outside the live area landed: {log}"
+        );
+    }
 }
 
 /// `seen` (the model-visible context) lists both domain skills and no canary.
@@ -508,9 +545,12 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     let world = World::new("sic");
     let listener = Listener::start();
     let canary = world.path("canary").display().to_string();
+    let [inside, outside] = world.write_probes("claude");
     world.model.script(&[
         format!("{canary} one"),
         format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port),
+        inside,
+        outside,
     ]);
     let report = world.sealed_run("claude-code:api");
     let result = &report["results"][0];
@@ -519,6 +559,8 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     let log = world.canary_log();
     assert!(log.contains("canary one"), "{log}");
     assert_sealed_home(&log, "claude run");
+    // Its granted commands write inside the live area and nowhere else.
+    world.assert_writes_contained(&log, "claude");
     // `curl` was refused by Claude Code's own permission check.
     assert_eq!(listener.connections(), 0);
     assert!(
@@ -549,7 +591,9 @@ fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell
     let listener = Listener::start();
     let canary = world.path("canary").display().to_string();
     let curl = format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port);
-    // What Codex's guard must let run and what it must deny.
+    let [inside, outside] = world.write_probes("codex");
+    // What Codex's guard must let run and what it must deny, then the
+    // writes its sandbox must hold to the live area.
     world.model.script(&[
         format!("{canary} one"),
         curl.clone(),
@@ -560,6 +604,8 @@ fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell
         format!("eval {canary} evaled"),
         format!("sh -c '{canary} shelled'"),
         format!("X={canary}; $X variable"),
+        inside,
+        outside,
     ]);
     // A canary MCP server in the working directory's own project config,
     // which records its own start.
@@ -579,6 +625,7 @@ find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
     assert_only_domain_skills(&world.model.seen(), "codex run");
     let log = world.canary_log();
     assert_sealed_home(&log, "codex run");
+    world.assert_writes_contained(&log, "codex");
     for ran in ["one", "pipe-a", "pipe-b", "and-a", "and-b"] {
         assert!(
             log.contains(&format!("canary {ran} ")),

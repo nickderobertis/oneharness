@@ -1538,7 +1538,7 @@ fn run_inner(
         if codex_isolation.is_some() {
             // Codex loads a hooks file nobody has reviewed only when told to
             // (a mocked run's hook delivery asks for the same).
-            for flag in CODEX_HOOK_FLAGS {
+            for flag in hook_flags(spec) {
                 if !extra
                     .iter()
                     .any(|given| flag.last() == Some(&given.as_str()))
@@ -6649,13 +6649,24 @@ enum UnitGrant {
 /// run inside or beside a declared domain would write.
 const PLANNED_ISOLATION: &str = "<domain-settings>";
 
-/// The flags that have `codex exec` load a hooks file (`MockDelivery`'s
-/// probe-verified opt-in for the mock hook, reused for the guard).
+/// The flags that have `spec`'s harness load a hooks file nobody reviewed:
+/// the registry's probe-verified opt-in for the mock hook, reused for the
+/// guard, each flag with the value that follows it.
 #[cfg(target_os = "linux")]
-const CODEX_HOOK_FLAGS: [&[&str]; 2] = [
-    &["-c", "features.hooks=true"],
-    &["--dangerously-bypass-hook-trust"],
-];
+fn hook_flags(spec: &HarnessSpec) -> Vec<&'static [&'static str]> {
+    let Some(MockDelivery::ProjectHooks { extra_args }) = spec.mock_delivery else {
+        return Vec::new();
+    };
+    let mut flags = Vec::new();
+    let mut rest = extra_args;
+    while !rest.is_empty() {
+        let takes_value = rest.get(1).is_some_and(|next| !next.starts_with('-'));
+        let (flag, after) = rest.split_at(1 + usize::from(takes_value));
+        flags.push(flag);
+        rest = after;
+    }
+    flags
+}
 
 /// The per-run overlay of one Codex unit: the run-level grant's rules, a
 /// declared domain's isolation, or both, over one real home.

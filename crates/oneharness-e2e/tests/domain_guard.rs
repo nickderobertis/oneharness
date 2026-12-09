@@ -262,6 +262,13 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
         // the guard cannot read is denied rather than waved through.
         let unrelated = shell_call(&format!("ls {}", world.s("project")));
         assert!(!asked(None, &unrelated) && !asked(Some("alpha"), &unrelated));
+        // Nor is a path whose name only extends a guarded one that domain's.
+        let siblings = shell_call(&format!(
+            "cat {}-sibling/notes {}.bak",
+            world.s("beta"),
+            world.s("beta.key")
+        ));
+        assert!(!asked(None, &siblings), "{format}: {siblings}");
         for unreadable in ["not a hook payload", "null", "{}", r#"{"tool_input":null}"#] {
             let mut guard = world.cli();
             guard
@@ -707,6 +714,89 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
         "{hooks}"
     );
     // llmlint: ignore-end[tests_mirror_real_usage]
+}
+
+/// The embedder half of the journey below: this test process, whose own
+/// executable has no `domain guard`, plans a run's isolation through the
+/// library and prints the Claude Code settings that run would be handed.
+#[test]
+#[ignore = "spawned by an_embedders_run_registers_the_cli_and_never_its_own_executable"]
+fn embedder_prints_the_settings_its_run_is_handed() {
+    let Some(file) = std::env::var_os("EMBEDDER_CONFIG") else {
+        return;
+    };
+    let config: oneharness_core::domain::config::FileConfig =
+        toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let plan = oneharness_core::io::confidentiality::RunIsolation::plan(
+        &config,
+        None,
+        &[PathBuf::from(file)],
+    )
+    .unwrap()
+    .unwrap();
+    println!("embedder-settings: {}", plan.claude_settings());
+}
+
+#[test]
+fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
+    let world = World::new("embedder");
+    for sub in ["bin", "empty"] {
+        std::fs::create_dir_all(world.path(sub)).unwrap();
+    }
+    std::os::unix::fs::symlink(binary("oneharness"), world.path("bin/oneharness")).unwrap();
+    // With the CLI on the embedder's PATH the hook names that file; with none
+    // it names `oneharness`, for the harness's own shell to resolve.
+    for (path, executable) in [
+        ("bin", world.s("bin/oneharness")),
+        ("empty", "oneharness".into()),
+    ] {
+        let embedder = Command::new(std::env::current_exe().unwrap())
+            .args(["embedder_prints_the_settings_its_run_is_handed", "--exact"])
+            .args(["--ignored", "--nocapture"])
+            .env("EMBEDDER_CONFIG", world.config())
+            .env("PATH", world.path(path))
+            .output()
+            .unwrap();
+        assert!(embedder.status.success(), "{embedder:?}");
+        let stdout = String::from_utf8(embedder.stdout).unwrap();
+        let printed = stdout
+            .lines()
+            .find_map(|line| line.split_once("embedder-settings: "))
+            .unwrap_or_else(|| panic!("no settings printed: {stdout}"))
+            .1;
+        let settings: Value = serde_json::from_str(printed).unwrap();
+        let hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no guard hook: {settings}"));
+        assert!(
+            hook.starts_with(&format!("{executable} domain guard --config ")),
+            "{path}: {hook}"
+        );
+        // The registered command is one the harness's shell can run: given a
+        // call naming a declared root, it answers with the deny.
+        let mut shell = Command::new("sh");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("ONEHARNESS_") {
+                shell.env_remove(key);
+            }
+        }
+        shell
+            .args(["-c", hook])
+            .env("ONEHARNESS_CONFIG", world.path("user.toml"))
+            .env("HOME", world.path("home"))
+            .env(
+                "PATH",
+                format!("{}:{}", world.s("bin"), std::env::var("PATH").unwrap()),
+            );
+        let answered = piped(
+            &mut shell,
+            &shell_call(&format!("ls {}", world.s("beta"))).to_string(),
+        );
+        assert!(
+            denied(&String::from_utf8_lossy(&answered.stdout), &world),
+            "{path}: {answered:?}"
+        );
+    }
 }
 
 #[test]

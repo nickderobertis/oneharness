@@ -132,6 +132,23 @@ impl World {
         std::fs::read_dir(self.root().join("history/export-cache")).map_or(0, Iterator::count)
     }
 
+    /// Every export record the domain holds, oldest first, read with its key
+    /// as a cleared person's library call reads them.
+    fn records(&self) -> Vec<Value> {
+        let store = self.domain().store().unwrap();
+        let mut ids: Vec<String> = std::fs::read_dir(self.root().join("history/export"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        ids.sort();
+        ids.iter()
+            .map(|id| {
+                let reference = format!("priv:export/{id}").parse().unwrap();
+                serde_json::from_slice(&store.get(&reference, "export-journey").unwrap()).unwrap()
+            })
+            .collect()
+    }
+
     /// The domain as the library opens it, to write the sealed sessions a
     /// journey's `history_ids` name.
     fn domain(&self) -> Domain {
@@ -195,8 +212,14 @@ fn export_passes_what_every_check_passes_and_fails_closed() {
     let count = world.check("count", "exit 0");
     let scan = world.check("scan", r#"case "$input" in *reject*) exit 3;; esac"#);
     let slow = world.check("slow", "sleep 30");
+    let failing = world.check("failing", "exit 1");
+    let later = world.check("later", "exit 0");
     world.declare(&format!(
-        "{}{}{}{}[domains.priv.export]\nempty = []\n",
+        "{}{}{}{}{}{}{}{}[domains.priv.export]\nempty = []\n",
+        table("failed-first", "failing", &failing, ""),
+        table("failed-first", "later", &later, ""),
+        table("errored-first", "gone", &world.path("no-such-check"), ""),
+        table("errored-first", "later", &later, ""),
         table("note", "count", &count, "cacheable = false"),
         table("note", "scan", &scan, ""),
         table("slow", "slow", &slow, "timeout_secs = 1"),
@@ -268,6 +291,26 @@ done
             verdict,
             json!({"verdict": "fail", "checks": [{"name": kind, "verdict": "error"}]})
         );
+    }
+
+    // A check that fails or gives no answer does not stop the ones declared
+    // after it: each still runs, and the verdict carries its answer.
+    for (kind, first, outcome) in [
+        ("failed-first", "failing", "fail"),
+        ("errored-first", "gone", "error"),
+    ] {
+        let before = world.runs("later");
+        let (code, verdict) = world.export(kind, &json!("fine"), &[]);
+        assert_eq!(code, 1, "{kind}");
+        assert_eq!(
+            verdict,
+            json!({"verdict": "fail", "checks": [
+                {"name": first, "verdict": outcome},
+                {"name": "later", "verdict": "pass"},
+            ]}),
+            "{kind}"
+        );
+        assert_eq!(world.runs("later"), before + 1, "{kind}");
     }
 
     // A kind the domain does not declare, or declares with no check, fails
@@ -345,6 +388,26 @@ fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
         json!([{"name": "policy", "verdict": "pass"}])
     );
     assert_eq!(world.runs("policy"), 1);
+    // Both exports are in the domain record: the first with what its check
+    // answered, the repeat marked as answered from the cache, with the request
+    // it answered and each check's classification and no output of its own.
+    let records = world.records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["cached"], false);
+    assert_eq!(records[0]["checks"][0]["exit_code"], 0);
+    assert_eq!(
+        records[1],
+        json!({
+            "type": "export",
+            "schema_version": 1,
+            "kind": "note",
+            "content": content,
+            "history_ids": [],
+            "verdict": "pass",
+            "cached": true,
+            "checks": [{"name": "policy", "verdict": "pass"}],
+        })
+    );
 
     // A file under the check's `cache_inputs` changes so the check fails.
     std::fs::write(world.path("terms"), "deny\n").unwrap();
@@ -607,13 +670,32 @@ fn a_cached_pass_follows_every_kind_of_input_its_key_covers() {
         world.check("root/relative-check", "exit 0 # changed");
     });
 
-    // A cached entry this domain's key did not write is no pass: the checks
-    // run again, and their pass is what the next repeat reuses.
-    let cache = world.root().join("history/export-cache");
-    for entry in std::fs::read_dir(&cache).unwrap() {
-        std::fs::write(entry.unwrap().path(), "[[0],[0]]\n").unwrap();
-    }
-    runs += 1;
+    // A pass cached under another key is no pass. The domain is declared
+    // with a new key file, one `domain init` wrote for a second domain: the
+    // checks run on that export and on its repeat, since an entry the key
+    // cannot read stays unread.
+    let declared = std::fs::read_to_string(world.config()).unwrap();
+    let key = world.path("key").display().to_string();
+    let rotated = world.path("rotated-key").display().to_string();
+    assert!(declared.contains(&format!("'{key}'")));
+    std::fs::write(
+        world.config(),
+        format!(
+            "{}\n[domains.spare]\nroot = '{}'\nkey = {{ file = '{rotated}' }}\n",
+            declared.replace(&format!("'{key}'"), &format!("'{rotated}'")),
+            world.path("spare-root").display()
+        ),
+    )
+    .unwrap();
+    let initialized = world
+        .cli()
+        .args(["domain", "init", "spare", "--json", "--config"])
+        .arg(world.config())
+        .output()
+        .unwrap();
+    assert!(initialized.status.success(), "{initialized:?}");
+    runs += 2;
+    assert_eq!(export(named), runs - 1);
     assert_eq!(export(named), runs);
 
     // An input variable that is unset names nothing to read: no pass is

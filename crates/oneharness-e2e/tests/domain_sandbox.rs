@@ -728,6 +728,19 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         ],
     );
     ended_sandbox(&claude, "claude unavailable");
+    // The same refusal said only on stderr, with no structured result.
+    std::fs::remove_file(world.record()).unwrap();
+    let said = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &[],
+        &[
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            ("MOCK_STDOUT", "{}"),
+            ("MOCK_STDERR", "Error: sandbox required but unavailable\n"),
+            ("MOCK_EXIT", "1"),
+        ],
+    );
+    ended_sandbox(&said, "claude unavailable on stderr only");
     // Claude Code whose sandbox started but failed for a command: the turn
     // went on and exited 0, yet no command could run, so it is the
     // sandbox's failure too and never falls through.

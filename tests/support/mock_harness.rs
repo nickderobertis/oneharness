@@ -3307,6 +3307,7 @@ fn codex_login() -> ! {
         .ok()
         .as_deref()
         .and_then(|spec| spec.split_once(':'))
+        .filter(|(file, _)| matches!(*file, "auth.json" | "config.toml"))
     {
         let path = home.join(file);
         match how {

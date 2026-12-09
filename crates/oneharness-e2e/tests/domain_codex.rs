@@ -417,6 +417,26 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
         ("refused key", &refusing, &[]),
         ("unreachable key check", &unreachable, &[]),
         (
+            "tokens not an object",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"tokens":"synthetic-token"}"#)],
+        ),
+        (
+            "tokens an empty list",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"tokens":[]}"#)],
+        ),
+        (
+            "token of another type",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"tokens":{"expires_at":1}}"#)],
+        ),
+        (
+            "token list with an entry",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"tokens":{"scopes":["synthetic"]}}"#)],
+        ),
+        (
             "ChatGPT login",
             &passing,
             &[("MOCK_CODEX_LOGIN_AUTH", r#"{"auth_mode":"chatgpt"}"#)],
@@ -631,6 +651,17 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     let output = world.run(
         &passing,
         &[("MOCK_STDOUT", &failed_only)],
+        &["--format", "json"],
+    );
+    assert_eq!(result(&output)["failure_kind"], "billing", "{output:?}");
+
+    // A refusal naming only the provider's `invalid_api_key` code, no status,
+    // ends `billing` too.
+    let coded_only = capture.replace("401", "4xx");
+    assert!(coded_only.contains("invalid_api_key"));
+    let output = world.run(
+        &passing,
+        &[("MOCK_STDOUT", &coded_only)],
         &["--format", "json"],
     );
     assert_eq!(result(&output)["failure_kind"], "billing", "{output:?}");

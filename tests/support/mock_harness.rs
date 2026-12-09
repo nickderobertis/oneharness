@@ -37,7 +37,11 @@
 //!                   (default 0); with MOCK_CODEX_LOGIN_AUTH_LINK the login is
 //!                   stored beside the home and `auth.json` links to it,
 //!                   and MOCK_CODEX_LOGIN_CONFIG_LINK does the same for
-//!                   `config.toml`; nothing else is honoured
+//!                   `config.toml`; MOCK_CODEX_LOGIN_BREAK, `FILE:HOW`, then
+//!                   leaves that file (`auth.json` or `config.toml`)
+//!                   `missing`, a `directory` or `not-utf8` (unreadable as
+//!                   text); nothing else
+//!                   is honoured
 //!   MOCK_CODEX_EXEC_COUNT  if set, one line is appended here by every
 //!                   invocation whose argv holds `exec` (a Codex turn)
 //!   MOCK_ARGV_FILE  if set, the received argv (one per line) is written here
@@ -3298,6 +3302,26 @@ fn codex_login() -> ! {
         let _ = std::fs::rename(&config, &stored);
         #[cfg(unix)]
         let _ = std::os::unix::fs::symlink(&stored, &config);
+    }
+    if let Some((file, how)) = std::env::var("MOCK_CODEX_LOGIN_BREAK")
+        .ok()
+        .as_deref()
+        .and_then(|spec| spec.split_once(':'))
+    {
+        let path = home.join(file);
+        match how {
+            "missing" => {
+                let _ = std::fs::remove_file(&path);
+            }
+            "directory" => {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::create_dir(&path);
+            }
+            "not-utf8" => {
+                let _ = std::fs::write(&path, [0xff, 0xfe, 0x00]);
+            }
+            _ => {}
+        }
     }
     if let Ok(text) = std::env::var("MOCK_CODEX_LOGIN_STDOUT") {
         print!("{text}");

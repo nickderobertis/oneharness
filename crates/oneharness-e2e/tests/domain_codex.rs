@@ -42,6 +42,7 @@ struct KeyCheck {
 }
 
 impl KeyCheck {
+    /// `{n}` in `body` is replaced by the request's ordinal, from 1.
     fn answering(status: u16, body: &'static str) -> KeyCheck {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
@@ -58,9 +59,12 @@ impl KeyCheck {
                         Ok(read) => request.extend_from_slice(&chunk[..read]),
                     }
                 }
-                seen.lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&request).to_ascii_lowercase());
+                let served = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(String::from_utf8_lossy(&request).to_ascii_lowercase());
+                    seen.len()
+                };
+                let body = body.replace("{n}", &served.to_string());
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -305,6 +309,44 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
             &[("MOCK_CODEX_LOGIN_AUTH_RAW", "{\"auth_mode\": \"apikey\",")],
         ),
         (
+            "endpoint in a nested array",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG",
+                r#"synthetic = [[{ openai_base_url = "http://127.0.0.1:1/v1" }]]"#,
+            )],
+        ),
+        (
+            "missing login",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_BREAK", "auth.json:missing")],
+        ),
+        (
+            "login is a directory",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_BREAK", "auth.json:directory")],
+        ),
+        (
+            "login not text",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_BREAK", "auth.json:not-utf8")],
+        ),
+        (
+            "missing overlay",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_BREAK", "config.toml:missing")],
+        ),
+        (
+            "overlay is a directory",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_BREAK", "config.toml:directory")],
+        ),
+        (
+            "overlay not text",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_BREAK", "config.toml:not-utf8")],
+        ),
+        (
             "empty stored key",
             &passing,
             &[("MOCK_CODEX_LOGIN_AUTH", r#"{"OPENAI_API_KEY":""}"#)],
@@ -484,6 +526,59 @@ fn a_login_with_emptied_tokens_still_bills_its_key() {
 }
 
 #[test]
+fn each_batched_turn_of_one_identity_seals_its_own_preflight() {
+    // One identity planned twice: each turn's record holds the key check it
+    // was vetted by, in plan order, and never the other's.
+    let world = World::new("batched");
+    let counting = KeyCheck::answering(200, "batched-check-{n}");
+    let output = world.run(
+        &counting,
+        &[],
+        &[
+            "--format",
+            "json",
+            "--harness",
+            "codex:api-key",
+            "--prompt",
+            "second-synthetic-prompt",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results"].as_array().unwrap().len(), 2, "{report}");
+    assert_eq!(counting.served().len(), 2);
+    let pointers = std::fs::read_to_string(world.path("shared/pointer")).unwrap();
+    let records: Vec<String> = pointers
+        .lines()
+        .map(|line| {
+            let pointer: Value = serde_json::from_str(line).unwrap();
+            let shown = world
+                .cli()
+                .args(["history", "show", "--domain", "sealed"])
+                .arg(pointer["history_id"].as_str().unwrap())
+                .arg("--config")
+                .arg(world.config())
+                .output()
+                .unwrap();
+            assert!(shown.status.success(), "{shown:?}");
+            String::from_utf8(shown.stdout).unwrap()
+        })
+        .collect();
+    assert_eq!(records.len(), 2, "{pointers}");
+    for (index, record) in records.iter().enumerate() {
+        let (own, other) = (index + 1, 2 - index);
+        assert!(
+            record.contains(&format!("batched-check-{own}")),
+            "run {own}: {record}"
+        );
+        assert!(
+            !record.contains(&format!("batched-check-{other}")),
+            "run {own}: {record}"
+        );
+    }
+}
+
+#[test]
 fn print_command_plans_a_sealed_codex_turn_without_logging_in() {
     let world = World::new("planned");
     let passing = KeyCheck::answering(200, "{}");
@@ -524,6 +619,21 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     assert_eq!(world.execs(), 1);
     assert!(!world.path("later-spawned").exists());
     assert_eq!(world.live_areas(), 0);
+
+    // A stream whose only word of the refusal is its closing `turn.failed`
+    // ends `billing` on that event alone.
+    let failed_only: String = capture
+        .lines()
+        .filter(|line| !line.starts_with(r#"{"type":"error""#))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert!(failed_only.contains(r#""type":"turn.failed""#));
+    let output = world.run(
+        &passing,
+        &[("MOCK_STDOUT", &failed_only)],
+        &["--format", "json"],
+    );
+    assert_eq!(result(&output)["failure_kind"], "billing", "{output:?}");
 
     // The same stream without a key failure runs to its end.
     let benign: String = capture

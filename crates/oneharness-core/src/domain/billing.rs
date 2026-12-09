@@ -95,14 +95,18 @@ pub(crate) const CODEX_ROUTING_KEYS: [&str; 4] = [
 /// (`forced_login_method = "api"`, `cli_auth_credentials_store = "file"`,
 /// `[analytics] enabled = false`) and no [`CODEX_ROUTING_KEYS`] entry.
 pub(crate) fn codex_overlay_is_api_key_only(config: &toml::Table) -> bool {
+    // Every table at any depth, arrays of arrays included.
     fn routes(table: &toml::Table) -> bool {
-        table.iter().any(|(key, value)| {
-            CODEX_ROUTING_KEYS.contains(&key.as_str())
-                || value.as_table().is_some_and(routes)
-                || value
-                    .as_array()
-                    .is_some_and(|items| items.iter().filter_map(toml::Value::as_table).any(routes))
-        })
+        table
+            .iter()
+            .any(|(key, value)| CODEX_ROUTING_KEYS.contains(&key.as_str()) || nested(value))
+    }
+    fn nested(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(table) => routes(table),
+            toml::Value::Array(items) => items.iter().any(nested),
+            _ => false,
+        }
     }
     config
         .get("forced_login_method")
@@ -170,6 +174,7 @@ mod tests {
             base.replace("enabled = false", "enabled = true"),
             format!("model_provider = \"x\"\n{base}"),
             format!("{base}[profiles.p]\nopenai_base_url = \"http://x\"\n"),
+            format!("synthetic = [[{{ model_provider = \"x\" }}]]\n{base}"),
         ] {
             assert!(
                 !codex_overlay_is_api_key_only(&refused.parse().unwrap()),

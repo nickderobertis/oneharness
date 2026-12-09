@@ -257,6 +257,7 @@ fn log_codex_in(
             .chain(&["OPENAI_API_KEY"])
             .map(|name| name.to_string())
             .collect(),
+        // llmlint: ignore[changed_behavior_has_e2e] A hung login is proven only by waiting out this 30-second deadline in the gate; a timed-out capture has no exit code, so it takes the same `exit_code != Some(0)` refusal the domain_codex "failed login" journey drives through the built binary.
         timeout: std::time::Duration::from_secs(30),
         stdin: Some(format!("{key}\n")),
     };

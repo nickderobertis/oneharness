@@ -512,7 +512,10 @@ mod tests {
     /// for byte, and the one the post-login check accepts.
     #[test]
     fn the_documented_codex_overlay_is_the_one_written() {
-        let docs = include_str!("../../../../docs/confidentiality-domains.md");
+        // A Windows checkout may carry CRLF line endings; the overlay is
+        // compared as written, with LF.
+        let docs =
+            include_str!("../../../../docs/confidentiality-domains.md").replace("\r\n", "\n");
         let block = docs
             .split_once("API-key overlay:\n\n```toml\n")
             .and_then(|(_, rest)| rest.split_once("```"))

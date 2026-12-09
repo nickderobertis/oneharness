@@ -331,14 +331,15 @@ or key.
   executable in command position is one the rules grant, by the grant's
   exact-path matching. `apply_patch` is left to the sandbox; any other tool
   (an MCP tool, which a sealed turn starts none of, or one Codex adds later)
-  and a call naming no tool are denied. A pipe, `&&`, `||` or `;` of granted commands
-  passes; command, process or arithmetic substitution, a braced expansion that
-  evaluates its value (`${X@P}`, `${!X}`, `${X:$Y}`; a bare `${NAME}` passes),
-  a subshell or group, `eval`, a granted shell given anything but a literal
-  script as its first argument (`sh -c '…'`, `sh $FLAGS '…'`, or a bare `sh`
-  reading its standard input), an assignment or a variable in command
-  position, a backslash-newline continuation, and an unclosed quote are
-  denied as unparsable.
+  and a call naming no tool are denied. A pipe, `&&`, `||`, `;`, `&` or a
+  newline joining granted commands of literal words passes. Any word carrying
+  an expansion or substitution — `$NAME`, `${NAME}`, `${X@P}`, `$(…)`,
+  `` `…` ``, `$((…))`, `<(…)` — or any redirection (`<`, `>`, `2>&1`) is
+  denied whatever the executable, even when its value would be only text, as
+  are a subshell or group, `eval`, a granted shell given anything but a
+  literal script as its first argument (`sh -c '…'`, or a bare `sh` reading
+  its standard input), an assignment or a variable in command position, and
+  an unclosed quote.
 - **Limits:** a sealed run whose grant `grant::plan` withholds (off Linux, or a
   harness other than Claude Code and Codex) exits 2 naming the reason. Not
   command-gated: Claude Code's file tools (held by

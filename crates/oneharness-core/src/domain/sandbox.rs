@@ -15,8 +15,6 @@
 use crate::domain::grant::{Arguments, ResolvedRule, RuleKind};
 use crate::domain::mode::PermissionMode;
 use serde_json::{json, Value};
-use std::iter::Peekable;
-use std::str::Chars;
 
 /// The oldest Claude Code release that knows
 /// `permissions.blockWritesOutsideWorkingDirectories`, which holds the file
@@ -479,20 +477,15 @@ pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
 ///
 /// Commands joined by `|`, `||`, `&&`, `;`, `&` or a newline are each checked;
 /// a command is granted when its first word is exactly a granted path, with
-/// no further word unless its rule takes arguments (`Bash(<abs>:*)`).
-/// Anything whose commands cannot be read from its text is denied: command or
-/// process substitution, arithmetic or a braced expansion that evaluates its
-/// value (`${X@P}`), a subshell or group, `eval`, a `sh -c`/`bash -c`
-/// string, a variable or an assignment in command position, or an unclosed
-/// quote.
+/// no further word unless its rule takes arguments (`Bash(<abs>:*)`), and
+/// every word is literal text. Anything else is denied, whatever the
+/// executable: any word carrying a parameter, command, arithmetic or process
+/// expansion (`$X`, `${X@P}`, `$(…)`, a backquote, `<(…)`), a redirection
+/// (`<`, `>`), a subshell or group, `eval`, a shell given an option or no
+/// script (`sh -c`, `bash -s`), an assignment in command position, or an
+/// unclosed quote.
 #[must_use]
 pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
-    // The shell removes a backslash-newline before it reads anything else,
-    // so one can join a `$` or `<` to the `(` after it; rather than read
-    // the text as the shell would, a command holding one is denied.
-    if command.contains("\\\n") {
-        return false;
-    }
     let Some(commands) = simple_commands(command) else {
         return false;
     };
@@ -501,12 +494,12 @@ pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
             let Some((first, rest)) = words.split_first() else {
                 return false;
             };
-            if first.expanded || first.text.contains('=') || is_string_runner(&first.text, rest) {
+            if first.contains('=') || is_string_runner(first, rest) {
                 return false;
             }
             rules.iter().any(|rule| match rule.kind() {
                 RuleKind::Executable { path, arguments } => {
-                    path.as_str() == first.text && (rest.is_empty() || *arguments == Arguments::Any)
+                    path.as_str() == first && (rest.is_empty() || *arguments == Arguments::Any)
                 }
                 RuleKind::Other { .. } => false,
             })
@@ -515,134 +508,69 @@ pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
 
 /// `eval`, or a shell given anything but a literal script to run: text the
 /// guard cannot read as the commands it runs. A shell runs only as `<shell>
-/// <script> [args]`, its first word a literal operand. An option (`-c`, `-s`,
-/// `-o`, a long one) or an expansion there (`$FLAGS`, which can be `-c`)
-/// could make it read a command string or its standard input, and no operand
-/// at all reads standard input.
-fn is_string_runner(program: &str, rest: &[Word]) -> bool {
+/// <script> [args]`, its first word a literal operand; an option (`-c`, `-s`,
+/// `-o`, a long one) could make it read a command string or its standard
+/// input, and no operand at all reads standard input.
+fn is_string_runner(program: &str, rest: &[String]) -> bool {
     let name = program.rsplit('/').next().unwrap_or(program);
     name == "eval"
         || (["sh", "bash", "dash", "zsh", "ksh"].contains(&name)
             && rest
                 .first()
-                .is_none_or(|script| script.expanded || script.text.starts_with(['-', '+'])))
+                .is_none_or(|script| script.starts_with(['-', '+'])))
 }
 
-/// One shell word after quote removal, and whether an unquoted or
-/// double-quoted `$` made its text depend on the environment.
-#[derive(Debug, PartialEq, Eq)]
-struct Word {
-    text: String,
-    expanded: bool,
-}
-
-/// The expansion after a `$`, appended to `text`, or `None` for one that can
-/// run a command: a command substitution or arithmetic (`$(`, `$[`), or a
-/// braced parameter other than a bare name, number or special parameter. An
-/// operator inside braces evaluates the value it reads — `${X@P}` expands it
-/// as a prompt, `${X:$Y}` and `${!X}` as arithmetic or an array subscript —
-/// and either can run a command substitution the value holds, so the guard
-/// admits only expansions whose value is never read as code.
-fn parameter(chars: &mut Peekable<Chars<'_>>, text: &mut String) -> Option<()> {
-    text.push('$');
-    match chars.peek() {
-        Some('(' | '[') => None,
-        Some('{') => {
-            chars.next();
-            let mut name = String::new();
-            loop {
-                match chars.next()? {
-                    '}' => break,
-                    other => name.push(other),
-                }
-            }
-            let mut letters = name.chars();
-            let plain = match letters.next()? {
-                first if first == '_' || first.is_ascii_alphabetic() => {
-                    letters.all(|c| c == '_' || c.is_ascii_alphanumeric())
-                }
-                first if first.is_ascii_digit() => letters.all(|c| c.is_ascii_digit()),
-                special => "@*#?-$!".contains(special) && letters.next().is_none(),
-            };
-            plain.then(|| text.push_str(&format!("{{{name}}}")))
-        }
-        _ => Some(()),
-    }
-}
-
-/// `command` split into simple commands of words, or `None` for text whose
-/// commands cannot be read from it.
-fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
+/// `command` split into simple commands of literal words after quote
+/// removal, or `None` for text holding anything but literal words and the
+/// operators that join commands.
+fn simple_commands(command: &str) -> Option<Vec<Vec<String>>> {
     let mut commands = vec![Vec::new()];
-    let mut word: Option<Word> = None;
+    let mut word: Option<String> = None;
     let mut chars = command.chars().peekable();
-    let finish = |word: &mut Option<Word>, commands: &mut Vec<Vec<Word>>| {
+    let finish = |word: &mut Option<String>, commands: &mut Vec<Vec<String>>| {
         if let Some(done) = word.take() {
             commands.last_mut().expect("one command").push(done);
         }
     };
     while let Some(c) = chars.next() {
         match c {
-            '`' => return None,
-            '$' => {
-                let current = word.get_or_insert(Word {
-                    text: String::new(),
-                    expanded: false,
-                });
-                parameter(&mut chars, &mut current.text)?;
-                current.expanded = true;
-            }
-            '<' | '>' if matches!(chars.peek(), Some('(')) => return None,
+            // Every expansion, substitution and redirection.
+            '`' | '$' | '<' | '>' => return None,
             '(' | ')' | '{' | '}' if word.is_none() => return None,
             '\'' => {
-                let current = word.get_or_insert(Word {
-                    text: String::new(),
-                    expanded: false,
-                });
+                let current = word.get_or_insert_with(String::new);
                 loop {
                     match chars.next()? {
                         '\'' => break,
-                        other => current.text.push(other),
+                        other => current.push(other),
                     }
                 }
             }
             '"' => {
-                let current = word.get_or_insert(Word {
-                    text: String::new(),
-                    expanded: false,
-                });
+                let current = word.get_or_insert_with(String::new);
                 loop {
                     match chars.next()? {
                         '"' => break,
-                        '`' => return None,
-                        '$' => {
-                            parameter(&mut chars, &mut current.text)?;
-                            current.expanded = true;
-                        }
+                        '`' | '$' => return None,
                         // Inside double quotes a backslash escapes only `$`,
                         // a backquote, `"`, a backslash and a newline; before
                         // anything else it is itself part of the word.
                         '\\' => match chars.next()? {
-                            escaped @ ('$' | '`' | '"' | '\\') => current.text.push(escaped),
+                            escaped @ ('$' | '`' | '"' | '\\') => current.push(escaped),
                             '\n' => {}
                             other => {
-                                current.text.push('\\');
-                                current.text.push(other);
+                                current.push('\\');
+                                current.push(other);
                             }
                         },
-                        other => current.text.push(other),
+                        other => current.push(other),
                     }
                 }
             }
             '\\' => {
                 let escaped = chars.next()?;
                 if escaped != '\n' {
-                    word.get_or_insert(Word {
-                        text: String::new(),
-                        expanded: false,
-                    })
-                    .text
-                    .push(escaped);
+                    word.get_or_insert_with(String::new).push(escaped);
                 }
             }
             '|' | '&' | ';' | '\n' => {
@@ -653,13 +581,7 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
                 commands.push(Vec::new());
             }
             c if c.is_whitespace() => finish(&mut word, &mut commands),
-            other => word
-                .get_or_insert(Word {
-                    text: String::new(),
-                    expanded: false,
-                })
-                .text
-                .push(other),
+            other => word.get_or_insert_with(String::new).push(other),
         }
     }
     finish(&mut word, &mut commands);
@@ -680,79 +602,92 @@ mod tests {
     use crate::domain::grant::resolve;
     use crate::domain::mode::PermissionMode;
 
+    /// `text` with each `/opt/` and `/bin/` path made absolute on this
+    /// platform, so the rules resolve as executables wherever the test runs.
+    fn host(text: &str) -> String {
+        if cfg!(windows) {
+            text.replace("/opt/", "C:/opt/").replace("/bin/", "C:/bin/")
+        } else {
+            text.to_string()
+        }
+    }
+
     fn rules(rules: &[&str]) -> Vec<ResolvedRule> {
-        resolve(
-            &rules
-                .iter()
-                .map(|rule| (*rule).to_string())
-                .collect::<Vec<_>>(),
+        let rules = resolve(
+            &rules.iter().map(|rule| host(rule)).collect::<Vec<_>>(),
             PermissionMode::Default,
             &|_| None,
         )
         .unwrap()
         .rules()
-        .to_vec()
+        .to_vec();
+        assert!(rules.iter().all(|rule| rule.executable().is_some()));
+        rules
+    }
+
+    fn granted(command: &str, rules: &[ResolvedRule]) -> bool {
+        shell_command_granted(&host(command), rules)
     }
 
     #[test]
     fn granted_executables_pass_alone_and_joined_by_operators() {
-        let granted = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)", "Bash(/bin/sh:*)"]);
+        let granted_rules = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)", "Bash(/bin/sh:*)"]);
         for command in [
-            "/bin/sh script.sh -c \"$X\"",
+            "/bin/sh script.sh -c",
             "/opt/canary",
-            "/opt/canary --flag 'quoted arg' \"$HOME\"",
+            "/opt/canary --flag 'quoted $arg' x=1",
             "/opt/canary | /opt/canary",
             "/opt/canary && /opt/canary; /opt/canary || /bin/true",
-            "/opt/canary > out.txt",
             "/opt/canary &",
-            // Escapes the shell itself removes inside double quotes.
-            "\"/opt/canary\" \"a \\\"quoted\\\" \\$word\"",
-            // A braced parameter whose value is only text.
-            "/opt/canary ${HOME} \"${X}/a\" ${1} ${#} ${_x9}",
+            "/opt/canary a\n/opt/canary b",
+            // Escapes the shell itself removes, in and out of double quotes.
+            "\"/opt/canary\" \"a \\\"quoted\\\" \\$word\" c\\ d",
+            "/opt/ca\\\nnary",
         ] {
-            assert!(shell_command_granted(command, &granted), "{command}");
+            assert!(granted(command, &granted_rules), "{command}");
         }
     }
 
     #[test]
-    fn anything_not_read_as_granted_commands_is_denied() {
-        let granted = rules(&[
-            "Bash(/opt/canary:*)",
-            "Bash(/bin/true)",
-            "Bash(/bin/sh:*)",
-            "Read",
-        ]);
+    fn anything_not_read_as_literal_granted_commands_is_denied() {
+        let granted_rules = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)", "Bash(/bin/sh:*)"]);
         for command in [
             "",
             "curl http://127.0.0.1:1",
             "/opt/canary | curl http://127.0.0.1:1",
             "$(curl http://127.0.0.1:1)",
+            // Any expansion or substitution in any word, whatever the
+            // executable: even one whose value is only text.
             "/opt/canary \"$(curl x)\"",
             "/opt/canary `curl x`",
+            "/opt/canary \"`curl x`\"",
             "/opt/canary <(curl x)",
-            // An expansion that evaluates the value it reads can run a
-            // command substitution the value holds.
             "/opt/canary \"${X@P}\"",
             "/opt/canary ${X@P}",
             "/opt/canary ${!X}",
-            "/opt/canary ${X:$Y}",
-            "/opt/canary ${a[i]}",
             "/opt/canary $[X]",
-            "/opt/canary ${X",
+            "/opt/canary $((1 + 1))",
+            "/opt/canary $HOME",
+            "/opt/canary \"$HOME\"",
+            "/opt/canary \"${HOME}/a\"",
+            "/opt/canary a$",
+            "/opt/canary $\\\n(curl x)",
+            // Any redirection.
+            "/opt/canary > out.txt",
+            "/opt/canary 2>&1",
+            "/opt/canary < in.txt",
+            "/opt/canary >(curl x)",
             "eval /opt/canary",
             "sh -c '/opt/canary'",
             "/bin/bash -lc /opt/canary",
-            // A granted shell runs a literal script and nothing else.
-            "/bin/sh $FLAGS 'curl x'",
-            "/bin/sh \"$FLAGS\" 'curl x'",
+            "/bin/true arg",
+            // A granted shell runs a literal script and nothing else: an
+            // option or no operand reads a string or standard input.
+            "/bin/sh -c 'curl x'",
             "/bin/sh -s",
             "/bin/sh +e script.sh",
+            "/bin/sh",
             "/opt/canary | /bin/sh",
-            // A backslash-newline the shell removes, joining a sigil to the
-            // substitution after it, in and out of double quotes.
-            "/opt/canary $\\\n(curl x)",
-            "/opt/canary <\\\n(curl x)",
-            "/opt/canary \"$\\\n(curl x)\"",
             // The shell keeps a backslash before an ordinary character in
             // double quotes, so this names another executable.
             "\"/opt/can\\ary\"",
@@ -761,12 +696,12 @@ mod tests {
             "X=1 /opt/canary",
             "( /opt/canary )",
             "{ /opt/canary; }",
-            "/bin/true arg",
             "/opt/canary 'unclosed",
+            "/opt/canary \"unclosed",
             "/opt/canary && && /opt/canary",
             "canary",
         ] {
-            assert!(!shell_command_granted(command, &granted), "{command}");
+            assert!(!granted(command, &granted_rules), "{command}");
         }
     }
 
@@ -903,7 +838,11 @@ mod tests {
             );
             let deep = format!("/{}", "r".repeat(root_budget));
             let refusal = sandbox_socket_too_long(socket, &tmp(&deep), shown).unwrap();
-            let named = format!("`/SHOWN/{}`, {} bytes", socket.name, socket.limit + 1);
+            let named = format!(
+                "`{}`, {} bytes",
+                shown.join(socket.name).display(),
+                socket.limit + 1
+            );
             assert!(refusal.contains(&named), "{refusal}");
             assert!(
                 refusal.contains(&format!("{}-byte unix-socket address limit", socket.limit)),

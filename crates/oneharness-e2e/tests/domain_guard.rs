@@ -1211,15 +1211,15 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     assert!(asked(&shell_call(
         "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
     )));
-    // Granted commands pass joined by every operator, quoted and escaped as
-    // the shell removes it, and beside a plain expansion.
+    // Granted commands of literal words pass joined by every operator,
+    // quoted and escaped as the shell removes it.
     for passes in [
         "/opt/sealed/canary a || /opt/sealed/canary b",
         "/opt/sealed/canary a; /opt/sealed/canary b",
         "/opt/sealed/canary a & /opt/sealed/canary b",
         "/opt/sealed/canary a\n/opt/sealed/canary b",
         "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
-        "/opt/sealed/canary \"${HOME}/x\" $HOME",
+        "/opt/sealed/canary '$HOME' x=1",
         // A granted shell runs a literal script.
         "/bin/sh /opt/sealed/script.sh -c",
     ] {
@@ -1227,8 +1227,12 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     }
     // Anything whose commands cannot be read from its text is denied.
     for denied_call in [
-        // Command, arithmetic and process substitution, and an expansion
-        // that evaluates its value as a prompt or arithmetic.
+        // Any expansion or substitution in any word of a granted
+        // command, even one whose value is only text, and any redirection.
+        "/opt/sealed/canary \"${HOME}/x\"",
+        "/opt/sealed/canary $HOME",
+        "/opt/sealed/canary > out.txt",
+        "/opt/sealed/canary 2>&1",
         "/opt/sealed/canary \"$(curl http://127.0.0.1:9)\"",
         "/opt/sealed/canary `curl http://127.0.0.1:9`",
         "/opt/sealed/canary $((1 + 1))",
@@ -1246,7 +1250,7 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
         // A double-quoted backslash the shell keeps names another program.
         "\"/opt/sealed/can\\ary\"",
         // A granted shell told to read a command string or its standard
-        // input, literally or through an expansion that can be `-c`.
+        // input.
         "/bin/sh -c 'curl http://127.0.0.1:9'",
         "/bin/sh -ec curl",
         "/bin/sh $FLAGS 'curl http://127.0.0.1:9'",

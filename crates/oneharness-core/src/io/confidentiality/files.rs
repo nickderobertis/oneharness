@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 /// The suffix a conflicting copy of a shared file is stored under, before
 /// the live area id that wrote it.
@@ -46,12 +47,23 @@ impl DeclaredFile {
     }
 }
 
+/// The id of the live area a conflicting copy came from: one safe path
+/// component, as every live area's own directory name is.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LiveId(String);
+
+impl LiveId {
+    fn new(id: &str) -> Option<Self> {
+        safe(id).then(|| Self(id.to_string()))
+    }
+}
+
 /// A file the store keeps for a declared name: the file itself, or a
 /// conflicting copy of it that live area `live` stored.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum StoredName {
     Declared(DeclaredFile),
-    Conflict { of: DeclaredFile, live: String },
+    Conflict { of: DeclaredFile, live: LiveId },
 }
 
 impl StoredName {
@@ -61,14 +73,14 @@ impl StoredName {
             Self::Declared(DeclaredFile(name)) => name.clone(),
             Self::Conflict {
                 of: DeclaredFile(name),
-                live,
+                live: LiveId(live),
             } => format!("{name}{CONFLICT}{live}"),
         }
     }
 
     /// The conflicting copy area `live` stores of this name's file: of the
     /// declared file it stands for, never a copy of a copy.
-    fn conflict(&self, live: String) -> Self {
+    fn conflict(&self, live: LiveId) -> Self {
         match self {
             Self::Declared(of) | Self::Conflict { of, .. } => Self::Conflict {
                 of: of.clone(),
@@ -96,9 +108,9 @@ impl FilesBinding {
                 return Some(StoredName::Declared(declared.clone()));
             }
             let live = text.strip_prefix(&declared.0)?.strip_prefix(CONFLICT)?;
-            safe(live).then(|| StoredName::Conflict {
+            Some(StoredName::Conflict {
                 of: declared.clone(),
-                live: live.to_string(),
+                live: LiveId::new(live)?,
             })
         })
     }
@@ -114,26 +126,25 @@ impl std::fmt::Debug for FilesBinding {
 }
 
 /// What a live area read of one stored file: nothing, or one version whose
-/// plaintext had this digest — never one without the other.
+/// plaintext had this SHA-256 digest — never one without the other.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Materialized {
     Absent,
-    Present { version: String, digest: String },
+    Present { version: Uuid, digest: [u8; 32] },
 }
 
+/// One stored version of a shared file: its id (bound into the
+/// ciphertext's associated data), its XChaCha20 nonce, and the ciphertext.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Stored {
-    version: String,
-    nonce: Vec<u8>,
+    version: Uuid,
+    nonce: [u8; 24],
     data: Vec<u8>,
 }
 
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
 }
 
 impl DomainStore {
@@ -141,13 +152,13 @@ impl DomainStore {
         self.domain.root.join("files")
     }
 
-    fn aad(&self, name: &str, version: &str) -> String {
+    fn aad(&self, name: &str, version: &Uuid) -> String {
         format!("{}:files/{name}@{version}", self.domain.name)
     }
 
     /// The stored version of shared file `name` and its plaintext, or `None`
     /// when the store holds none.
-    fn read_file(&self, name: &StoredName) -> Result<Option<(String, Vec<u8>)>> {
+    fn read_file(&self, name: &StoredName) -> Result<Option<(Uuid, Vec<u8>)>> {
         let name = name.component();
         let path = self.files_dir().join(&name);
         owned_file(&self.domain.root, &path)?;
@@ -158,9 +169,6 @@ impl DomainStore {
         };
         let stored: Stored =
             serde_json::from_slice(&text).map_err(|_| DomainError::Authentication)?;
-        if stored.nonce.len() != 24 {
-            return Err(DomainError::Authentication);
-        }
         let plaintext = XChaCha20Poly1305::new((&self.key.0).into())
             .decrypt(
                 XNonce::from_slice(&stored.nonce),
@@ -179,7 +187,7 @@ impl DomainStore {
         let name = name.component();
         let dir = self.files_dir();
         directory(&dir)?;
-        let version = uuid::Uuid::now_v7().to_string();
+        let version = Uuid::now_v7();
         let mut nonce = [0; 24];
         OsRng
             .try_fill_bytes(&mut nonce)
@@ -195,7 +203,7 @@ impl DomainStore {
             .map_err(|_| DomainError::Authentication)?;
         let encoded = serde_json::to_vec(&Stored {
             version,
-            nonce: nonce.to_vec(),
+            nonce,
             data,
         })
         .map_err(|_| DomainError::Io)?;
@@ -234,14 +242,9 @@ impl DomainStore {
         for entry in entries {
             let entry = entry.map_err(|_| DomainError::Io)?;
             let live = entry.file_name().to_str().and_then(|stored| {
-                Some(
-                    stored
-                        .strip_prefix(&name.0)?
-                        .strip_prefix(CONFLICT)?
-                        .to_string(),
-                )
+                LiveId::new(stored.strip_prefix(&name.0)?.strip_prefix(CONFLICT)?)
             });
-            if let Some(live) = live.filter(|live| safe(live)) {
+            if let Some(live) = live {
                 if entry.file_type().is_ok_and(|kind| kind.is_file()) {
                     found.push(StoredName::Conflict {
                         of: name.clone(),
@@ -279,11 +282,12 @@ impl LiveArea {
     }
 
     /// The live area's id: the name a conflicting copy it stores carries.
-    fn id(&self) -> String {
+    fn id(&self) -> Result<LiveId> {
         self.path
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .and_then(|name| name.to_str())
+            .and_then(LiveId::new)
+            .ok_or(DomainError::Invalid)
     }
 
     /// Decrypt each declared shared file, and each conflicting copy stored
@@ -376,7 +380,7 @@ impl LiveArea {
             } else if let Some(bytes) = current {
                 // A copy of its own, even over a conflicting copy another
                 // area changed first, so neither area's edit is lost.
-                let copy = name.conflict(self.id());
+                let copy = name.conflict(self.id()?);
                 binding.store.write_file(&copy, &bytes)?;
                 outcome.conflicted.push(copy.component());
             }

@@ -1565,7 +1565,11 @@ fn run_inner(
         // would spawn with and planned for its harness. Empty — every run whose
         // config sets none — it changes nothing below.
         let unit_grant = plan_unit_grant(
-            sealed.is_some(),
+            if sealed.is_some() {
+                GrantPolicy::Sealed
+            } else {
+                GrantPolicy::Ordinary
+            },
             cfg,
             spec,
             selected_id,
@@ -1756,8 +1760,12 @@ fn run_inner(
                 harness_plan
                     .extra
                     .extend(crate::domain::sandbox::codex_args(
-                        mode != PermissionMode::Default,
-                        harness_plan.resume.is_some(),
+                        mode,
+                        if harness_plan.resume.is_some() {
+                            crate::domain::sandbox::CodexTurn::Resumed
+                        } else {
+                            crate::domain::sandbox::CodexTurn::Fresh
+                        },
                     ));
             }
             if !args.print_command && billing_env.as_ref().is_some_and(Result::is_ok) {
@@ -6979,6 +6987,16 @@ impl UnitGrant {
     }
 }
 
+/// How a unit's run-level allowlist may be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GrantPolicy {
+    /// An ordinary run: a withheld grant is reported and the run goes on.
+    Ordinary,
+    /// A sealed run: the grant applies or the run is refused, and a Codex
+    /// grant is its guard's to enforce, never a rules file.
+    Sealed,
+}
+
 /// Resolve and plan the run-level allowlist for one unit, before anything is
 /// spawned. Empty when the config sets none for the unit's selector — then
 /// nothing is read and the plan is empty.
@@ -6989,7 +7007,7 @@ impl UnitGrant {
 /// `unset_env` removing a name last — the same layering the job gets.
 #[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input of the unit's spawn environment or identity, read at the one call site in the unit loop; a struct would only restate the loop's locals.
 fn plan_unit_grant(
-    sealed: bool,
+    policy: GrantPolicy,
     cfg: &crate::domain::config::FileConfig,
     spec: &'static HarnessSpec,
     selected_id: &str,
@@ -7034,7 +7052,7 @@ fn plan_unit_grant(
     // A sealed run applies its allowlist or does not run: a withheld grant is
     // refused, and a Codex grant is the guard's to enforce, never a rules file
     // (a granted `prefix_rule` would run outside the sandbox).
-    if sealed {
+    if policy == GrantPolicy::Sealed {
         match planned {
             grant::GrantPlan::Withheld(diagnostic) => {
                 return Err(sealed_refusal(&format!(

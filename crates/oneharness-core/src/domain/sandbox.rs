@@ -13,6 +13,7 @@
 //! the installed release.
 
 use crate::domain::grant::{Arguments, ResolvedRule, RuleKind};
+use crate::domain::mode::PermissionMode;
 use serde_json::{json, Value};
 
 /// The oldest Claude Code release that knows
@@ -253,17 +254,30 @@ pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
     merge(config, settings);
 }
 
-/// The argv a sealed Codex `exec` turn gains so its sandbox is
+/// Which `codex exec` invocation a sealed turn is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexTurn {
+    /// A fresh `codex exec`.
+    Fresh,
+    /// `codex exec resume`, which rejects `--sandbox`.
+    Resumed,
+}
+
+/// The argv a sealed Codex `exec` turn under `mode` gains so its sandbox is
 /// `workspace-write`: `-s workspace-write` on a fresh turn, and on `codex exec
-/// resume`, which rejects `--sandbox`, the `-c sandbox_mode=` override.
-/// Nothing under a mode that already names a sandbox (`read-only`, `plan`,
+/// resume` the `-c sandbox_mode=` override. Nothing under any mode but
+/// `default`, each of which already names a sandbox (`read-only`, `plan`,
 /// `auto`), which [`crate::domain::harness`] states in the same two spellings.
 #[must_use]
-pub fn codex_args(mode_names_sandbox: bool, resumed: bool) -> Vec<String> {
-    match (mode_names_sandbox, resumed) {
-        (true, _) => Vec::new(),
-        (false, false) => vec!["-s".into(), "workspace-write".into()],
-        (false, true) => vec!["-c".into(), "sandbox_mode=workspace-write".into()],
+pub fn codex_args(mode: PermissionMode, turn: CodexTurn) -> Vec<String> {
+    match (mode, turn) {
+        (PermissionMode::Default, CodexTurn::Fresh) => {
+            vec!["-s".into(), "workspace-write".into()]
+        }
+        (PermissionMode::Default, CodexTurn::Resumed) => {
+            vec!["-c".into(), "sandbox_mode=workspace-write".into()]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -825,11 +839,14 @@ mod tests {
         assert_eq!(home["analytics"]["enabled"].as_bool(), Some(false));
         assert!(home["analytics"].get("sandbox_mode").is_none());
         assert_eq!(home["features"]["hooks"].as_bool(), Some(true));
-        assert_eq!(codex_args(false, false), ["-s", "workspace-write"]);
         assert_eq!(
-            codex_args(false, true),
+            codex_args(PermissionMode::Default, CodexTurn::Fresh),
+            ["-s", "workspace-write"]
+        );
+        assert_eq!(
+            codex_args(PermissionMode::Default, CodexTurn::Resumed),
             ["-c", "sandbox_mode=workspace-write"]
         );
-        assert!(codex_args(true, true).is_empty());
+        assert!(codex_args(PermissionMode::ReadOnly, CodexTurn::Resumed).is_empty());
     }
 }

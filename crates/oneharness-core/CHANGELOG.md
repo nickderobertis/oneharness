@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.38.0...oneharness-core-v0.39.0) - 2026-12-09
+
+### Added
+
+- *(domain)* [**breaking**] check what leaves a confidentiality domain, guard it from outside agents, and run commands inside it ([#1714](https://github.com/nickderobertis/oneharness/pull/1714))
+
 ## [0.38.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.37.0...oneharness-core-v0.38.0) - 2026-12-08
 
 ### Added

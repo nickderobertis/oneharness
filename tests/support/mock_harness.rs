@@ -132,6 +132,14 @@
 //!   MOCK_SETTINGS_RECORD records what the file after `--settings` held while
 //!                   the harness ran (a per-run file the run removes), on a
 //!                   sealed turn too, without reading stdin.
+//!   MOCK_SEALED_RECORD appends one JSON line per invocation of what a sealed
+//!                   child is handed: `argv`, `cwd`, its home, git identity
+//!                   and configuration variables (`env`), the `--settings`
+//!                   document, and what its configuration directory
+//!                   (`$CLAUDE_CONFIG_DIR`, else `$CODEX_HOME`) and `$HOME`
+//!                   hold while it runs (`config`, `home`), without reading
+//!                   stdin.
+//!   MOCK_CLAUDE_VERSION answers `--version` as Claude Code `<version>`.
 //!   MOCK_CRUSH_HTTP_LOG serves the Crush Unix HTTP protocol and logs requests.
 //!   MOCK_CRUSH_STORE  act like crush's session store in DIR (or the argv's
 //!                   `-D`/`--data-dir`): a `run` records its turn there with
@@ -704,7 +712,15 @@ fn answer_version(argv: &[String]) -> ! {
         let _ = std::fs::write(path, argv.join("\n"));
     }
     let answer = mock_var("MOCK_CODEX_VERSION").map_or_else(
-        |_| std::env::var("MOCK_STDOUT").unwrap_or_else(|_| "{\"result\":\"mock ok\"}".into()),
+        |_| {
+            mock_var("MOCK_CLAUDE_VERSION").map_or_else(
+                |_| {
+                    std::env::var("MOCK_STDOUT")
+                        .unwrap_or_else(|_| "{\"result\":\"mock ok\"}".into())
+                },
+                |version| format!("{version} (Claude Code)\n"),
+            )
+        },
         |version| format!("codex-cli {version}\n"),
     );
     // CODEX_MOCK_FAULT=vary-version: a different release on every ask, so no
@@ -3104,6 +3120,84 @@ fn record_settings_file(argv: &[String]) {
     }
 }
 
+/// What a directory holds: each entry as `{"link": <target>}`, `{"file":
+/// <contents>}` or `{"dir": {…}}`, recursing into real directories only.
+fn describe_tree(dir: &std::path::Path) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        let value = match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => serde_json::json!({
+                "link": std::fs::read_link(&path).unwrap_or_default().display().to_string()
+            }),
+            Ok(meta) if meta.is_dir() => serde_json::json!({ "dir": describe_tree(&path) }),
+            _ => serde_json::json!({
+                "file": std::fs::read_to_string(&path).unwrap_or_default()
+            }),
+        };
+        out.insert(name, value);
+    }
+    serde_json::Value::Object(out)
+}
+
+/// MOCK_SEALED_RECORD: what a sealed harness child is handed, one JSON line
+/// per invocation (see the knob's entry above).
+fn record_sealed(argv: &[String]) {
+    let Ok(record) = std::env::var("MOCK_SEALED_RECORD") else {
+        return;
+    };
+    let env: serde_json::Map<String, serde_json::Value> = [
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "ONEHARNESS_DOMAIN",
+        "ONEHARNESS_DOMAIN_FILES",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "TMPDIR",
+    ]
+    .iter()
+    .filter_map(|name| {
+        std::env::var(name)
+            .ok()
+            .map(|value| ((*name).to_string(), serde_json::Value::String(value)))
+    })
+    .collect();
+    let settings = argv
+        .windows(2)
+        .find(|pair| pair[0] == "--settings")
+        .and_then(|pair| std::fs::read_to_string(&pair[1]).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let config = std::env::var("CLAUDE_CONFIG_DIR")
+        .or_else(|_| std::env::var("CODEX_HOME"))
+        .map(|dir| describe_tree(std::path::Path::new(&dir)))
+        .unwrap_or(serde_json::Value::Null);
+    let home = std::env::var("HOME")
+        .map(|dir| describe_tree(std::path::Path::new(&dir)))
+        .unwrap_or(serde_json::Value::Null);
+    let line = serde_json::json!({
+        "argv": argv,
+        "cwd": std::env::current_dir().map(|dir| dir.display().to_string()).unwrap_or_default(),
+        "env": env,
+        "settings": settings,
+        "config": config,
+        "home": home,
+    });
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(record)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 /// Hold the end of an interrupted turn until the file MOCK_INTERRUPT_GATE
 /// names exists: `true` once it did, for the caller to log `GATE_OPENED`, and
 /// `false` when no gate was asked for. A gate that never opens ends the
@@ -3370,7 +3464,9 @@ pub fn run() -> ! {
     }
 
     // Replay a prompt-less initialize response before accepting any user frame.
-    if let Ok(account) = std::env::var("MOCK_BILLING_ACCOUNT") {
+    // A `--version` probe is answered as one below, never as a turn.
+    let probing = std::env::args().skip(1).eq(["--version".to_string()]);
+    if let (Ok(account), false) = (std::env::var("MOCK_BILLING_ACCOUNT"), probing) {
         if let (Ok(path), Ok(names)) = (
             std::env::var("MOCK_BILLING_ENV_FILE"),
             std::env::var("MOCK_BILLING_ENV_NAMES"),
@@ -3394,6 +3490,7 @@ pub fn run() -> ! {
 
         record_system_file(&std::env::args().skip(1).collect::<Vec<_>>());
         record_settings_file(&std::env::args().skip(1).collect::<Vec<_>>());
+        record_sealed(&std::env::args().skip(1).collect::<Vec<_>>());
         let stdin = std::io::stdin();
         let mut lines = std::io::BufRead::lines(stdin.lock());
         if let Some(Ok(line)) = lines.next() {
@@ -3473,6 +3570,7 @@ pub fn run() -> ! {
 
     record_system_file(&argv);
     record_settings_file(&argv);
+    record_sealed(&argv);
     #[cfg(unix)]
     if let Ok(log) = std::env::var("MOCK_CRUSH_HTTP_LOG") {
         run_crush_http_server(&log, &argv);

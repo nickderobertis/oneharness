@@ -1,0 +1,387 @@
+//! Domain journeys for a domain's shared files: each kept encrypted in the
+//! domain store, decrypted into every live area `oneharness domain exec`
+//! opens (`$ONEHARNESS_DOMAIN_FILES`), sealed back when the area closes —
+//! with a conflicting copy where another area changed it first — and read by
+//! the domain's export checks, whose cached pass answers for their content.
+#![cfg(unix)]
+
+use oneharness_core::io::scratch::ScratchDir;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(name)
+}
+
+/// Text only the shared file ever holds.
+const CANARY: &str = "SHARED-FILE-CANARY-7f3c";
+
+struct World {
+    dir: ScratchDir,
+}
+
+impl World {
+    fn new(tag: &str) -> World {
+        let dir = ScratchDir::new(&format!("domain-files-{tag}")).unwrap();
+        let world = World { dir };
+        std::fs::create_dir_all(world.path("tmp")).unwrap();
+        // The check reads the shared file where its export says it is, and
+        // passes whatever it finds: every run of it is logged.
+        world.script(
+            "check",
+            &format!(
+                r#"cat > /dev/null
+printf 'run ' >> '{runs}'
+{{ cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml" 2>/dev/null || printf 'unreadable'; }} | tr -d '\n' >> '{runs}'
+echo >> '{runs}'
+exit 0"#,
+                runs = world.path("runs").display(),
+            ),
+        );
+        std::fs::write(
+            world.config(),
+            format!(
+                r#"
+[domains.phi]
+root = '{root}'
+key = {{ file = '{key}' }}
+files = ["terms.yaml"]
+[[domains.phi.export.branch]]
+name = "reads-terms"
+command = ['{check}']
+cacheable = true
+"#,
+                root = world.root().display(),
+                key = world.path("key").display(),
+                check = world.path("check").display(),
+            ),
+        )
+        .unwrap();
+        let initialized = world
+            .cli()
+            .args(["domain", "init", "phi", "--json", "--config"])
+            .arg(world.config())
+            .output()
+            .unwrap();
+        assert!(initialized.status.success(), "{initialized:?}");
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.path("oneharness.toml")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.path("root")
+    }
+
+    fn script(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn cli(&self) -> Command {
+        let mut command = Command::new(binary("oneharness"));
+        for (key, _) in std::env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") {
+                command.env_remove(&*key);
+            }
+        }
+        command
+            .env("TMPDIR", self.path("tmp"))
+            .current_dir(&*self.dir);
+        command
+    }
+
+    /// `oneharness domain exec phi -- sh -c <script>`.
+    fn exec(&self, script: &str) -> Command {
+        let mut command = self.cli();
+        command
+            .args(["domain", "exec", "phi", "--config"])
+            .arg(self.config())
+            .args(["--", "sh", "-c", script]);
+        command
+    }
+
+    fn run(&self, script: &str) -> Output {
+        let output = self.exec(script).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output
+    }
+
+    /// The shared file as an area opened now reads it.
+    fn read_shared(&self) -> String {
+        let output = self.run(r#"cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn export(&self, in_area: bool) -> Output {
+        let input = self.path("export.json");
+        std::fs::write(&input, r#"{"content":{"branch":"synthetic"}}"#).unwrap();
+        let oh = binary("oneharness");
+        let export = format!(
+            "'{oh}' domain export --domain phi --kind branch --input '{input}' --config '{config}'",
+            oh = oh.display(),
+            input = input.display(),
+            config = self.config().display(),
+        );
+        if in_area {
+            self.exec(&export).output().unwrap()
+        } else {
+            self.cli()
+                .args([
+                    "domain", "export", "--domain", "phi", "--kind", "branch", "--input",
+                ])
+                .arg(&input)
+                .arg("--config")
+                .arg(self.config())
+                .output()
+                .unwrap()
+        }
+    }
+
+    fn runs(&self) -> Vec<String> {
+        std::fs::read_to_string(self.path("runs"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn cached_passes(&self) -> usize {
+        std::fs::read_dir(self.root().join("history/export-cache")).map_or(0, Iterator::count)
+    }
+
+    fn live_areas(&self) -> usize {
+        std::fs::read_dir(self.root().join("live")).map_or(0, Iterator::count)
+    }
+
+    fn wait_for(&self, name: &str) {
+        let path = self.path(name);
+        for _ in 0..1500 {
+            if path.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("{name} never appeared");
+    }
+}
+
+/// Every regular file under `dir`, with its contents.
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            found.extend(files(&entry.path()));
+        } else if kind.is_file() {
+            found.push((
+                entry.path(),
+                std::fs::read(entry.path()).unwrap_or_default(),
+            ));
+        }
+    }
+    found
+}
+
+fn holds(bytes: &[u8], text: &str) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|window| window == text.as_bytes())
+}
+
+#[test]
+fn a_shared_file_moves_between_live_areas_encrypted_and_a_late_edit_becomes_a_conflict() {
+    let world = World::new("shared");
+    // Nothing stored yet: the first area finds no file, and seeds one.
+    let seeded = world.run(&format!(
+        r#"test ! -e "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && printf 'version: one\n{CANARY}\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#
+    ));
+    let stderr = String::from_utf8_lossy(&seeded.stderr);
+    assert!(
+        stderr.contains("domain files sealed: terms.yaml"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(CANARY));
+    assert_eq!(world.read_shared(), format!("version: one\n{CANARY}\n"));
+    // An edit made in one area is what the area opened after it reads.
+    world.run(r#"printf 'version: two\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    assert_eq!(world.read_shared(), "version: two\n");
+    // An area that changed nothing seals nothing.
+    let untouched = world.run("true");
+    assert!(!String::from_utf8_lossy(&untouched.stderr).contains("domain files"));
+
+    // Two areas open at once, each editing the file: the first to close
+    // stores its version, the second's is kept beside it as a conflict.
+    let first = world
+        .exec(&format!(
+            r#"printf 'version: first\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && touch '{a}' && while [ ! -e '{go_a}' ]; do sleep 0.05; done"#,
+            a = world.path("a-ready").display(),
+            go_a = world.path("go-a").display(),
+        ))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    world.wait_for("a-ready");
+    let second = world
+        .exec(&format!(
+            r#"basename "$_ONEHARNESS_DOMAIN_LIVE" > '{id}' && printf 'version: second\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && touch '{b}' && while [ ! -e '{go_b}' ]; do sleep 0.05; done"#,
+            id = world.path("second-id").display(),
+            b = world.path("b-ready").display(),
+            go_b = world.path("go-b").display(),
+        ))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    world.wait_for("b-ready");
+    std::fs::write(world.path("go-a"), "").unwrap();
+    let first = first.wait_with_output().unwrap();
+    assert!(first.status.success(), "{first:?}");
+    std::fs::write(world.path("go-b"), "").unwrap();
+    let second = second.wait_with_output().unwrap();
+    assert!(second.status.success(), "{second:?}");
+    let second_id = std::fs::read_to_string(world.path("second-id")).unwrap();
+    let conflict = format!("terms.yaml.conflict-{}", second_id.trim());
+    let first_said = String::from_utf8_lossy(&first.stderr);
+    let second_said = String::from_utf8_lossy(&second.stderr);
+    assert_eq!(
+        first_said.trim(),
+        "oneharness: domain files sealed: terms.yaml"
+    );
+    assert_eq!(
+        second_said.trim(),
+        format!("oneharness: domain files conflicted: {conflict}")
+    );
+    // Later areas read the first close's version, the conflict beside it.
+    let listing = world.run(&format!(
+        r#"cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && cat "$ONEHARNESS_DOMAIN_FILES/{conflict}""#
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&listing.stdout),
+        "version: first\nversion: second\n"
+    );
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn a_shared_files_plaintext_exists_only_in_open_live_areas() {
+    let world = World::new("canary");
+    let temp = std::env::temp_dir();
+    let temp_before: std::collections::BTreeSet<_> = std::fs::read_dir(&temp)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    let scratch_before = files(&world.dir);
+    // While the area is open its plaintext is there, and only there.
+    world.run(&format!(
+        r#"printf '{CANARY}\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && grep -rl '{CANARY}' '{scratch}' > '{seen}' || true"#,
+        scratch = world.dir.display(),
+        seen = world.path("seen-open").display(),
+    ));
+    let seen_open = std::fs::read_to_string(world.path("seen-open")).unwrap();
+    let live = world.root().join("live");
+    assert!(
+        seen_open
+            .lines()
+            .all(|path| Path::new(path).starts_with(&live)),
+        "{seen_open}"
+    );
+    assert!(seen_open
+        .lines()
+        .any(|path| path.ends_with("files/terms.yaml")));
+    // Once it closes, nothing anywhere holds it: the store's copy is
+    // ciphertext, and no new file outside the domain was left behind.
+    world.run("true");
+    for (path, bytes) in files(&world.dir) {
+        assert!(
+            !holds(&bytes, CANARY),
+            "{} holds the canary",
+            path.display()
+        );
+    }
+    let stored = world.root().join("files/terms.yaml");
+    assert!(stored.is_file());
+    let outside_before: Vec<_> = scratch_before
+        .iter()
+        .map(|(path, _)| path.clone())
+        .filter(|path| !path.starts_with(world.root()))
+        .collect();
+    let outside_after: Vec<_> = files(&world.dir)
+        .into_iter()
+        .map(|(path, _)| path)
+        .filter(|path| {
+            !path.starts_with(world.root()) && !path.starts_with(world.path("seen-open"))
+        })
+        .collect();
+    assert_eq!(outside_before, outside_after);
+    for entry in std::fs::read_dir(&temp).unwrap().flatten() {
+        if !temp_before.contains(&entry.path())
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+            assert!(!holds(&bytes, CANARY), "{}", entry.path().display());
+        }
+    }
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn export_checks_read_the_shared_files_and_a_pass_answers_for_their_content() {
+    let world = World::new("export");
+    world.run(r#"printf 'terms: one\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    // Outside any area the export opens one for its checks, which read the
+    // file through ONEHARNESS_DOMAIN_FILES.
+    let first = world.export(false);
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(world.runs(), ["run terms: one"]);
+    assert_eq!(world.cached_passes(), 1);
+    // An identical export under unchanged files is answered from the cache.
+    assert!(world.export(false).status.success());
+    assert!(world.export(true).status.success());
+    assert_eq!(world.runs().len(), 1);
+    // Once the file changes, the same export runs its check again.
+    world.run(r#"printf 'terms: two\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    assert!(world.export(false).status.success());
+    assert_eq!(world.runs(), ["run terms: one", "run terms: two"]);
+    assert_eq!(world.cached_passes(), 2);
+    // With the file unreadable where the checks run, no key exists: every
+    // repeat runs the check and no pass is stored.
+    let oh = binary("oneharness");
+    let input = world.path("export.json");
+    let unreadable = world.run(&format!(
+        r#"chmod 000 "$ONEHARNESS_DOMAIN_FILES/terms.yaml"
+for i in 1 2; do '{oh}' domain export --domain phi --kind branch --input '{input}' --config '{config}' || exit 1; done
+chmod 600 "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+        oh = oh.display(),
+        input = input.display(),
+        config = world.config().display(),
+    ));
+    assert!(unreadable.status.success(), "{unreadable:?}");
+    assert_eq!(
+        world.runs(),
+        [
+            "run terms: one",
+            "run terms: two",
+            "run unreadable",
+            "run unreadable"
+        ]
+    );
+    assert_eq!(world.cached_passes(), 2);
+    assert_eq!(world.live_areas(), 0);
+}

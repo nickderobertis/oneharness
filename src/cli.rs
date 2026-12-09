@@ -1770,6 +1770,14 @@ pub struct DomainGuardArgs {
     pub format: GuardFormat,
     #[arg(long, value_name = "PATH")]
     pub config: Vec<PathBuf>,
+    /// Also deny every shell command that runs anything but an executable a
+    /// `--grant` rule names (a sealed Codex turn's run-level allowlist).
+    #[arg(long)]
+    pub allowlist: bool,
+    /// One resolved run-level rule (`Bash(<absolute path>)` or
+    /// `Bash(<absolute path>:*)`) the `--allowlist` grants.
+    #[arg(long, value_name = "RULE", requires = "allowlist")]
+    pub grant: Vec<String>,
 }
 #[derive(Debug, Args)]
 pub struct DomainExecArgs {

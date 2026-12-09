@@ -165,6 +165,35 @@ fn shell_word(word: &str) -> String {
     }
 }
 
+/// The guard hook's command line up to its `--format` value: the CLI,
+/// reloading exactly `config_files` (a sealed child's relocated home
+/// discovers none of them).
+pub(crate) fn guard_command(config_files: &[PathBuf]) -> String {
+    let executable = guard_executable(std::env::current_exe().ok(), || {
+        which::which("oneharness").ok()
+    });
+    let mut guard = format!("{} domain guard", shell_word(&executable));
+    for file in config_files {
+        let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
+        guard.push_str(&format!(
+            " --config {}",
+            shell_word(&file.to_string_lossy())
+        ));
+    }
+    guard.push_str(" --format");
+    guard
+}
+
+/// A sealed Codex turn's guard: the domain boundary, and every shell command
+/// held to the executables `rules` (the run's resolved `allowed_tools`) grant.
+pub(crate) fn sealed_codex_guard(config_files: &[PathBuf], rules: &[String]) -> String {
+    let mut guard = format!("{} codex --allowlist", guard_command(config_files));
+    for rule in rules {
+        guard.push_str(&format!(" --grant {}", shell_word(rule)));
+    }
+    guard
+}
+
 /// What holds one run out of every declared domain but its own: the deny
 /// rules and guard hook each harness is handed.
 #[derive(Debug, Clone)]
@@ -196,22 +225,10 @@ impl RunIsolation {
         {
             return Ok(None);
         }
-        let executable = guard_executable(std::env::current_exe().ok(), || {
-            which::which("oneharness").ok()
-        });
-        let mut guard = format!("{} domain guard", shell_word(&executable));
-        for file in config_files {
-            let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
-            guard.push_str(&format!(
-                " --config {}",
-                shell_word(&file.to_string_lossy())
-            ));
-        }
-        guard.push_str(" --format");
         Ok(Some(Self {
             domains,
             own: own.cloned(),
-            guard,
+            guard: guard_command(config_files),
         }))
     }
 

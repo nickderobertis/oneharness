@@ -92,10 +92,39 @@ impl Domain {
             record(&store, &request, &verdict, &[], false)?;
             return Ok(verdict);
         }
+        // The checks read the domain's shared files from the live area the
+        // export runs inside, else from one it opens for them and closes.
+        let inherited = self.inherited_live()?;
+        let owned = match inherited {
+            Some(_) => None,
+            None => Some(self.open_live(&crate::io::confidentiality::fresh_live_id())?),
+        };
+        let files = inherited
+            .as_ref()
+            .or(owned.as_ref())
+            .map(super::LiveArea::files_dir)
+            .ok_or(DomainError::Io)?;
+        let checked = self.run_checks(&store, &request, checks, &history_ids, &files);
+        let closed = owned.map(super::LiveArea::close).transpose();
+        let verdict = checked?;
+        closed?;
+        Ok(verdict)
+    }
+
+    fn run_checks(
+        &self,
+        store: &DomainStore,
+        request: &ExportRequest,
+        checks: &[ExportCheck],
+        history_ids: &[SealedId],
+        files: &Path,
+    ) -> Result<ExportVerdict> {
+        let store = store.clone();
+        let request = request.clone();
         let key = checks
             .iter()
             .all(|check| check.cacheable)
-            .then(|| self.cache_key(&request, checks, &history_ids))
+            .then(|| self.cache_key(&request, checks, history_ids, files))
             .flatten();
         if let Some(key) = &key {
             if self.cached_pass(&store, key) {
@@ -136,6 +165,10 @@ impl Domain {
                         self.root.to_string_lossy().into_owned(),
                     ),
                     ("ONEHARNESS_EXPORT_KIND".into(), request.kind.clone()),
+                    (
+                        "ONEHARNESS_DOMAIN_FILES".into(),
+                        files.to_string_lossy().into_owned(),
+                    ),
                 ],
                 env_remove: Vec::new(),
                 timeout: Duration::from_secs(check.timeout_secs),
@@ -203,6 +236,7 @@ impl Domain {
         request: &ExportRequest,
         checks: &[ExportCheck],
         history_ids: &[SealedId],
+        files: &Path,
     ) -> Option<String> {
         let mut policy = Vec::with_capacity(checks.len());
         for check in checks {
@@ -233,12 +267,16 @@ impl Domain {
                 Some(serde_json::json!([&**id, digest_file(&sealed)?]))
             })
             .collect::<Option<Vec<_>>>()?;
+        // The shared files the checks see: a check that reads them answers
+        // for their content, so a pass is never reused once they change.
+        let files = digest_tree(files)?;
         let keyed = serde_json::to_vec(&serde_json::json!({
-            "version": 1,
+            "version": 2,
             "kind": request.kind,
             "content": request.content,
             "policy": policy,
             "sessions": sessions,
+            "files": files,
         }))
         .ok()?;
         Some(hex(&Sha256::digest(keyed)))

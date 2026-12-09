@@ -707,7 +707,7 @@ pub fn run_supervised(
         let live = match inherited {
             Some(live) => live,
             None => domain
-                .open_live(&uuid::Uuid::now_v7().to_string())
+                .open_live(&crate::io::confidentiality::fresh_live_id())
                 .map_err(|_| sealed_error())?,
         };
         // Prompt files are written through the area's `tmp` before any
@@ -726,7 +726,20 @@ pub fn run_supervised(
     if let Some(sealed) = &sealed {
         routed.session_dir = Some(sealed.live.path().join("session"));
     }
-    let outcome = run_inner(&routed, controls, supervisor, sealed.as_ref(), loaded);
+    // A sealed turn's one writable directory is its live area, so a run
+    // pointed anywhere else would work where its sandbox lets it write nothing
+    // and its file tools write what they may.
+    let outside = sealed.as_ref().is_some_and(|sealed| {
+        !crate::io::confidentiality::resolving_path(&project).starts_with(sealed.live.path())
+    });
+    let outcome = if outside {
+        Err(sealed_refusal(
+            "its working directory is outside its live area; run it from inside the area \
+             a `oneharness domain exec` opens",
+        ))
+    } else {
+        run_inner(&routed, controls, supervisor, sealed.as_ref(), loaded)
+    };
     if let Some(sealed) = sealed {
         let archived = (|| -> Result<(), OneharnessError> {
             for id in sealed
@@ -759,13 +772,19 @@ pub fn run_supervised(
             Ok(())
         })();
         let closed = if matches!(sealed.ownership, LiveOwnership::Owned) {
-            sealed.live.close().map_err(|_| sealed_error())
+            sealed.live.close().map(|_| ()).map_err(|_| sealed_error())
         } else {
             Ok(())
         };
         archived?;
         closed?;
-        outcome.map_err(|_| sealed_error())
+        outcome.map_err(|error| {
+            if is_sealed_refusal(&error) {
+                error
+            } else {
+                sealed_error()
+            }
+        })
     } else {
         outcome
     }
@@ -773,6 +792,20 @@ pub fn run_supervised(
 
 fn sealed_error() -> OneharnessError {
     OneharnessError::EnvConfigInvalid("sealed domain operation failed".to_string())
+}
+
+/// What opens every refusal of a sealed run's own configuration: the one
+/// kind of sealed error whose text is shown, since it names configuration
+/// (a flag, a mode, a reason) and never anything the domain holds.
+const SEALED_REFUSAL: &str = "sealed run refused: ";
+
+/// A usage refusal of a sealed run, made before anything is spawned.
+fn sealed_refusal(why: &str) -> OneharnessError {
+    OneharnessError::DomainRefused(format!("{SEALED_REFUSAL}{why}"))
+}
+
+fn is_sealed_refusal(error: &OneharnessError) -> bool {
+    matches!(error, OneharnessError::DomainRefused(_))
 }
 
 struct SealedRun {
@@ -819,15 +852,16 @@ fn run_inner(
     let cfg = &loaded.config;
     // While any domain is declared, a run is held out of every one but its
     // own: the deny rules and guard hook each harness below is handed.
+    let config_files = loaded
+        .files
+        .iter()
+        .filter(|file| file.as_str() != crate::domain::config::ENV_SOURCE)
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
     let isolation = crate::io::confidentiality::RunIsolation::plan(
         cfg,
         sealed.map(|sealed| sealed.domain.identity()),
-        &loaded
-            .files
-            .iter()
-            .filter(|file| file.as_str() != crate::domain::config::ENV_SOURCE)
-            .map(PathBuf::from)
-            .collect::<Vec<_>>(),
+        &config_files,
     )
     .map_err(|_| {
         OneharnessError::EnvConfigInvalid(
@@ -985,6 +1019,39 @@ fn run_inner(
     // to catch the same shape first.
     let explicit_format = args.output_format.or(cfg.output_format);
     let mode = resolve_mode(args, cfg);
+    // A sealed turn runs inside its harness's sandbox, so nothing that
+    // escapes it is accepted: neither the `bypass` mode nor a role argument
+    // that turns the sandbox or its approvals off.
+    if let Some(sealed) = sealed {
+        // Claude Code's sandbox binds a unix socket under the area's `tmp`;
+        // past the address budget no sandboxed command could run, so the run
+        // is refused before anything spawns, saying why.
+        if selected_ids.iter().any(|id| id.split(':').next() == Some("claude-code")) {
+            if let Some(why) = sealed.live.claude_socket_refusal() {
+                return Err(sealed_refusal(&why));
+            }
+        }
+        if let Some(skill) = crate::io::billing::skills_readable(&sealed.domain) {
+            return Err(sealed_refusal(&format!(
+                "the domain's skill `{}` is not a directory this run can read",
+                skill.display()
+            )));
+        }
+        if mode == PermissionMode::Bypass {
+            return Err(sealed_refusal(
+                "the `bypass` mode escapes the harness sandbox a sealed turn runs in",
+            ));
+        }
+        for id in &selected_ids {
+            let mut role_args = cfg.args_for(id).to_vec();
+            role_args.extend(args.passthrough.iter().cloned());
+            if let Some(escape) = crate::domain::sandbox::escape(&role_args) {
+                return Err(sealed_refusal(&format!(
+                    "`{id}` carries `{escape}`, which escapes the harness sandbox a sealed turn runs in"
+                )));
+            }
+        }
+    }
     // Whether the run asks to replace, decided from the request's shape before
     // its system text is read (a `--system-file -` read waits for stdin): the
     // text is present exactly when one of its three sources is.
@@ -1327,7 +1394,16 @@ fn run_inner(
         let resolved = detect::resolve_named(spec, selected_id, &overrides);
         let mut preflight = Vec::new();
         let identity = selected_id.parse::<HarnessIdentity>().ok();
-        let billing_env = sealed.map(|sealed| {
+        // A Claude Code release too old to hold the file tools to the live
+        // area cannot run a sealed turn; it ends `sandbox`, unspawned.
+        let too_old = sealed.is_some()
+            && spec.id == "claude-code"
+            && !args.print_command
+            && resolved.available
+            && detect::probe_version(&resolved.bin)
+                .is_some_and(|version| crate::domain::sandbox::claude_version_too_old(&version));
+        let sandbox_refused = too_old;
+        let billing_env = sealed.filter(|_| !sandbox_refused).map(|sealed| {
             let identity = identity
                 .as_ref()
                 .ok_or(crate::domain::billing::BillingFailure)?;
@@ -1458,6 +1534,17 @@ fn run_inner(
         // instead decorates the resolved model, so it needs one. A harness with no
         // reasoning surface was already refused by `validate_reasoning`, so
         // `spec.reasoning` is `Some` whenever a value is.
+        // A sealed Codex turn starts no MCP server, its project's included:
+        // the lean mechanism disables each one its home and project declare.
+        let unit_lean = if sealed.is_some() && spec.id == "codex" {
+            lean::LeanSettings {
+                load_mcp: Some(false),
+                ..lean_settings.clone()
+            }
+        } else {
+            lean_settings.clone()
+        };
+        let lean_settings = &unit_lean;
         let codex_mcp = if spec.id == "codex" && lean_settings.load_mcp == Some(false) {
             let mut env = variant_environment(cfg, selected_id, &project_start).unwrap_or_default();
             env.extend(cli_env.iter().cloned());
@@ -1470,11 +1557,12 @@ fn run_inner(
         } else {
             Vec::new()
         };
-        let lean_delivery = lean::deliver(spec.id, &lean_settings, &codex_mcp, mode);
+        let lean_delivery = lean::deliver(spec.id, lean_settings, &codex_mcp, mode);
         // The run-level allowlist, resolved against the environment this unit
         // would spawn with and planned for its harness. Empty — every run whose
         // config sets none — it changes nothing below.
         let unit_grant = plan_unit_grant(
+            sealed.is_some(),
             cfg,
             spec,
             selected_id,
@@ -1520,6 +1608,17 @@ fn run_inner(
         // settings join the isolation's instead of riding a flag of their own.
         let claude_isolation = isolation.as_ref().filter(|_| spec.id == "claude-code");
         let mut isolation_settings = claude_isolation.map(|isolation| isolation.claude_settings());
+        // A sealed Claude Code turn runs in its OS sandbox, writable only in
+        // its live area, through the same one per-run settings document.
+        if let Some(sealed) = sealed.filter(|_| spec.id == "claude-code") {
+            let sandbox =
+                crate::domain::sandbox::claude_settings(&sealed.live.path().to_string_lossy());
+            isolation_settings = Some(match isolation_settings {
+                Some(isolation) => crate::domain::sync::deep_merge(&isolation, &sandbox),
+                None => sandbox,
+            });
+            extra.extend(crate::domain::sandbox::claude_args());
+        }
         if let (Some(settings), Some(mocked)) = (
             isolation_settings.as_mut(),
             mock_wiring
@@ -1564,8 +1663,14 @@ fn run_inner(
         };
         #[cfg(not(target_os = "linux"))]
         let _ = codex_isolation;
+        // A sealed Codex home carries the guard hook itself, so its turn loads
+        // hooks on any platform; elsewhere only an overlay's are.
+        let sealed_codex = sealed_codex_home.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let loads_hooks = sealed_codex;
         #[cfg(target_os = "linux")]
-        if codex_isolation.is_some() {
+        let loads_hooks = sealed_codex || codex_isolation.is_some();
+        if loads_hooks {
             // Codex loads a hooks file nobody has reviewed only when told to
             // (a mocked run's hook delivery asks for the same).
             for flag in hook_flags(spec) {
@@ -1640,6 +1745,31 @@ fn run_inner(
             analytics: cfg.analytics_for(selected_id),
             model_catalog: None,
         };
+        // A sealed Codex turn's sandbox is `workspace-write` with the live
+        // area its one writable root, and its guard holds every shell command
+        // to the executables the run grants; both live in its own home.
+        if let (Some(sealed), Some(home)) = (sealed, &sealed_codex_home) {
+            if !harness_plan.delivery.is_control_stream() {
+                harness_plan
+                    .extra
+                    .extend(crate::domain::sandbox::codex_args(
+                        mode != PermissionMode::Default,
+                        harness_plan.resume.is_some(),
+                    ));
+            }
+            if !args.print_command && billing_env.as_ref().is_some_and(Result::is_ok) {
+                let rules = match &unit_grant {
+                    UnitGrant::SealedCodex { rules, .. } => rules.as_slice(),
+                    _ => &[],
+                };
+                crate::io::billing::seal_codex_home(
+                    home,
+                    sealed.live.path(),
+                    &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
+                )
+                .map_err(|_| sealed_error())?;
+            }
+        }
         let shared_model_catalog =
             harness::has_plugins_toggle(spec.id) && cfg.shared_model_catalog_for(selected_id);
         // A granted Codex turn runs on a home of its own, so a controlled one
@@ -1772,6 +1902,27 @@ fn run_inner(
                 result_prompt,
                 unit_model.clone(),
             ))));
+        } else if sandbox_refused {
+            let mut result = skipped_result(
+                spec,
+                &resolved.bin,
+                Vec::new(),
+                output_format,
+                result_prompt,
+                unit_model.clone(),
+            );
+            result.available = true;
+            result.status = Status::Nonzero;
+            result.exit_code = Some(1);
+            result.failure_kind = Some(signals::FailureKind::Sandbox);
+            result.failure_kind_source = Some("sandbox".to_string());
+            result.error = Some(format!(
+                "a sealed Claude Code turn needs release {}.{}.{} or later",
+                crate::domain::sandbox::CLAUDE_MIN_VERSION.0,
+                crate::domain::sandbox::CLAUDE_MIN_VERSION.1,
+                crate::domain::sandbox::CLAUDE_MIN_VERSION.2
+            ));
+            plan.push(Plan::Ready(Box::new(result)));
         } else if billing_env.as_ref().is_some_and(|env| env.is_err()) {
             let mut result = skipped_result(
                 spec,
@@ -1867,6 +2018,7 @@ fn run_inner(
                 env_remove.extend(
                     crate::io::billing::SCRUBBED_ENV
                         .iter()
+                        .chain(&crate::io::billing::UNSET_HOME_ENV)
                         .map(|key| key.to_string()),
                 );
                 job_env
@@ -2395,6 +2547,7 @@ fn run_inner(
             // The chain drivers already did this before each fallback
             // decision; a parallel or batch unit is judged here.
             refuse_contradicted_billing(result, Some(sealed));
+            refuse_unavailable_sandbox(result, Some(sealed));
             result.domain = Some(sealed.domain.name().to_string());
             result.text_chars = Some(
                 result
@@ -3890,6 +4043,7 @@ fn drive_plan_sequentially(
             persisted_event_indexes,
         } = streamed;
         refuse_contradicted_billing(&mut result, sealed);
+        refuse_unavailable_sandbox(&mut result, sealed);
         let keep_going = fallback_step(&result, multi_model, &mut fallback_report);
         results.push(result);
         history.push(BegunHistory {
@@ -5157,6 +5311,7 @@ fn run_fallback(
         };
         let mut result = result;
         refuse_contradicted_billing(&mut result, sealed);
+        refuse_unavailable_sandbox(&mut result, sealed);
         let keep_going = fallback_step(&result, multi_model, &mut fallback_report);
         results.push(result);
         earlier.push(replaced);
@@ -5192,6 +5347,11 @@ fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun
     let Some(billing) = sealed.domain.declaration().billing else {
         return;
     };
+    // A turn its sandbox refused never ran, so no transcript can say
+    // anything about its credential; that refusal stands.
+    if result.failure_kind == Some(signals::FailureKind::Sandbox) {
+        return;
+    }
     if result.harness == "claude-code"
         && result.status != Status::Skipped
         && sealed.live.claude_billing_valid(billing).is_err()
@@ -5200,6 +5360,30 @@ fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun
         result.failure_kind = Some(signals::FailureKind::Billing);
         result.failure_kind_source = Some("billing".to_string());
         result.error = Some("billing verification failed".to_string());
+    }
+}
+
+/// End a sealed candidate `sandbox` when its harness reported it could not
+/// start the sandbox its turn must run in. Judged after billing, and before
+/// the fallback verdict, so it wins and never falls through.
+fn refuse_unavailable_sandbox(result: &mut RunResult, sealed: Option<&SealedRun>) {
+    if sealed.is_none() || result.status == Status::Skipped {
+        return;
+    }
+    let unavailable = match result.harness.as_str() {
+        "claude-code" => {
+            crate::domain::sandbox::claude_sandbox_unavailable(&result.stdout, &result.stderr)
+        }
+        "codex" => {
+            crate::domain::sandbox::codex_sandbox_unavailable(&result.stdout, &result.stderr)
+        }
+        _ => false,
+    };
+    if unavailable {
+        result.status = Status::Nonzero;
+        result.failure_kind = Some(signals::FailureKind::Sandbox);
+        result.failure_kind_source = Some("sandbox".to_string());
+        result.error = Some("the harness sandbox is unavailable".to_string());
     }
 }
 
@@ -6673,6 +6857,12 @@ enum UnitGrant {
         grant: grant::ClaudeGrant,
         statement: Option<String>,
     },
+    /// A sealed Codex turn's grant: the resolved rules its guard enforces
+    /// over every shell command, with no rules file written.
+    SealedCodex {
+        statement: Option<String>,
+        rules: Vec<String>,
+    },
     /// A Codex grant, applied through an overlay of `real_home`.
     #[cfg(target_os = "linux")]
     Codex {
@@ -6751,6 +6941,7 @@ impl UnitGrant {
             UnitGrant::Claude { statement, .. } | UnitGrant::Codex { statement, .. } => {
                 statement.as_deref()
             }
+            UnitGrant::SealedCodex { statement, .. } => statement.as_deref(),
             UnitGrant::None | UnitGrant::Withheld(_) | UnitGrant::Unexpressible(_) => None,
         }
     }
@@ -6794,6 +6985,7 @@ impl UnitGrant {
 /// `unset_env` removing a name last — the same layering the job gets.
 #[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input of the unit's spawn environment or identity, read at the one call site in the unit loop; a struct would only restate the loop's locals.
 fn plan_unit_grant(
+    sealed: bool,
     cfg: &crate::domain::config::FileConfig,
     spec: &'static HarnessSpec,
     selected_id: &str,
@@ -6834,54 +7026,75 @@ fn plan_unit_grant(
         }
     })?;
     let platform_reason = grant::platform_withheld_reason();
+    let planned = grant::plan(spec.id, &resolved, platform_reason.as_deref());
+    // A sealed run applies its allowlist or does not run: a withheld grant is
+    // refused, and a Codex grant is the guard's to enforce, never a rules file
+    // (a granted `prefix_rule` would run outside the sandbox).
+    if sealed {
+        match planned {
+            grant::GrantPlan::Withheld(diagnostic) => {
+                return Err(sealed_refusal(&format!(
+                    "`{selected_id}` withholds the run-level allowlist: {}",
+                    diagnostic.message
+                )));
+            }
+            grant::GrantPlan::Codex { statement, .. } => {
+                return Ok(UnitGrant::SealedCodex {
+                    statement,
+                    rules: resolved
+                        .rules()
+                        .iter()
+                        .map(grant::ResolvedRule::resolved)
+                        .collect(),
+                });
+            }
+            _ => {}
+        }
+    }
     // Every variant but Codex's is the plan's own; a Codex plan becomes a
     // grant only with the real home its overlay links into, and is withheld
     // when there is none.
-    Ok(
-        match grant::plan(spec.id, &resolved, platform_reason.as_deref()) {
-            grant::GrantPlan::None => UnitGrant::None,
-            grant::GrantPlan::Withheld(d) => UnitGrant::Withheld(d),
-            grant::GrantPlan::Unexpressible(d) => UnitGrant::Unexpressible(d),
-            // Off Linux the platform's reason withholds every plan before one
-            // can apply, so these arms are Linux's alone.
-            #[cfg(not(target_os = "linux"))]
-            grant::GrantPlan::Claude { .. } | grant::GrantPlan::Codex { .. } => {
-                let _ = (cwd, passthrough);
-                UnitGrant::Withheld(grant::withheld(
-                    spec.id,
-                    &resolved,
-                    platform_reason.as_deref().unwrap_or_default(),
-                ))
+    Ok(match planned {
+        grant::GrantPlan::None => UnitGrant::None,
+        grant::GrantPlan::Withheld(d) => UnitGrant::Withheld(d),
+        grant::GrantPlan::Unexpressible(d) => UnitGrant::Unexpressible(d),
+        // Off Linux the platform's reason withholds every plan before one
+        // can apply, so these arms are Linux's alone.
+        #[cfg(not(target_os = "linux"))]
+        grant::GrantPlan::Claude { .. } | grant::GrantPlan::Codex { .. } => {
+            let _ = (cwd, passthrough);
+            UnitGrant::Withheld(grant::withheld(
+                spec.id,
+                &resolved,
+                platform_reason.as_deref().unwrap_or_default(),
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        grant::GrantPlan::Claude { grant, statement } => UnitGrant::Claude { grant, statement },
+        #[cfg(target_os = "linux")]
+        grant::GrantPlan::Codex {
+            grant,
+            statement,
+            unmapped,
+        } => {
+            match codex_overlay_home_in(
+                cfg,
+                selected_id,
+                &env,
+                &env_remove,
+                cwd.unwrap_or(project_start),
+                passthrough,
+            ) {
+                Err(reason) => UnitGrant::Withheld(grant::withheld(spec.id, &resolved, &reason)),
+                Ok(real_home) => UnitGrant::Codex {
+                    grant,
+                    statement,
+                    unmapped,
+                    real_home,
+                },
             }
-            #[cfg(target_os = "linux")]
-            grant::GrantPlan::Claude { grant, statement } => UnitGrant::Claude { grant, statement },
-            #[cfg(target_os = "linux")]
-            grant::GrantPlan::Codex {
-                grant,
-                statement,
-                unmapped,
-            } => {
-                match codex_overlay_home_in(
-                    cfg,
-                    selected_id,
-                    &env,
-                    &env_remove,
-                    cwd.unwrap_or(project_start),
-                    passthrough,
-                ) {
-                    Err(reason) => {
-                        UnitGrant::Withheld(grant::withheld(spec.id, &resolved, &reason))
-                    }
-                    Ok(real_home) => UnitGrant::Codex {
-                        grant,
-                        statement,
-                        unmapped,
-                        real_home,
-                    },
-                }
-            }
-        },
-    )
+        }
+    })
 }
 
 /// A unit's spawn environment: what is set, then the names removed.

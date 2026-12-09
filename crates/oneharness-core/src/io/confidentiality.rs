@@ -15,9 +15,12 @@ use std::path::{Path, PathBuf};
 mod boundary;
 mod exec;
 mod export;
+mod files;
+pub(crate) use boundary::sealed_codex_guard;
 pub use boundary::{guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
+pub use files::CloseOutcome;
 const LIVE_ENV: &str = "_ONEHARNESS_DOMAIN_LIVE";
 
 /// Errors deliberately carry no underlying filesystem or provider diagnostics.
@@ -144,6 +147,21 @@ pub(super) fn resolved(path: &Path) -> PathBuf {
     resolved
 }
 
+/// A fresh live area id: 16 random lowercase hex characters, short so the
+/// area's `tmp` stays within the unix-socket address budget a sealed
+/// harness's sandbox binds its sockets under.
+pub(crate) fn fresh_live_id() -> String {
+    let mut bytes = [0u8; 8];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `path` made absolute and resolved as a domain's paths are, so a run's
+/// working directory compares with its live area spelled one way.
+pub(crate) fn resolving_path(path: &Path) -> PathBuf {
+    resolved(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
 #[derive(Clone, Debug)]
 pub struct Domain {
     name: DomainName,
@@ -168,6 +186,7 @@ impl Domain {
         let environment = crate::domain::config::FileConfig {
             env: config.env.clone(),
             harness: config.harness.clone(),
+            allowed_tools: config.allowed_tools.clone(),
             ..Default::default()
         };
         Ok(Some(
@@ -253,15 +272,37 @@ impl Domain {
         }
         directory(&self.root)?;
         directory(&self.root.join("live"))?;
+        // The shared files are decrypted into the area, so the key is
+        // needed before the area exists.
+        let binding = if self.declaration.files.is_empty() {
+            None
+        } else {
+            Some(files::FilesBinding {
+                store: self.store()?,
+                names: self.declaration.files.clone(),
+            })
+        };
         let path = self.root.join("live").join(id);
         fs::create_dir(&path).map_err(|_| DomainError::Io)?;
         directory(&path)?;
         let area = LiveArea {
             name: self.name.clone(),
             path,
+            files: binding,
         };
-        directory(&area.tmp())?;
-        directory(&area.work_dir())?;
+        let prepared = (|| {
+            directory(&area.tmp())?;
+            directory(&area.work_dir())?;
+            directory(&area.files_dir())?;
+            if let Some(binding) = &area.files {
+                area.materialize(binding)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = prepared {
+            let _ = fs::remove_dir_all(&area.path);
+            return Err(error);
+        }
         Ok(area)
     }
     pub fn inherited_live(&self) -> Result<Option<LiveArea>> {
@@ -286,11 +327,12 @@ impl Domain {
         let area = LiveArea {
             name: self.name.clone(),
             path: resolved,
+            files: None,
         };
         // The area's own children are written through (prompt files, `TMPDIR`),
         // so one replaced by a link would carry plaintext out of the area. A
         // closed area has neither, and validating one creates nothing.
-        for child in [area.tmp(), area.work_dir()] {
+        for child in [area.tmp(), area.work_dir(), area.files_dir()] {
             match fs::symlink_metadata(&child) {
                 Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
                     return Err(DomainError::Invalid);
@@ -442,6 +484,9 @@ pub struct AuditRecord {
 pub struct LiveArea {
     name: DomainName,
     path: PathBuf,
+    /// The shared files this process materialized here, which its close
+    /// seals back; `None` for an inherited area, which is its caller's.
+    files: Option<files::FilesBinding>,
 }
 impl LiveArea {
     pub fn path(&self) -> &Path {
@@ -449,6 +494,22 @@ impl LiveArea {
     }
     pub fn tmp(&self) -> PathBuf {
         self.path.join("tmp")
+    }
+    /// Why Claude Code's sandbox could not bind its bridge socket under this
+    /// area's `tmp`, naming the socket's path (the area id and the socket's
+    /// random part masked, its length kept), its length and the limit.
+    pub(crate) fn claude_socket_refusal(&self) -> Option<String> {
+        let id = self.path.file_name().map_or(0, |name| name.len());
+        let shown = self
+            .path
+            .parent()
+            .map(|live| live.join("X".repeat(id)).join("tmp"))
+            .unwrap_or_default()
+            .join(crate::domain::sandbox::CLAUDE_BRIDGE_SOCKET);
+        crate::domain::sandbox::claude_bridge_socket_too_long(
+            &self.tmp(),
+            &shown.to_string_lossy(),
+        )
     }
     pub fn work_dir(&self) -> PathBuf {
         self.path.join("work")
@@ -480,10 +541,24 @@ impl LiveArea {
         vec![
             ("ONEHARNESS_DOMAIN".into(), self.name.to_string()),
             (LIVE_ENV.into(), self.path.to_string_lossy().into_owned()),
+            (
+                "ONEHARNESS_DOMAIN_FILES".into(),
+                self.files_dir().to_string_lossy().into_owned(),
+            ),
         ]
     }
-    pub fn close(self) -> Result<()> {
-        fs::remove_dir_all(self.path).map_err(|_| DomainError::Io)
+    /// Seal back the shared files this area changed, then remove the area.
+    /// The area is removed even when sealing fails, so no plaintext outlives
+    /// it; the failure is still returned.
+    pub fn close(self) -> Result<CloseOutcome> {
+        let sealed = match &self.files {
+            Some(binding) => self.seal_files(binding),
+            None => Ok(CloseOutcome::default()),
+        };
+        let removed = fs::remove_dir_all(&self.path).map_err(|_| DomainError::Io);
+        let outcome = sealed?;
+        removed?;
+        Ok(outcome)
     }
     // llmlint: ignore[invalid_states_unrepresentable] Task item 7a freezes the live ledger's string history ids; this boundary validates both writes and subsequent disk reads.
     pub fn append_history_id(&self, id: &str) -> Result<()> {

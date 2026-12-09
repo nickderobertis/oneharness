@@ -55,7 +55,7 @@ fn sealed_failures_schema_errors_and_fallback_are_shape_only() {
             vec!["json", "text", "stream"]
         };
         for view in views {
-            let scratch = ScratchDir::new(&format!("sealed-{scenario}-{view}")).unwrap();
+            let scratch = ScratchDir::new(&format!("{}{}", &scenario[..2], &view[..1])).unwrap();
             let root = scratch.join("failure-root-canary");
             let key = scratch.join("key");
             let shared = scratch.join("shared");
@@ -131,8 +131,12 @@ env = {}
                 "schema-output-canary",
                 "schema-error-canary",
             ];
+            // The run starts inside the live area `domain exec` opens for it.
             let mut command = cli();
-            command.args(["run", "--config"]).arg(&config)
+            command.args(["domain", "exec", "hidden", "--config"]).arg(&config)
+                .args(["--", "sh", "-c", r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#, "sh"])
+                .arg(binary("oneharness"))
+                .args(["run", "--config"]).arg(&config)
                 .args(["--prompt", "failure-prompt-canary", "--timeout", "5"])
                 .env("ANTHROPIC_API_KEY", "synthetic-key")
                 .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#);

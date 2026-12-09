@@ -30,6 +30,12 @@ pub const CLAUDE_DISALLOWED_TOOLS: [&str; 2] = ["WebFetch", "WebSearch"];
 /// bubblewrap and socat missing on Linux).
 pub const CLAUDE_SANDBOX_UNAVAILABLE: &str = "sandbox_required_unavailable";
 
+/// What Claude Code hands back as a command's result when its sandbox could
+/// not start for that command — on Linux, when its bridge sockets do not fit
+/// under a `TMPDIR` longer than 74 bytes (2.1.337, captured): the turn goes
+/// on, but no command can run, so the turn is the sandbox's failure too.
+pub const CLAUDE_SANDBOX_FAILED: &str = "Sandbox is required but failed to initialize";
+
 /// What Codex prints when its Linux sandbox cannot be prepared (strings of the
 /// codex-cli 0.159.2 binary's sandbox setup errors).
 pub const CODEX_SANDBOX_UNAVAILABLE: [&str; 3] = [
@@ -105,19 +111,79 @@ pub fn claude_version_too_old(version_output: &str) -> bool {
     }
 }
 
-/// The sealed Codex home's sandbox settings, appended to its `config.toml`:
+/// The longest unix socket Claude Code's Linux sandbox binds under the
+/// `TMPDIR` it is handed: `claude-http-<16 hex>.sock`, its HTTP bridge
+/// (2.1.337, captured beside `cc-socks/<pid>.sock` and
+/// `srt-mux-<pid>-0.sock`, both shorter). A `TMPDIR` that puts it past the
+/// platform's `sun_path` budget leaves every sandboxed command unable to run.
+pub const CLAUDE_BRIDGE_SOCKET: &str = "claude-http-XXXXXXXXXXXXXXXX.sock";
+
+/// Why a sealed Claude Code turn whose `TMPDIR` is `tmp` cannot run on this
+/// platform: the bridge socket its sandbox would bind under it is past the
+/// unix-socket address budget. `None` where it fits, and off Linux, the one
+/// platform whose sandbox is measured to bind it there. The path is spelled
+/// as `shown` (its random parts masked) and measured on the real one, which
+/// has the same length.
+#[must_use]
+pub fn claude_bridge_socket_too_long(tmp: &std::path::Path, shown: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let socket = tmp.join(CLAUDE_BRIDGE_SOCKET);
+    crate::domain::control::socket_address_within_limit(&socket)
+        .err()
+        .map(|too_long| {
+            format!(
+                "Claude Code's sandbox would bind its bridge socket at `{shown}`, {} bytes \
+                 (terminating NUL included), past this platform's {}-byte unix-socket address \
+                 limit; declare a domain root of at most {} bytes",
+                too_long.bytes(),
+                too_long.limit(),
+                too_long.limit().saturating_sub(SEALED_TMP_OVERHEAD + CLAUDE_BRIDGE_SOCKET.len() + 2)
+            )
+        })
+}
+
+/// What a sealed turn's `TMPDIR` adds to its domain root:
+/// `/live/<16-hex area id>/tmp`.
+pub const SEALED_TMP_OVERHEAD: usize = "/live/".len() + 16 + "/tmp".len();
+
+/// The sealed Codex home's sandbox settings, merged into its `config.toml`:
 /// `workspace-write` with `live` its one writable root, no network for
-/// commands, neither `/tmp` nor `$TMPDIR` writable, and approval `never`.
+/// commands, neither `/tmp` nor `$TMPDIR` writable, approval `never`, no web
+/// search tool, and hooks loaded (the guard).
 /// `live` is a TOML basic string (JSON string escaping is TOML's).
 #[must_use]
 pub fn codex_config(live: &str) -> String {
     let live = Value::String(live.to_string());
     format!(
-        "sandbox_mode = \"workspace-write\"\napproval_policy = \"never\"\n\n\
+        "sandbox_mode = \"workspace-write\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\n\n\
          [sandbox_workspace_write]\nwritable_roots = [{live}]\nnetwork_access = false\n\
          exclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n\n\
          [features]\nhooks = true\n"
     )
+}
+
+/// `config` (a sealed Codex home's `config.toml`) with [`codex_config`]'s
+/// settings merged in: each table key by key, so the home's own tables keep
+/// what they hold and the sandbox settings stay top-level keys.
+pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
+    fn merge(into: &mut toml::Table, from: toml::Table) {
+        for (key, value) in from {
+            match (into.get_mut(&key), value) {
+                (Some(toml::Value::Table(existing)), toml::Value::Table(value)) => {
+                    merge(existing, value);
+                }
+                (_, value) => {
+                    into.insert(key, value);
+                }
+            }
+        }
+    }
+    let settings: toml::Table = codex_config(live)
+        .parse()
+        .expect("the sealed Codex settings are valid TOML");
+    merge(config, settings);
 }
 
 /// The argv a sealed Codex `exec` turn gains so its sandbox is
@@ -140,11 +206,13 @@ pub fn codex_args(mode_names_sandbox: bool, resumed: bool) -> Vec<String> {
 /// `excludedCommands` in an inline settings document.
 #[must_use]
 pub fn escape(args: &[String]) -> Option<String> {
-    const FLAGS: [&str; 4] = [
+    const FLAGS: [&str; 5] = [
         "--dangerously-bypass-approvals-and-sandbox",
         "--approve-for-me",
         "--dangerously-skip-permissions",
         "--allow-dangerously-skip-permissions",
+        // Codex's live web search reaches a host past the sandbox's network.
+        "--search",
     ];
     for (index, arg) in args.iter().enumerate() {
         let next = args.get(index + 1).map(String::as_str);
@@ -178,8 +246,12 @@ pub fn escape(args: &[String]) -> Option<String> {
             if key == "approvals_reviewer" || key.ends_with(".approvals_reviewer") {
                 return Some("approvals_reviewer".into());
             }
-            if key == "sandbox_mode" && value.trim().trim_matches('"') == "danger-full-access" {
+            let value = value.trim().trim_matches('"');
+            if key == "sandbox_mode" && value == "danger-full-access" {
                 return Some("sandbox_mode=danger-full-access".into());
+            }
+            if key == "web_search" && value != "disabled" {
+                return Some(format!("web_search={value}"));
             }
         }
         if arg.contains("excludedCommands") && !excluded_commands_empty(arg) {
@@ -220,6 +292,7 @@ pub fn claude_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
                 == Some(CLAUDE_SANDBOX_UNAVAILABLE)
         })
     }) || stderr.contains("sandbox required but unavailable")
+        || stdout.contains(CLAUDE_SANDBOX_FAILED)
 }
 
 /// Whether a finished Codex turn's output says its sandbox could not start.
@@ -446,7 +519,9 @@ mod tests {
 
     #[test]
     fn every_listed_escape_is_named() {
-        let cases: [(&[&str], &str); 9] = [
+        let cases: [(&[&str], &str); 11] = [
+            (&["--search"], "--search"),
+            (&["-c", "web_search=\"live\""], "web_search=live"),
             (
                 &["--dangerously-bypass-approvals-and-sandbox"],
                 "--dangerously-bypass-approvals-and-sandbox",
@@ -486,6 +561,8 @@ mod tests {
             r#"{"sandbox":{"excludedCommands":[]}}"#,
             "-s",
             "workspace-write",
+            "-c",
+            "web_search=disabled",
         ]
         .iter()
         .map(|arg| (*arg).to_string())
@@ -509,6 +586,8 @@ mod tests {
             r#"{"type":"result","startup_failure_reason":"sandbox_required_unavailable"}"#;
         assert!(claude_sandbox_unavailable(refused, ""));
         assert!(!claude_sandbox_unavailable(r#"{"type":"result"}"#, ""));
+        let tool_result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"Sandbox is required but failed to initialize: Failed to create bridge sockets after 5 attempts."}]}}"#;
+        assert!(claude_sandbox_unavailable(tool_result, ""));
         assert!(codex_sandbox_unavailable(
             "",
             "error: failed to verify Linux sandbox capabilities: bwrap"
@@ -516,11 +595,26 @@ mod tests {
         assert!(!codex_sandbox_unavailable("sandbox denied the write", ""));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_bridge_socket_past_the_address_budget_is_named_with_its_length_and_limit() {
+        // A 47-byte root: its socket is 108 bytes with its NUL, the budget.
+        let tmp = |root: &str| std::path::PathBuf::from(format!("{root}/live/{}/tmp", "a".repeat(16)));
+        let fits = format!("/{}", "r".repeat(46));
+        assert_eq!(claude_bridge_socket_too_long(&tmp(&fits), "shown"), None);
+        let deep = format!("/{}", "r".repeat(47));
+        let refusal = claude_bridge_socket_too_long(&tmp(&deep), "SHOWN").unwrap();
+        assert!(refusal.contains("`SHOWN`, 109 bytes"), "{refusal}");
+        assert!(refusal.contains("108-byte"), "{refusal}");
+        assert!(refusal.contains("at most 47 bytes"), "{refusal}");
+    }
+
     #[test]
     fn codex_settings_parse_as_the_documented_toml() {
         let config: toml::Table = codex_config("/r/live/a \"b\"").parse().unwrap();
         assert_eq!(config["sandbox_mode"].as_str(), Some("workspace-write"));
         assert_eq!(config["approval_policy"].as_str(), Some("never"));
+        assert_eq!(config["web_search"].as_str(), Some("disabled"));
         let write = config["sandbox_workspace_write"].as_table().unwrap();
         assert_eq!(
             write["writable_roots"].as_array().unwrap()[0].as_str(),
@@ -529,6 +623,17 @@ mod tests {
         assert_eq!(write["network_access"].as_bool(), Some(false));
         assert_eq!(write["exclude_slash_tmp"].as_bool(), Some(true));
         assert_eq!(write["exclude_tmpdir_env_var"].as_bool(), Some(true));
+        // Merged into a home whose own file ends in a table, the settings
+        // stay top-level and the table keeps its own keys.
+        let mut home: toml::Table = "forced_login_method = \"api\"\n[analytics]\nenabled = false\n"
+            .parse()
+            .unwrap();
+        apply_codex_config(&mut home, "/r/live/a");
+        let home: toml::Table = home.to_string().parse().unwrap();
+        assert_eq!(home["sandbox_mode"].as_str(), Some("workspace-write"));
+        assert_eq!(home["analytics"]["enabled"].as_bool(), Some(false));
+        assert!(home["analytics"].get("sandbox_mode").is_none());
+        assert_eq!(home["features"]["hooks"].as_bool(), Some(true));
         assert_eq!(codex_args(false, false), ["-s", "workspace-write"]);
         assert_eq!(
             codex_args(false, true),

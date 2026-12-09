@@ -43,9 +43,12 @@ fn library_full_content_and_inherited_live_ledger() {
     let script = scratch.join("harness");
     // A sealed run starts only on a verified credential, so the stand-in
     // answers Claude Code's `initialize` request before it takes the prompt.
+    // It answers the sealed run's `--version` probe as a release new enough
+    // for the sandbox, which no turn's marker records.
     std::fs::write(
         &script,
         r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.314 (Claude Code)"; exit 0; fi
 if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
 IFS= read -r request
 id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
@@ -84,7 +87,8 @@ printf '%s\n' 'stderr-canary' >&2
         .env("ANTHROPIC_API_KEY", "synthetic-key")
         .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
         .env("OH_DOMAIN_LIBRARY_BIN", &script)
-        .current_dir(&*scratch);
+        // A sealed run works only from inside the area it inherits.
+        .current_dir(live.work_dir());
     let output = child.output().unwrap();
     assert!(
         output.status.success(),
@@ -163,6 +167,7 @@ fn child_journey() {
         let request = RunRequest {
             config: vec![path.into()],
             prompt: vec!["ledger-prompt-canary".into()],
+            cwd: Some(live.work_dir()),
             stream: Some(true),
             bin: vec![format!(
                 "claude-code={}",
@@ -175,7 +180,10 @@ fn child_journey() {
             Ok(_) => panic!("ledger failure was ignored"),
             Err(error) => error,
         };
-        assert!(!format!("{error:?} {error}").contains("canary"));
+        let text = format!("{error:?} {error}");
+        assert!(!text.contains("canary"));
+        // The run was inside its area: what refused it was the ledger.
+        assert!(!text.contains("outside its live area"), "{text}");
         assert!(
             !marker.exists(),
             "a harness received the prompt after ledger failure"
@@ -210,6 +218,50 @@ fn child_journey() {
             assert!(!format!("{error:?} {error}").contains("canary"));
             std::env::remove_var(std::env::var("OH_DOMAIN_LIBRARY_INHERITED_KEY").unwrap());
         }
+        let mode = std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap();
+        if matches!(mode.as_str(), "owned" | "invalid") {
+            // A run that opens an area of its own cannot be working inside
+            // it, so it is refused before anything spawns, and the area it
+            // opened is removed behind the refusal.
+            let marker = std::env::var("OH_DOMAIN_SPAWN_MARKER").unwrap();
+            std::fs::remove_file(&marker).ok();
+            let mut sink = Sink { events: vec![] };
+            let error = match run::run(
+                &request,
+                RunControls {
+                    events: Some(&mut sink),
+                    ..Default::default()
+                },
+            ) {
+                Err(error) => error,
+                Ok(_) => panic!("a run in an area of its own was not refused"),
+            };
+            let text = format!("{error:?} {error}");
+            assert!(
+                text.contains("sealed run refused: its working directory is outside its live area"),
+                "{text}"
+            );
+            assert!(!text.contains("canary"), "{text}");
+            assert!(sink.events.is_empty());
+            assert!(!Path::new(&marker).exists(), "a refused run spawned");
+            assert_eq!(
+                std::fs::read_dir(domain.root().join("live"))
+                    .unwrap()
+                    .count(),
+                0
+            );
+            return;
+        }
+        // Every other mode runs from inside an area this process opens and
+        // the run inherits, as `domain exec` would hand it one.
+        let live = domain.open_live(&mode).unwrap();
+        for (name, value) in live.child_env() {
+            std::env::set_var(name, value);
+        }
+        let request = RunRequest {
+            cwd: Some(live.work_dir()),
+            ..request
+        };
         struct OwnedSink<'a> {
             domain: &'a Domain,
             observed: bool,
@@ -281,8 +333,10 @@ fn child_journey() {
         assert!(sink.observed);
         if std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "close-failure" {
             use std::os::unix::fs::PermissionsExt;
-            assert!(outcome.is_err());
-            let error = outcome.err().unwrap();
+            // The run leaves the area it inherited to its opener, whose close
+            // is the one that fails, after the run archived its history.
+            assert_eq!(outcome.unwrap().exit_code, 0);
+            let error = live.close().unwrap_err();
             assert!(!format!("{error:?} {error}").contains("canary"));
             let reference = format!("hidden:history/{}", sink.id.unwrap())
                 .parse()
@@ -315,6 +369,9 @@ fn child_journey() {
         } else {
             assert_eq!(outcome.unwrap().exit_code, 0);
         }
+        // The run left its inherited area in place, and its opener removes it.
+        assert!(live.path().exists());
+        live.close().unwrap();
         assert_eq!(
             std::fs::read_dir(domain.root().join("live"))
                 .unwrap()

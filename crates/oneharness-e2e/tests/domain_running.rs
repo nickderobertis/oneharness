@@ -25,7 +25,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         concurrent_runs(&config_path, cli, mock);
         return;
     }
-    let scratch = ScratchDir::new("domain-running-history").unwrap();
+    let scratch = ScratchDir::new("dr-hist").unwrap();
     let root = scratch.join("private");
     let config_path = scratch.join("oneharness.toml");
     let config = format!(
@@ -48,7 +48,8 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         .envs(live.child_env())
         .env("OH_DOMAIN_RUNNING_CONFIG", &config_path)
         .env("ANTHROPIC_API_KEY", "synthetic-key")
-        .current_dir(&*scratch)
+        // A sealed run works only from inside the area it inherits.
+        .current_dir(live.work_dir())
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

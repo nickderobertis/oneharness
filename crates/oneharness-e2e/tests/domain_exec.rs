@@ -30,7 +30,7 @@ struct World {
 
 impl World {
     fn new(tag: &str) -> World {
-        let dir = ScratchDir::new(&format!("domain-exec-{tag}")).unwrap();
+        let dir = ScratchDir::new(&format!("dx-{tag}")).unwrap();
         let world = World { dir };
         // The check of the `live` kind records the ids it was handed, and
         // whether it could read each one's sealed session.
@@ -158,6 +158,33 @@ LLVM_PROFILE_FILE = '{profile}'
             .unwrap()
     }
 
+    /// `exec` nested inside the live area an enclosing `domain exec priv`
+    /// opens, started from its `work` directory, as a `--harness` session
+    /// must be. `envs` are set on the nested exec alone, past the enclosing
+    /// one's sealed environment, so what the nested exec scrubs is its own.
+    fn exec_in_area(&self, extra: &[&str], command: &[&Path], envs: &[(&str, &str)]) -> Output {
+        self.cli()
+            .args(["domain", "exec", "priv", "--config"])
+            .arg(self.config())
+            .args([
+                "--",
+                "sh",
+                "-c",
+                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+                "sh",
+                "env",
+            ])
+            .args(envs.iter().map(|(key, value)| format!("{key}={value}")))
+            .arg(binary("oneharness"))
+            .args(["domain", "exec", "priv", "--config"])
+            .arg(self.config())
+            .args(extra)
+            .arg("--")
+            .args(command)
+            .output()
+            .unwrap()
+    }
+
     /// How many live areas the domain root still holds.
     fn live_areas(&self) -> usize {
         std::fs::read_dir(self.root().join("live")).map_or(0, Iterator::count)
@@ -224,6 +251,7 @@ fn exec_runs_a_command_sealed_and_its_runs_and_export_share_its_live_area() {
         &format!(
             r#"set -e
 env > '{exec_env}'
+cd "$_ONEHARNESS_DOMAIN_LIVE/work"
 for turn in 1 2; do
   '{oh}' run --config '{cfg}' --prompt "turn $turn" --timeout 30 --format json > /dev/null
 done
@@ -406,7 +434,7 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     let claude = world.script(
         "claude",
         &format!(
-            "env > '{}'\nls -A \"$CLAUDE_CONFIG_DIR\" | wc -l > '{}'",
+            "env > '{}'\nls -A \"$CLAUDE_CONFIG_DIR\" > '{}'",
             world.path("claude-env").display(),
             world.path("config-entries").display()
         ),
@@ -421,7 +449,7 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     let (url, served) = key_check(Some(200));
     let mut envs = ambient.to_vec();
     envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", &url));
-    let output = world.exec(&["--harness", "claude-code:api-key"], &[&claude], &envs);
+    let output = world.exec_in_area(&["--harness", "claude-code:api-key"], &[&claude], &envs);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(served
         .unwrap()
@@ -432,7 +460,9 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     let area = PathBuf::from(&env["_ONEHARNESS_DOMAIN_LIVE"]);
     assert_eq!(env["ANTHROPIC_API_KEY"], "variant-key");
     assert!(Path::new(&env["CLAUDE_CONFIG_DIR"]).starts_with(area.join("harness")));
-    assert_eq!(world.lines("config-entries")[0].trim(), "0");
+    // The fresh configuration directory holds only the session's sealed
+    // settings (its sandbox and allowlist).
+    assert_eq!(world.lines("config-entries"), ["settings.json"]);
     for scrubbed in oneharness_core::io::billing::SCRUBBED_ENV {
         assert!(!env.contains_key(scrubbed), "{scrubbed}");
     }
@@ -441,7 +471,7 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
 
     // A variant the domain does not clear on its billing is a usage error.
     for variant in ["claude-code:subscription", "claude-code:undeclared"] {
-        let refused = world.exec(&["--harness", variant], &[&claude], &envs);
+        let refused = world.exec_in_area(&["--harness", variant], &[&claude], &envs);
         assert_eq!(refused.status.code(), Some(2), "{variant}: {refused:?}");
     }
 
@@ -456,7 +486,7 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     ] {
         let mut envs = ambient.to_vec();
         envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", url));
-        let output = world.exec(&["--harness", variant], &[&claude], &envs);
+        let output = world.exec_in_area(&["--harness", variant], &[&claude], &envs);
         assert_eq!(output.status.code(), Some(1), "{variant} {url}: {output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("billing"));
     }
@@ -490,7 +520,7 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     let mut envs = ambient.to_vec();
     envs.push(("ONEHARNESS_CODEX_KEY_CHECK_URL", &url));
     envs.push(("MOCK_CODEX_LOGIN_LOG", logins.to_str().unwrap()));
-    let output = world.exec(&["--harness", "codex:api-key"], &[&codex], &envs);
+    let output = world.exec_in_area(&["--harness", "codex:api-key"], &[&codex], &envs);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(served
         .unwrap()
@@ -501,7 +531,11 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     let area = PathBuf::from(&env["_ONEHARNESS_DOMAIN_LIVE"]);
     assert_eq!(env["OPENAI_API_KEY"], "openai-variant-key");
     assert!(Path::new(&env["CODEX_HOME"]).starts_with(area.join("harness")));
-    assert_eq!(world.lines("home-entries"), ["auth.json", "config.toml"]);
+    // The login, the config with its sandbox section, and the guard hook.
+    assert_eq!(
+        world.lines("home-entries"),
+        ["auth.json", "config.toml", "hooks.json"]
+    );
     let auth: Value = serde_json::from_str(&world.lines("auth.json")[0]).unwrap();
     assert_eq!(auth["auth_mode"], "apikey");
     assert_eq!(auth["OPENAI_API_KEY"], "openai-variant-key");
@@ -526,7 +560,7 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     ] {
         let mut envs = ambient.to_vec();
         envs.push(("ONEHARNESS_CODEX_KEY_CHECK_URL", url));
-        let output = world.exec(&["--harness", variant], &[&codex], &envs);
+        let output = world.exec_in_area(&["--harness", variant], &[&codex], &envs);
         assert_eq!(output.status.code(), Some(1), "{variant} {url}: {output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("billing"));
     }

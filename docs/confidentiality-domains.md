@@ -130,7 +130,8 @@ interrupt` dials it, through a private alias under `/tmp` (a `0700` directory
 holding one symlink) that is removed at once. Routing does not by itself
 contain an agent's arbitrary tool writes: each harness's own sandbox does
 (*Sealed sandbox, skills and files* below), with the boundary guard and
-safety instructions beside it. **macOS sealed writes were not measured.** Concurrent adversarial symlink swaps by
+safety instructions beside it. **macOS sealed
+writes were not measured.** Concurrent adversarial symlink swaps by
 another process running as the same user are out of scope: guard rules,
 instructions and encryption address this local model, rather than a hard OS
 boundary.

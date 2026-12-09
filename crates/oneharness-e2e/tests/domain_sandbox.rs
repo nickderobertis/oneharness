@@ -818,6 +818,49 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
             "--add-dir",
         ),
         ("codex:api-key", vec!["-C", "/elsewhere"], "-C"),
+        (
+            "claude-code:api-key",
+            vec!["--dangerously-skip-permissions"],
+            "--dangerously-skip-permissions",
+        ),
+        (
+            "claude-code:api-key",
+            vec!["--allow-dangerously-skip-permissions"],
+            "--allow-dangerously-skip-permissions",
+        ),
+        ("codex:api-key", vec!["--search"], "--search"),
+        // An override of any table the containment is made of.
+        (
+            "codex:api-key",
+            vec!["-c", "approval_policy=on-request"],
+            "approval_policy=on-request",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "hooks.PreToolUse=[]"],
+            "hooks.PreToolUse=[]",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "mcp_servers.canary.command=sh"],
+            "mcp_servers.canary.command=sh",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "tools.web_search=true"],
+            "tools.web_search=true",
+        ),
+        ("codex:api-key", vec!["-c", "profile=wide"], "profile=wide"),
+        (
+            "codex:api-key",
+            vec!["-c", "profiles.wide.sandbox_mode=danger-full-access"],
+            "profiles.wide.sandbox_mode=danger-full-access",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "web_search=live"],
+            "web_search=live",
+        ),
     ] {
         let mut extra = vec!["--"];
         extra.extend(args);
@@ -844,6 +887,19 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
     // A grant `grant::plan` withholds: OpenCode applies no run-level allowlist.
     let withheld = world.sealed_run(&["opencode:api-key"], &[], &[]);
     refused(&withheld, "withholds the run-level allowlist");
+    // The two overrides that keep the containment at least as narrow run.
+    for narrow in ["web_search=disabled", "sandbox_mode=read-only"] {
+        let output = world.sealed_run(
+            &["codex:api-key"],
+            &["--", "-c", narrow],
+            &[("MOCK_STDOUT", CODEX_TURN)],
+        );
+        assert_eq!(
+            report(&output)["results"][0]["status"],
+            "ok",
+            "{narrow} was refused: {output:?}"
+        );
+    }
 }
 
 #[test]

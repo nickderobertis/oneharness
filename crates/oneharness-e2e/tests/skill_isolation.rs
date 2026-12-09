@@ -85,6 +85,31 @@ impl Model {
     fn seen(&self) -> String {
         Value::Array(self.requests.lock().unwrap().clone()).to_string()
     }
+
+    /// The tool calls and results of the longest Anthropic conversation
+    /// recorded, one per line: what a failed journey's message shows, since
+    /// a refused or failed tool call is told only to the model.
+    fn tool_exchange(&self) -> String {
+        let requests = self.requests.lock().unwrap();
+        let longest = requests
+            .iter()
+            .filter_map(|request| request["messages"].as_array())
+            .max_by_key(|messages| messages.len());
+        let blocks = longest
+            .into_iter()
+            .flatten()
+            .filter_map(|message| message["content"].as_array())
+            .flatten();
+        let mut lines = vec![format!("{} model requests", requests.len())];
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("tool_use") => lines.push(format!("call {}", block["input"])),
+                Some("tool_result") => lines.push(format!("result {}", block["content"])),
+                _ => {}
+            }
+        }
+        lines.join("\n")
+    }
 }
 
 fn serve(
@@ -419,6 +444,7 @@ skills = [{skills}]
 billing = "api-key"
 cleared_domains = ["iso"]
 env = {{ ANTHROPIC_API_KEY = "sk-ant-synthetic", ANTHROPIC_BASE_URL = "{url}" }}
+args = ["--debug-file", '{debug}']
 [harness.codex.variant.api]
 billing = "api-key"
 cleared_domains = ["iso"]
@@ -430,6 +456,7 @@ args = ["-c", 'openai_base_url="{url}/v1"']
                 writer = world.path("writer").display(),
                 root = world.path("r").display(),
                 key = world.path("key").display(),
+                debug = world.path("claude-debug.log").display(),
                 skills = skills.join(", "),
                 url = world.model.url,
             ),
@@ -517,6 +544,42 @@ if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$O
         serde_json::from_str(&std::fs::read_to_string(self.path("report.json")).unwrap()).unwrap()
     }
 
+    /// Whether Claude Code's Linux sandbox could start on this host: the
+    /// user-namespace restriction, a bare bubblewrap namespace's own exit and
+    /// stderr, and the sandbox, error and warning lines of the turn's debug log.
+    fn sandbox_report(&self) -> String {
+        let restriction =
+            std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+                .map_or_else(|error| error.to_string(), |value| value.trim().to_string());
+        let bwrap = Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-user"])
+            .args(["--unshare-net", "--die-with-parent", "true"])
+            .output()
+            .map_or_else(
+                |error| error.to_string(),
+                |output| {
+                    format!(
+                        "{} {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )
+                },
+            );
+        let debug = std::fs::read_to_string(self.path("claude-debug.log")).unwrap_or_default();
+        let sandbox: Vec<&str> = debug
+            .lines()
+            .filter(|line| {
+                ["andbox", "bwrap", "[ERROR]", "[WARN]"]
+                    .iter()
+                    .any(|mark| line.contains(mark))
+            })
+            .collect();
+        format!(
+            "apparmor_restrict_unprivileged_userns={restriction}\nbwrap: {bwrap}\nClaude Code's sandbox log:\n{}",
+            sandbox.join("\n")
+        )
+    }
+
     fn canary_log(&self) -> String {
         std::fs::read_to_string(self.path("canary.log")).unwrap_or_default()
     }
@@ -597,7 +660,12 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     assert_eq!(result["status"], "ok", "{report}");
     assert_only_domain_skills(&world.model.seen(), "claude run");
     let log = world.canary_log();
-    assert!(log.contains("canary one"), "{log}");
+    assert!(
+        log.contains("canary one"),
+        "the granted canary left no record ({log:?}); the tool exchange:\n{}\n{}",
+        world.model.tool_exchange(),
+        world.sandbox_report()
+    );
     assert_sealed_home(&log, "claude run");
     // Its granted commands and its file tools write inside the live area
     // and nowhere else.

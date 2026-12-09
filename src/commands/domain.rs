@@ -176,7 +176,10 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
                 &confidentiality::resolving(&tool_input),
                 &domains,
                 own.as_ref(),
-            ) || (args.allowlist && !allowlisted(tool.as_deref(), &tool_input, &args.grant))
+            ) || args
+                .allowlist
+                .as_ref()
+                .is_some_and(|rules| !allowlisted(tool.as_deref(), &tool_input, rules))
         });
     if decided != Some(false) {
         print_text(&format!(
@@ -190,8 +193,12 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
 /// Whether a tool call passes a sealed turn's allowlist: a shell command
 /// (Codex's `Bash` tool) runs only granted executables; any other tool is
 /// left to the sandbox and the boundary checks (`apply_patch` is held by the
-/// sandbox). A grant that does not resolve to rules grants nothing.
-fn allowlisted(tool: Option<&str>, tool_input: &serde_json::Value, grants: &[String]) -> bool {
+/// sandbox).
+fn allowlisted(
+    tool: Option<&str>,
+    tool_input: &serde_json::Value,
+    rules: &[oneharness_core::domain::grant::ResolvedRule],
+) -> bool {
     // A call naming no tool is no call the allowlist can place: refused.
     let Some(tool) = tool.filter(|tool| !tool.is_empty()) else {
         return false;
@@ -202,19 +209,11 @@ fn allowlisted(tool: Option<&str>, tool_input: &serde_json::Value, grants: &[Str
     let Some(command) = tool_input.get("command") else {
         return false;
     };
-    let Ok(rules) = oneharness_core::domain::grant::resolve(
-        grants,
-        oneharness_core::domain::mode::PermissionMode::Default,
-        &|_| None,
-    ) else {
-        return false;
-    };
     command.as_str().is_some_and(|command| {
-        oneharness_core::domain::sandbox::shell_command_granted(command, rules.rules())
+        oneharness_core::domain::sandbox::shell_command_granted(command, rules)
     })
 }
 
-/// Shared file names as one comma-separated list.
 fn names(names: &[confidentiality::SharedFileName]) -> String {
     names
         .iter()

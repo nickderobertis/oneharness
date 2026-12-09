@@ -448,7 +448,7 @@ fn assert_codex_sealed_home(record: &Value) {
         "{hooks}"
     );
     assert!(
-        guard.contains(&format!("--grant 'Bash({CANARY}:*)'")),
+        guard.contains(&format!("--allowlist Read 'Bash({CANARY}:*)'\"")),
         "{hooks}"
     );
     // No grant rules file: a granted `prefix_rule` would run its command
@@ -614,7 +614,6 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
         &[],
     );
     refused(&pointed_out, "outside its live area");
-    // The `bypass` mode.
     let bypass = world.sealed_run(&["claude-code:api-key"], &["--mode", "bypass"], &[]);
     refused(&bypass, "`bypass`");
     // Each escaping flag or setting, as a run passes it to its harness.

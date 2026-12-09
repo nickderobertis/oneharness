@@ -192,7 +192,7 @@ pub(crate) fn sealed_codex_guard(
 ) -> String {
     let mut guard = format!("{} codex --allowlist", guard_command(config_files));
     for rule in rules {
-        guard.push_str(&format!(" --grant {}", shell_word(&rule.resolved())));
+        guard.push_str(&format!(" {}", shell_word(&rule.resolved())));
     }
     guard
 }

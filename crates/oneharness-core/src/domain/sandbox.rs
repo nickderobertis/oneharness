@@ -565,7 +565,17 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
                             current.text.push('$');
                             current.expanded = true;
                         }
-                        '\\' => current.text.push(chars.next()?),
+                        // Inside double quotes a backslash escapes only `$`,
+                        // a backquote, `"`, a backslash and a newline; before
+                        // anything else it is itself part of the word.
+                        '\\' => match chars.next()? {
+                            escaped @ ('$' | '`' | '"' | '\\') => current.text.push(escaped),
+                            '\n' => {}
+                            other => {
+                                current.text.push('\\');
+                                current.text.push(other);
+                            }
+                        },
                         other => current.text.push(other),
                     }
                 }
@@ -640,6 +650,8 @@ mod tests {
             "/opt/canary && /opt/canary; /opt/canary || /bin/true",
             "/opt/canary > out.txt",
             "/opt/canary &",
+            // Escapes the shell itself removes inside double quotes.
+            "\"/opt/canary\" \"a \\\"quoted\\\" \\$word\"",
         ] {
             assert!(shell_command_granted(command, &granted), "{command}");
         }
@@ -659,6 +671,9 @@ mod tests {
             "eval /opt/canary",
             "sh -c '/opt/canary'",
             "/bin/bash -lc /opt/canary",
+            // The shell keeps a backslash before an ordinary character in
+            // double quotes, so this names another executable.
+            "\"/opt/can\\ary\"",
             "$X",
             "\"$X\" arg",
             "X=1 /opt/canary",

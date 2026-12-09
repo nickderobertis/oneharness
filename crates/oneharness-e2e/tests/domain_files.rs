@@ -175,8 +175,8 @@ cacheable = true
     }
 
     /// Two areas open at once, running `first` and then `second` while both
-    /// are open; `first` closes before `second`. Each script sees its tag in
-    /// `$TAG`. Returns both closes' stderr and the second area's id.
+    /// are open; `first` closes before `second`. Returns both closes' stderr
+    /// and the second area's id.
     fn race(&self, first: &str, second: &str) -> (String, String, String) {
         let tag = self.races.get() + 1;
         self.races.set(tag);

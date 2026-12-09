@@ -1187,9 +1187,7 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
             .arg(world.path("oneharness.toml"))
             .args([
                 "--allowlist",
-                "--grant",
                 "Bash(/opt/sealed/canary:*)",
-                "--grant",
                 "Bash(/opt/sealed/bare)",
             ])
             .env("ONEHARNESS_DOMAIN", "alpha");
@@ -1221,4 +1219,19 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     assert!(asked(
         &json!({"tool_name": 7, "tool_input": {"command": "curl http://127.0.0.1:9"}})
     ));
+}
+
+#[test]
+fn an_allowlist_rule_the_grant_does_not_resolve_is_a_usage_error() {
+    let world = World::new("allowlist-usage");
+    for rule in ["Bash($UNRESOLVED:*)", "Bash($UNRESOLVED)"] {
+        let mut command = world.cli();
+        command
+            .args(["domain", "guard", "--format", "codex", "--config"])
+            .arg(world.path("oneharness.toml"))
+            .args(["--allowlist", rule]);
+        let output = piped(&mut command, &shell_call("/bin/true").to_string());
+        assert_eq!(output.status.code(), Some(2), "{rule}: {output:?}");
+        assert!(output.stdout.is_empty(), "{rule}: {output:?}");
+    }
 }

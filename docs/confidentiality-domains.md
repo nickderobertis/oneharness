@@ -366,7 +366,11 @@ so the settings ride the fresh configuration directory: Claude Code's
 `settings.json` holds the sandbox keys above plus `permissions.defaultMode =
 "dontAsk"`, the resolved rules as `permissions.allow`, `WebFetch` and
 `WebSearch` as `permissions.deny`, and `enableAllProjectMcpServers = false`;
-the Codex home holds the `config.toml` settings and guard hook above.
+the Codex home holds the `config.toml` settings and guard hook above, and
+declares the session's starting directory and its git worktree root
+untrusted projects, since `codex exec` otherwise trusts its directory itself
+and loads that project's `.codex/config.toml` (MCP servers included); a
+project the person enters after `cd`-ing elsewhere is Codex's own to trust.
 
 ### An annotated declaration
 

@@ -192,7 +192,11 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
 /// left to the sandbox and the boundary checks (`apply_patch` is held by the
 /// sandbox). A grant that does not resolve to rules grants nothing.
 fn allowlisted(tool: Option<&str>, tool_input: &serde_json::Value, grants: &[String]) -> bool {
-    if tool != Some("Bash") {
+    // A call naming no tool is no call the allowlist can place: refused.
+    let Some(tool) = tool.filter(|tool| !tool.is_empty()) else {
+        return false;
+    };
+    if tool != "Bash" {
         return true;
     }
     let Some(command) = tool_input.get("command") else {

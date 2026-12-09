@@ -299,6 +299,18 @@ pub fn escape(args: &[String]) -> Option<String> {
                 format!("{arg} danger-full-access")
             });
         }
+        // Codex applies feature switches after every config override, so one
+        // could turn off the hooks the guard runs through.
+        if arg == "--enable" || arg == "--disable" {
+            return Some(
+                format!("{arg} {}", next.unwrap_or_default())
+                    .trim_end()
+                    .to_string(),
+            );
+        }
+        if arg.starts_with("--enable=") || arg.starts_with("--disable=") {
+            return Some(arg.clone());
+        }
         let mode = match arg.as_str() {
             "--permission-mode" => next,
             other => other.strip_prefix("--permission-mode="),
@@ -626,7 +638,7 @@ mod tests {
 
     #[test]
     fn every_listed_escape_is_named() {
-        let cases: [(&[&str], &str); 18] = [
+        let cases: [(&[&str], &str); 20] = [
             (
                 &["--permission-mode=bypassPermissions"],
                 "--permission-mode=bypassPermissions",
@@ -640,6 +652,11 @@ mod tests {
                 "sandbox_workspace_write.writable_roots=[\"/\"]",
             ),
             (&["--config=features.hooks=false"], "features.hooks=false"),
+            (&["--disable", "hooks"], "--disable hooks"),
+            (
+                &["--enable=web_search_request"],
+                "--enable=web_search_request",
+            ),
             (
                 &["-c", "approval_policy=on-request"],
                 "approval_policy=on-request",

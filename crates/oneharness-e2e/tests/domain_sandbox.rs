@@ -659,6 +659,11 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
             vec!["-c", "features.hooks=false"],
             "features.hooks=false",
         ),
+        (
+            "codex:api-key",
+            vec!["--disable", "hooks"],
+            "--disable hooks",
+        ),
     ] {
         let mut extra = vec!["--"];
         extra.extend(args);
@@ -1033,5 +1038,163 @@ fn a_link_inside_a_declared_skill_is_refused_rather_than_followed() {
             "{harness}: {report}"
         );
     }
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// The mock turn each harness's sealed run accepts.
+fn accepted_turn(harness: &str) -> Vec<(&'static str, &'static str)> {
+    if harness.starts_with("claude-code") {
+        vec![
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            (
+                "MOCK_STDOUT",
+                r#"{"type":"result","result":"synthetic-reply"}"#,
+            ),
+        ]
+    } else {
+        vec![("MOCK_STDOUT", CODEX_TURN)]
+    }
+}
+
+#[test]
+fn a_sealed_childs_git_identity_is_the_environments_valid_value_and_never_an_invalid_one() {
+    let world = World::new("identity");
+    world.initialize();
+    // `domain exec`: an author the environment names wins over the host's
+    // git config; a committer name with a control character is not passed
+    // on, and an empty email is not either — neither falls back nor leaks.
+    let exec = world
+        .cli()
+        .args(["domain", "exec", "phi", "--config"])
+        .arg(world.config())
+        .args(["--", "env"])
+        .env("GIT_AUTHOR_NAME", "Env Author")
+        .env("GIT_COMMITTER_NAME", "bad\u{1}name")
+        .env("GIT_COMMITTER_EMAIL", "")
+        .output()
+        .unwrap();
+    assert!(exec.status.success(), "{exec:?}");
+    let seen = String::from_utf8_lossy(&exec.stdout);
+    let lines: Vec<&str> = seen.lines().collect();
+    assert!(lines.contains(&"GIT_AUTHOR_NAME=Env Author"), "{seen}");
+    assert!(
+        lines.contains(&"GIT_AUTHOR_EMAIL=sealed.author@example.test"),
+        "{seen}"
+    );
+    assert!(!seen.contains("GIT_COMMITTER_NAME="), "{seen}");
+    assert!(!seen.contains("GIT_COMMITTER_EMAIL="), "{seen}");
+    // A sealed run inheriting the same from its caller hands each harness
+    // the same: the valid value, and no invalid one.
+    let oh = binary("oneharness");
+    let config = world.config();
+    for harness in ["claude-code:api-key", "codex:api-key"] {
+        let _ = std::fs::remove_file(world.record());
+        let output = world.in_area(
+            &[
+                "env",
+                "GIT_AUTHOR_NAME=Run Author",
+                "GIT_COMMITTER_NAME=bad\u{1}name",
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                config.to_str().unwrap(),
+                "--prompt",
+                "p",
+                "--format",
+                "json",
+                "--harness",
+                harness,
+            ],
+            &accepted_turn(harness),
+        );
+        assert!(output.status.success(), "{harness}: {output:?}");
+        let records = world.records();
+        assert_eq!(records.len(), 1, "{harness}: {records:?}");
+        let env = &records[0]["env"];
+        assert_eq!(env["GIT_AUTHOR_NAME"], "Run Author", "{harness}: {env}");
+        assert_eq!(
+            env["GIT_AUTHOR_EMAIL"], "sealed.author@example.test",
+            "{harness}"
+        );
+        assert!(env.get("GIT_COMMITTER_NAME").is_none(), "{harness}: {env}");
+    }
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn a_declared_skill_that_cannot_be_read_refuses_the_sealed_session_before_spawn() {
+    let world = World::new("noskill");
+    world.initialize();
+    std::fs::remove_dir_all(world.path("skills/domain-two")).unwrap();
+    std::fs::write(world.path("skills/domain-two"), "not a directory\n").unwrap();
+    let oh = binary("oneharness");
+    let mock = binary("oneharness-mock-harness");
+    let config = world.config();
+    for harness in ["claude-code:api-key", "codex:api-key"] {
+        let run = world.sealed_run(&[harness], &[], &accepted_turn(harness));
+        assert_eq!(run.status.code(), Some(2), "{harness}: {run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("domain-two"),
+            "{harness}: {run:?}"
+        );
+        let exec = world.in_area(
+            &[
+                oh.to_str().unwrap(),
+                "domain",
+                "exec",
+                "phi",
+                "--config",
+                config.to_str().unwrap(),
+                "--harness",
+                harness,
+                "--",
+                mock.to_str().unwrap(),
+                "session",
+            ],
+            &[],
+        );
+        assert!(!exec.status.success(), "{harness}: {exec:?}");
+        assert!(world.records().is_empty(), "{harness} spawned a harness");
+    }
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn an_exec_session_whose_grant_does_not_resolve_is_refused_before_spawn() {
+    let world = World::new("nogrant");
+    // The Codex variant's grant names a command from a variable the variant
+    // unsets, so it resolves to nothing even though the caller sets it.
+    world.write_config(
+        &world.config(),
+        "allowed_tools = [\"Bash($SEALED_GRANT_BIN:*)\"]\nunset_env = [\"SEALED_GRANT_BIN\"]",
+    );
+    world.initialize();
+    let oh = binary("oneharness");
+    let mock = binary("oneharness-mock-harness");
+    let config = world.config();
+    let exec = world.in_area(
+        &[
+            "env",
+            "SEALED_GRANT_BIN=/opt/sealed/canary",
+            oh.to_str().unwrap(),
+            "domain",
+            "exec",
+            "phi",
+            "--config",
+            config.to_str().unwrap(),
+            "--harness",
+            "codex:api-key",
+            "--",
+            mock.to_str().unwrap(),
+            "session",
+        ],
+        &[],
+    );
+    assert_eq!(exec.status.code(), Some(2), "{exec:?}");
+    assert!(
+        String::from_utf8_lossy(&exec.stderr).contains("does not resolve"),
+        "{exec:?}"
+    );
+    assert!(world.records().is_empty());
     assert_eq!(world.live_areas(), 0);
 }

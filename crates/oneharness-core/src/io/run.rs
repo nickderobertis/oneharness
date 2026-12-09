@@ -2027,6 +2027,7 @@ fn run_inner(
                 );
                 job_env
                     .retain(|(key, _)| !crate::io::billing::SCRUBBED_ENV.contains(&key.as_str()));
+                env_remove.extend(crate::io::billing::unset_git_identity(&job_env));
             }
             if shared_model_catalog && sealed.is_none() {
                 let choice = model_catalog::resolve(&model_catalog::CatalogLaunch {

@@ -595,3 +595,47 @@ fn a_close_whose_record_is_missing_or_forged_seals_nothing_and_still_removes_the
     }
     assert_eq!(world.read_shared(), "kept\n");
 }
+
+#[test]
+fn a_link_or_directory_in_place_of_a_shared_file_is_refused_and_never_read() {
+    let world = World::new("links");
+    world.run(r#"printf 'kept\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    let stored = world.root().join("files/terms.yaml");
+    let before = std::fs::read(&stored).unwrap();
+    let elsewhere = world.path("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("terms.yaml"), format!("{CANARY}\n")).unwrap();
+    for (label, script) in [
+        (
+            "a link in place of the file",
+            format!(
+                r#"rm "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && ln -s '{}' "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+                elsewhere.join("terms.yaml").display()
+            ),
+        ),
+        (
+            "a directory in place of the file",
+            r#"rm "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && mkdir "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#
+                .to_string(),
+        ),
+        (
+            "a link in place of the files directory",
+            format!(
+                r#"mv "$ONEHARNESS_DOMAIN_FILES" "$_ONEHARNESS_DOMAIN_LIVE/moved" && ln -s '{}' "$ONEHARNESS_DOMAIN_FILES""#,
+                elsewhere.display()
+            ),
+        ),
+    ] {
+        let output = world.exec(&script).output().unwrap();
+        assert!(!output.status.success(), "{label}: {output:?}");
+        assert_eq!(world.live_areas(), 0, "{label}");
+        assert_eq!(std::fs::read(&stored).unwrap(), before, "{label}");
+        assert_eq!(world.stored(), ["terms.yaml"], "{label}");
+    }
+    // What the link pointed at is untouched, and never became the file.
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("terms.yaml")).unwrap(),
+        format!("{CANARY}\n")
+    );
+    assert_eq!(world.read_shared(), "kept\n");
+}

@@ -347,10 +347,18 @@ impl LiveArea {
             .map(|(name, read)| Some((binding.parse(&name)?, read)))
             .collect::<Option<Vec<_>>>()
             .ok_or(DomainError::Invalid)?;
+        // The directory a child can replace is read only as itself: a link
+        // in its place would have every file read through it.
+        let files_dir = self.files_dir();
+        match fs::symlink_metadata(&files_dir) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(DomainError::Invalid),
+        }
         let mut outcome = CloseOutcome::default();
         let _lock = binding.store.lock_files()?;
         for (name, read) in state {
-            let current = current_file(&self.files_dir().join(name.component()))?;
+            let current = current_file(&files_dir.join(name.component()))?;
             let (read_version, read_digest) = match &read {
                 Materialized::Absent => (None, None),
                 Materialized::Present { version, digest } => (Some(version), Some(digest)),

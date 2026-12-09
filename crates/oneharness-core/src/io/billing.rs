@@ -30,6 +30,17 @@ pub const GIT_IDENTITY_ENV: [&str; 4] = [
     "GIT_COMMITTER_EMAIL",
 ];
 
+/// The git identity variables a sealed child must not inherit: each one
+/// `env` (its sealed environment) does not set, because no valid value
+/// was found for it, so a rejected ambient value never reaches the child.
+pub(crate) fn unset_git_identity(env: &[(String, String)]) -> Vec<String> {
+    GIT_IDENTITY_ENV
+        .iter()
+        .filter(|name| !env.iter().any(|(key, _)| key == *name))
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
 /// The harnesses whose sealed credential this crate verifies under every
 /// billing. Codex is verified too, but only for an `api-key` domain
 /// ([`CODEX_API_KEY_HARNESS`]); every other registered harness, and Codex

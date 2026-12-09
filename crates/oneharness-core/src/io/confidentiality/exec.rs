@@ -161,8 +161,12 @@ impl Domain {
             }
         };
         let mut child = Command::new(program);
+        let unset_identity = crate::io::billing::unset_git_identity(&environment);
         child.args(arguments).envs(environment);
         for name in SCRUBBED_ENV.iter().chain(&UNSET_HOME_ENV) {
+            child.env_remove(name);
+        }
+        for name in unset_identity {
             child.env_remove(name);
         }
         let status = child.spawn().and_then(|mut child| loop {

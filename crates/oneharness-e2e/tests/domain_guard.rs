@@ -1176,3 +1176,37 @@ fn off_linux_a_codex_run_says_its_rules_and_guard_are_withheld() {
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert!(!argv.contains("features.hooks=true"), "{argv}");
 }
+
+#[test]
+fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_tool() {
+    let world = World::new("allowlist");
+    let asked = |payload: &Value| {
+        let mut command = world.cli();
+        command
+            .args(["domain", "guard", "--format", "codex", "--config"])
+            .arg(world.path("oneharness.toml"))
+            .args(["--allowlist", "--grant", "Bash(/opt/sealed/canary:*)"])
+            .env("ONEHARNESS_DOMAIN", "alpha");
+        let output = piped(&mut command, &payload.to_string());
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        denied(&String::from_utf8(output.stdout).unwrap(), &world)
+    };
+    // A granted executable runs; anything else in command position does not.
+    assert!(!asked(&shell_call("/opt/sealed/canary --flag")));
+    assert!(asked(&shell_call("curl http://127.0.0.1:9")));
+    // Another tool is the sandbox's to hold, not the allowlist's.
+    assert!(!asked(
+        &json!({"tool_name": "apply_patch", "tool_input": {"patch": "x"}})
+    ));
+    // A call naming no tool, or an empty one, is no call the allowlist can
+    // place: it is refused rather than passed as some other tool.
+    assert!(asked(
+        &json!({"tool_input": {"command": "curl http://127.0.0.1:9"}})
+    ));
+    assert!(asked(
+        &json!({"tool_name": "", "tool_input": {"command": "curl http://127.0.0.1:9"}})
+    ));
+    assert!(asked(
+        &json!({"tool_name": 7, "tool_input": {"command": "curl http://127.0.0.1:9"}})
+    ));
+}

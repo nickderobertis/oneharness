@@ -26,14 +26,18 @@
 //!                   before the handshake.
 //!   (`login --with-api-key`)  act like **`codex login`**: read the key from
 //!                   stdin, store `{"auth_mode":"apikey","OPENAI_API_KEY":key}`
-//!                   (MOCK_CODEX_LOGIN_AUTH, a JSON object, merged over it) in
-//!                   `$CODEX_HOME/auth.json`, append MOCK_CODEX_LOGIN_CONFIG to
-//!                   `$CODEX_HOME/config.toml`, write MOCK_CODEX_LOGIN_STDOUT /
+//!                   (MOCK_CODEX_LOGIN_AUTH, a JSON object, merged over it, a
+//!                   null removing its field; MOCK_CODEX_LOGIN_AUTH_RAW, the
+//!                   file's whole text instead) in `$CODEX_HOME/auth.json`,
+//!                   prepend MOCK_CODEX_LOGIN_CONFIG to `$CODEX_HOME/config.toml`
+//!                   (MOCK_CODEX_LOGIN_CONFIG_RAW, its whole text instead),
+//!                   write MOCK_CODEX_LOGIN_STDOUT /
 //!                   MOCK_CODEX_LOGIN_STDERR, append the argv as one JSON line
 //!                   to MOCK_CODEX_LOGIN_LOG, and exit MOCK_CODEX_LOGIN_EXIT
 //!                   (default 0); with MOCK_CODEX_LOGIN_AUTH_LINK the login is
-//!                   stored beside the home and `auth.json` links to it;
-//!                   nothing else is honoured
+//!                   stored beside the home and `auth.json` links to it,
+//!                   and MOCK_CODEX_LOGIN_CONFIG_LINK does the same for
+//!                   `config.toml`; nothing else is honoured
 //!   MOCK_CODEX_EXEC_COUNT  if set, one line is appended here by every
 //!                   invocation whose argv holds `exec` (a Codex turn)
 //!   MOCK_ARGV_FILE  if set, the received argv (one per line) is written here
@@ -355,6 +359,10 @@
 //!                              MOCK_ATTEMPT_FILE, fail this many app-server
 //!                              invocations with Codex's terminal
 //!                              `serverOverloaded` error before completing.
+//!   MOCK_CODEX_KEY_REJECTED    with MOCK_CODEX_APP_SERVER_LOG, answer every
+//!                              `turn/start` with an `error` notification
+//!                              naming `401` and `invalid_api_key` (a retry)
+//!                              and hold the turn open, logging KEY_REJECTED.
 //!   MOCK_CODEX_MODEL           with MOCK_CODEX_APP_SERVER_LOG, the model the
 //!                              `thread/start` / `thread/resume` response names
 //!                              (`ThreadStartResponse.model`, a required string
@@ -2537,6 +2545,20 @@ fn run_codex_app_server(log_path: &str) -> ! {
                     "method": "turn/started",
                     "params": {"threadId": thread, "turn": {"id": "mock-codex-turn", "status": "inProgress"}},
                 }));
+                // A key the provider refuses mid-turn: Codex reports each
+                // retry as an `error` notification and holds the turn open.
+                if mock_var_os("MOCK_CODEX_KEY_REJECTED").is_some() {
+                    send(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "error",
+                        "params": {
+                            "error": {"message": "unexpected status 401 Unauthorized: invalid_api_key"},
+                            "willRetry": true
+                        }
+                    }));
+                    append("KEY_REJECTED");
+                    continue;
+                }
                 if attempt.is_some_and(|attempt| attempt <= overload_attempts) {
                     if mock_var_os("MOCK_CODEX_OVERLOAD_AFTER_TOOL").is_some() {
                         for frame in
@@ -3243,23 +3265,39 @@ fn codex_login() -> ! {
         .map(|text| serde_json::from_str(&text).unwrap_or_default())
     {
         for (name, value) in extra {
-            auth[name] = value;
+            if value.is_null() {
+                auth.as_object_mut().map(|auth| auth.remove(&name));
+            } else {
+                auth[name] = value;
+            }
         }
     }
+    let auth = std::env::var("MOCK_CODEX_LOGIN_AUTH_RAW").unwrap_or_else(|_| auth.to_string());
     // MOCK_CODEX_LOGIN_AUTH_LINK: store the login beside the home and leave
     // `auth.json` a link to it, a file the sealed check must not follow.
     if std::env::var_os("MOCK_CODEX_LOGIN_AUTH_LINK").is_some() {
         let stored = home.with_extension("auth.json");
-        let _ = std::fs::write(&stored, auth.to_string());
+        let _ = std::fs::write(&stored, &auth);
         #[cfg(unix)]
         let _ = std::os::unix::fs::symlink(&stored, home.join("auth.json"));
     } else {
-        let _ = std::fs::write(home.join("auth.json"), auth.to_string());
+        let _ = std::fs::write(home.join("auth.json"), &auth);
+    }
+    let config = home.join("config.toml");
+    if let Ok(whole) = std::env::var("MOCK_CODEX_LOGIN_CONFIG_RAW") {
+        let _ = std::fs::write(&config, whole);
     }
     if let Ok(extra) = std::env::var("MOCK_CODEX_LOGIN_CONFIG") {
-        let config = home.join("config.toml");
         let existing = std::fs::read_to_string(&config).unwrap_or_default();
-        let _ = std::fs::write(config, format!("{extra}\n{existing}"));
+        let _ = std::fs::write(&config, format!("{extra}\n{existing}"));
+    }
+    // MOCK_CODEX_LOGIN_CONFIG_LINK: the overlay moved beside the home and
+    // `config.toml` left a link to it.
+    if std::env::var_os("MOCK_CODEX_LOGIN_CONFIG_LINK").is_some() {
+        let stored = home.with_extension("config.toml");
+        let _ = std::fs::rename(&config, &stored);
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(&stored, &config);
     }
     if let Ok(text) = std::env::var("MOCK_CODEX_LOGIN_STDOUT") {
         print!("{text}");

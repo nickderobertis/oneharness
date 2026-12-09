@@ -83,6 +83,7 @@ pub(crate) fn codex_stored_api_key(auth: &Value) -> Option<&str> {
 
 /// The Codex `config.toml` keys that would route a turn to another provider
 /// or endpoint, refused wherever they appear in the overlay (a profile's too).
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] This task's frozen plan contract names exactly these four keys as the refusal set, from spike-codex-api-key's reading of Codex's config; Codex ships no machine-readable config schema this crate could derive them from, and domain_codex refuses each one, top-level, in a profile and in an array of tables, through the built binary.
 pub(crate) const CODEX_ROUTING_KEYS: [&str; 4] = [
     "model_provider",
     "model_providers",

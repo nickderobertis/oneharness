@@ -142,7 +142,10 @@ pub struct HistoryWriter {
     /// harness identity in plan order until that candidate's run begins and
     /// sealed into its record there ([`Self::queue_preflight`]).
     preflights: std::sync::Mutex<
-        std::collections::BTreeMap<String, std::collections::VecDeque<serde_json::Value>>,
+        std::collections::BTreeMap<
+            HarnessIdentity,
+            std::collections::VecDeque<Vec<crate::io::billing::PreflightEvidence>>,
+        >,
     >,
 }
 
@@ -241,12 +244,16 @@ impl HistoryWriter {
     /// with what that process printed) to be sealed into the record of the
     /// next run [`Self::try_begin_harness_run`] begins for `harness_id`. An
     /// unsealed writer seals nothing, so it queues nothing either.
-    pub(crate) fn queue_preflight(&self, harness_id: &str, preflight: serde_json::Value) {
+    pub(crate) fn queue_preflight(
+        &self,
+        harness_id: &HarnessIdentity,
+        preflight: Vec<crate::io::billing::PreflightEvidence>,
+    ) {
         if self.sealed.is_some() {
             self.preflights
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(harness_id.to_string())
+                .entry(harness_id.clone())
                 .or_default()
                 .push_back(preflight);
         }
@@ -346,7 +353,7 @@ impl HistoryWriter {
             .preflights
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_mut(harness_id.as_str())
+            .get_mut(harness_id)
             .and_then(std::collections::VecDeque::pop_front);
         if let Some(preflight) = preflight {
             self.seal(

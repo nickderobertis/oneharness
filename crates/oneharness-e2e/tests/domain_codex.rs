@@ -288,11 +288,84 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
     let unreachable = KeyCheck::unreachable();
     // Each refusal at a key check answering 200 is one the stored login or
     // the overlay gives before the check is reached; the rest are the check's.
-    let cases: [Refusal<'_>; 12] = [
+    let cases: Vec<Refusal<'_>> = vec![
         (
             "linked login",
             &passing,
             &[("MOCK_CODEX_LOGIN_AUTH_LINK", "1")],
+        ),
+        (
+            "linked overlay",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_CONFIG_LINK", "1")],
+        ),
+        (
+            "malformed login",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH_RAW", "{\"auth_mode\": \"apikey\",")],
+        ),
+        (
+            "empty stored key",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"OPENAI_API_KEY":""}"#)],
+        ),
+        (
+            "missing stored key",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"OPENAI_API_KEY":null}"#)],
+        ),
+        (
+            "missing auth_mode",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", r#"{"auth_mode":null}"#)],
+        ),
+        (
+            "ChatGPT login method",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG_RAW",
+                "forced_login_method = \"chatgpt\"\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n",
+            )],
+        ),
+        (
+            "keyring store",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG_RAW",
+                "forced_login_method = \"api\"\ncli_auth_credentials_store = \"keyring\"\n[analytics]\nenabled = false\n",
+            )],
+        ),
+        (
+            "analytics on",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG_RAW",
+                "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = true\n",
+            )],
+        ),
+        (
+            "analytics unset",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG_RAW",
+                "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n",
+            )],
+        ),
+        (
+            "provider in a profile",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG_RAW",
+                "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n[profiles.synthetic]\nmodel_provider = \"synthetic\"\n",
+            )],
+        ),
+        (
+            "endpoint in an array of tables",
+            &passing,
+            &[(
+                "MOCK_CODEX_LOGIN_CONFIG_RAW",
+                "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n[[synthetic]]\nopenai_base_url = \"http://127.0.0.1:1/v1\"\n",
+            )],
         ),
         (
             "unreadable overlay",
@@ -384,6 +457,33 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
 }
 
 #[test]
+fn a_login_with_emptied_tokens_still_bills_its_key() {
+    // A key login may carry a `tokens` with nothing in it; only a non-empty
+    // token is a ChatGPT login's.
+    let world = World::new("emptied");
+    let passing = KeyCheck::answering(200, "{}");
+    for (count, emptied) in [
+        r#"{"tokens":null}"#,
+        r#"{"tokens":{}}"#,
+        r#"{"tokens":{"id_token":"","access_token":null,"account":{},"scopes":[]}}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = world.run(
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH", emptied)],
+            &["--format", "json"],
+        );
+        let ran = result(&output);
+        assert_eq!(ran["status"], "ok", "{emptied}: {output:?}");
+        assert!(ran["failure_kind"].is_null(), "{emptied}");
+        assert_eq!(world.execs(), count + 1, "{emptied}");
+    }
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
 fn print_command_plans_a_sealed_codex_turn_without_logging_in() {
     let world = World::new("planned");
     let passing = KeyCheck::answering(200, "{}");
@@ -472,6 +572,32 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
         .contains("turn/start"));
 }
 
+#[test]
+fn a_key_rejected_inside_a_controlled_turn_stops_it_and_ends_billing() {
+    // The app-server reports a refused key as an `error` notification while
+    // Codex keeps retrying; the turn is held open, so only the gate ends it.
+    let world = World::new("control-revoked");
+    let passing = KeyCheck::answering(200, "{}");
+    let frames = world.path("frames.log");
+    let output = world.run(
+        &passing,
+        &[
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_KEY_REJECTED", "1"),
+        ],
+        &["--format", "json", "--control", "--session", "revoked-turn"],
+    );
+    let ended = result(&output);
+    assert_eq!(ended["failure_kind"], "billing", "{output:?}");
+    assert_eq!(ended["status"], "nonzero", "{ended}");
+    assert!(ended["duration_ms"].as_u64().unwrap() < 30_000, "{ended}");
+    assert!(std::fs::read_to_string(&frames)
+        .unwrap()
+        .contains("KEY_REJECTED"));
+    assert!(!world.path("later-spawned").exists());
+    assert_eq!(world.live_areas(), 0);
+}
+
 /// Every file under `path`, with its content.
 fn listing(path: &Path) -> std::collections::BTreeMap<PathBuf, String> {
     let mut found = std::collections::BTreeMap::new();
@@ -493,6 +619,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
     let world = World::new("canaries");
     // The key check's client writes a canary to stderr before it runs, so
     // its stderr is a channel this journey can watch.
+    // llmlint: ignore-block[e2e_not_mocked] The criterion needs a canary on the key check's stderr, and the real curl run `--silent` against a real stub writes none; this wrapper only prepends one line and then execs the real curl, which still makes the real request the stub answers.
     let client = world.path("client");
     std::fs::create_dir(&client).unwrap();
     let real =
@@ -507,6 +634,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
     )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // llmlint: ignore-end[e2e_not_mocked]
     let path = format!(
         "{}:{}",
         client.display(),

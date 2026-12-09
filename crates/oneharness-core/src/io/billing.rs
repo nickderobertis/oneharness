@@ -126,7 +126,7 @@ pub(crate) fn prepare_in(
     project: &std::path::Path,
     explicit: &[(String, String)],
     bin: Option<&str>,
-    evidence: &mut Vec<serde_json::Value>,
+    evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<Vec<(String, String)>, BillingFailure> {
     let variant = identity.as_str();
     let (harness, name) = (identity.base(), identity.variant().ok_or(BillingFailure)?);
@@ -243,11 +243,12 @@ fn log_codex_in(
     home: &std::path::Path,
     env: &[(String, String)],
     key: &str,
-    evidence: &mut Vec<serde_json::Value>,
+    evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
     use crate::io::runner::{run_job, Job};
     std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY).map_err(|_| BillingFailure)?;
     let job = Job {
+        // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] `codex login --with-api-key` with the key on stdin is the login spike-codex-api-key ran against the real CLI and this task's contract fixes; the real CLI is reachable only in the paid live suite, and the mock answers only this exact argv, so any change here fails every domain_codex journey.
         argv: vec![bin.into(), "login".into(), "--with-api-key".into()],
         cwd: Some(home.to_path_buf()),
         env: env.to_vec(),
@@ -260,7 +261,7 @@ fn log_codex_in(
         stdin: Some(format!("{key}\n")),
     };
     let capture = run_job(&job);
-    seal_evidence(domain, "login", &capture, evidence)?;
+    seal_evidence(domain, PreflightStep::Login, &capture, evidence)?;
     if capture.exit_code == Some(0) {
         Ok(())
     } else {
@@ -294,16 +295,41 @@ fn codex_stored_login(home: &std::path::Path) -> Result<String, BillingFailure> 
         .ok_or(BillingFailure)
 }
 
+/// Which billing preflight process a [`PreflightEvidence`] captured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PreflightStep {
+    /// `codex login --with-api-key` into the sealed home.
+    Login,
+    /// The prompt-less authenticated `GET /v1/models`.
+    KeyCheck,
+}
+
+/// One billing preflight process and everything it printed: content that
+/// is sealed in the domain record and never read anywhere else.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PreflightEvidence {
+    pub(crate) step: PreflightStep,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    pub(crate) error: Option<String>,
+}
+
 /// Seal a preflight process's whole capture under the domain's `billing`
 /// records, and hand it to `evidence`: the domain record is the only place
 /// its output may be read.
 fn seal_evidence(
     domain: &Domain,
-    step: &str,
+    step: PreflightStep,
     capture: &crate::domain::report::Capture,
-    evidence: &mut Vec<serde_json::Value>,
+    evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
-    let record = serde_json::json!({"step":step,"stdout":capture.stdout,"stderr":capture.stderr,"error":capture.error});
+    let record = PreflightEvidence {
+        step,
+        stdout: capture.stdout.clone(),
+        stderr: capture.stderr.clone(),
+        error: capture.error.clone(),
+    };
     let bytes = serde_json::to_vec(&record).map_err(|_| BillingFailure)?;
     evidence.push(record);
     domain
@@ -318,7 +344,7 @@ fn seal_evidence(
 fn check_anthropic_key(
     domain: &Domain,
     key: &str,
-    evidence: &mut Vec<serde_json::Value>,
+    evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
     // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the prompt-less GET /v1/models preflight; https://platform.claude.com/docs/en/api/models/list is the provider source, and domains_billing observes the real HTTP request without a credentialed live probe.
     let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
@@ -339,7 +365,7 @@ fn check_anthropic_key(
 fn check_openai_key(
     domain: &Domain,
     key: &str,
-    evidence: &mut Vec<serde_json::Value>,
+    evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
     // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] spike-codex-api-key's measured predicate (its key_check, 200 in 856 ms) is this request; https://platform.openai.com/docs/api-reference/models/list is the provider source, and domain_codex observes the real HTTP request at a local stub.
     let url = std::env::var("ONEHARNESS_CODEX_KEY_CHECK_URL")
@@ -360,7 +386,7 @@ fn check_key(
     domain: &Domain,
     url: &str,
     headers: &[&str],
-    evidence: &mut Vec<serde_json::Value>,
+    evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
     use crate::io::runner::{run_job, Job};
     use std::time::Duration;
@@ -406,7 +432,7 @@ fn check_key(
         stdin: Some(config),
     };
     let capture = run_job(&job);
-    seal_evidence(domain, "key-check", &capture, evidence)?;
+    seal_evidence(domain, PreflightStep::KeyCheck, &capture, evidence)?;
     if capture.exit_code == Some(0) && capture.stdout.ends_with("\n200") {
         Ok(())
     } else {
@@ -474,5 +500,26 @@ impl LiveArea {
             return Err(BillingFailure);
         }
         visit(&root, agrees)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The documented overlay is the one a sealed Codex home is given, byte
+    /// for byte, and the one the post-login check accepts.
+    #[test]
+    fn the_documented_codex_overlay_is_the_one_written() {
+        let docs = include_str!("../../../../docs/confidentiality-domains.md");
+        let block = docs
+            .split_once("API-key overlay:\n\n```toml\n")
+            .and_then(|(_, rest)| rest.split_once("```"))
+            .map(|(block, _)| block)
+            .expect("docs/confidentiality-domains.md documents the Codex overlay");
+        assert_eq!(block, CODEX_API_KEY_OVERLAY);
+        assert!(crate::domain::billing::codex_overlay_is_api_key_only(
+            &CODEX_API_KEY_OVERLAY.parse().unwrap()
+        ));
     }
 }

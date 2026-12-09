@@ -1326,13 +1326,14 @@ fn run_inner(
         let jobs_before = jobs.len();
         let resolved = detect::resolve_named(spec, selected_id, &overrides);
         let mut preflight = Vec::new();
+        let identity = selected_id.parse::<HarnessIdentity>().ok();
         let billing_env = sealed.map(|sealed| {
-            let identity = selected_id
-                .parse::<HarnessIdentity>()
-                .map_err(|_| crate::domain::billing::BillingFailure)?;
+            let identity = identity
+                .as_ref()
+                .ok_or(crate::domain::billing::BillingFailure)?;
             crate::io::billing::prepare_in(
                 &sealed.domain,
-                &identity,
+                identity,
                 &sealed.live,
                 if args.print_command {
                     crate::io::billing::CredentialCheck::Planned
@@ -1345,8 +1346,10 @@ fn run_inner(
                 &mut preflight,
             )
         });
-        if let (Some(writer), false) = (&history_writer, preflight.is_empty()) {
-            writer.queue_preflight(selected_id, serde_json::Value::Array(preflight));
+        if let (Some(writer), Some(identity), false) =
+            (&history_writer, &identity, preflight.is_empty())
+        {
+            writer.queue_preflight(identity, preflight);
         }
         // A sealed Codex home is the only home its turn may read a login from:
         // an overlay links it, never the user's own.

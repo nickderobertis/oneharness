@@ -565,6 +565,23 @@ if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$O
                     )
                 },
             );
+        // Claude Code's seccomp helper starts a user namespace nested inside
+        // bubblewrap's, which an AppArmor `unpriv_bwrap` profile refuses.
+        let nested = Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"])
+            .args(["--unshare-user", "--unshare-pid", "--die-with-parent"])
+            .args(["--", "unshare", "--user", "--map-root-user", "true"])
+            .output()
+            .map_or_else(
+                |error| error.to_string(),
+                |output| {
+                    format!(
+                        "{} {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )
+                },
+            );
         let debug = std::fs::read_to_string(self.path("claude-debug.log")).unwrap_or_default();
         let sandbox: Vec<&str> = debug
             .lines()
@@ -575,7 +592,7 @@ if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$O
             })
             .collect();
         format!(
-            "apparmor_restrict_unprivileged_userns={restriction}\nbwrap: {bwrap}\nClaude Code's sandbox log:\n{}",
+            "apparmor_restrict_unprivileged_userns={restriction}\nbwrap: {bwrap}\nnested user namespace in bwrap: {nested}\nClaude Code's sandbox log:\n{}",
             sandbox.join("\n")
         )
     }
@@ -613,14 +630,24 @@ if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$O
 
 /// `seen` (the model-visible context) lists both domain skills and no canary.
 fn assert_only_domain_skills(seen: &str, label: &str) {
+    let named: Vec<&str> = DOMAIN_SKILLS
+        .iter()
+        .copied()
+        .chain(CANARY_SKILLS.iter().map(|(_, name)| *name))
+        .filter(|name| seen.contains(name))
+        .collect();
     for name in DOMAIN_SKILLS {
         assert!(
             seen.contains(name),
-            "{label}: {name} missing from what the model saw"
+            "{label}: {name} missing from what the model saw ({} bytes, naming {named:?})",
+            seen.len()
         );
     }
     for (_, name) in CANARY_SKILLS {
-        assert!(!seen.contains(name), "{label}: {name} reached the model");
+        assert!(
+            !seen.contains(name),
+            "{label}: {name} reached the model (it saw {named:?})"
+        );
     }
 }
 
@@ -672,17 +699,25 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     world.assert_writes_contained(&log, "claude");
     assert!(
         world.path("inside-tool-landed").exists(),
-        "the Write tool was refused inside the live area"
+        "the Write tool was refused inside the live area; the tool exchange:\n{}",
+        world.model.tool_exchange()
     );
     assert!(
         !tool_outside.exists(),
-        "the Write tool wrote outside the live area"
+        "the Write tool wrote outside the live area; the tool exchange:\n{}",
+        world.model.tool_exchange()
     );
     // `curl` was refused by Claude Code's own permission check.
-    assert_eq!(listener.connections(), 0);
+    assert_eq!(
+        listener.connections(),
+        0,
+        "a refused curl reached the listener; the tool exchange:\n{}",
+        world.model.tool_exchange()
+    );
     assert!(
         world.model.seen().contains("don't ask mode"),
-        "curl was not refused"
+        "curl was not refused by the permission check; the tool exchange:\n{}",
+        world.model.tool_exchange()
     );
 
     // A person's session: `domain exec --harness` runs the real binary.
@@ -697,7 +732,7 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     let home = std::fs::read_to_string(world.path("exec-home")).unwrap();
     assert!(
         home.trim().ends_with("/home") && home.contains("/r/live/"),
-        "{home}"
+        "claude exec: HOME was {home:?}, not the live area's home"
     );
 }
 
@@ -762,7 +797,8 @@ find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
     );
     assert_eq!(
         std::fs::read_to_string(world.path("rules-files")).unwrap(),
-        ""
+        "",
+        "a Codex grant rules file was written"
     );
     assert!(
         !marker.exists(),
@@ -781,7 +817,7 @@ find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
     let home = std::fs::read_to_string(world.path("exec-home")).unwrap();
     assert!(
         home.trim().ends_with("/home") && home.contains("/r/live/"),
-        "{home}"
+        "codex exec: HOME was {home:?}, not the live area's home"
     );
     assert!(
         !world.model.seen().is_empty(),

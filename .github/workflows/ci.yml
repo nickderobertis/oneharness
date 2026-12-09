@@ -207,6 +207,24 @@ jobs:
         run: |
           sudo apt-get install -y -q bubblewrap socat || { sudo apt-get update -q && sudo apt-get install -y -q bubblewrap socat; }
           npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.172.0
+      # Claude Code's sandbox runs its seccomp helper in a user namespace
+      # nested inside bubblewrap's. Ubuntu 26.04 loads AppArmor's
+      # bwrap-userns-restrict, whose `unpriv_bwrap` confines every bubblewrap
+      # child with `deny capability`, so that helper's setgroups write is
+      # refused and every sandboxed command fails (closed). The sysctl above
+      # does not lift it; unloading the profile does, and the probe proves a
+      # nested namespace now starts before the journeys rely on one.
+      # llmlint: ignore-block[least_privilege_grants] An ephemeral single-tenant runner whose steps already hold passwordless root gains nothing from the profile; the probe is the step's own end-to-end proof.
+      - name: Permit bubblewrap's nested namespaces (Claude Code's sandbox)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
+          fi
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user --unshare-pid --die-with-parent \
+            -- unshare --user --map-root-user true \
+            || { echo "::error::bubblewrap cannot start a nested user namespace, so Claude Code's sandbox cannot run here" >&2; exit 1; }
+      # llmlint: ignore-end[least_privilege_grants]
       - name: Skill isolation (just skill-isolation)
         if: matrix.os == 'ubuntu-latest'
         run: just skill-isolation

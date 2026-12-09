@@ -946,6 +946,66 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         );
         ended_sandbox(&codex, marker);
     }
+    // Codex saying it only in its JSON events: an `error` or `turn.failed`
+    // event, or a command item's output, with nothing on stderr.
+    let marker = oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE[1];
+    for (label, stdout, exit) in [
+        (
+            "codex error event",
+            format!(r#"{{"type":"error","message":"{marker}: bwrap"}}"#),
+            "1",
+        ),
+        (
+            "codex turn.failed event",
+            format!(r#"{{"type":"turn.failed","error":{{"message":"{marker}: bwrap"}}}}"#),
+            "1",
+        ),
+        (
+            "codex command output",
+            format!(
+                r#"{{"type":"item.completed","item":{{"type":"command_execution","aggregated_output":"{marker}: bwrap","exit_code":1}}}}"#
+            ),
+            "0",
+        ),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let codex = world.sealed_run(
+            &["codex:api-key", "codex:later"],
+            &[],
+            &[("MOCK_STDOUT", &stdout), ("MOCK_EXIT", exit)],
+        );
+        ended_sandbox(&codex, label);
+    }
+    // The model's own text quoting a marker is no report: the turn is ok.
+    let quoted_codex = format!(
+        r#"{{"type":"item.completed","item":{{"type":"agent_message","text":"it said {marker}"}}}}"#
+    );
+    let quoted_claude = format!(
+        r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"it said {}"}}]}}}}
+{{"type":"result","result":"it said {}"}}"#,
+        oneharness_core::domain::sandbox::CLAUDE_SANDBOX_FAILED,
+        oneharness_core::domain::sandbox::CLAUDE_SANDBOX_FAILED
+    );
+    for (harness, stdout) in [
+        ("codex:api-key", quoted_codex.as_str()),
+        ("claude-code:api-key", quoted_claude.as_str()),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let quoted = world.sealed_run(
+            &[harness],
+            &[],
+            &[
+                ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+                ("MOCK_STDOUT", stdout),
+            ],
+        );
+        let report = report(&quoted);
+        assert_eq!(report["results"][0]["status"], "ok", "{harness}: {report}");
+        assert!(
+            report["results"][0]["failure_kind"].is_null(),
+            "{harness}: a quoted marker read as a sandbox failure: {report}"
+        );
+    }
     // A current release runs.
     let current = world.sealed_run(
         &["claude-code:api-key"],
@@ -1556,6 +1616,8 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
         "/opt/sealed/canary a\n/opt/sealed/canary b",
         "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
         "/opt/sealed/canary '$HOME' x=1",
+        // Pattern, tilde and brace characters quoted or escaped are literal.
+        "/opt/sealed/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
         // A granted shell runs a literal script.
         "/bin/sh /opt/sealed/script.sh -c",
     ] {
@@ -1577,6 +1639,14 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
         "/opt/sealed/canary >(curl http://127.0.0.1:9)",
         "/opt/sealed/canary \"${X@P}\"",
         "/opt/sealed/canary ${X:$Y}",
+        // Unquoted, a pathname pattern, tilde or brace expands into other
+        // text: a granted shell would run whatever script the glob names.
+        "/bin/sh /opt/sealed/*.sh",
+        "/bin/sh /opt/sealed/scrip?.sh",
+        "/opt/sealed/canary [ab]",
+        "/opt/sealed/canary ~",
+        "/opt/sealed/canary ~root/x",
+        "/opt/sealed/canary a{b,c}",
         // A subshell or group, and a malformed quote or operator.
         "( /opt/sealed/canary )",
         "{ /opt/sealed/canary; }",

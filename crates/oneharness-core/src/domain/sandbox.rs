@@ -643,7 +643,12 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<String>>> {
                 }
                 commands.push(Vec::new());
             }
-            c if c.is_whitespace() => finish(&mut word, &mut commands),
+            ' ' | '\t' => finish(&mut word, &mut commands),
+            // The shell splits words on a space or tab alone: any other
+            // unquoted whitespace or control character (a carriage return, a
+            // no-break space) stays inside the word it names, so it is refused
+            // rather than read as a split the shell would not make.
+            c if c.is_whitespace() || c.is_control() => return None,
             other => word.get_or_insert_with(String::new).push(other),
         }
     }
@@ -776,6 +781,12 @@ mod tests {
             "/opt/canary \"unclosed",
             "/opt/canary && && /opt/canary",
             "canary",
+            // Whitespace the shell keeps inside a word: each names another
+            // executable than the granted one.
+            "/opt/canary\u{a0}suffix",
+            "/opt/canary\rsuffix",
+            "/opt/canary\u{b}suffix",
+            "/opt/canary\u{2003}x",
         ] {
             assert!(!granted(command, &granted_rules), "{command}");
         }

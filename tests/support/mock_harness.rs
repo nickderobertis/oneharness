@@ -3162,7 +3162,16 @@ fn in_live_work(plan: &str) -> ! {
             .to_string()
     };
     for (path, content) in plan["files"].as_object().into_iter().flatten() {
-        let path = work.join(path);
+        // Only a relative path of plain components stays inside `work`.
+        let relative = std::path::Path::new(path);
+        if path.is_empty()
+            || !relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            refuse("MOCK_IN_LIVE_WORK files must be relative paths inside the area");
+        }
+        let path = work.join(relative);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }

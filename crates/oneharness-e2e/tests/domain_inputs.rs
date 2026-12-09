@@ -169,9 +169,15 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
         .expect("the harness was handed a native system file");
     assert_eq!(delivered["contents"], "system-file-canary");
     let path = PathBuf::from(delivered["path"].as_str().unwrap());
-    let live = sealed.root.canonicalize().unwrap().join("live");
+    // …spelled as the domain itself resolves its root, on every platform.
+    let config: oneharness_core::domain::config::FileConfig =
+        toml::from_str(&std::fs::read_to_string(&sealed.config).unwrap()).unwrap();
+    let domain = oneharness_core::io::confidentiality::Domain::from_config(&config)
+        .unwrap()
+        .unwrap();
+    let live = domain.root().join("live");
     assert!(
-        path.starts_with(sealed.root.join("live")) || path.starts_with(&live),
+        path.starts_with(&live),
         "{} is outside the live area",
         path.display()
     );

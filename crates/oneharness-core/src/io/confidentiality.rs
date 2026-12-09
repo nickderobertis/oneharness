@@ -278,8 +278,8 @@ impl Domain {
                 return Err(DomainError::Invalid);
             }
         }
-        let base = fs::canonicalize(self.root.join("live")).map_err(|_| DomainError::Invalid)?;
-        let resolved = fs::canonicalize(path).map_err(|_| DomainError::Invalid)?;
+        let base = resolved(&self.root.join("live"));
+        let resolved = resolved(path);
         if resolved.parent() != Some(base.as_path()) || !resolved.is_dir() {
             return Err(DomainError::Invalid);
         }

@@ -6881,7 +6881,6 @@ const PLANNED_ISOLATION: &str = "<domain-settings>";
 /// The flags that have `spec`'s harness load a hooks file nobody reviewed:
 /// the registry's probe-verified opt-in for the mock hook, reused for the
 /// guard, each flag with the value that follows it.
-#[cfg(target_os = "linux")]
 fn hook_flags(spec: &HarnessSpec) -> Vec<&'static [&'static str]> {
     let Some(MockDelivery::ProjectHooks { extra_args }) = spec.mock_delivery else {
         return Vec::new();

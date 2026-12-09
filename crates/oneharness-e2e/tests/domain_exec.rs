@@ -76,6 +76,12 @@ cleared_domains = ["priv"]
 [harness.claude-code.variant.subscription]
 billing = "subscription"
 [harness.codex.variant.api-key]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["priv"]
+env = {{ OPENAI_API_KEY = "openai-variant-key" }}
+[harness.codex.variant.keyless]
+bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["priv"]
 [env]
@@ -130,7 +136,11 @@ LLVM_PROFILE_FILE = '{profile}'
                 command.env_remove(&*key);
             }
         }
-        command.env_remove("ANTHROPIC_API_KEY");
+        // An ambient key or Codex home must never reach a sealed preflight:
+        // every key a journey bills is one it names.
+        for name in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_HOME"] {
+            command.env_remove(name);
+        }
         command.current_dir(&*self.dir);
         command
     }
@@ -439,13 +449,10 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     // `billing`, with the stand-in never started.
     let (refusing, refused) = key_check(Some(401));
     let (unreachable, _) = key_check(None);
-    // So does a cleared Codex variant, whose credential check is not this
-    // change's: it is refused rather than run unverified.
     for (variant, url) in [
         ("claude-code:keyless", &url),
         ("claude-code:api-key", &refusing),
         ("claude-code:api-key", &unreachable),
-        ("codex:api-key", &url),
     ] {
         let mut envs = ambient.to_vec();
         envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", url));
@@ -455,6 +462,80 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     }
     refused.unwrap().join().unwrap();
     assert!(!world.path("claude-env").exists());
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
+    let world = World::new("codex");
+    let codex = world.script(
+        "codex",
+        &format!(
+            "env > '{}'\nls -A \"$CODEX_HOME\" > '{}'\ncat \"$CODEX_HOME/auth.json\" > '{}'",
+            world.path("codex-env").display(),
+            world.path("home-entries").display(),
+            world.path("auth.json").display()
+        ),
+    );
+    let ambient = [
+        ("CODEX_API_KEY", "scrubbed-marker"),
+        ("CODEX_ACCESS_TOKEN", "scrubbed-marker"),
+        ("OPENAI_BASE_URL", "scrubbed-marker"),
+    ];
+    let logins = world.path("logins.jsonl");
+
+    // The key check answers 200 for the key the login stored: the stand-in
+    // runs with the variant's key, logged into a Codex home of its own.
+    let (url, served) = key_check(Some(200));
+    let mut envs = ambient.to_vec();
+    envs.push(("ONEHARNESS_CODEX_KEY_CHECK_URL", &url));
+    envs.push(("MOCK_CODEX_LOGIN_LOG", logins.to_str().unwrap()));
+    let output = world.exec(&["--harness", "codex:api-key"], &[&codex], &envs);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(served
+        .unwrap()
+        .join()
+        .unwrap()
+        .contains("authorization: bearer openai-variant-key"));
+    let env = world.recorded_env("codex-env");
+    let area = PathBuf::from(&env["_ONEHARNESS_DOMAIN_LIVE"]);
+    assert_eq!(env["OPENAI_API_KEY"], "openai-variant-key");
+    assert!(Path::new(&env["CODEX_HOME"]).starts_with(area.join("harness")));
+    assert_eq!(world.lines("home-entries"), ["auth.json", "config.toml"]);
+    let auth: Value = serde_json::from_str(&world.lines("auth.json")[0]).unwrap();
+    assert_eq!(auth["auth_mode"], "apikey");
+    assert_eq!(auth["OPENAI_API_KEY"], "openai-variant-key");
+    for scrubbed in oneharness_core::io::billing::SCRUBBED_ENV {
+        assert!(!env.contains_key(scrubbed), "{scrubbed}");
+    }
+    // The key reached the login on stdin, never its argv.
+    let login = std::fs::read_to_string(&logins).unwrap();
+    assert_eq!(login.lines().count(), 1, "{login}");
+    assert!(login.contains("--with-api-key") && !login.contains("openai-variant-key"));
+    assert_eq!(world.live_areas(), 0);
+    std::fs::remove_file(world.path("codex-env")).unwrap();
+
+    // A missing key, a refused key and an unreachable key check each end
+    // `billing`, with the stand-in never started.
+    let (refusing, refused) = key_check(Some(401));
+    let (unreachable, _) = key_check(None);
+    for (variant, url) in [
+        ("codex:keyless", &url),
+        ("codex:api-key", &refusing),
+        ("codex:api-key", &unreachable),
+    ] {
+        let mut envs = ambient.to_vec();
+        envs.push(("ONEHARNESS_CODEX_KEY_CHECK_URL", url));
+        let output = world.exec(&["--harness", variant], &[&codex], &envs);
+        assert_eq!(output.status.code(), Some(1), "{variant} {url}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("billing"));
+    }
+    assert!(refused
+        .unwrap()
+        .join()
+        .unwrap()
+        .contains("authorization: bearer openai-variant-key"));
+    assert!(!world.path("codex-env").exists());
     assert_eq!(world.live_areas(), 0);
 }
 

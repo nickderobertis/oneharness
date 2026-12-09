@@ -59,3 +59,146 @@ pub(crate) fn claude_route_does_not_contradict_subscription(event: &Value) -> bo
     }
     true
 }
+
+/// The stored OpenAI key of a Codex `auth.json` that logs in by API key alone:
+/// `auth_mode` `apikey`, a non-empty `OPENAI_API_KEY`, and no non-empty
+/// `tokens` (a ChatGPT login's). Anything else, absent fields included, is
+/// no evidence and yields `None`.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The auth.json fields are the store a real `codex login --with-api-key` writes, which Codex publishes no schema for; the domain_codex journeys replay a passing store and each refused shape through the real binary.
+pub(crate) fn codex_stored_api_key(auth: &Value) -> Option<&str> {
+    let empty_tokens = match auth.get("tokens") {
+        None | Some(Value::Null) => true,
+        Some(Value::Object(tokens)) => tokens.values().all(|value| match value {
+            Value::Null => true,
+            Value::String(text) => text.is_empty(),
+            Value::Object(map) => map.is_empty(),
+            Value::Array(items) => items.is_empty(),
+            _ => false,
+        }),
+        Some(_) => false,
+    };
+    let key = auth.get("OPENAI_API_KEY")?.as_str()?;
+    (auth.get("auth_mode")? == "apikey" && empty_tokens && !key.is_empty()).then_some(key)
+}
+
+/// The Codex `config.toml` keys that would route a turn to another provider
+/// or endpoint, refused wherever they appear in the overlay (a profile's too).
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Codex ships no machine-readable config schema this crate could derive these keys from, so the list is written out once here and read by every caller, and domain_codex refuses each one, top-level, in a profile and in an array of tables, through the built binary.
+pub(crate) const CODEX_ROUTING_KEYS: [&str; 4] = [
+    "model_provider",
+    "model_providers",
+    "chatgpt_base_url",
+    "openai_base_url",
+];
+
+/// Whether a sealed Codex home's `config.toml` holds the API-key overlay
+/// (`forced_login_method = "api"`, `cli_auth_credentials_store = "file"`,
+/// `[analytics] enabled = false`) and no [`CODEX_ROUTING_KEYS`] entry.
+pub(crate) fn codex_overlay_is_api_key_only(config: &toml::Table) -> bool {
+    // Every table at any depth, arrays of arrays included.
+    fn routes(table: &toml::Table) -> bool {
+        table
+            .iter()
+            .any(|(key, value)| CODEX_ROUTING_KEYS.contains(&key.as_str()) || nested(value))
+    }
+    fn nested(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(table) => routes(table),
+            toml::Value::Array(items) => items.iter().any(nested),
+            _ => false,
+        }
+    }
+    config
+        .get("forced_login_method")
+        .and_then(toml::Value::as_str)
+        == Some("api")
+        && config
+            .get("cli_auth_credentials_store")
+            .and_then(toml::Value::as_str)
+            == Some("file")
+        && config
+            .get("analytics")
+            .and_then(|analytics| analytics.get("enabled"))
+            .and_then(toml::Value::as_bool)
+            == Some(false)
+        && !routes(config)
+}
+
+/// Whether one line of a Codex turn's stream says the provider refused its
+/// key: an `error` or `turn.failed` event (or the app-server's `error`
+/// notification) naming `401` or `invalid_api_key`. A key revoked after the
+/// pre-spawn check surfaces here first, while Codex is still retrying.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The event shapes are those of a real `codex exec --json` turn on a refused key, which Codex publishes no schema for; that turn is checked in as crates/oneharness-e2e/tests/fixtures/codex-invalid-key.stdout.jsonl, which the domain_codex journey replays through the real runner.
+pub(crate) fn codex_event_rejects_key(event: &Value) -> bool {
+    let failure = match (event["type"].as_str(), event["method"].as_str()) {
+        (Some("error"), _) => &event["message"],
+        (Some("turn.failed"), _) => &event["error"],
+        (_, Some("error")) => &event["params"],
+        _ => return false,
+    };
+    let text = failure.to_string();
+    text.contains("401") || text.contains("invalid_api_key")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_stored_login_is_an_api_key_only_with_a_key_and_no_tokens() {
+        let key = json!({"auth_mode": "apikey", "OPENAI_API_KEY": "k", "tokens": null});
+        assert_eq!(codex_stored_api_key(&key), Some("k"));
+        let emptied =
+            json!({"auth_mode": "apikey", "OPENAI_API_KEY": "k", "tokens": {"id_token": ""}});
+        assert_eq!(codex_stored_api_key(&emptied), Some("k"));
+        for refused in [
+            json!({"auth_mode": "chatgpt", "OPENAI_API_KEY": "k"}),
+            json!({"auth_mode": "apikey", "OPENAI_API_KEY": ""}),
+            json!({"auth_mode": "apikey"}),
+            json!({"auth_mode": "apikey", "OPENAI_API_KEY": "k", "tokens": {"access_token": "t"}}),
+            json!({"auth_mode": "apikey", "OPENAI_API_KEY": "k", "tokens": "t"}),
+            json!({"OPENAI_API_KEY": "k"}),
+        ] {
+            assert_eq!(codex_stored_api_key(&refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_overlay_must_hold_all_three_settings_and_route_nowhere() {
+        let base = "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n";
+        assert!(codex_overlay_is_api_key_only(&base.parse().unwrap()));
+        for refused in [
+            base.replace("\"api\"", "\"chatgpt\""),
+            base.replace("\"file\"", "\"keyring\""),
+            base.replace("enabled = false", "enabled = true"),
+            format!("model_provider = \"x\"\n{base}"),
+            format!("{base}[profiles.p]\nopenai_base_url = \"http://x\"\n"),
+            format!("synthetic = [[{{ model_provider = \"x\" }}]]\n{base}"),
+        ] {
+            assert!(
+                !codex_overlay_is_api_key_only(&refused.parse().unwrap()),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_failure_naming_the_key_rejects_it() {
+        assert!(codex_event_rejects_key(
+            &json!({"type": "error", "message": "unexpected status 401 Unauthorized"})
+        ));
+        assert!(codex_event_rejects_key(
+            &json!({"type": "turn.failed", "error": {"message": "auth error code: invalid_api_key"}})
+        ));
+        assert!(codex_event_rejects_key(
+            &json!({"method": "error", "params": {"error": {"message": "401"}}})
+        ));
+        assert!(!codex_event_rejects_key(
+            &json!({"type": "error", "message": "stream disconnected"})
+        ));
+        assert!(!codex_event_rejects_key(
+            &json!({"type": "item.completed", "item": {"type": "error", "message": "401"}})
+        ));
+    }
+}

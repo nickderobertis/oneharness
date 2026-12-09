@@ -77,6 +77,7 @@ env = {{ ANTHROPIC_API_KEY = "variant-key" }}
 bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["alpha"]
+env = {{ OPENAI_API_KEY = "openai-variant-key" }}
 [env]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
@@ -134,6 +135,7 @@ LLVM_PROFILE_FILE = '{profile}'
         }
         command
             .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("OPENAI_API_KEY")
             .env("ONEHARNESS_CONFIG", self.path("user.toml"))
             .env("HOME", self.path("home"))
             .env("XDG_STATE_HOME", self.path("state"))
@@ -604,9 +606,6 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
 #[cfg(target_os = "linux")]
 #[test]
 fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_own() {
-    use oneharness_core::domain::config::FileConfig;
-    use oneharness_core::io::confidentiality::RunIsolation;
-
     let world = World::new("codex");
     let user_hooks =
         r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"users-own-hook"}]}]}}"#;
@@ -773,47 +772,95 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
         "{warned}"
     );
 
-    // Sealed in alpha, Codex is refused `billing` before anything spawns (its
-    // credential check is not this change's), so nothing is handed to a
-    // process here. What a Codex run in alpha is handed is read through the
-    // plan the run engine itself builds its overlay from.
+    // Sealed in alpha, a Codex run whose key check passes runs on an overlay
+    // of its own sealed home, handed the deny rules and the guard for beta's
+    // root, key and protect paths and none for alpha's.
+    let (url, served) = key_check_answering_200();
+    std::fs::remove_file(&snapshot).unwrap();
     let _ = std::fs::remove_file(world.path("argv"));
     let sealed = world.run(
         "codex:cleared",
         &[
             ("ONEHARNESS_DOMAIN", "alpha"),
+            ("ONEHARNESS_CODEX_KEY_CHECK_URL", &url),
+            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
             ("MOCK_ARGV_FILE", &world.s("argv")),
         ],
         &[],
     );
     let report: Value = serde_json::from_slice(&sealed.stdout).unwrap();
-    assert_eq!(report["results"][0]["failure_kind"], "billing", "{report}");
-    assert!(!world.path("argv").exists());
-    // llmlint: ignore-block[tests_mirror_real_usage] A sealed Codex run is refused `billing` before spawn, so no process exists to be handed rules or hooks; they are read through the public plan the run engine builds its overlay from.
-    let config: FileConfig =
-        toml::from_str(&std::fs::read_to_string(world.config()).unwrap()).unwrap();
-    let alpha = oneharness_core::domain::config::DomainName::try_from("alpha".to_string()).unwrap();
-    let plan = RunIsolation::plan(&config, Some(&alpha), &[world.config()])
-        .unwrap()
+    assert_eq!(report["results"][0]["status"], "ok", "{report} {sealed:?}");
+    assert!(served.join().unwrap().contains("bearer openai-variant-key"));
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(argv.lines().any(|arg| arg == "exec"), "{argv}");
+    let taken = std::fs::read_to_string(&snapshot).unwrap();
+    let home: Value = serde_json::from_str(taken.lines().last().unwrap()).unwrap();
+    let alpha_root = world.path("alpha").canonicalize().unwrap();
+    let overlay = home["home"].as_str().unwrap();
+    assert!(
+        overlay.starts_with(alpha_root.to_str().unwrap()) && overlay.contains("run-overlay"),
+        "{overlay}"
+    );
+    // The overlay links the sealed home's login, never the user's own.
+    let login = home["entries"]["auth.json"]["link"].as_str().unwrap();
+    assert!(
+        login.starts_with(alpha_root.join("live").to_str().unwrap()),
+        "{login}"
+    );
+    let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
+        .as_str()
         .unwrap();
-    let (rules, hooks) = (plan.codex_rules(), plan.codex_hooks(None).to_string());
     for suffix in ["", ".key", "-protected"] {
         let beta = world.s(&format!("beta{suffix}"));
         assert!(
             rules.contains(&format!("\"{beta}\"], decision=\"forbidden\")")),
             "{rules}"
         );
+        let alpha = world.s(&format!("alpha{suffix}"));
+        assert!(!rules.contains(&format!("\"{alpha}\"]")), "{rules}");
     }
-    assert!(!rules.contains(&world.s("alpha")), "{rules}");
+    let hooks: Value =
+        serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
+    let guard = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
     assert!(
-        hooks.contains("domain guard") && hooks.contains("--format codex"),
-        "{hooks}"
+        guard.contains("domain guard")
+            && guard.ends_with("--format codex")
+            && guard.contains(&world.config().display().to_string()),
+        "{guard}"
     );
     assert!(
-        hooks.contains(&world.config().display().to_string()),
-        "{hooks}"
+        argv.contains("features.hooks=true\n") && argv.contains("--dangerously-bypass-hook-trust")
     );
-    // llmlint: ignore-end[tests_mirror_real_usage]
+}
+
+/// A local stand-in for OpenAI's prompt-less key check, answering its one
+/// request 200; joining it returns that request, lowercased.
+#[cfg(target_os = "linux")]
+fn key_check_answering_200() -> (String, std::thread::JoinHandle<String>) {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).unwrap();
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+        }
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        )
+        .unwrap();
+        String::from_utf8_lossy(&request).to_ascii_lowercase()
+    });
+    (url, served)
 }
 
 /// The embedder half of the journey below: this test process, whose own

@@ -454,7 +454,7 @@ pub fn run_job_cancellable(job: &Job, cancel: &CancelToken) -> Capture {
 /// The one buffered implementation, under both caller-owned side channels: the
 /// cancel token and the optional [`ProcessSupervisor`].
 fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
-    if claude_billing_gate(job) {
+    if claude_billing_gate(job) || codex_billing_gate(job) {
         return stream_job(job, None, controls, |_| StreamStep::Continue);
     }
     let cancel = controls.cancel;
@@ -490,7 +490,7 @@ fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
     command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     // Explicit --env entries win over the derived PWD above.
     for (key, value) in &job.env {
-        if key != CLAUDE_BILLING_GATE {
+        if key != CLAUDE_BILLING_GATE && key != CODEX_BILLING_GATE {
             command.env(key, value);
         }
     }
@@ -724,6 +724,8 @@ where
     // not just a prompt delivery.
     let billing_gate = claude_billing_gate(job);
     let billing_policy = ClaudeBillingGate::from_job(job);
+    let codex_gate = codex_billing_gate(job);
+    let mut codex_key_rejected = false;
     let (stdin_cfg, stdin_bytes) = if control.is_some() || billing_gate {
         (Stdio::piped(), None)
     } else {
@@ -748,7 +750,7 @@ where
     }
     command.env(crate::domain::recorded::LAUNCHED_ENV, "1");
     for (key, value) in &job.env {
-        if key != CLAUDE_BILLING_GATE {
+        if key != CLAUDE_BILLING_GATE && key != CODEX_BILLING_GATE {
             command.env(key, value);
         }
     }
@@ -811,6 +813,13 @@ where
     // child is torn down rather than waited on.
     let mut stopped_after_turn = false;
     let mut on_line = |line: &str| {
+        if codex_gate
+            && serde_json::from_str::<serde_json::Value>(line)
+                .is_ok_and(|event| crate::domain::billing::codex_event_rejects_key(&event))
+        {
+            codex_key_rejected = true;
+            return StreamStep::Stop;
+        }
         if billing_gate {
             if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
                 if !billing_policy.is_some_and(|policy| policy.accepts_route(&event)) {
@@ -918,7 +927,8 @@ where
         StreamEnd::Cancelled => (Status::Cancelled, None, Finish::Terminate),
         StreamEnd::WaitFailed => (Status::SpawnError, None, Finish::Terminate),
     };
-    let billing_failed = billing_gate && (!billing_passed.get() || billing_failed);
+    let billing_failed =
+        (billing_gate && (!billing_passed.get() || billing_failed)) || codex_key_rejected;
     let status = if billing_failed {
         Status::Nonzero
     } else {
@@ -1631,6 +1641,15 @@ impl ClaudeBillingGate {
 
 fn claude_billing_gate(job: &Job) -> bool {
     ClaudeBillingGate::from_job(job).is_some()
+}
+
+/// Internal spawn-plan marker for a sealed Codex turn, consumed by the runner
+/// and never passed to children: the turn is stopped and ends `billing` on the
+/// first stream event saying the provider refused its key.
+pub(crate) const CODEX_BILLING_GATE: &str = "ONEHARNESS_INTERNAL_CODEX_BILLING_GATE";
+
+fn codex_billing_gate(job: &Job) -> bool {
+    job.env.iter().any(|(name, _)| name == CODEX_BILLING_GATE)
 }
 
 #[cfg(all(test, unix))]

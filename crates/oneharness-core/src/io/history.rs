@@ -138,6 +138,15 @@ pub struct HistoryWriter {
     /// a version that reads them even when the result it closes with no
     /// longer carries them. One entry per run still open, dropped at close.
     streamed_gates: std::sync::Mutex<std::collections::BTreeMap<HistoryId, &'static str>>,
+    /// What each sealed candidate's billing preflight printed, queued per
+    /// harness identity in plan order until that candidate's run begins and
+    /// sealed into its record there ([`Self::queue_preflight`]).
+    preflights: std::sync::Mutex<
+        std::collections::BTreeMap<
+            HarnessIdentity,
+            std::collections::VecDeque<Vec<crate::io::billing::PreflightEvidence>>,
+        >,
+    >,
 }
 
 #[derive(Debug)]
@@ -196,6 +205,7 @@ impl HistoryWriter {
             pointer_warned: AtomicBool::new(false),
             sealed_failed: AtomicBool::new(false),
             streamed_gates: Default::default(),
+            preflights: Default::default(),
         })
     }
 
@@ -228,6 +238,25 @@ impl HistoryWriter {
             })?;
         }
         Ok(())
+    }
+
+    /// Queue a sealed candidate's billing preflight (each process it ran,
+    /// with what that process printed) to be sealed into the record of the
+    /// next run [`Self::try_begin_harness_run`] begins for `harness_id`. An
+    /// unsealed writer seals nothing, so it queues nothing either.
+    pub(crate) fn queue_preflight(
+        &self,
+        harness_id: &HarnessIdentity,
+        preflight: Vec<crate::io::billing::PreflightEvidence>,
+    ) {
+        if self.sealed.is_some() {
+            self.preflights
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(harness_id.clone())
+                .or_default()
+                .push_back(preflight);
+        }
     }
 
     /// Name the control session this sealed run serves, so an interrupt of it
@@ -320,6 +349,18 @@ impl HistoryWriter {
             full["prompt"] = serde_json::Value::String(prompt.to_string());
         }
         self.seal(run_id, &full)?;
+        let preflight = self
+            .preflights
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(harness_id)
+            .and_then(std::collections::VecDeque::pop_front);
+        if let Some(preflight) = preflight {
+            self.seal(
+                run_id,
+                &serde_json::json!({"type": "billing", "preflight": preflight}),
+            )?;
+        }
         if self.sealed.is_some() {
             if let HistoryLine::RunStarted(started) = &mut line {
                 started.prompt.clear();
@@ -517,6 +558,7 @@ impl HistoryWriter {
             pointer_warned: AtomicBool::new(false),
             sealed_failed: AtomicBool::new(false),
             streamed_gates: Default::default(),
+            preflights: Default::default(),
         })
     }
 

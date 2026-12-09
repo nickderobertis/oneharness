@@ -31,24 +31,70 @@ and an absent or `none` token source. An incompatible init event or transcript
 falls through. Sealed Claude subscription turns also initialize before sending a
 prompt and refuse API-key credential evidence; ordinary unsealed turns keep
 their existing behavior.
-Only a harness whose credential oneharness can verify runs sealed, and today
-that is Claude Code alone. A sealed run of Codex, OpenCode, Goose, Qwen, Crush,
-Copilot or Cursor ends `billing` before any process is spawned, whatever
-billing the domain declares (`api-key`, `subscription` or none), builds no
-per-run overlay, leaves no live area of its own, and never falls through to a
-later chain entry; `domain::billing::prepare` refuses the same variants. The
-separate Codex authentication integration replaces Codex's refusal with its
-own check.
+Only a harness whose credential oneharness can verify runs sealed: Claude
+Code under any billing, and Codex when the domain bills `api-key`. A sealed run
+of Codex under `subscription` or no billing, or of OpenCode, Goose, Qwen,
+Crush, Copilot or Cursor under any, ends `billing` before any process is
+spawned, builds no per-run overlay, leaves no live area of its own, and never
+falls through to a later chain entry; `domain::billing::prepare` refuses the
+same variants.
 `domain::billing::prepare` returns child environment for a cleared variant;
 interactive Claude sessions use a prompt-less Anthropic `GET /v1/models`
 check, with `ONEHARNESS_ANTHROPIC_KEY_CHECK_URL` as its test seam.
-The Anthropic key a sealed run checks and hands its child is selected through
+The key a sealed run checks and hands its child (`ANTHROPIC_API_KEY`, or
+Codex's `OPENAI_API_KEY`) is selected through
 the layers an unsealed child's environment is: `[env]`, then
 `[harness.<id>.env]`, then the cleared variant's `env_file`, `env` and
 `env_from`, then the run's `--env`, the last one naming it winning and the
-ambient `ANTHROPIC_API_KEY` used only when none does. A relative `env_file`
+ambient variable used only when none does, and never one the variant's
+`unset_env` removes. A relative `env_file`
 resolves against the run's `--cwd` (for `prepare` itself, the process
 directory), and one that cannot be read ends the turn `billing`.
+
+**Codex on an OpenAI API key.** Codex ignores `OPENAI_API_KEY`, so before a
+sealed Codex turn of an `api-key` domain is spawned oneharness logs the
+selected key into the run's own `CODEX_HOME` (a fresh directory in the live
+area) with `codex login --with-api-key`, the key on stdin and on no argv. That
+home's `config.toml` is written first with the API-key overlay:
+
+```toml
+forced_login_method = "api"
+cli_auth_credentials_store = "file"
+
+[analytics]
+enabled = false
+```
+
+`codex exec` starts only when every check holds; any failure ends the turn
+`billing`, unspawned:
+
+- the login exits 0;
+- `auth.json` has `auth_mode` `apikey`, a non-empty `OPENAI_API_KEY` equal to
+  the selected key, and no non-empty `tokens`;
+- `config.toml` still holds the three overlay settings and names no
+  `model_provider`, `model_providers`, `chatgpt_base_url` or `openai_base_url`
+  anywhere (a profile's included);
+- the child environment holds no `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` or
+  `OPENAI_BASE_URL`;
+- a prompt-less `GET /v1/models` at `https://api.openai.com` with the stored
+  key as a bearer credential answers 200 (an error, a redirect, another status
+  or no answer fails). `ONEHARNESS_CODEX_KEY_CHECK_URL` replaces the full
+  `https://api.openai.com/v1/models` URL as its test seam; like the Anthropic
+  seam it accepts `https`, or `http` only on a loopback host and port.
+
+Codex has no prompt-less handshake, so the same check runs for every sealed
+Codex start, a run's or `domain exec --harness codex:<variant>`'s, and for
+every Codex entry of a chain before the first one starts; `--print-command`
+runs none of it. A run's Codex turn is read as its `--json` event stream, and a
+key revoked after the check is caught there: the first `error` or
+`turn.failed` event naming `401` or `invalid_api_key` stops the turn, which
+ends `billing`. A sealed Codex turn never leases the shared app-server, which
+runs on the user's own home, and a per-run overlay (a grant or another
+domain's guard) links the sealed home, never the user's. The child also gets
+`OPENAI_API_KEY`, for a sealed command that calls the API itself. What the
+login and the key check print is preflight evidence: sealed under the
+domain's `billing` records and in the run's own record (a `billing` line read
+through `history show --domain`), and never anywhere else.
 
 Every harness starts with a fresh login-free configuration directory. Child
 environments remove `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
@@ -260,5 +306,7 @@ exits 2. Its billing is verified before the command starts, through
 `domain::billing::prepare(.., interactive = true)`, which also adds the
 variant's credential and a fresh configuration directory to the environment. A
 failed check prints `billing` on stderr and exits 1 with the command never
-started and no live area left. `codex:` variants fail that check until Codex's
-own credential check lands.
+started and no live area left. A `codex:` variant of an `api-key` domain is
+checked by the Codex API-key preflight described above (login into a fresh
+`CODEX_HOME`, the overlay and stored-login checks, then the key check), and its
+command gets that `CODEX_HOME` and the variant's `OPENAI_API_KEY`.

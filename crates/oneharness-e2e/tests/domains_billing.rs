@@ -264,7 +264,9 @@ fn sealed_harnesses_without_a_credential_verifier_refuse_before_spawn() {
     // Every registered harness but the one whose credential this crate
     // verifies, read from the registry so a harness added later is held to the
     // same refusal. The chain's second entry is a verified Claude Code twin
-    // that would run: a billing refusal must never fall through to it.
+    // that would run: a billing refusal must never fall through to it. Codex
+    // under `api-key` is verified by its own login and key check
+    // (`domain_codex`); here it has no key, so it too ends before a turn.
     let unverified: Vec<&str> = oneharness_core::domain::harness::all()
         .iter()
         .map(|spec| spec.id)
@@ -324,6 +326,7 @@ env = {{ MOCK_ARGV_FILE = '{}' }}
                 .env_remove("ONEHARNESS_NO_CONFIG")
                 .env_remove("ONEHARNESS_DOMAIN")
                 .env("ANTHROPIC_API_KEY", "synthetic-key")
+                .env_remove("OPENAI_API_KEY")
                 .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
                 .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
                 .env("MOCK_ARGV_FILE", &spawned)
@@ -364,6 +367,7 @@ cleared_domains = ["synthetic"]
 [harness.codex.variant.api-key]
 billing = "api-key"
 cleared_domains = ["synthetic"]
+unset_env = ["OPENAI_API_KEY"]
 "#;
     if std::env::var_os("BILLING_TEST_UNSET_KEY").is_some() {
         text = text.replace(
@@ -1204,9 +1208,9 @@ fn sealed_batch_gates_and_seals_each_prompt_on_both_strategies() {
 }
 
 #[test]
-fn sealed_codex_is_refused_whatever_the_domain_bills_and_leaves_nothing_behind() {
-    // Codex's credential check is a later task's, so until it lands a sealed
-    // Codex run is refused under every billing declaration, before the
+fn sealed_codex_off_api_key_billing_is_refused_and_leaves_nothing_behind() {
+    // Codex's credential is verified only as an OpenAI API key, so a sealed
+    // Codex run of a domain billing anything else is refused before the
     // per-run overlay is built or anything is spawned, and the live area the
     // run opened for itself is gone again.
     fn overlays(dir: &Path) -> Vec<PathBuf> {
@@ -1222,7 +1226,7 @@ fn sealed_codex_is_refused_whatever_the_domain_bills_and_leaves_nothing_behind()
         }
         found
     }
-    for billing in ["api-key", "subscription", "none"] {
+    for billing in ["subscription", "none"] {
         let scratch = ScratchDir::new("sealed-codex-refusal").unwrap();
         let path = config(&scratch, "codex");
         let text = std::fs::read_to_string(&path).unwrap();

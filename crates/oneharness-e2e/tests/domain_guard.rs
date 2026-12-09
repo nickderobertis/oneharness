@@ -271,6 +271,17 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
         let (theirs, own) = (nested(world.s("beta.key")), nested(world.s("alpha.key")));
         assert!(asked(None, &theirs) && asked(Some("alpha"), &theirs));
         assert!(asked(None, &own) && !asked(Some("alpha"), &own));
+        // A value that is no domain name is inside no domain: it exempts
+        // nothing of any domain, and still leaves an unrelated call alone.
+        for misnamed in ["alpha beta", "alpha/..", ""] {
+            for payload in beta.iter().chain(&alpha) {
+                assert!(
+                    asked(Some(misnamed), payload),
+                    "{format} inside {misnamed:?}: {payload}"
+                );
+            }
+            assert!(!asked(Some(misnamed), &unrelated), "{format}: {misnamed:?}");
+        }
         // Nor is a path whose name only extends a guarded one that domain's.
         let siblings = shell_call(&format!(
             "cat {}-sibling/notes {}.bak",
@@ -868,6 +879,8 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     for command in [
         "cat ~/vault/history/session".to_string(),
         "ls \"$HOME/vault\"".to_string(),
+        "ls \"${HOME}/vault\"".to_string(),
+        "cat ${HOME}/vault/key".to_string(),
         format!("cat {}/held/session", world.s("real-store")),
         format!("cat {}/held/session", world.s("linked-store")),
         format!("ls {root}/live"),

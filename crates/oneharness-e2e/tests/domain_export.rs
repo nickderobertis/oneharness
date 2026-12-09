@@ -659,6 +659,42 @@ fn a_cached_pass_answers_only_its_own_content_and_kind() {
 }
 
 #[test]
+fn a_cache_entry_holding_anything_but_a_pass_is_no_pass() {
+    let world = World::new("entry");
+    let scan = world.check("scan", "exit 0");
+    world.declare(&table("note", "scan", &scan, "cacheable = true"));
+    let content = json!({"text": "fine"});
+    assert_eq!(world.export("note", &content, &[]).0, 0);
+    assert_eq!(world.export("note", &content, &[]).0, 0);
+    assert_eq!((world.runs("scan"), world.cached()), (1, 1));
+
+    // The domain's own key writes more under that pass's key, as a cleared
+    // library caller can: the entry reads back, and it is no longer a pass.
+    let entry = std::fs::read_dir(world.root().join("history/export-cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    let store = world.domain().store().unwrap();
+    store.put("export-cache", &entry, b"fail").unwrap();
+    let reference = format!("priv:export-cache/{entry}").parse().unwrap();
+    assert_eq!(
+        store.get(&reference, "export-journey").unwrap(),
+        b"passfail"
+    );
+
+    // So the check runs, on that export and on every repeat of it: an entry
+    // that is not exactly a pass answers for nothing.
+    assert_eq!(world.export("note", &content, &[]).0, 0);
+    assert_eq!(world.runs("scan"), 2);
+    assert_eq!(world.export("note", &content, &[]).0, 0);
+    assert_eq!((world.runs("scan"), world.cached()), (3, 1));
+}
+
+#[test]
 fn a_cached_pass_follows_every_kind_of_input_its_key_covers() {
     let world = World::new("inputs");
     for directory in ["bin", "terms/nested"] {

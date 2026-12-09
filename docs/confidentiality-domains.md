@@ -306,5 +306,7 @@ exits 2. Its billing is verified before the command starts, through
 `domain::billing::prepare(.., interactive = true)`, which also adds the
 variant's credential and a fresh configuration directory to the environment. A
 failed check prints `billing` on stderr and exits 1 with the command never
-started and no live area left. `codex:` variants fail that check until Codex's
-own credential check lands.
+started and no live area left. A `codex:` variant of an `api-key` domain is
+checked by the Codex API-key preflight described above (login into a fresh
+`CODEX_HOME`, the overlay and stored-login checks, then the key check), and its
+command gets that `CODEX_HOME` and the variant's `OPENAI_API_KEY`.

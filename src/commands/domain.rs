@@ -200,7 +200,6 @@ fn allowlisted(
     tool_input: &serde_json::Value,
     rules: &[oneharness_core::domain::grant::ResolvedRule],
 ) -> bool {
-    // A call naming no tool is no call the allowlist can place: refused.
     let Some(tool) = tool.filter(|tool| !tool.is_empty()) else {
         return false;
     };

@@ -1029,7 +1029,7 @@ fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
 }
 
 #[test]
-fn a_run_with_no_other_domain_declared_is_handed_nothing() {
+fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() {
     let world = World::new("none");
     // Only alpha is declared, and the run is sealed inside it.
     let config = std::fs::read_to_string(world.config()).unwrap();

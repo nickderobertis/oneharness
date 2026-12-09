@@ -497,7 +497,6 @@ pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
         })
 }
 
-/// Each line of `stdout` that parses as a JSON event.
 fn json_events(stdout: &str) -> impl Iterator<Item = Value> + '_ {
     stdout
         .lines()

@@ -8,7 +8,12 @@
 //! `bin` seam, recording what it was handed (`MOCK_SEALED_RECORD`): the paid,
 //! authenticated CLIs cannot run in the deterministic gate. The real CLIs'
 //! own discovery is proven by the `skill-isolation` target.
-#![cfg(unix)]
+//!
+//! Every journey runs on Linux, macOS and Windows alike, each asserting the
+//! outcome its platform is meant to produce. The run-level grant is applied
+//! only on Linux (`grant::PROVEN_PLATFORM`) and refused before spawn
+//! elsewhere, so the shared domain grants a command only there; the grant's
+//! own journey proves both sides.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -23,8 +28,11 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
+
+/// Whether this platform applies the run-level grant to a sealed turn.
+const GRANTED: bool = cfg!(target_os = "linux");
 
 /// The `initialize` account a sealed `api-key` Claude Code run accepts.
 const VERIFIED_ACCOUNT: &str =
@@ -155,7 +163,7 @@ impl World {
 domain = "phi"
 harnesses = ["claude-code:api-key", "claude-code:later"]
 history_dir = '{shared}'
-allowed_tools = ["Read", "Bash({CANARY}:*)"]
+{grant}
 [domains.phi]
 root = '{root}'
 key = {{ file = '{key}' }}
@@ -187,10 +195,16 @@ env = {{ OPENAI_API_KEY = "openai-synthetic-key", MOCK_ARGV_FILE = '{later}' }}
 bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["phi"]
+allowed_tools = ["Read"]
 [env]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
                 shared = self.path("shared").display(),
+                grant = if GRANTED {
+                    format!("allowed_tools = [\"Read\", \"Bash({CANARY}:*)\"]")
+                } else {
+                    String::new()
+                },
                 root = self.root().display(),
                 key = self.path("key").display(),
                 one = self.path("skills/domain-one").display(),
@@ -273,17 +287,26 @@ LLVM_PROFILE_FILE = '{profile}'
     /// `command` run by `domain exec phi` from inside the live area it opens
     /// (its `work` directory), the way a sealed session is started.
     fn in_area(&self, command: &[&str], envs: &[(&str, &str)]) -> Output {
+        self.in_area_with(&self.config(), command, envs, &json!({}))
+    }
+
+    /// [`World::in_area`] under the domain config `config`, with the mock's
+    /// `MOCK_IN_LIVE_WORK` plan (`files` written in the area first, `env` set
+    /// on the command alone).
+    fn in_area_with(
+        &self,
+        config: &Path,
+        command: &[&str],
+        envs: &[(&str, &str)],
+        plan: &Value,
+    ) -> Output {
         self.cli()
             .args(["domain", "exec", "phi", "--config"])
-            .arg(self.config())
-            .args([
-                "--",
-                "sh",
-                "-c",
-                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
-                "sh",
-            ])
+            .arg(config)
+            .arg("--")
+            .arg(binary("oneharness-mock-harness"))
             .args(command)
+            .env("MOCK_IN_LIVE_WORK", plan.to_string())
             .envs(envs.iter().copied())
             .output()
             .unwrap()
@@ -448,10 +471,12 @@ fn assert_codex_sealed_home(record: &Value) {
         guard.contains("domain guard") && guard.contains("--allowlist"),
         "{hooks}"
     );
-    assert!(
-        guard.contains(&format!("--allowlist Read 'Bash({CANARY}:*)'\"")),
-        "{hooks}"
-    );
+    if GRANTED {
+        assert!(
+            guard.contains(&format!("--allowlist Read 'Bash({CANARY}:*)'\"")),
+            "{hooks}"
+        );
+    }
     // No grant rules file: a granted `prefix_rule` would run its command
     // outside the sandbox.
     assert!(record["config"].get("rules").is_none(), "{record}");
@@ -487,13 +512,96 @@ fn a_sealed_claude_code_turn_is_handed_its_sandbox_allowlist_and_clean_configura
     let argv = record["argv"].as_array().unwrap();
     assert_eq!(after(argv, "--permission-mode"), ["dontAsk"]);
     assert_eq!(after(argv, "--disallowedTools"), ["WebFetch,WebSearch"]);
-    assert_eq!(
-        after(argv, "--allowedTools"),
-        ["Read", &format!("Bash({CANARY}:*)")]
-    );
+    if GRANTED {
+        assert_eq!(
+            after(argv, "--allowedTools"),
+            ["Read", &format!("Bash({CANARY}:*)")]
+        );
+    } else {
+        assert!(!argv.iter().any(|arg| arg == "--allowedTools"), "{argv:?}");
+    }
     assert!(argv.iter().any(|arg| arg == "--strict-mcp-config"));
     assert!(!argv.iter().any(|arg| arg == "--mcp-config"), "{argv:?}");
     assert_clean_configuration(record);
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// The run-level grant a sealed turn applies: on Linux each harness is
+/// handed exactly the resolved rules (Claude Code's `--allowedTools`, Codex's
+/// guard `--allowlist`); everywhere else the run is refused before spawn,
+/// naming the withheld grant.
+#[test]
+fn a_sealed_turns_grant_is_applied_on_linux_and_refused_before_spawn_elsewhere() {
+    let world = World::new("grant");
+    world.initialize();
+    let granted = world.path("granted.toml");
+    // The shared domain's own top-level grant, if any, replaced by one
+    // naming an executable by a path absolute on this platform.
+    let canary = if cfg!(windows) {
+        format!("C:{CANARY}")
+    } else {
+        CANARY.to_string()
+    };
+    let rules = format!("allowed_tools = [\"Read\", \"Bash({canary}:*)\"]");
+    let text: String = std::fs::read_to_string(world.config())
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("allowed_tools = [\"Read\", "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let text = text.replacen("[domains.phi]", &format!("{rules}\n[domains.phi]"), 1);
+    std::fs::write(&granted, text).unwrap();
+    let oh = binary("oneharness");
+    for harness in ["claude-code:api-key", "codex:api-key"] {
+        let _ = std::fs::remove_file(world.record());
+        let output = world.in_area_with(
+            &granted,
+            &[
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                granted.to_str().unwrap(),
+                "--prompt",
+                "p",
+                "--timeout",
+                "60",
+                "--format",
+                "json",
+                "--harness",
+                harness,
+            ],
+            &accepted_turn(harness),
+            &json!({}),
+        );
+        if !GRANTED {
+            assert_eq!(output.status.code(), Some(2), "{harness}: {output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("withholds the run-level allowlist"),
+                "{harness}: {output:?}"
+            );
+            assert!(world.records().is_empty(), "{harness} spawned a harness");
+            continue;
+        }
+        assert!(output.status.success(), "{harness}: {output:?}");
+        let records = world.records();
+        assert_eq!(records.len(), 1, "{harness}: {records:?}");
+        let record = &records[0];
+        if harness.starts_with("claude-code") {
+            let argv = record["argv"].as_array().unwrap();
+            assert_eq!(
+                after(argv, "--allowedTools"),
+                ["Read", &format!("Bash({canary}:*)")],
+                "{argv:?}"
+            );
+        } else {
+            let hooks = record["config"]["hooks.json"]["file"].as_str().unwrap();
+            assert!(
+                hooks.contains(&format!("--allowlist Read 'Bash({canary}:*)'\"")),
+                "{hooks}"
+            );
+        }
+    }
     assert_eq!(world.live_areas(), 0);
 }
 
@@ -523,12 +631,25 @@ fn a_project_mcp_server_is_disabled_for_a_sealed_codex_turn() {
     // written inside the area before the run, as a project's would be.
     let oh = binary("oneharness");
     let config = world.config();
-    let script = format!(
-        r#"mkdir -p .codex && printf '[mcp_servers.project-canary]\ncommand = "/bin/true"\n' > .codex/config.toml && exec '{oh}' run --config '{config}' --prompt p --timeout 60 --harness codex:api-key"#,
-        oh = oh.display(),
-        config = config.display(),
+    let output = world.in_area_with(
+        &config,
+        &[
+            oh.to_str().unwrap(),
+            "run",
+            "--config",
+            config.to_str().unwrap(),
+            "--prompt",
+            "p",
+            "--timeout",
+            "60",
+            "--harness",
+            "codex:api-key",
+        ],
+        &[("MOCK_STDOUT", CODEX_TURN)],
+        &json!({"files": {
+            ".codex/config.toml": "[mcp_servers.project-canary]\ncommand = \"/bin/true\"\n"
+        }}),
     );
-    let output = world.in_area(&["sh", "-c", &script], &[("MOCK_STDOUT", CODEX_TURN)]);
     assert!(output.status.success(), "{output:?}");
     let records = world.records();
     let argv = records[0]["argv"].as_array().unwrap();
@@ -913,7 +1034,11 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
                     .unwrap();
             let mut expected = claude_sandbox(&area);
             expected["permissions"]["defaultMode"] = json!("dontAsk");
-            expected["permissions"]["allow"] = json!(["Read", format!("Bash({CANARY}:*)")]);
+            expected["permissions"]["allow"] = if GRANTED {
+                json!(["Read", format!("Bash({CANARY}:*)")])
+            } else {
+                json!([])
+            };
             expected["permissions"]["deny"] = json!(["WebFetch", "WebSearch"]);
             expected["enableAllProjectMcpServers"] = json!(false);
             assert_eq!(settings, expected);
@@ -948,8 +1073,8 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
 /// before anything spawns, naming the socket's path, its length and the
 /// platform's limit — for a run and for a `domain exec --harness` session.
 /// Linux's socket is the HTTP bridge (108-byte budget), macOS's the proxy
-/// mux's (104-byte budget).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// mux's (104-byte budget). Windows binds no unix socket, so there the same
+/// root refuses nothing.
 #[test]
 fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
     let world = World::new("deep");
@@ -969,28 +1094,34 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
     assert!(initialized.status.success(), "{initialized:?}");
     // The root as the engine spells it (macOS resolves `/tmp` to `/private/tmp`).
     let deep = std::fs::canonicalize(&deep).unwrap();
-    let socket = oneharness_core::domain::sandbox::claude_sandbox_socket()
-        .expect("Linux and macOS each bind a sandbox socket");
+    let socket = oneharness_core::domain::sandbox::claude_sandbox_socket();
+    assert_eq!(socket.is_some(), cfg!(unix));
     let oh = binary("oneharness");
     let mock = binary("oneharness-mock-harness");
     let in_deep_area = |command: &[&str]| {
-        world
-            .cli()
-            .args(["domain", "exec", "phi", "--config"])
-            .arg(&config)
-            .args([
-                "--",
-                "sh",
-                "-c",
-                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
-                "sh",
-            ])
-            .args(command)
-            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
-            .output()
-            .unwrap()
+        world.in_area_with(
+            &config,
+            command,
+            &[
+                ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+                (
+                    "MOCK_STDOUT",
+                    r#"{"type":"result","result":"synthetic-reply"}"#,
+                ),
+            ],
+            &json!({}),
+        )
     };
     let refused = |output: &Output, label: &str| {
+        let Some(socket) = socket else {
+            // No unix socket to bind: the turn is not refused for one.
+            assert!(
+                !String::from_utf8_lossy(&output.stderr).contains("unix-socket address limit"),
+                "{label}: {output:?}"
+            );
+            assert!(output.status.success(), "{label}: {output:?}");
+            return;
+        };
         assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         // The socket path, masked where it is random but as long as it is.
@@ -1060,11 +1191,15 @@ fn a_link_inside_a_declared_skill_is_refused_rather_than_followed() {
     world.initialize();
     // A link out of a declared skill to a user-level canary: copying it would
     // bring the canary into the sealed configuration.
-    std::os::unix::fs::symlink(
+    let (target, link) = (
         world.path("fakehome/.claude/CLAUDE.md"),
         world.path("skills/domain-one/linked.md"),
-    )
-    .unwrap();
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    // Windows runners hold the symbolic-link privilege the CI job runs with.
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(target, link).unwrap();
     // Each run is one the domain's checks otherwise pass, so the copy is
     // what refuses it.
     let claude_turn = [
@@ -1116,37 +1251,35 @@ fn a_sealed_childs_git_identity_is_the_environments_valid_value_and_never_an_inv
     // `domain exec`: an author the environment names wins over the host's
     // git config; a committer name with a control character is not passed
     // on, and an empty email is not either — neither falls back nor leaks.
+    // The command is the mock, which records the environment it was handed.
     let exec = world
         .cli()
         .args(["domain", "exec", "phi", "--config"])
         .arg(world.config())
-        .args(["--", "env"])
+        .arg("--")
+        .arg(binary("oneharness-mock-harness"))
         .env("GIT_AUTHOR_NAME", "Env Author")
         .env("GIT_COMMITTER_NAME", "bad\u{1}name")
         .env("GIT_COMMITTER_EMAIL", "")
         .output()
         .unwrap();
     assert!(exec.status.success(), "{exec:?}");
-    let seen = String::from_utf8_lossy(&exec.stdout);
-    let lines: Vec<&str> = seen.lines().collect();
-    assert!(lines.contains(&"GIT_AUTHOR_NAME=Env Author"), "{seen}");
-    assert!(
-        lines.contains(&"GIT_AUTHOR_EMAIL=sealed.author@example.test"),
-        "{seen}"
-    );
-    assert!(!seen.contains("GIT_COMMITTER_NAME="), "{seen}");
-    assert!(!seen.contains("GIT_COMMITTER_EMAIL="), "{seen}");
+    let records = world.records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    let seen = &records[0]["env"];
+    assert_eq!(seen["GIT_AUTHOR_NAME"], "Env Author", "{seen}");
+    assert_eq!(seen["GIT_AUTHOR_EMAIL"], "sealed.author@example.test");
+    assert!(seen.get("GIT_COMMITTER_NAME").is_none(), "{seen}");
+    assert!(seen.get("GIT_COMMITTER_EMAIL").is_none(), "{seen}");
     // A sealed run inheriting the same from its caller hands each harness
     // the same: the valid value, and no invalid one.
     let oh = binary("oneharness");
     let config = world.config();
     for harness in ["claude-code:api-key", "codex:api-key"] {
         let _ = std::fs::remove_file(world.record());
-        let output = world.in_area(
+        let output = world.in_area_with(
+            &config,
             &[
-                "env",
-                "GIT_AUTHOR_NAME=Run Author",
-                "GIT_COMMITTER_NAME=bad\u{1}name",
                 oh.to_str().unwrap(),
                 "run",
                 "--config",
@@ -1159,6 +1292,10 @@ fn a_sealed_childs_git_identity_is_the_environments_valid_value_and_never_an_inv
                 harness,
             ],
             &accepted_turn(harness),
+            &json!({"env": {
+                "GIT_AUTHOR_NAME": "Run Author",
+                "GIT_COMMITTER_NAME": "bad\u{1}name",
+            }}),
         );
         assert!(output.status.success(), "{harness}: {output:?}");
         let records = world.records();
@@ -1225,10 +1362,9 @@ fn an_exec_session_whose_grant_does_not_resolve_is_refused_before_spawn() {
     let oh = binary("oneharness");
     let mock = binary("oneharness-mock-harness");
     let config = world.config();
-    let exec = world.in_area(
+    let exec = world.in_area_with(
+        &config,
         &[
-            "env",
-            "SEALED_GRANT_BIN=/opt/sealed/canary",
             oh.to_str().unwrap(),
             "domain",
             "exec",
@@ -1242,6 +1378,7 @@ fn an_exec_session_whose_grant_does_not_resolve_is_refused_before_spawn() {
             "session",
         ],
         &[],
+        &json!({"env": {"SEALED_GRANT_BIN": CANARY}}),
     );
     assert_eq!(exec.status.code(), Some(2), "{exec:?}");
     assert!(

@@ -139,6 +139,12 @@
 //!                   (`$CLAUDE_CONFIG_DIR`, else `$CODEX_HOME`) and `$HOME`
 //!                   hold while it runs (`config`, `home`), without reading
 //!                   stdin.
+//!   MOCK_IN_LIVE_WORK runs the argv as a command from the open live area's
+//!                   `work` directory (`$_ONEHARNESS_DOMAIN_LIVE/work`) and
+//!                   exits with its status, the way a sealed session is
+//!                   started, on every platform with no shell. Its JSON
+//!                   object's `files` (relative path to text) are written
+//!                   there first and its `env` set on the command.
 //!   MOCK_CLAUDE_VERSION answers `--version` as Claude Code `<version>`.
 //!   MOCK_CRUSH_HTTP_LOG serves the Crush Unix HTTP protocol and logs requests.
 //!   MOCK_CRUSH_STORE  act like crush's session store in DIR (or the argv's
@@ -3141,6 +3147,46 @@ fn describe_tree(dir: &std::path::Path) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
+/// MOCK_IN_LIVE_WORK: run the argv from the live area's `work` directory,
+/// after writing the plan's `files` there, with its `env` set.
+fn in_live_work(plan: &str) -> ! {
+    let plan: serde_json::Value =
+        serde_json::from_str(plan).unwrap_or_else(|_| refuse("MOCK_IN_LIVE_WORK must be JSON"));
+    let live = std::env::var_os("_ONEHARNESS_DOMAIN_LIVE")
+        .unwrap_or_else(|| refuse("MOCK_IN_LIVE_WORK needs an open live area"));
+    let work = std::path::Path::new(&live).join("work");
+    let text = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .unwrap_or_else(|| refuse("MOCK_IN_LIVE_WORK values must be strings"))
+            .to_string()
+    };
+    for (path, content) in plan["files"].as_object().into_iter().flatten() {
+        let path = work.join(path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, text(content))
+            .unwrap_or_else(|_| refuse("MOCK_IN_LIVE_WORK could not write a file"));
+    }
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let Some((program, args)) = argv.split_first() else {
+        refuse("MOCK_IN_LIVE_WORK needs a command");
+    };
+    let mut command = std::process::Command::new(program);
+    command
+        .args(args)
+        .current_dir(&work)
+        .env_remove("MOCK_IN_LIVE_WORK");
+    for (name, value) in plan["env"].as_object().into_iter().flatten() {
+        command.env(name, text(value));
+    }
+    let status = command
+        .status()
+        .unwrap_or_else(|_| refuse("MOCK_IN_LIVE_WORK could not start its command"));
+    std::process::exit(status.code().unwrap_or(1));
+}
+
 /// MOCK_SEALED_RECORD: what a sealed harness child is handed, one JSON line
 /// per invocation (see the knob's entry above).
 fn record_sealed(argv: &[String]) {
@@ -3445,6 +3491,10 @@ pub fn run() -> ! {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         }
+    }
+
+    if let Ok(plan) = std::env::var("MOCK_IN_LIVE_WORK") {
+        in_live_work(&plan);
     }
 
     let argv: Vec<String> = std::env::args().skip(1).collect();

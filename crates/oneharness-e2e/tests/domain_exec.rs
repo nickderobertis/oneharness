@@ -347,6 +347,49 @@ pwd -P"#,
     assert_eq!(world.live_areas(), 0);
 }
 
+/// Exec starts nothing it could not keep sealed, and never reports a command's
+/// exit as its own once the area it ran in could not be removed.
+#[test]
+fn exec_refuses_without_its_key_or_live_area_and_fails_an_area_it_cannot_close() {
+    let world = World::new("refusals");
+    let started = world.path("started");
+    let command = world.script("marker", &format!("echo run >> '{}'", started.display()));
+    let refused = |output: Output, case: &str| {
+        assert_eq!(output.status.code(), Some(2), "{case}: {output:?}");
+        assert!(!started.exists(), "{case}: the command ran");
+    };
+
+    let key = world.path("key");
+    let moved = world.path("key.moved");
+    std::fs::rename(&key, &moved).unwrap();
+    refused(world.exec(&[], &[&command], &[]), "no key");
+    assert_eq!(world.live_areas(), 0);
+    std::fs::rename(&moved, &key).unwrap();
+
+    let live = world.root().join("live");
+    let _ = std::fs::remove_dir_all(&live);
+    std::fs::write(&live, "in the way").unwrap();
+    refused(world.exec(&[], &[&command], &[]), "no live area");
+    std::fs::remove_file(&live).unwrap();
+
+    // The command leaves a directory in its area that cannot be emptied.
+    let locking = world.script(
+        "locking",
+        r#"mkdir "$_ONEHARNESS_DOMAIN_LIVE/locked" && touch "$_ONEHARNESS_DOMAIN_LIVE/locked/file" && chmod 500 "$_ONEHARNESS_DOMAIN_LIVE/locked""#,
+    );
+    let output = world.exec(&[], &[&locking], &[]);
+    let areas: Vec<_> = std::fs::read_dir(&live)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    for area in &areas {
+        std::fs::set_permissions(area.join("locked"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+    }
+    assert_eq!(areas.len(), 1, "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 #[test]
 fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     let world = World::new("harness");

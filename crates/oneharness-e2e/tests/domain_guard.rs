@@ -819,6 +819,46 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
     }
 }
 
+/// The library's overlay, as an embedder building its own Codex run holds it.
+#[test]
+fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
+    use oneharness_core::io::run_overlay::RunOverlay;
+    let world = World::new("overlay");
+    std::fs::write(world.path("codex-home/hooks.json"), "the user's own").unwrap();
+    let mut overlay = RunOverlay::create_in(&world.path("overlays")).unwrap();
+    let before: Vec<_> = std::fs::read_dir(overlay.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+
+    // With no home to put them in, the hooks are refused and nothing is left.
+    let refused = overlay.codex_hooks("the run's own").unwrap_err();
+    assert_eq!(refused.to_string(), "the overlay has no Codex home");
+    let after: Vec<_> = std::fs::read_dir(overlay.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(before, after);
+
+    // Once the home is built the same call replaces its link to the user's.
+    let home = overlay
+        .codex_home(&world.path("codex-home"), "# run\n")
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("hooks.json")).unwrap(),
+        "the user's own"
+    );
+    overlay.codex_hooks("the run's own").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("hooks.json")).unwrap(),
+        "the run's own"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
+        "the user's own"
+    );
+}
+
 #[test]
 fn a_run_with_no_other_domain_declared_is_handed_nothing() {
     let world = World::new("none");

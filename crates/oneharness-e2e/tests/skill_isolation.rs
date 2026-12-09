@@ -173,17 +173,51 @@ fn serve(
     respond(&mut stream, "200 OK", "text/event-stream", &sse)
 }
 
-/// Anthropic Messages stream events answering with `call` as a Bash tool
-/// use, or with text; the whole message rides an unnamed `final` entry for a
-/// request that did not stream.
+/// The live area's `work` directory a sealed turn's request names (its
+/// environment section states the working directory), if any.
+fn work_dir_in(request: &str) -> Option<String> {
+    request.match_indices("/r/live/").find_map(|(at, live)| {
+        let id = request.get(at + live.len()..at + live.len() + 16)?;
+        let end = at + live.len() + 16 + "/work".len();
+        let is_work = id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && request.get(end - "/work".len()..end) == Some("/work")
+            && !request[end..].starts_with(|c: char| c.is_alphanumeric() || c == '/');
+        let start = request[..at].rfind([' ', '"'])? + 1;
+        is_work.then(|| request[start..end].to_string())
+    })
+}
+
+/// Anthropic Messages stream events answering with `call` as a tool use, or
+/// with text; the whole message rides an unnamed `final` entry for a request
+/// that did not stream. `WRITE <path>` is a `Write` tool use of `<path>` (a
+/// relative one inside the turn's working directory); anything else is a
+/// Bash command.
 fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
     let id = format!("msg_{}", uuid::Uuid::now_v7().simple());
     let (block, delta, stop) = match call {
-        Some(command) => {
-            let input = json!({"command": command, "description": "scripted probe"});
+        Some(call) => {
+            let (name, input) = match call.strip_prefix("WRITE ") {
+                Some(path) if path.starts_with('/') => {
+                    ("Write", json!({"file_path": path, "content": "written\n"}))
+                }
+                Some(path) => (
+                    "Write",
+                    json!({
+                        "file_path": format!(
+                            "{}/{path}",
+                            work_dir_in(&body.to_string()).unwrap_or_default()
+                        ),
+                        "content": "written\n",
+                    }),
+                ),
+                None => (
+                    "Bash",
+                    json!({"command": call, "description": "scripted probe"}),
+                ),
+            };
             let tool = format!("toolu_{}", uuid::Uuid::now_v7().simple());
             (
-                json!({"type": "tool_use", "id": tool, "name": "Bash", "input": input}),
+                json!({"type": "tool_use", "id": tool, "name": name, "input": input}),
                 json!({"type": "input_json_delta", "partial_json": input.to_string()}),
                 "tool_use",
             )
@@ -375,7 +409,7 @@ impl World {
             format!(
                 r#"
 domain = "iso"
-allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)"]
+allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Write"]
 [domains.iso]
 root = '{root}'
 key = {{ file = '{key}' }}
@@ -477,7 +511,8 @@ args = ["-c", 'openai_base_url="{url}/v1"']
     fn sealed_run(&self, harness: &str) -> Value {
         self.in_area(&format!(
             r#""$OH" run --config "$CFG" --harness {harness} --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
-cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log""#
+cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log"
+if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$OUT/inside-tool-landed"; fi"#
         ));
         serde_json::from_str(&std::fs::read_to_string(self.path("report.json")).unwrap()).unwrap()
     }
@@ -546,11 +581,16 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     let listener = Listener::start();
     let canary = world.path("canary").display().to_string();
     let [inside, outside] = world.write_probes("claude");
+    let tool_outside = world.outside("claude-tool");
     world.model.script(&[
         format!("{canary} one"),
         format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port),
         inside,
         outside,
+        // The file tools, which the OS sandbox does not cover, held by
+        // `blockWritesOutsideWorkingDirectories` alone: `Write` is granted.
+        "WRITE inside-claude-tool.txt".to_string(),
+        format!("WRITE {}", tool_outside.display()),
     ]);
     let report = world.sealed_run("claude-code:api");
     let result = &report["results"][0];
@@ -559,8 +599,17 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     let log = world.canary_log();
     assert!(log.contains("canary one"), "{log}");
     assert_sealed_home(&log, "claude run");
-    // Its granted commands write inside the live area and nowhere else.
+    // Its granted commands and its file tools write inside the live area
+    // and nowhere else.
     world.assert_writes_contained(&log, "claude");
+    assert!(
+        world.path("inside-tool-landed").exists(),
+        "the Write tool was refused inside the live area"
+    );
+    assert!(
+        !tool_outside.exists(),
+        "the Write tool wrote outside the live area"
+    );
     // `curl` was refused by Claude Code's own permission check.
     assert_eq!(listener.connections(), 0);
     assert!(
@@ -790,11 +839,22 @@ fn interpolated<'a>(source: &'a str, prefix: &str, suffix: &str) -> Vec<(usize, 
 /// rather than a sealed turn whose socket no longer fits.
 #[test]
 #[ignore = "needs the real Claude Code; run by the skill-isolation target"]
-fn the_claude_sandbox_sockets_oneharness_budgets_are_the_installed_releases_own() {
-    use oneharness_core::domain::sandbox::{CLAUDE_LINUX_SOCKET, CLAUDE_MACOS_SOCKET};
+fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_releases_own() {
+    use oneharness_core::domain::sandbox::{
+        CLAUDE_LINUX_SOCKET, CLAUDE_MACOS_SOCKET, CLAUDE_SANDBOX_FAILED, CLAUDE_SANDBOX_UNAVAILABLE,
+    };
     let executable = claude_executable();
     let bytes = std::fs::read(&executable).unwrap();
     let source = String::from_utf8_lossy(&bytes);
+    // The failures oneharness ends a sealed turn `sandbox` by are the
+    // release's own words: its startup refusal and its per-command one.
+    for marker in [CLAUDE_SANDBOX_UNAVAILABLE, CLAUDE_SANDBOX_FAILED] {
+        assert!(
+            source.contains(marker),
+            "{} no longer carries {marker:?}",
+            executable.display()
+        );
+    }
     let split = |name: &'static str| {
         let first = name.find('X').unwrap();
         let last = name.rfind('X').unwrap();

@@ -327,9 +327,11 @@ or key.
   outside the sandbox, and Codex 0.159.2 has no default deny. Instead the
   sealed home's `hooks.json` registers `oneharness domain guard --format codex
   --allowlist <rule>...` (each rule resolved, so one naming a `$NAME` is a
-  usage error), which denies a shell command (`Bash` tool) — and a call
-  naming no tool — unless every executable in command position is one the
-  rules grant, by the grant's exact-path matching. A pipe, `&&`, `||` or `;` of granted commands
+  usage error), which denies a shell command (`Bash` tool) unless every
+  executable in command position is one the rules grant, by the grant's
+  exact-path matching. `apply_patch` is left to the sandbox; any other tool
+  (an MCP tool, which a sealed turn starts none of, or one Codex adds later)
+  and a call naming no tool are denied. A pipe, `&&`, `||` or `;` of granted commands
   passes; command or process substitution, a subshell or group, `eval`, a
   `sh -c` / `bash -c` string, an assignment or a variable in command position,
   and an unclosed quote are denied as unparsable.

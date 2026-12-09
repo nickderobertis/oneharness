@@ -28,7 +28,9 @@ pub const CLAUDE_DISALLOWED_TOOLS: [&str; 2] = ["WebFetch", "WebSearch"];
 
 /// The `startup_failure_reason` Claude Code's `result` event carries when
 /// `sandbox.failIfUnavailable` refused to start (2.1.337, captured with
-/// bubblewrap and socat missing on Linux).
+/// bubblewrap and socat missing on Linux). This and [`CLAUDE_SANDBOX_FAILED`]
+/// are drift-gated against the installed bundle by the `skill-isolation`
+/// target, beside the socket layouts.
 pub const CLAUDE_SANDBOX_UNAVAILABLE: &str = "sandbox_required_unavailable";
 
 /// What Claude Code hands back as a command's result when its sandbox could
@@ -141,7 +143,7 @@ pub struct SandboxSocket {
 /// measured on Linux: a 74-byte `TMPDIR` binds it, a 75-byte one fails.
 /// Both sockets' layouts are drift-gated against the installed bundle by the
 /// `skill-isolation` target
-/// (`the_claude_sandbox_sockets_oneharness_budgets_are_the_installed_releases_own`).
+/// (`the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_releases_own`).
 pub const CLAUDE_LINUX_SOCKET: SandboxSocket = SandboxSocket {
     name: "claude-http-XXXXXXXXXXXXXXXX.sock",
     limit: 108,

@@ -769,20 +769,22 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         world.records().is_empty(),
         "a Claude Code of unknown version was spawned"
     );
-    // Codex failing to prepare its Linux sandbox.
-    let codex = world.sealed_run(
-        &["codex:api-key", "codex:later"],
-        &[],
-        &[
-            ("MOCK_STDOUT", "{}"),
-            (
-                "MOCK_STDERR",
-                "Error: failed to verify Linux sandbox capabilities: bwrap: setting up uid map\n",
-            ),
-            ("MOCK_EXIT", "1"),
-        ],
-    );
-    ended_sandbox(&codex, "codex unavailable");
+    // Codex failing to prepare its Linux sandbox, by each of its own
+    // diagnostics.
+    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE {
+        let _ = std::fs::remove_file(world.record());
+        let stderr = format!("Error: {marker}: bwrap: setting up uid map\n");
+        let codex = world.sealed_run(
+            &["codex:api-key", "codex:later"],
+            &[],
+            &[
+                ("MOCK_STDOUT", "{}"),
+                ("MOCK_STDERR", &stderr),
+                ("MOCK_EXIT", "1"),
+            ],
+        );
+        ended_sandbox(&codex, marker);
+    }
     // A current release runs.
     let current = world.sealed_run(
         &["claude-code:api-key"],

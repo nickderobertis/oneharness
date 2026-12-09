@@ -1205,10 +1205,17 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
         "/opt/sealed/bare | /opt/sealed/canary x"
     )));
     assert!(asked(&shell_call("/opt/sealed/bare --flag")));
-    // Another tool is the sandbox's to hold, not the allowlist's.
+    // `apply_patch` is the sandbox's to hold, not the allowlist's; any other
+    // tool — an MCP tool, or one Codex adds later — is refused.
     assert!(!asked(
         &json!({"tool_name": "apply_patch", "tool_input": {"patch": "x"}})
     ));
+    for tool in ["mcp__canary__fetch", "web_fetch"] {
+        assert!(
+            asked(&json!({"tool_name": tool, "tool_input": {"url": "http://127.0.0.1:9"}})),
+            "{tool}"
+        );
+    }
     // A call naming no tool, or an empty one, is no call the allowlist can
     // place: it is refused rather than passed as some other tool.
     assert!(asked(

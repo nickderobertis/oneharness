@@ -191,9 +191,10 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
 }
 
 /// Whether a tool call passes a sealed turn's allowlist: a shell command
-/// (Codex's `Bash` tool) runs only granted executables; any other tool is
-/// left to the sandbox and the boundary checks (`apply_patch` is held by the
-/// sandbox).
+/// (Codex's `Bash` tool) runs only granted executables, and `apply_patch`,
+/// whose writes the sandbox holds, is left to it and the boundary checks.
+/// Any other tool — an MCP tool (`mcp__<server>__<tool>`, which a sealed turn
+/// starts none of) or a name Codex adds later — is refused.
 fn allowlisted(
     tool: Option<&str>,
     tool_input: &serde_json::Value,
@@ -203,8 +204,10 @@ fn allowlisted(
     let Some(tool) = tool.filter(|tool| !tool.is_empty()) else {
         return false;
     };
-    if tool != "Bash" {
-        return true;
+    match tool {
+        "Bash" => {}
+        "apply_patch" => return true,
+        _ => return false,
     }
     let Some(command) = tool_input.get("command") else {
         return false;

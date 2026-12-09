@@ -5,7 +5,7 @@
 //! arguments that would escape the sandbox, the output that says a harness
 //! could not start its sandbox, and the shell parsing that decides whether a
 //! Codex command runs only granted executables. Writing the settings into a
-//! sealed run's own configuration is the `io` layer's (`io::sandbox`).
+//! sealed run's own configuration is the `io` layer's (`io::billing`).
 //!
 //! The keys come from each harness's own documentation as of Claude Code
 //! 2.1.337 (sandboxing, settings and permissions pages) and codex-cli 0.159.2
@@ -318,9 +318,20 @@ pub fn escape(args: &[String]) -> Option<String> {
         // Codex's live web search reaches a host past the sandbox's network.
         "--search",
     ];
+    // Each names a directory the harness then treats as its own to write:
+    // Claude Code's and Codex's extra working directories, and Codex's
+    // working root, which `workspace-write` makes writable.
+    const WIDENING: [&str; 3] = ["--add-dir", "--cd", "-C"];
     for (index, arg) in args.iter().enumerate() {
         let next = args.get(index + 1).map(String::as_str);
         if let Some(flag) = FLAGS.iter().find(|flag| arg == *flag) {
+            return Some((*flag).to_string());
+        }
+        if let Some(flag) = WIDENING.iter().find(|flag| {
+            arg == *flag
+                || arg.starts_with(&format!("{flag}="))
+                || (**flag == "-C" && arg.starts_with("-C") && arg.len() > 2)
+        }) {
             return Some((*flag).to_string());
         }
         let sandbox = match arg.as_str() {
@@ -690,7 +701,7 @@ mod tests {
 
     #[test]
     fn every_listed_escape_is_named() {
-        let cases: [(&[&str], &str); 20] = [
+        let cases: [(&[&str], &str); 24] = [
             (
                 &["--permission-mode=bypassPermissions"],
                 "--permission-mode=bypassPermissions",
@@ -705,6 +716,10 @@ mod tests {
             ),
             (&["--config=features.hooks=false"], "features.hooks=false"),
             (&["--disable", "hooks"], "--disable hooks"),
+            (&["--add-dir", "/elsewhere"], "--add-dir"),
+            (&["--add-dir=/elsewhere"], "--add-dir"),
+            (&["-C", "/elsewhere"], "-C"),
+            (&["--cd=/elsewhere"], "--cd"),
             (
                 &["--enable=web_search_request"],
                 "--enable=web_search_request",

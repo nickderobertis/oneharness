@@ -663,6 +663,12 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
             vec!["--disable", "hooks"],
             "--disable hooks",
         ),
+        (
+            "claude-code:api-key",
+            vec!["--add-dir", "/elsewhere"],
+            "--add-dir",
+        ),
+        ("codex:api-key", vec!["-C", "/elsewhere"], "-C"),
     ] {
         let mut extra = vec!["--"];
         extra.extend(args);
@@ -1215,5 +1221,71 @@ fn an_exec_session_whose_grant_does_not_resolve_is_refused_before_spawn() {
         "{exec:?}"
     );
     assert!(world.records().is_empty());
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn a_sealed_codex_turn_under_another_mode_keeps_that_modes_narrower_or_equal_sandbox() {
+    let world = World::new("modes");
+    world.initialize();
+    for (mode, sandbox) in [("auto", "workspace-write"), ("plan", "read-only")] {
+        let _ = std::fs::remove_file(world.record());
+        let output = world.sealed_run(
+            &["codex:api-key"],
+            &["--mode", mode],
+            &[("MOCK_STDOUT", CODEX_TURN)],
+        );
+        assert!(output.status.success(), "{mode}: {output:?}");
+        let records = world.records();
+        assert_eq!(records.len(), 1, "{mode}: {records:?}");
+        let argv = records[0]["argv"].as_array().unwrap();
+        assert_eq!(after(argv, "--sandbox"), [sandbox], "{mode}: {argv:?}");
+        assert!(!argv.iter().any(|arg| arg == "-s"), "{mode}: {argv:?}");
+        assert_codex_sealed_home(&records[0]);
+    }
+}
+
+#[test]
+fn the_streaming_and_parallel_drivers_end_a_sandbox_failure_as_sealed_runs_do() {
+    let world = World::new("drivers");
+    world.initialize();
+    let unavailable = [
+        ("MOCK_STDOUT", CLAUDE_SANDBOX_UNAVAILABLE.trim_end()),
+        ("MOCK_STDERR", "Error: sandbox required but unavailable\n"),
+        ("MOCK_EXIT", "1"),
+    ];
+    // Streaming: the chain stops at the sandbox failure.
+    let streamed = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &["--stream"],
+        &unavailable,
+    );
+    let text = String::from_utf8_lossy(&streamed.stdout);
+    let results: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| event["type"] == "result")
+        .collect();
+    assert_eq!(results.len(), 1, "{text}");
+    let ended = &results[0]["report"]["results"];
+    assert_eq!(ended.as_array().map(Vec::len), Some(1), "{text}");
+    assert_eq!(ended[0]["failure_kind"], "sandbox", "{text}");
+    assert!(
+        !world.path("later-spawned").exists(),
+        "the streaming chain fell through"
+    );
+    // Parallel: every unit is judged, and each ends `sandbox`.
+    let parallel = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &["--run-mode", "parallel"],
+        &unavailable,
+    );
+    let report = report(&parallel);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{report}");
+    for result in results {
+        assert_eq!(result["failure_kind"], "sandbox", "{report}");
+        assert_eq!(result["status"], "nonzero", "{report}");
+    }
     assert_eq!(world.live_areas(), 0);
 }

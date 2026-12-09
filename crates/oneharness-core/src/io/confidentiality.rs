@@ -150,10 +150,12 @@ pub(super) fn resolved(path: &Path) -> PathBuf {
 /// A fresh live area id: 16 random lowercase hex characters, short so the
 /// area's `tmp` stays within the unix-socket address budget a sealed
 /// harness's sandbox binds its sockets under.
-pub(crate) fn fresh_live_id() -> String {
+pub(crate) fn fresh_live_id() -> Result<String> {
     let mut bytes = [0u8; 8];
-    OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|_| DomainError::Io)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// `path` made absolute and resolved as a domain's paths are, so a run's

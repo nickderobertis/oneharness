@@ -706,8 +706,8 @@ pub fn run_supervised(
         };
         let live = match inherited {
             Some(live) => live,
-            None => domain
-                .open_live(&crate::io::confidentiality::fresh_live_id())
+            None => crate::io::confidentiality::fresh_live_id()
+                .and_then(|id| domain.open_live(&id))
                 .map_err(|_| sealed_error())?,
         };
         // Prompt files are written through the area's `tmp` before any

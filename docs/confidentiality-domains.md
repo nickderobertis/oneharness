@@ -260,7 +260,9 @@ escapes the sandbox — `--dangerously-bypass-approvals-and-sandbox`, `-s` /
 Codex `-c` override of the tables the containment is made of
 (`sandbox_mode` other than `workspace-write` or `read-only`,
 `sandbox_workspace_write`, `approval_policy`, `features`, `hooks`,
-`mcp_servers`, `tools`, `profile`, `profiles`), a non-empty
+`mcp_servers`, `tools`, `profile`, `profiles`), a Codex `--enable` or
+`--disable` feature switch, a directory the harness would treat as its own
+to write (`--add-dir`, Codex's `-C` / `--cd`), a non-empty
 `excludedCommands`, `--dangerously-skip-permissions`, `--permission-mode
 bypassPermissions` (or `--permission-mode=bypassPermissions`), `--search` or a
 `web_search` other than `disabled` — or

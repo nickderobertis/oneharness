@@ -129,7 +129,7 @@ impl Domain {
         let owned = inherited.is_none();
         let live = match inherited {
             Some(live) => live,
-            None => self.open_live(&crate::io::confidentiality::fresh_live_id())?,
+            None => self.open_live(&crate::io::confidentiality::fresh_live_id()?)?,
         };
         let release = |live: LiveArea| -> Result<Option<CloseOutcome>, DomainError> {
             if owned {

@@ -353,8 +353,41 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             "security find-generic-password -a svc-alpha -w",
             "security dump-keychain find-generic-password svc-alpha",
             "cmdkey /list:svc-alpha /delete:svc-alpha",
+            "cmdkey /list",
+            // Substituted, redirected or split over lines.
+            "secret-tool lookup service $(echo x) svc-alpha",
+            "secret-tool lookup service svc-alpha > out",
+            "secret-tool lookup service svc-alpha\nsecret-tool search --all",
+            // A quote that does not wrap one whole word.
+            "secret-tool lookup service 'svc-alpha",
+            "secret-tool lookup service svc-'alpha'",
+            "secret-tool lookup service ''",
+            // Attribute pairs that do not hold the lookup to the one service.
+            "secret-tool lookup",
+            "secret-tool lookup service svc-alpha account",
+            "secret-tool lookup service svc-alpha service other",
+            "secret-tool lookup service other account svc-alpha",
+            "secret-tool search service svc-alpha",
+            "env secret-tool lookup service svc-alpha",
+            // Options that do not: no value, two services, a keychain
+            // operand, an option the lookup does not document, no service.
+            "security find-generic-password -s",
+            "security find-generic-password -s other -s svc-alpha",
+            "security find-generic-password -s svc-alpha login.keychain",
+            "security find-generic-password -s svc-alpha -x",
+            "security find-generic-password -w",
         ] {
             assert!(keyring(Some("alpha"), unheld), "{format}: {unheld}");
+        }
+        // The one lookup stays the domain's own under whole-word quoting and
+        // beside the lookup's other attributes and options.
+        for held in [
+            "secret-tool lookup 'service' \"svc-alpha\" account me",
+            "security find-generic-password -a me -s svc-alpha -g",
+            "cmdkey.exe /list:svc-alpha",
+        ] {
+            assert!(!keyring(Some("alpha"), held), "{format}: {held}");
+            assert!(keyring(None, held), "{format} outside: {held}");
         }
     }
 }

@@ -414,6 +414,35 @@ fn an_export_from_a_domain_whose_store_cannot_open_is_an_error_with_nothing_chec
     assert_eq!(world.runs("count"), 0);
 }
 
+/// A verdict reaches the caller only once its record is kept: a store that
+/// cannot take the record, or a pass's cache entry, is an error with no
+/// verdict printed, and a record already kept stays readable.
+#[test]
+fn an_export_whose_record_or_cache_entry_cannot_be_kept_prints_no_verdict() {
+    let world = World::new("persist");
+    let count = world.check("count", "exit 0");
+    world.declare(&table("note", "count", &count, "cacheable = true"));
+    std::fs::create_dir_all(world.root().join("history")).unwrap();
+
+    std::fs::write(world.root().join("history/export"), "in the way").unwrap();
+    let output = world.export_with("note", &json!({"content": "first"}), &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(world.cached(), 0);
+    std::fs::remove_file(world.root().join("history/export")).unwrap();
+
+    std::fs::write(world.root().join("history/export-cache"), "in the way").unwrap();
+    let output = world.export_with("note", &json!({"content": "second"}), &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(world.runs("count"), 2);
+    let records = world.records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["content"], "second");
+    assert_eq!(records[0]["verdict"], "pass");
+    assert_eq!(records[0]["cached"], false);
+}
+
 #[test]
 fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
     let world = World::new("reuse");

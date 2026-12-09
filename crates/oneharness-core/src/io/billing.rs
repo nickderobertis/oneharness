@@ -184,6 +184,10 @@ pub(crate) fn prepare_in(
         if check != CredentialCheck::Planned {
             log_codex_in(domain, bin, &config, &env, &key, evidence)?;
             let stored = codex_stored_login(&config)?;
+            // `sealed_environment` never sets a scrubbed name, so the second
+            // clause holds by construction (and the caller removes each from
+            // the child); it stays so the check reads as the task states it.
+            // The `domain exec` journey asserts the child holds none.
             if stored != key
                 || env
                     .iter()

@@ -147,15 +147,40 @@ pub(super) fn resolved(path: &Path) -> PathBuf {
     resolved
 }
 
+/// A live area's id: one safe path component, as every live area's own
+/// directory name is.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct LiveId(String);
+
+impl LiveId {
+    pub(crate) fn new(id: &str) -> Option<Self> {
+        safe(id).then(|| Self(id.to_string()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Whether a caller opened the live area it runs in, and so closes it, or
+/// inherited one its opener closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveOwnership {
+    Owned,
+    Inherited,
+}
+
 /// A fresh live area id: 16 random lowercase hex characters, short so the
 /// area's `tmp` stays within the unix-socket address budget a sealed
 /// harness's sandbox binds its sockets under.
-pub(crate) fn fresh_live_id() -> Result<String> {
+pub(crate) fn fresh_live_id() -> Result<LiveId> {
     let mut bytes = [0u8; 8];
     OsRng
         .try_fill_bytes(&mut bytes)
         .map_err(|_| DomainError::Io)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(LiveId(
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+    ))
 }
 
 /// `path` made absolute and resolved as a domain's paths are, so a run's

@@ -60,6 +60,7 @@ use crate::domain::structured::{self, NativeSchema, Schema};
 use crate::domain::{events, normalize, signals};
 use crate::errors::{OneharnessError, RunModeOrigin};
 use crate::io::cancel::{self, CancelToken};
+use crate::io::confidentiality::LiveOwnership;
 use crate::io::config as config_io;
 use crate::io::control as control_io;
 use crate::io::crush_store as crush_store_io;
@@ -707,7 +708,7 @@ pub fn run_supervised(
         let live = match inherited {
             Some(live) => live,
             None => crate::io::confidentiality::fresh_live_id()
-                .and_then(|id| domain.open_live(&id))
+                .and_then(|id| domain.open_live(id.as_str()))
                 .map_err(|_| sealed_error())?,
         };
         // Prompt files are written through the area's `tmp` before any
@@ -813,11 +814,6 @@ struct SealedRun {
     live: crate::io::confidentiality::LiveArea,
     ownership: LiveOwnership,
     history_ids: std::sync::Arc<std::sync::Mutex<Vec<crate::domain::history::HistoryId>>>,
-}
-
-enum LiveOwnership {
-    Owned,
-    Inherited,
 }
 
 fn run_inner(

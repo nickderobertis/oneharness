@@ -1,6 +1,6 @@
 //! A person's command run inside a domain: a live area of its own, the sealed
 //! environment, and the area removed when the command ends.
-use super::{CloseOutcome, Domain, DomainError, LiveArea};
+use super::{CloseOutcome, Domain, DomainError, LiveArea, LiveOwnership};
 use crate::domain::harness::HarnessIdentity;
 use crate::io::billing::{prepare, sealed_environment, SCRUBBED_ENV, UNSET_HOME_ENV};
 use std::process::Command;
@@ -83,10 +83,9 @@ impl Domain {
         harness: Option<&HarnessIdentity>,
         command: &[String],
     ) -> Result<(ExecOutcome, Option<CloseOutcome>), ExecError> {
-        let harness = harness.map(HarnessIdentity::as_str);
         let (program, arguments) = command.split_first().ok_or(ExecError::Spawn)?;
         if let Some(harness) = harness {
-            let cleared = self.variant(harness).is_some_and(|variant| {
+            let cleared = self.variant(harness.as_str()).is_some_and(|variant| {
                 variant
                     .cleared_domains
                     .iter()
@@ -117,7 +116,7 @@ impl Domain {
                 return Err(DomainError::Invalid.into());
             }
         }
-        if harness.is_some_and(|harness| harness.starts_with("claude-code:")) {
+        if harness.is_some_and(|harness| harness.base() == "claude-code") {
             if let Some(why) = inherited.as_ref().and_then(LiveArea::claude_socket_refusal) {
                 return Err(ExecError::SandboxSocket(why));
             }
@@ -126,21 +125,22 @@ impl Domain {
             Some(harness) => self.resolved_rules(harness)?,
             None => Vec::new(),
         };
-        let owned = inherited.is_none();
-        let live = match inherited {
-            Some(live) => live,
-            None => self.open_live(&crate::io::confidentiality::fresh_live_id()?)?,
+        let (live, ownership) = match inherited {
+            Some(live) => (live, LiveOwnership::Inherited),
+            None => (
+                self.open_live(crate::io::confidentiality::fresh_live_id()?.as_str())?,
+                LiveOwnership::Owned,
+            ),
         };
         let release = |live: LiveArea| -> Result<Option<CloseOutcome>, DomainError> {
-            if owned {
-                live.close().map(Some)
-            } else {
-                Ok(None)
+            match ownership {
+                LiveOwnership::Owned => live.close().map(Some),
+                LiveOwnership::Inherited => Ok(None),
             }
         };
         // `None` is a billing refusal; anything else is the area's own failure.
         let prepared = match harness {
-            Some(harness) => prepare(self, harness, &live, true)
+            Some(harness) => prepare(self, harness.as_str(), &live, true)
                 .map_err(|_| None)
                 .and_then(|environment| {
                     self.seal_session(harness, &environment, &live, &rules)
@@ -192,8 +192,9 @@ impl Domain {
     /// over this process's.
     fn resolved_rules(
         &self,
-        harness: &str,
+        harness: &HarnessIdentity,
     ) -> Result<Vec<crate::domain::grant::ResolvedRule>, ExecError> {
+        let harness = harness.as_str();
         let rules = self.environment().allowed_tools_for(harness);
         if rules.is_empty() {
             return Ok(Vec::new());
@@ -225,7 +226,7 @@ impl Domain {
     /// settings, or the sealed Codex home's sandbox and guard hook.
     fn seal_session(
         &self,
-        harness: &str,
+        harness: &HarnessIdentity,
         environment: &[(String, String)],
         live: &LiveArea,
         rules: &[crate::domain::grant::ResolvedRule],
@@ -237,11 +238,11 @@ impl Domain {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| std::path::PathBuf::from(value))
         };
-        if harness.starts_with("claude-code:") {
+        if harness.base() == "claude-code" {
             let config = named("CLAUDE_CONFIG_DIR").ok_or(DomainError::Invalid)?;
             crate::io::billing::seal_claude_config(&config, live.path(), rules)
                 .map_err(|_| DomainError::Io)?;
-        } else if harness.starts_with("codex:") {
+        } else if harness.base() == "codex" {
             let home = named("CODEX_HOME").ok_or(DomainError::Invalid)?;
             // The session starts here: this directory and its git worktree
             // root are the projects `codex` would trust itself.

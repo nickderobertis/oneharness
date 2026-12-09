@@ -1,7 +1,7 @@
 //! A domain's shared files: each one kept encrypted in the domain store,
 //! decrypted into a live area when it opens, and sealed back when it closes.
 use super::{
-    directory, owned_file, private_options, safe, DomainError, DomainStore, LiveArea, Result,
+    directory, owned_file, private_options, DomainError, DomainStore, LiveArea, LiveId, Result,
 };
 use chacha20poly1305::{
     aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
@@ -69,17 +69,6 @@ impl DeclaredFile {
     }
 }
 
-/// The id of the live area a conflicting copy came from: one safe path
-/// component, as every live area's own directory name is.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct LiveId(String);
-
-impl LiveId {
-    fn new(id: &str) -> Option<Self> {
-        safe(id).then(|| Self(id.to_string()))
-    }
-}
-
 /// A file the store keeps for a declared name: the file itself, or a
 /// conflicting copy of it that live area `live` stored.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -95,8 +84,8 @@ impl StoredName {
             Self::Declared(DeclaredFile(name)) => name.clone(),
             Self::Conflict {
                 of: DeclaredFile(name),
-                live: LiveId(live),
-            } => format!("{name}{CONFLICT}{live}"),
+                live,
+            } => format!("{name}{CONFLICT}{}", live.as_str()),
         }
     }
 

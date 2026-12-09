@@ -97,7 +97,7 @@ impl Domain {
         let inherited = self.inherited_live()?;
         let owned = match inherited {
             Some(_) => None,
-            None => Some(self.open_live(&crate::io::confidentiality::fresh_live_id()?)?),
+            None => Some(self.open_live(crate::io::confidentiality::fresh_live_id()?.as_str())?),
         };
         let files = inherited
             .as_ref()

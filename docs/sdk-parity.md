@@ -151,6 +151,7 @@ entry point a consumer calls instead of spawning the binary; **Python** and
 | `domainInit` | `oneharness domain init` | `oneharness_core::io::confidentiality::Domain::init` | yes | yes | `domain_init_report` |
 | `domainShow` | `oneharness domain show` | `oneharness_core::io::confidentiality::Domain::declaration` | yes | yes | `domain_declaration` |
 | `domainAudit` | `oneharness domain audit` | `oneharness_core::io::confidentiality::Domain::store` | yes | yes | `domain_audit` |
+| `domainExport` | `oneharness domain export` | `oneharness_core::io::confidentiality::Domain::export` | yes | yes | `export_verdict` |
 | `run` | `oneharness run` | `oneharness_core::io::run::run` | yes | yes | `run_report` |
 | `runStream` | `oneharness run` | `oneharness_core::io::run::run` | yes | yes | `run_stream_envelope` (one per line) |
 | `list` | `oneharness list` | `oneharness_core::io::registry::list` | yes | yes | `list_report` |
@@ -202,6 +203,17 @@ which clients do. `tests/capability.rs` fails if a flag appears in
 | --- | --- | --- |
 | `--json` | _(always sent)_ | fixed |
 | _(positional)_ | `name` | positional argument |
+| `--config` | `config` | `--flag VALUE` per element |
+
+#### `domainExport` — `oneharness domain export`
+
+| CLI flag | SDK option | How it is sent |
+| --- | --- | --- |
+| `--json` | _(always sent)_ | fixed |
+| `--input` | _(always sent)_ | fixed |
+| `--domain` | `domain` | `--flag VALUE` |
+| `--kind` | `kind` | `--flag VALUE` |
+| `--live-history` | `liveHistory` | `--flag` when true |
 | `--config` | `config` | `--flag VALUE` per element |
 
 #### `run` — `oneharness run`
@@ -559,6 +571,7 @@ caller rather than being dropped.
 | `domain_init_report` | `domain`, `initialized` | 2 | yes | yes | yes |
 | `domain_declaration` | `billing`, `export`, `key`, `protect`, `root`, `root_from` | 17 | yes | yes | yes |
 | `domain_audit` | `at`, `pid`, `reader`, `ref` | 4 | yes | yes | yes |
+| `export_verdict` | `checks`, `verdict` | 3 | yes | yes | yes |
 | `run_report` | `batch`, `bypass_permissions`, `config_files`, `control`, `dry_run`, `fallback`, `fork`, `history_file`, `mock_rules`, `model`, `models`, `oneharness_version`, `permission_mode`, `prompt`, `results`, `resume`, `schema`, `schema_max_retries`, `schema_version`, `session`, `spy_file` | 106 | yes | yes | yes |
 | `run_stream_envelope` | `domain`, `event`, `harness_id`, `history_dir`, `history_id`, `history_project`, `history_session`, `report`, `type` | 113 | yes | yes | yes |
 | `list_report` | `harnesses`, `schema_version` | 46 | yes | yes | yes |

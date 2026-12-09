@@ -64,6 +64,12 @@ export const SDK_SCHEMA_ROOTS = Object.freeze([
 		type: "DomainDeclaration",
 	},
 	{ module: "domain-audit", key: "domain_audit", type: "DomainAudit" },
+	{
+		module: "domain-export-options",
+		key: "domain_export_options",
+		type: "DomainExportOptions",
+	},
+	{ module: "export-verdict", key: "export_verdict", type: "ExportVerdict" },
 	{ key: "run_options", type: "RunOptions", module: "options" },
 	{ key: "history_lookup", type: "HistoryLookup", module: "history-lookup" },
 	{

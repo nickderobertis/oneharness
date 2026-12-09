@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+mod boundary;
+mod exec;
+mod export;
+pub use boundary::{guarded, resolving, RunIsolation};
+pub use exec::{ExecError, ExecOutcome};
+pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
 const LIVE_ENV: &str = "_ONEHARNESS_DOMAIN_LIVE";
 
 /// Errors deliberately carry no underlying filesystem or provider diagnostics.
@@ -106,6 +112,38 @@ fn read_shared(mut file: fs::File) -> std::io::Result<String> {
     Ok(text)
 }
 
+/// `path` as the filesystem resolves it, links and platform aliases (macOS's
+/// `/var`) followed: its deepest existing ancestor canonicalized, under the
+/// components not yet created. A domain's root is resolved once, here, so its
+/// live areas, records, deny rules and the paths a child inherits all spell
+/// one location one way. Windows' `\\?\` drive prefix is dropped, since a
+/// child's environment and a harness's rules take the plain spelling.
+pub(super) fn resolved(path: &Path) -> PathBuf {
+    let mut pending = Vec::new();
+    let mut existing = path;
+    let canonical = loop {
+        if let Ok(canonical) = fs::canonicalize(existing) {
+            break canonical;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                pending.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    };
+    let mut resolved = match canonical
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+    {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => canonical,
+    };
+    resolved.extend(pending.into_iter().rev());
+    resolved
+}
+
 #[derive(Clone, Debug)]
 pub struct Domain {
     name: DomainName,
@@ -167,6 +205,7 @@ impl Domain {
         if !root.is_absolute() {
             return Err(DomainError::Invalid);
         }
+        let root = resolved(&root);
         Ok(Self {
             name,
             root,
@@ -239,8 +278,8 @@ impl Domain {
                 return Err(DomainError::Invalid);
             }
         }
-        let base = fs::canonicalize(self.root.join("live")).map_err(|_| DomainError::Invalid)?;
-        let resolved = fs::canonicalize(path).map_err(|_| DomainError::Invalid)?;
+        let base = resolved(&self.root.join("live"));
+        let resolved = resolved(path);
         if resolved.parent() != Some(base.as_path()) || !resolved.is_dir() {
             return Err(DomainError::Invalid);
         }

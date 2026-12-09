@@ -21,8 +21,10 @@ import type { DetectOptions } from "./generated/detect-options.js";
 import type { DetectInfo } from "./generated/detection.js";
 import type { DomainAudit } from "./generated/domain-audit.js";
 import type { DomainDeclaration } from "./generated/domain-declaration.js";
+import type { DomainExportOptions } from "./generated/domain-export-options.js";
 import type { DomainInitReport } from "./generated/domain-init-report.js";
 import type { DomainOptions } from "./generated/domain-options.js";
+import type { ExportVerdict } from "./generated/export-verdict.js";
 import type { GateOptions } from "./generated/gate-options.js";
 import type { HistoryRecord } from "./generated/history.js";
 import type { HistoryClearOptions } from "./generated/history-clear-options.js";
@@ -68,9 +70,11 @@ import {
 	DetectReportSchema,
 	DomainAuditSchema,
 	DomainDeclarationSchema,
+	DomainExportOptionsSchema,
 	DomainHistoryLookupSchema,
 	DomainInitReportSchema,
 	DomainOptionsSchema,
+	ExportVerdictSchema,
 	GateOptionsSchema,
 	HistoryClearOptionsSchema,
 	HistoryClearReportSchema,
@@ -133,8 +137,15 @@ export type { DetectOptions } from "./generated/detect-options.js";
 export type { DetectInfo, DetectReport } from "./generated/detection.js";
 export type { DomainAudit } from "./generated/domain-audit.js";
 export type { DomainDeclaration } from "./generated/domain-declaration.js";
+export type { DomainExportOptions } from "./generated/domain-export-options.js";
 export type { DomainInitReport } from "./generated/domain-init-report.js";
 export type { DomainOptions } from "./generated/domain-options.js";
+export type {
+	CheckOutcome,
+	CheckVerdict,
+	ExportOutcome,
+	ExportVerdict,
+} from "./generated/export-verdict.js";
 export type { GateOptions } from "./generated/gate-options.js";
 export type { HistoryRecord } from "./generated/history.js";
 export type { HistoryClearOptions } from "./generated/history-clear-options.js";
@@ -310,6 +321,7 @@ async function invokeWith(
 	args: readonly string[],
 	cwd?: string,
 	acceptJsonOnNonzero = false,
+	stdin?: string,
 ): Promise<unknown> {
 	const bin = executable(options);
 	return await new Promise((resolve, reject) => {
@@ -337,6 +349,12 @@ async function invokeWith(
 				reject(new Error(`oneharness returned invalid JSON: ${String(error)}`));
 			}
 		});
+		// A verb that reads a document from stdin is told it is complete by the
+		// close; every other verb reads nothing, and is left as it was.
+		if (stdin !== undefined) {
+			child.stdin.on("error", reject);
+			child.stdin.end(stdin);
+		}
 	});
 }
 
@@ -732,11 +750,14 @@ export class OneHarness {
 			// handling already reads, so they are contract rather than prose.
 			optionsLabel = `invalid oneharness ${CAPABILITIES[method].argv.join(" ")} options`,
 			contractLabel = `invalid oneharness ${CAPABILITIES[method].argv.join(" ")} contract`,
+			stdin,
 		}: {
 			acceptJsonOnNonzero?: boolean;
 			history?: boolean;
 			optionsLabel?: string;
 			contractLabel?: string;
+			/** The document the verb reads from stdin, built from its options. */
+			stdin?: (input: Options) => string;
 		} = {},
 	): Promise<Report> {
 		const input = parseContract(optionsSchema, options, optionsLabel);
@@ -744,7 +765,13 @@ export class OneHarness {
 		const cwd = (input as { cwd?: string }).cwd;
 		let value: unknown;
 		try {
-			value = await invokeWith(this.options, args, cwd, acceptJsonOnNonzero);
+			value = await invokeWith(
+				this.options,
+				args,
+				cwd,
+				acceptJsonOnNonzero,
+				stdin?.(input),
+			);
 		} catch (error) {
 			if (history && historyNotFound(error)) throw asHistoryNotFound(error);
 			throw error;
@@ -886,6 +913,30 @@ export class OneHarness {
 			options,
 			DomainOptionsSchema,
 			DomainAuditSchema,
+		);
+	}
+
+	/**
+	 * Ask a domain's checks whether content may leave it.
+	 *
+	 * A `fail` is an answer, not a throw: the CLI exits non-zero and still
+	 * prints the verdict, which names each check and its outcome and nothing of
+	 * what a check printed. The content rides stdin, so it is on no argv.
+	 */
+	async domainExport(options: DomainExportOptions): Promise<ExportVerdict> {
+		return await this.call(
+			"domainExport",
+			options,
+			DomainExportOptionsSchema,
+			ExportVerdictSchema,
+			{
+				acceptJsonOnNonzero: true,
+				stdin: (input) =>
+					JSON.stringify({
+						content: input.content,
+						history_ids: input.historyIds ?? [],
+					}),
+			},
 		);
 	}
 

@@ -1783,6 +1783,46 @@
     "title": "DomainDeclaration",
     "type": "object"
   },
+  "domain_export_options": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Content asking to leave a domain through the checks of one export kind.",
+    "properties": {
+      "config": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "content": true,
+      "domain": {
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])",
+        "type": "string"
+      },
+      "history_ids": {
+        "items": {
+          "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])",
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "kind": {
+        "description": "An export kind the domain's configuration declares checks for.",
+        "type": "string"
+      },
+      "live_history": {
+        "description": "Add the history ids of the live area the calling process runs inside.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "domain",
+      "kind",
+      "content"
+    ],
+    "title": "DomainExportOptions",
+    "type": "object"
+  },
   "domain_history_lookup": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -1850,6 +1890,69 @@
       "name"
     ],
     "title": "DomainOptions",
+    "type": "object"
+  },
+  "export_verdict": {
+    "$defs": {
+      "CheckOutcome": {
+        "oneOf": [
+          {
+            "enum": [
+              "pass",
+              "fail"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "error",
+            "description": "The check gave no answer: it timed out or could not be started.",
+            "type": "string"
+          }
+        ]
+      },
+      "CheckVerdict": {
+        "additionalProperties": false,
+        "description": "One check's classification: its configured name and outcome, never its output.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/$defs/CheckOutcome"
+          }
+        },
+        "required": [
+          "name",
+          "verdict"
+        ],
+        "type": "object"
+      },
+      "ExportOutcome": {
+        "enum": [
+          "pass",
+          "fail"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "checks": {
+        "items": {
+          "$ref": "#/$defs/CheckVerdict"
+        },
+        "type": "array"
+      },
+      "verdict": {
+        "$ref": "#/$defs/ExportOutcome"
+      }
+    },
+    "required": [
+      "verdict",
+      "checks"
+    ],
+    "title": "ExportVerdict",
     "type": "object"
   },
   "gate_options": {

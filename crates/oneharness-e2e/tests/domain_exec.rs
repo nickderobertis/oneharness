@@ -1,0 +1,495 @@
+//! Domain journeys for `oneharness domain exec`: a person's command run inside
+//! a domain by the real CLI, the sealed mock-harness runs it starts, and the
+//! live-history export it makes from inside the area.
+#![cfg(unix)]
+
+use oneharness_core::io::scratch::ScratchDir;
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn binary(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(name)
+}
+
+/// The `initialize` account a sealed `api-key` run accepts.
+const VERIFIED_ACCOUNT: &str =
+    r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
+
+struct World {
+    dir: ScratchDir,
+}
+
+impl World {
+    fn new(tag: &str) -> World {
+        let dir = ScratchDir::new(&format!("domain-exec-{tag}")).unwrap();
+        let world = World { dir };
+        // The check of the `live` kind records the ids it was handed, and
+        // whether it could read each one's sealed session.
+        world.script(
+            "ids-check",
+            &format!(
+                r#"input=$(cat)
+for id in $(printf %s "$input" | sed -n 's/.*"history_ids":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' '); do
+  if '{oh}' history show --domain priv "$id" --config '{cfg}' > /dev/null 2>&1; then
+    echo "$id read" >> '{seen}'
+  else
+    echo "$id unread" >> '{seen}'
+  fi
+done"#,
+                oh = binary("oneharness").display(),
+                cfg = world.config().display(),
+                seen = world.path("seen").display(),
+            ),
+        );
+        // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria call for sealed mock-harness runs inside the live area: the paid, authenticated Claude Code cannot run in the deterministic gate, so only that subprocess is replaced, through the variant's `bin`, and the built `oneharness` and every file are real.
+        std::fs::write(
+            world.config(),
+            format!(
+                r#"
+harnesses = ["claude-code:api-key"]
+history = true
+history_dir = '{shared}'
+[domains.priv]
+root = '{root}'
+key = {{ file = '{key}' }}
+billing = "api-key"
+[[domains.priv.export.live]]
+name = "ids"
+command = ['{check}']
+[harness.claude-code.variant.api-key]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["priv"]
+env = {{ ANTHROPIC_API_KEY = "variant-key" }}
+[harness.claude-code.variant.keyless]
+billing = "api-key"
+cleared_domains = ["priv"]
+[harness.claude-code.variant.subscription]
+billing = "subscription"
+[harness.codex.variant.api-key]
+billing = "api-key"
+cleared_domains = ["priv"]
+[env]
+LLVM_PROFILE_FILE = '{profile}'
+"#,
+                shared = world.path("shared").display(),
+                root = world.root().display(),
+                key = world.path("key").display(),
+                check = world.path("ids-check").display(),
+                mock = binary("oneharness-mock-harness").display(),
+                // A stopped mock never flushes its coverage profile; keep it
+                // out of the target directory's merge.
+                profile = world.path("killed-mock-%p.profraw").display(),
+            ),
+        )
+        .unwrap();
+        // llmlint: ignore-end[e2e_not_mocked]
+        let initialized = world
+            .cli()
+            .args(["domain", "init", "priv", "--json", "--config"])
+            .arg(world.config())
+            .output()
+            .unwrap();
+        assert!(initialized.status.success(), "{initialized:?}");
+        world
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.path("oneharness.toml")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.path("root")
+    }
+
+    fn script(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn cli(&self) -> Command {
+        let mut command = Command::new(binary("oneharness"));
+        for (key, _) in std::env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") {
+                command.env_remove(&*key);
+            }
+        }
+        command.env_remove("ANTHROPIC_API_KEY");
+        command.current_dir(&*self.dir);
+        command
+    }
+
+    /// `oneharness domain exec priv <extra> -- <command>`.
+    fn exec(&self, extra: &[&str], command: &[&Path], envs: &[(&str, &str)]) -> Output {
+        self.cli()
+            .args(["domain", "exec", "priv", "--config"])
+            .arg(self.config())
+            .args(extra)
+            .arg("--")
+            .args(command)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap()
+    }
+
+    /// How many live areas the domain root still holds.
+    fn live_areas(&self) -> usize {
+        std::fs::read_dir(self.root().join("live")).map_or(0, Iterator::count)
+    }
+
+    fn lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.path(name))
+            .unwrap_or_else(|error| panic!("{name} was not written: {error}"))
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The environment a fixture recorded with `env > <name>`.
+    fn recorded_env(&self, name: &str) -> std::collections::BTreeMap<String, String> {
+        self.lines(name)
+            .iter()
+            .filter_map(|line| line.split_once('='))
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+}
+
+/// A local stand-in for the provider's prompt-less key check: it answers one
+/// request with `status`, or nothing listens at all when `status` is `None`.
+/// Returns the URL, and what the one request it served carried.
+fn key_check(status: Option<u16>) -> (String, Option<std::thread::JoinHandle<String>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    let Some(status) = status else {
+        return (url, None);
+    };
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).unwrap();
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+        }
+        write!(
+            stream,
+            "HTTP/1.1 {status} Reply\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        )
+        .unwrap();
+        String::from_utf8_lossy(&request).to_ascii_lowercase()
+    });
+    (url, Some(served))
+}
+
+#[test]
+fn exec_runs_a_command_sealed_and_its_runs_and_export_share_its_live_area() {
+    let world = World::new("journey");
+    let oh = binary("oneharness");
+    let transcript = concat!(
+        "{\"type\":\"system\",\"subtype\":\"init\",\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"session_id\":\"s\"}\n",
+        "{\"type\":\"result\",\"result\":\"a sealed reply\",\"session_id\":\"s\"}\n"
+    );
+    let inner = world.script(
+        "inner",
+        &format!(
+            r#"set -e
+env > '{exec_env}'
+for turn in 1 2; do
+  '{oh}' run --config '{cfg}' --prompt "turn $turn" --timeout 30 --format json > /dev/null
+done
+test -d "$_ONEHARNESS_DOMAIN_LIVE" && echo kept > '{kept}'
+cp "$_ONEHARNESS_DOMAIN_LIVE/history-ids" '{ledger}'
+first=$(head -n 1 '{ledger}')
+printf '{{"content":{{"text":"fine"}},"history_ids":["input-own","%s","input-own"]}}' "$first" > '{input}'
+'{oh}' domain export --domain priv --kind live --input '{input}' --live-history --json --config '{cfg}' > '{verdict}'
+exit 7"#,
+            oh = oh.display(),
+            cfg = world.config().display(),
+            exec_env = world.path("exec-env").display(),
+            kept = world.path("kept").display(),
+            ledger = world.path("ledger").display(),
+            input = world.path("input.json").display(),
+            verdict = world.path("verdict.json").display(),
+        ),
+    );
+    let nested_env = world.path("nested-env.json");
+    let output = world.exec(
+        &[],
+        &[&inner],
+        &[
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            ("MOCK_STDOUT", transcript),
+            ("MOCK_ENV_FILE", nested_env.to_str().unwrap()),
+            ("CODEX_API_KEY", "scrubbed-marker"),
+            ("OPENAI_BASE_URL", "scrubbed-marker"),
+        ],
+    );
+    // The command's own exit status is exec's.
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+
+    // The sealed environment: the domain, and every routed directory inside
+    // one live area under the root, with the scrubbed variables gone.
+    let env = world.recorded_env("exec-env");
+    let area = PathBuf::from(&env["_ONEHARNESS_DOMAIN_LIVE"]);
+    let root = world.root().canonicalize().unwrap();
+    assert_eq!(area.parent().unwrap(), root.join("live"));
+    assert_eq!(env["ONEHARNESS_DOMAIN"], "priv");
+    assert_eq!(Path::new(&env["TMPDIR"]), area.join("tmp"));
+    for routed in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ] {
+        assert!(Path::new(&env[routed]).starts_with(&area), "{routed}");
+    }
+    assert!(!env.contains_key("CODEX_API_KEY") && !env.contains_key("OPENAI_BASE_URL"));
+
+    // A nested run used that area and left it in place for the command...
+    let nested: Value =
+        serde_json::from_str(&std::fs::read_to_string(&nested_env).unwrap()).unwrap();
+    assert_eq!(
+        nested["_ONEHARNESS_DOMAIN_LIVE"],
+        env["_ONEHARNESS_DOMAIN_LIVE"]
+    );
+    assert_eq!(nested["ANTHROPIC_API_KEY"], "variant-key");
+    assert_eq!(world.lines("kept"), ["kept"]);
+    // ...and exec removed it when the command exited.
+    assert_eq!(world.live_areas(), 0);
+
+    // Both runs' history ids were in the ledger, and `--live-history` handed
+    // the check those and the input's own, each once.
+    let ledger = world.lines("ledger");
+    assert_eq!(ledger.len(), 2, "{ledger:?}");
+    assert_ne!(ledger[0], ledger[1]);
+    assert_eq!(
+        world.lines("seen"),
+        [
+            "input-own unread".to_string(),
+            format!("{} read", ledger[0]),
+            format!("{} read", ledger[1]),
+        ]
+    );
+    let verdict: Value =
+        serde_json::from_str(&std::fs::read_to_string(world.path("verdict.json")).unwrap())
+            .unwrap();
+    assert_eq!(verdict["verdict"], "pass");
+
+    // A command that cannot be started is an error, with no area left open.
+    let missing = world.exec(&[], &[&world.path("no-such-command")], &[]);
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// The command is the caller's own: it reads exec's stdin, writes to exec's
+/// stdout and stderr, and starts in the caller's directory, not the domain's.
+#[test]
+fn exec_hands_its_command_the_callers_streams_and_directory() {
+    let world = World::new("streams");
+    let caller = world.path("caller");
+    std::fs::create_dir(&caller).unwrap();
+    let command = world.script(
+        "streams",
+        r#"read -r line
+echo "out:$line"
+echo "err:$line" >&2
+pwd -P"#,
+    );
+    let mut exec = world.cli();
+    exec.current_dir(&caller)
+        .args(["domain", "exec", "priv", "--config"])
+        .arg(world.config())
+        .arg("--")
+        .arg(&command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = exec.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"stdin-marker\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "out:stdin-marker\n{}\n",
+            caller.canonicalize().unwrap().display()
+        )
+    );
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("err:stdin-marker\n"));
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// Exec starts nothing it could not keep sealed, and never reports a command's
+/// exit as its own once the area it ran in could not be removed.
+#[test]
+fn exec_refuses_without_its_key_or_live_area_and_fails_an_area_it_cannot_close() {
+    let world = World::new("refusals");
+    let started = world.path("started");
+    let command = world.script("marker", &format!("echo run >> '{}'", started.display()));
+    let refused = |output: Output, case: &str| {
+        assert_eq!(output.status.code(), Some(2), "{case}: {output:?}");
+        assert!(!started.exists(), "{case}: the command ran");
+    };
+
+    let key = world.path("key");
+    let moved = world.path("key.moved");
+    std::fs::rename(&key, &moved).unwrap();
+    refused(world.exec(&[], &[&command], &[]), "no key");
+    assert_eq!(world.live_areas(), 0);
+    std::fs::rename(&moved, &key).unwrap();
+
+    let live = world.root().join("live");
+    let _ = std::fs::remove_dir_all(&live);
+    std::fs::write(&live, "in the way").unwrap();
+    refused(world.exec(&[], &[&command], &[]), "no live area");
+    std::fs::remove_file(&live).unwrap();
+
+    // The command leaves a directory in its area that cannot be emptied.
+    let locking = world.script(
+        "locking",
+        r#"mkdir "$_ONEHARNESS_DOMAIN_LIVE/locked" && touch "$_ONEHARNESS_DOMAIN_LIVE/locked/file" && chmod 500 "$_ONEHARNESS_DOMAIN_LIVE/locked""#,
+    );
+    let output = world.exec(&[], &[&locking], &[]);
+    let areas: Vec<_> = std::fs::read_dir(&live)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    for area in &areas {
+        std::fs::set_permissions(area.join("locked"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+    }
+    assert_eq!(areas.len(), 1, "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[test]
+fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
+    let world = World::new("harness");
+    let claude = world.script(
+        "claude",
+        &format!(
+            "env > '{}'\nls -A \"$CLAUDE_CONFIG_DIR\" | wc -l > '{}'",
+            world.path("claude-env").display(),
+            world.path("config-entries").display()
+        ),
+    );
+    let ambient = [
+        ("CLAUDE_CODE_OAUTH_TOKEN", "scrubbed-marker"),
+        ("ANTHROPIC_AUTH_TOKEN", "scrubbed-marker"),
+    ];
+
+    // The key check answers 200: the stand-in runs with the variant's key and
+    // a configuration directory of its own.
+    let (url, served) = key_check(Some(200));
+    let mut envs = ambient.to_vec();
+    envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", &url));
+    let output = world.exec(&["--harness", "claude-code:api-key"], &[&claude], &envs);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(served
+        .unwrap()
+        .join()
+        .unwrap()
+        .contains("x-api-key: variant-key"));
+    let env = world.recorded_env("claude-env");
+    let area = PathBuf::from(&env["_ONEHARNESS_DOMAIN_LIVE"]);
+    assert_eq!(env["ANTHROPIC_API_KEY"], "variant-key");
+    assert!(Path::new(&env["CLAUDE_CONFIG_DIR"]).starts_with(area.join("harness")));
+    assert_eq!(world.lines("config-entries")[0].trim(), "0");
+    for scrubbed in oneharness_core::io::billing::SCRUBBED_ENV {
+        assert!(!env.contains_key(scrubbed), "{scrubbed}");
+    }
+    assert_eq!(world.live_areas(), 0);
+    std::fs::remove_file(world.path("claude-env")).unwrap();
+
+    // A variant the domain does not clear on its billing is a usage error.
+    for variant in ["claude-code:subscription", "claude-code:undeclared"] {
+        let refused = world.exec(&["--harness", variant], &[&claude], &envs);
+        assert_eq!(refused.status.code(), Some(2), "{variant}: {refused:?}");
+    }
+
+    // A missing key, a refused key and an unreachable key check each end
+    // `billing`, with the stand-in never started.
+    let (refusing, refused) = key_check(Some(401));
+    let (unreachable, _) = key_check(None);
+    // So does a cleared Codex variant, whose credential check is not this
+    // change's: it is refused rather than run unverified.
+    for (variant, url) in [
+        ("claude-code:keyless", &url),
+        ("claude-code:api-key", &refusing),
+        ("claude-code:api-key", &unreachable),
+        ("codex:api-key", &url),
+    ] {
+        let mut envs = ambient.to_vec();
+        envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", url));
+        let output = world.exec(&["--harness", variant], &[&claude], &envs);
+        assert_eq!(output.status.code(), Some(1), "{variant} {url}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("billing"));
+    }
+    refused.unwrap().join().unwrap();
+    assert!(!world.path("claude-env").exists());
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn exec_stopped_by_a_signal_ends_its_command_and_closes_the_live_area() {
+    let world = World::new("signal");
+    let started = world.path("started");
+    let waiting = world.script(
+        "waiting",
+        &format!("echo started > '{}'\nexec sleep 60", started.display()),
+    );
+    let mut exec = world
+        .cli()
+        .args(["domain", "exec", "priv", "--config"])
+        .arg(world.config())
+        .arg("--")
+        .arg(&waiting)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !started.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the command never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(world.live_areas(), 1);
+    // The stop is asked of exec alone, by the pid this test started.
+    let asked = Command::new("kill")
+        .args(["-TERM", &exec.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(asked.success());
+    // The command was ended by the signal exec passed on, and the area is gone.
+    assert_eq!(exec.wait().unwrap().code(), Some(128 + 15));
+    assert_eq!(world.live_areas(), 0);
+}

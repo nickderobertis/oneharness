@@ -889,13 +889,14 @@ fn sealed_child_gets_only_isolated_paths_and_scrubbed_authentication() {
     for name in scrubbed {
         assert!(env.get(name).is_none(), "{name}");
     }
-    // An inherited area is named by its resolved path, which is the spelled
-    // one only where no temp root is a symlink (macOS's `/tmp` is).
-    let resolved = live.path().canonicalize().unwrap();
+    // An inherited area is named the way the domain spells its root: resolved
+    // through any link (macOS's `/tmp`), with no verbatim drive prefix.
     for name in paths {
         assert!(
-            Path::new(env[name].as_str().unwrap()).starts_with(&resolved),
-            "{name}"
+            Path::new(env[name].as_str().unwrap()).starts_with(live.path()),
+            "{name}: {} is outside {}",
+            env[name],
+            live.path().display()
         );
     }
     live.close().unwrap();

@@ -126,7 +126,7 @@ impl Serialize for SdkSchemaBundle {
             history_pointers_options,
             history_pointers,
         } = self;
-        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 7)?;
+        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 9)?;
         out.serialize_field("capabilities", capabilities)?;
         out.serialize_field("run_report", run_report)?;
         out.serialize_field("run_stream_envelope", run_stream_envelope)?;
@@ -191,6 +191,14 @@ impl Serialize for SdkSchemaBundle {
         out.serialize_field(
             "domain_history_lookup",
             &schema_for!(crate::domain::sdk::DomainHistoryLookup),
+        )?;
+        out.serialize_field(
+            "domain_export_options",
+            &schema_for!(crate::domain::sdk::DomainExportOptions),
+        )?;
+        out.serialize_field(
+            "export_verdict",
+            &schema_for_serialize::<crate::io::confidentiality::ExportVerdict>(),
         )?;
         out.end()
     }

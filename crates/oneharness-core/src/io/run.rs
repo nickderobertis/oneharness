@@ -416,13 +416,24 @@ impl TempPromptFiles {
         index: usize,
         contents: &str,
     ) -> Result<PathBuf, OneharnessError> {
+        self.write_as(id, index, contents, "txt")
+    }
+
+    /// [`TempPromptFiles::write`] under a file `extension` of the caller's.
+    fn write_as(
+        &mut self,
+        id: &str,
+        index: usize,
+        contents: &str,
+        extension: &str,
+    ) -> Result<PathBuf, OneharnessError> {
         use std::io::Write;
         let path = self
             .1
             .clone()
             .unwrap_or_else(std::env::temp_dir)
             .join(format!(
-                "oneharness-input-{id}-{}-{index}.txt",
+                "oneharness-input-{id}-{}-{index}.{extension}",
                 uuid::Uuid::now_v7()
             ));
         let error = |source| OneharnessError::PromptFile {
@@ -806,6 +817,23 @@ fn run_inner(
         None => std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
     };
     let cfg = &loaded.config;
+    // While any domain is declared, a run is held out of every one but its
+    // own: the deny rules and guard hook each harness below is handed.
+    let isolation = crate::io::confidentiality::RunIsolation::plan(
+        cfg,
+        sealed.map(|sealed| sealed.domain.identity()),
+        &loaded
+            .files
+            .iter()
+            .filter(|file| file.as_str() != crate::domain::config::ENV_SOURCE)
+            .map(PathBuf::from)
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| {
+        OneharnessError::EnvConfigInvalid(
+            "a declared domain's root, key and protect paths must be absolute".to_string(),
+        )
+    })?;
     // A granted run killed before it could remove its overlay (SIGKILL) left
     // the directory, and maybe its harness, behind with the owner lock
     // released. Every run that may spawn reclaims such orphans first; a live
@@ -1458,8 +1486,66 @@ fn run_inner(
         }
         extra.extend(cfg.args_for(selected_id).iter().cloned());
         extra.extend(args.passthrough.iter().cloned());
-        if let Some(wiring) = &mock_wiring {
-            extra.extend(wiring.extra_args_for(spec.id));
+        let mut mock_args = mock_wiring
+            .as_ref()
+            .map_or_else(Vec::new, |wiring| wiring.extra_args_for(spec.id));
+        // Claude Code reads one `--settings` document, so a mocked run's hook
+        // settings join the isolation's instead of riding a flag of their own.
+        let claude_isolation = isolation.as_ref().filter(|_| spec.id == "claude-code");
+        let mut isolation_settings = claude_isolation.map(|isolation| isolation.claude_settings());
+        if let (Some(settings), Some(mocked)) = (
+            isolation_settings.as_mut(),
+            mock_wiring
+                .as_ref()
+                .and_then(|wiring| wiring.settings.get(spec.id)),
+        ) {
+            *settings = crate::domain::sync::deep_merge(mocked, settings);
+            mock_args.clear();
+        }
+        extra.extend(mock_args);
+        if isolation_settings.is_some() {
+            extra.extend(["--settings".to_string(), PLANNED_ISOLATION.to_string()]);
+        }
+        // Codex takes the same isolation through a per-run overlay of its
+        // home, which only some runs can be given.
+        let codex_isolation = match isolation.as_ref().filter(|_| spec.id == "codex") {
+            None => None,
+            Some(isolation) => match codex_isolation_home(
+                &unit_grant,
+                cfg,
+                spec,
+                selected_id,
+                mode,
+                &project_start,
+                args.cwd.as_deref(),
+                &lean_delivery.env,
+                &cli_env,
+                &args.passthrough,
+            ) {
+                Ok(real_home) => Some((isolation, real_home)),
+                Err(reason) => {
+                    eprintln!(
+                        "oneharness: warning: {selected_id}: the confidentiality domain rules \
+                         and guard are withheld: {reason}"
+                    );
+                    None
+                }
+            },
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = codex_isolation;
+        #[cfg(target_os = "linux")]
+        if codex_isolation.is_some() {
+            // Codex loads a hooks file nobody has reviewed only when told to
+            // (a mocked run's hook delivery asks for the same).
+            for flag in hook_flags(spec) {
+                if !extra
+                    .iter()
+                    .any(|given| flag.last() == Some(&given.as_str()))
+                {
+                    extra.extend(flag.iter().map(|arg| arg.to_string()));
+                }
+            }
         }
         let mut harness_plan = HarnessPlan {
             spec,
@@ -1530,7 +1616,7 @@ fn run_inner(
         // starts its own app-server there: a pooled server's rules are its
         // home's, which would grant every lease or none.
         #[cfg(target_os = "linux")]
-        let codex_overlay = unit_grant.codex_overlay();
+        let codex_overlay = CodexOverlayPlan::of(&unit_grant, codex_isolation);
         #[cfg(target_os = "linux")]
         let unit_app_server = if codex_overlay.is_some() {
             None
@@ -1699,6 +1785,15 @@ fn run_inner(
                 &mut temp_files,
                 false,
             )?;
+            if let Some(settings) = &isolation_settings {
+                let path =
+                    temp_files.write_as(spec.id, job_index, &settings.to_string(), "json")?;
+                for arg in &mut harness_plan.extra {
+                    if arg == PLANNED_ISOLATION {
+                        *arg = path.display().to_string();
+                    }
+                }
+            }
             let job_timeout = effective_timeout(requested_timeout, timeout_policy(spec, mode))?;
             // Env layers, applied in order (the runner is last-write-wins):
             // the harness's declared defaults, then any env that delivers the
@@ -1757,8 +1852,7 @@ fn run_inner(
             #[cfg(target_os = "linux")]
             if let Some(codex) = &codex_overlay {
                 let mut overlaid = open_codex_overlay(
-                    codex.rules,
-                    codex.real_home,
+                    codex,
                     &resolved.bin,
                     &job_env,
                     &env_remove,
@@ -2640,6 +2734,9 @@ struct MockWiring {
     snapshot: HookSnapshot,
     /// Temp settings files to delete afterwards (the `SettingsFlag` delivery).
     temp_files: Vec<std::path::PathBuf>,
+    /// What each of those files holds, by harness: a run that hands the same
+    /// harness more settings joins them to this instead of adding a flag.
+    settings: std::collections::HashMap<&'static str, serde_json::Value>,
     /// What the report records.
     rules: Option<serde_json::Value>,
     spy_file: Option<String>,
@@ -2789,6 +2886,7 @@ fn setup_mock(
         extra_args: std::collections::HashMap::new(),
         snapshot: HookSnapshot::default(),
         temp_files: Vec::new(),
+        settings: std::collections::HashMap::new(),
         rules: rules_value,
         spy_file: spy_str.clone(),
     };
@@ -2806,7 +2904,8 @@ fn setup_mock(
                     spec.id,
                     std::process::id()
                 ));
-                std::fs::write(&path, mock::settings_hooks_json(&command)).map_err(|err| {
+                let settings = mock::settings_hooks(&command);
+                std::fs::write(&path, settings.to_string()).map_err(|err| {
                     OneharnessError::MockSetup {
                         message: format!(
                             "could not write temp settings `{}`: {err}",
@@ -2816,6 +2915,7 @@ fn setup_mock(
                 })?;
                 let path_str = embed(&path)?;
                 wiring.temp_files.push(path);
+                wiring.settings.insert(spec.id, settings);
                 wiring
                     .extra_args
                     .insert(spec.id, vec![flag.to_string(), path_str]);
@@ -6545,10 +6645,65 @@ enum UnitGrant {
     },
 }
 
+/// What `--print-command` shows in place of the per-run settings file a
+/// run inside or beside a declared domain would write.
+const PLANNED_ISOLATION: &str = "<domain-settings>";
+
+/// The flags that have `spec`'s harness load a hooks file nobody reviewed:
+/// the registry's probe-verified opt-in for the mock hook, reused for the
+/// guard, each flag with the value that follows it.
+#[cfg(target_os = "linux")]
+fn hook_flags(spec: &HarnessSpec) -> Vec<&'static [&'static str]> {
+    let Some(MockDelivery::ProjectHooks { extra_args }) = spec.mock_delivery else {
+        return Vec::new();
+    };
+    let mut flags = Vec::new();
+    let mut rest = extra_args;
+    while !rest.is_empty() {
+        let takes_value = rest.get(1).is_some_and(|next| !next.starts_with('-'));
+        let (flag, after) = rest.split_at(1 + usize::from(takes_value));
+        flags.push(flag);
+        rest = after;
+    }
+    flags
+}
+
+/// The per-run overlay of one Codex unit: the run-level grant's rules, a
+/// declared domain's isolation, or both, over one real home.
 #[cfg(target_os = "linux")]
 struct CodexOverlayPlan<'a> {
-    rules: &'a str,
-    real_home: &'a std::path::Path,
+    rules: String,
+    real_home: PathBuf,
+    isolation: Option<&'a crate::io::confidentiality::RunIsolation>,
+}
+
+#[cfg(target_os = "linux")]
+impl<'a> CodexOverlayPlan<'a> {
+    fn of(
+        grant: &UnitGrant,
+        isolation: Option<(&'a crate::io::confidentiality::RunIsolation, PathBuf)>,
+    ) -> Option<Self> {
+        let granted = match grant {
+            UnitGrant::Codex {
+                grant, real_home, ..
+            } => Some((grant.rules().to_string(), real_home.clone())),
+            _ => None,
+        };
+        let (mut rules, real_home) = match (granted, &isolation) {
+            (Some(granted), _) => granted,
+            (None, Some((_, real_home))) => (String::new(), real_home.clone()),
+            (None, None) => return None,
+        };
+        let isolation = isolation.map(|(isolation, _)| isolation);
+        if let Some(isolation) = isolation {
+            rules.push_str(&isolation.codex_rules());
+        }
+        Some(Self {
+            rules,
+            real_home,
+            isolation,
+        })
+    }
 }
 
 impl UnitGrant {
@@ -6581,15 +6736,11 @@ impl UnitGrant {
         }
     }
 
+    /// The real home a granted Codex unit's overlay links into.
     #[cfg(target_os = "linux")]
-    fn codex_overlay(&self) -> Option<CodexOverlayPlan<'_>> {
+    fn codex_home(&self) -> Option<PathBuf> {
         match self {
-            UnitGrant::Codex {
-                grant, real_home, ..
-            } => Some(CodexOverlayPlan {
-                rules: grant.rules(),
-                real_home,
-            }),
+            UnitGrant::Codex { real_home, .. } => Some(real_home.clone()),
             _ => None,
         }
     }
@@ -6619,20 +6770,15 @@ fn plan_unit_grant(
     if rules.is_empty() {
         return Ok(UnitGrant::None);
     }
-    let mut env: Vec<(String, String)> = spec
-        .default_env
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-    if let Some(ms) = spec.mode(mode) {
-        env.extend(ms.env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    }
-    env.extend(lean_env.iter().cloned());
-    env.extend(variant_environment(cfg, selected_id, project_start)?);
-    env.extend(cli_env.iter().cloned());
-    let env_remove = cfg
-        .variant_for(selected_id)
-        .map_or_else(Vec::new, |variant| variant.unset_env.clone());
+    let (env, env_remove) = unit_spawn_environment(
+        cfg,
+        spec,
+        selected_id,
+        mode,
+        project_start,
+        lean_env,
+        cli_env,
+    )?;
     let lookup = |name: &str| -> Option<String> {
         if env_remove.iter().any(|removed| removed == name) {
             return None;
@@ -6677,25 +6823,14 @@ fn plan_unit_grant(
                 statement,
                 unmapped,
             } => {
-                let fallback_cwd;
-                let cwd = match cwd {
-                    Some(cwd) => cwd,
-                    None => {
-                        fallback_cwd = project_start.to_path_buf();
-                        &fallback_cwd
-                    }
-                };
-                let home = lean_io::codex_home(&env, &env_remove, Some(cwd));
-                // Every arg the launch carries that can name a login store:
-                // the identity's own, then the caller's passthrough, which
-                // rides last.
-                let launch_args: Vec<String> = cfg
-                    .args_for(selected_id)
-                    .iter()
-                    .chain(passthrough)
-                    .cloned()
-                    .collect();
-                match codex_overlay_home(home.as_deref(), &launch_args) {
+                match codex_overlay_home_in(
+                    cfg,
+                    selected_id,
+                    &env,
+                    &env_remove,
+                    cwd.unwrap_or(project_start),
+                    passthrough,
+                ) {
                     Err(reason) => {
                         UnitGrant::Withheld(grant::withheld(spec.id, &resolved, &reason))
                     }
@@ -6703,12 +6838,125 @@ fn plan_unit_grant(
                         grant,
                         statement,
                         unmapped,
-                        real_home: real_home.to_path_buf(),
+                        real_home,
                     },
                 }
             }
         },
     )
+}
+
+/// A unit's spawn environment: what is set, then the names removed.
+type SpawnEnvironment = (Vec<(String, String)>, Vec<String>);
+
+/// The environment a unit would spawn with, and the names removed from it:
+/// the harness's own defaults and its mode's, the lean settings', the
+/// config's `env` and the identity's `env_from`, then `--env`.
+fn unit_spawn_environment(
+    cfg: &crate::domain::config::FileConfig,
+    spec: &'static HarnessSpec,
+    selected_id: &str,
+    mode: PermissionMode,
+    project_start: &std::path::Path,
+    lean_env: &[(String, String)],
+    cli_env: &[(String, String)],
+) -> Result<SpawnEnvironment, OneharnessError> {
+    let mut env: Vec<(String, String)> = spec
+        .default_env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    if let Some(ms) = spec.mode(mode) {
+        env.extend(ms.env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    }
+    env.extend(lean_env.iter().cloned());
+    env.extend(variant_environment(cfg, selected_id, project_start)?);
+    env.extend(cli_env.iter().cloned());
+    let env_remove = cfg
+        .variant_for(selected_id)
+        .map_or_else(Vec::new, |variant| variant.unset_env.clone());
+    Ok((env, env_remove))
+}
+
+/// The real home a Codex unit spawning with `env` can be given an overlay
+/// of, or why it cannot.
+#[cfg(target_os = "linux")]
+fn codex_overlay_home_in(
+    cfg: &crate::domain::config::FileConfig,
+    selected_id: &str,
+    env: &[(String, String)],
+    env_remove: &[String],
+    cwd: &std::path::Path,
+    passthrough: &[String],
+) -> Result<PathBuf, String> {
+    let home = lean_io::codex_home(env, env_remove, Some(cwd));
+    // Every arg the launch carries that can name a login store: the
+    // identity's own, then the caller's passthrough, which rides last.
+    let launch_args: Vec<String> = cfg
+        .args_for(selected_id)
+        .iter()
+        .chain(passthrough)
+        .cloned()
+        .collect();
+    codex_overlay_home(home.as_deref(), &launch_args).map(std::path::Path::to_path_buf)
+}
+
+/// The real home a Codex unit's isolation overlay links into: its grant's
+/// when it has one, else the one its own spawn environment names. Off Linux
+/// no overlay is ever opened, and the platform's reason is why.
+#[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input of the unit's spawn environment or identity, read at the one call site in the unit loop, exactly as `plan_unit_grant` takes them.
+fn codex_isolation_home(
+    unit_grant: &UnitGrant,
+    cfg: &crate::domain::config::FileConfig,
+    spec: &'static HarnessSpec,
+    selected_id: &str,
+    mode: PermissionMode,
+    project_start: &std::path::Path,
+    cwd: Option<&std::path::Path>,
+    lean_env: &[(String, String)],
+    cli_env: &[(String, String)],
+    passthrough: &[String],
+) -> Result<PathBuf, String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            unit_grant,
+            cfg,
+            spec,
+            mode,
+            project_start,
+            cwd,
+            lean_env,
+            cli_env,
+            passthrough,
+        );
+        let _ = selected_id;
+        Err(grant::platform_withheld_reason().unwrap_or_default())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(real_home) = unit_grant.codex_home() {
+            return Ok(real_home);
+        }
+        let (env, env_remove) = unit_spawn_environment(
+            cfg,
+            spec,
+            selected_id,
+            mode,
+            project_start,
+            lean_env,
+            cli_env,
+        )
+        .map_err(|error| error.to_string())?;
+        codex_overlay_home_in(
+            cfg,
+            selected_id,
+            &env,
+            &env_remove,
+            cwd.unwrap_or(project_start),
+            passthrough,
+        )
+    }
 }
 
 /// Every `-c` / `--config` override in a Codex argv, in order, as `(key,
@@ -6887,8 +7135,7 @@ impl UnitOverlay {
 /// per-run rules, and its own thread index seeded by `bin`.
 #[cfg(target_os = "linux")]
 fn open_codex_overlay(
-    rules: &str,
-    real_home: &std::path::Path,
+    plan: &CodexOverlayPlan<'_>,
     bin: &str,
     env: &[(String, String)],
     env_remove: &[String],
@@ -6907,7 +7154,46 @@ fn open_codex_overlay(
     // `an_overlay_that_cannot_be_made_stops_the_run_before_anything_spawns`
     // proves that path from `create`; a filesystem that refuses a symlink
     // inside a directory oneharness has just made cannot be arranged portably.
-    let home = overlay.codex_home(real_home, rules).map_err(failed)?;
+    let real_home = plan.real_home.as_path();
+    let home = overlay.codex_home(real_home, &plan.rules).map_err(failed)?;
+    if let Some(isolation) = plan.isolation {
+        // A hooks file the home already has that cannot be read is not
+        // dropped: the overlay fails, as it does over an unreadable rule.
+        let hooks = real_home.join("hooks.json");
+        let unreadable = |cause: String| {
+            failed(std::io::Error::other(format!(
+                "the Codex home's own `{}` could not be read as JSON ({cause}), so the overlay \
+                 cannot carry its hooks beside the confidentiality domain guard",
+                hooks.display()
+            )))
+        };
+        let existing = match std::fs::read_to_string(&hooks) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(unreadable(error.to_string())),
+            Ok(text) => Some(
+                serde_json::from_str::<serde_json::Value>(&text)
+                    .map_err(|error| unreadable(error.to_string()))
+                    .and_then(|document| {
+                        // Merging over any other shape would replace what is
+                        // there instead of joining it.
+                        let groups = document.get("hooks").map(|hooks| {
+                            hooks.is_object()
+                                && hooks
+                                    .get("PreToolUse")
+                                    .is_none_or(serde_json::Value::is_array)
+                        });
+                        if document.is_object() && groups != Some(false) {
+                            Ok(document)
+                        } else {
+                            Err(unreadable("it is not a hooks document".to_string()))
+                        }
+                    })?,
+            ),
+        };
+        overlay
+            .codex_hooks(&isolation.codex_hooks(existing.as_ref()).to_string())
+            .map_err(failed)?;
+    }
     let args = UnitOverlay::launch_args();
     overlay.seed_thread_index(&HelperLaunch {
         bin,

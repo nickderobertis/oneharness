@@ -6,7 +6,9 @@ use clap::builder::{PossibleValuesParser, StringValueParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand};
 
 use oneharness_core::domain::batch::BatchStrategy;
+use oneharness_core::domain::config::DomainName;
 use oneharness_core::domain::fallback::RunMode;
+use oneharness_core::domain::harness::HarnessIdentity;
 use oneharness_core::domain::lean::ToolClass;
 use oneharness_core::domain::mode::PermissionMode;
 use oneharness_core::domain::report::OutputFormat;
@@ -1706,6 +1708,83 @@ pub enum DomainCommand {
     Show(DomainNamedArgs),
     /// List audited reads of a domain's encrypted records.
     Audit(DomainNamedArgs),
+    /// Run the domain's checks for a kind over content asking to leave it.
+    /// Exits 0 on a pass, 1 on a fail, 2 on an error; a kind with no declared
+    /// check fails with none run.
+    Export(DomainExportArgs),
+    /// A PreToolUse hook: read the harness's hook payload on stdin and deny a
+    /// tool call that names another declared domain's root, key or `protect`
+    /// path, or runs a keyring lookup, from a process outside that domain.
+    Guard(DomainGuardArgs),
+    /// Run a command inside the domain: a live area of its own, the sealed
+    /// environment, and the area removed when the command exits.
+    Exec(DomainExecArgs),
+}
+#[derive(Debug, Args)]
+pub struct DomainExportArgs {
+    #[arg(long, value_name = "NAME", value_parser = domain_name_parser)]
+    pub domain: DomainName,
+    /// The export kind, one the domain's configuration declares checks for.
+    #[arg(long, value_name = "KIND")]
+    // llmlint: ignore[invalid_states_unrepresentable] Task item 8 fixes `--kind <kind>` as a caller string: an undeclared kind is a `fail` verdict by contract, never a parse error.
+    pub kind: String,
+    /// A JSON document `{"content": ..., "history_ids": [...]}` (`-` reads
+    /// stdin). `content` is handed to the checks and never read here.
+    #[arg(long, value_name = "PATH|-")]
+    pub input: PathBuf,
+    /// Add the history ids of the live area this process runs inside, each
+    /// once. Outside a live area of the domain this is an error (exit 2).
+    #[arg(long)]
+    pub live_history: bool,
+    #[arg(long)]
+    pub json: bool,
+    #[arg(long, value_name = "PATH")]
+    pub config: Vec<PathBuf>,
+}
+fn domain_name_parser(name: &str) -> Result<DomainName, String> {
+    DomainName::try_from(name.to_string()).map_err(str::to_string)
+}
+fn harness_identity_parser(selector: &str) -> Result<HarnessIdentity, String> {
+    selector
+        .parse()
+        .map_err(|error: oneharness_core::domain::harness::HarnessIdentityError| error.to_string())
+}
+/// The harness whose hook protocol `domain guard` answers in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum GuardFormat {
+    ClaudeCode,
+    Codex,
+}
+impl GuardFormat {
+    /// The registry id of the harness this format speaks to.
+    pub fn harness_id(self) -> &'static str {
+        match self {
+            GuardFormat::ClaudeCode => "claude-code",
+            GuardFormat::Codex => "codex",
+        }
+    }
+}
+#[derive(Debug, Args)]
+pub struct DomainGuardArgs {
+    #[arg(long, value_enum)]
+    pub format: GuardFormat,
+    #[arg(long, value_name = "PATH")]
+    pub config: Vec<PathBuf>,
+}
+#[derive(Debug, Args)]
+pub struct DomainExecArgs {
+    #[arg(value_parser = domain_name_parser)]
+    pub name: DomainName,
+    /// A harness variant the domain clears (`<id>:<variant>`): its billing is
+    /// verified, and its credential and a fresh configuration directory are
+    /// set, before the command starts. Any other variant is refused (exit 2).
+    #[arg(long, value_name = "ID:VARIANT", value_parser = harness_identity_parser)]
+    pub harness: Option<HarnessIdentity>,
+    #[arg(long, value_name = "PATH")]
+    pub config: Vec<PathBuf>,
+    /// The command and its arguments, after `--`.
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
 }
 #[derive(Debug, Args)]
 pub struct DomainNamedArgs {

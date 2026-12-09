@@ -190,3 +190,154 @@ cleared_domains = ["hidden"]
         }
     }
 }
+
+/// Every file under `path` with its content, by path.
+#[cfg(unix)]
+fn listing(path: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+    files(path)
+        .into_iter()
+        .map(|file| {
+            // Lossy text, so a file that should not be there is readable in
+            // the failure that reports it.
+            let content = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+            (file, content)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn export_content_and_check_output_are_only_in_the_audited_domain_record() {
+    use oneharness_core::domain::config::DomainDeclaration;
+    use oneharness_core::io::confidentiality::{Domain, ExportRequest};
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = ScratchDir::new("domain-export-canary-sweep").unwrap();
+    // What the journey itself holds the canaries in: the caller's input and
+    // the check that prints them. Everything else is what the export wrote.
+    let fixtures = scratch.join("fixtures");
+    let outside = scratch.join("outside");
+    let root = scratch.join("root");
+    // The export's temporary directory is inside the listed tree too.
+    let tmp = outside.join("tmp");
+    for directory in [&fixtures, &outside, &tmp] {
+        std::fs::create_dir(directory).unwrap();
+    }
+    let check = fixtures.join("check");
+    std::fs::write(
+        &check,
+        "#!/bin/sh\ninput=$(cat)\necho check-stdout-canary\necho check-stderr-canary >&2\n\
+         case \"$input\" in *failing-content-canary*) exit 1;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&check, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let declaration = format!(
+        "root = '{}'\nkey = {{ file = '{}' }}\n[[export.note]]\nname = 'scan'\ncommand = ['{}']\n",
+        root.display(),
+        fixtures.join("key").display(),
+        check.display()
+    );
+    let cfg = outside.join("oneharness.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "history = true\nhistory_dir = '{}'\nhistory_pointer_file = '{}'\n[domains.hidden]\n{}",
+            outside.join("shared").display(),
+            outside.join("pointer").display(),
+            declaration.replace("[[export.note]]", "[[domains.hidden.export.note]]")
+        ),
+    )
+    .unwrap();
+    let domain = Domain::new(
+        "hidden".into(),
+        toml::from_str::<DomainDeclaration>(&declaration).unwrap(),
+    )
+    .unwrap();
+    domain.init().unwrap();
+    let canaries = [
+        "passing-content-canary",
+        "failing-content-canary",
+        "check-stdout-canary",
+        "check-stderr-canary",
+    ];
+    let before = listing(&outside);
+    for (content, code) in [("passing-content-canary", 0), ("failing-content-canary", 1)] {
+        let input = fixtures.join("input.json");
+        std::fs::write(&input, format!(r#"{{"content":{{"text":"{content}"}}}}"#)).unwrap();
+        for json in [true, false] {
+            let mut command = cli();
+            command
+                .args(["domain", "export", "--domain", "hidden", "--kind", "note"])
+                .arg("--input")
+                .arg(&input)
+                .arg("--config")
+                .arg(&cfg)
+                .env("TMPDIR", &tmp)
+                .current_dir(&outside);
+            if json {
+                command.arg("--json");
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
+            let outward = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            for canary in canaries {
+                assert!(
+                    !outward.contains(canary),
+                    "export leaked {canary}: {outward}"
+                );
+            }
+            if json {
+                // The verdict keeps each check's name and outcome, and nothing else.
+                let verdict: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+                let outcome = if code == 0 { "pass" } else { "fail" };
+                assert_eq!(
+                    verdict,
+                    serde_json::json!({"verdict": outcome, "checks": [{"name": "scan", "verdict": outcome}]})
+                );
+            }
+        }
+    }
+    // Nothing outside the root changed: no shared history, index or pointer,
+    // and no other file, was written.
+    assert_eq!(listing(&outside), before);
+    // Under the root nothing holds a canary in the clear, and no live area
+    // was left behind.
+    for (path, content) in listing(&root) {
+        for canary in canaries {
+            assert!(
+                !content.contains(canary),
+                "{} holds {canary}",
+                path.display()
+            );
+        }
+    }
+    assert!(!root.join("live").exists());
+    // A library error names nothing of the request it refused.
+    let request = ExportRequest {
+        kind: "note".into(),
+        content: serde_json::json!("library-content-canary"),
+        history_ids: vec!["../library-id-canary".into()],
+    };
+    let described = format!("{request:?}");
+    let error = domain.export(request).unwrap_err();
+    for text in [described, format!("{error} {error:?}")] {
+        assert!(!text.contains("canary"), "{text}");
+    }
+    // Every canary reads back, with the key, from the export records.
+    let store = domain.store().unwrap();
+    let mut records = String::new();
+    for record in files(&root.join("history/export")) {
+        let id = record.file_name().unwrap().to_str().unwrap();
+        let reference = format!("hidden:export/{id}").parse().unwrap();
+        records
+            .push_str(&String::from_utf8(store.get(&reference, "canary-sweep").unwrap()).unwrap());
+    }
+    for canary in canaries {
+        assert!(records.contains(canary), "the export records lack {canary}");
+    }
+    assert_eq!(records.lines().count(), 4);
+}

@@ -35,6 +35,14 @@ const NOT_A_CAPABILITY: &[(&str, &str)] = &[
         "history record",
         "the hook command a harness runs with its own native payload on stdin; a program has no such payload to forward, and records through `oneharness_core::io::history::record_payload` or `record_user_turn` instead",
     ),
+    (
+        "domain guard",
+        "the hook command a harness runs with its own native payload on stdin; a program has no such payload to forward, and decides through `oneharness_core::domain::boundary::denies` instead",
+    ),
+    (
+        "domain exec",
+        "it hands its own terminal, standard streams and exit status to a person's command, so there is no document for an SDK to return; a program starts its command through `oneharness_core::io::confidentiality::Domain::exec` instead",
+    ),
 ];
 
 /// Flags clap generates rather than the CLI declaring them.

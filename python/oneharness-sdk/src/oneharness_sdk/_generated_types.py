@@ -23,6 +23,18 @@ class DomainHistoryLookup(_DomainHistoryLookupOptional):
     session: str
 
 
+class _DomainExportOptionsOptional(TypedDict, total=False):
+    config: Sequence[str]
+    history_ids: Sequence[str]
+    live_history: bool
+
+
+class DomainExportOptions(_DomainExportOptionsOptional):
+    content: Any
+    domain: str
+    kind: str
+
+
 class _RunOptionsOptional(TypedDict, total=False):
     all: bool
     auto_compact_tokens: int
@@ -364,6 +376,30 @@ class DomainDeclaration(_DomainDeclarationOptional):
     protect: list[str]
     root: str | None
     root_from: str | None
+
+
+ExportVerdictCheckOutcome = Union[Literal["pass", "fail"], Literal["error"]]
+
+
+class _ExportVerdictCheckVerdictOptional(TypedDict, total=False):
+    pass
+
+
+class ExportVerdictCheckVerdict(_ExportVerdictCheckVerdictOptional):
+    name: str
+    verdict: ExportVerdictCheckOutcome
+
+
+ExportVerdictExportOutcome = Literal["pass", "fail"]
+
+
+class _ExportVerdictOptional(TypedDict, total=False):
+    pass
+
+
+class ExportVerdict(_ExportVerdictOptional):
+    checks: list[ExportVerdictCheckVerdict]
+    verdict: ExportVerdictExportOutcome
 
 
 class _DomainAuditRecordOptional(TypedDict, total=False):

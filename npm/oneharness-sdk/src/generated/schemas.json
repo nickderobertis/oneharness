@@ -91,6 +91,50 @@
       "uncovered": []
     },
     {
+      "method": "domainExport",
+      "argv": [
+        "domain",
+        "export"
+      ],
+      "options": "domain_export_options",
+      "output": "export_verdict",
+      "stdout": "json",
+      "stdin": true,
+      "rust": "oneharness_core::io::confidentiality::Domain::export",
+      "always": [
+        "--json",
+        "--input",
+        "-"
+      ],
+      "bindings": [
+        {
+          "option": "domain",
+          "flag": "--domain",
+          "kind": "value",
+          "unless": null
+        },
+        {
+          "option": "kind",
+          "flag": "--kind",
+          "kind": "value",
+          "unless": null
+        },
+        {
+          "option": "liveHistory",
+          "flag": "--live-history",
+          "kind": "switch",
+          "unless": null
+        },
+        {
+          "option": "config",
+          "flag": "--config",
+          "kind": "repeated",
+          "unless": null
+        }
+      ],
+      "uncovered": []
+    },
+    {
       "method": "run",
       "argv": [
         "run"
@@ -25610,5 +25654,108 @@
       "domain",
       "session"
     ]
+  },
+  "domain_export_options": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "DomainExportOptions",
+    "description": "Content asking to leave a domain through the checks of one export kind.",
+    "type": "object",
+    "properties": {
+      "config": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "content": true,
+      "domain": {
+        "type": "string",
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
+      },
+      "historyIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])"
+        }
+      },
+      "kind": {
+        "description": "An export kind the domain's configuration declares checks for.",
+        "type": "string"
+      },
+      "liveHistory": {
+        "description": "Add the history ids of the live area the calling process runs inside.",
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "domain",
+      "kind",
+      "content"
+    ]
+  },
+  "export_verdict": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "ExportVerdict",
+    "type": "object",
+    "properties": {
+      "checks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CheckVerdict"
+        }
+      },
+      "verdict": {
+        "$ref": "#/$defs/ExportOutcome"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "verdict",
+      "checks"
+    ],
+    "$defs": {
+      "CheckOutcome": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail"
+            ]
+          },
+          {
+            "description": "The check gave no answer: it timed out or could not be started.",
+            "type": "string",
+            "const": "error"
+          }
+        ]
+      },
+      "CheckVerdict": {
+        "description": "One check's classification: its configured name and outcome, never its output.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/$defs/CheckOutcome"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "verdict"
+        ]
+      },
+      "ExportOutcome": {
+        "type": "string",
+        "enum": [
+          "pass",
+          "fail"
+        ]
+      }
+    }
   }
 }

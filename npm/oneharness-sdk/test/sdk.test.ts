@@ -15,6 +15,8 @@ import {
 	type DetectReport,
 	DetectReportSchema,
 	DomainAuditSchema,
+	DomainExportOptionsSchema,
+	ExportVerdictSchema,
 	FallbackReportSchema,
 	GateOptionsSchema,
 	type HarnessInfo,
@@ -276,7 +278,10 @@ function populate(
 				// frame must carry no `error`. Emitting one would build a
 				// document the contract refuses on purpose.
 				if (child === false) continue;
-				value[name] = populate(child as JsonSchema, scope);
+				// `true` is how a field takes any JSON at all: an export's
+				// `content` is the caller's own, so any value populates it.
+				value[name] =
+					child === true ? name : populate(child as JsonSchema, scope);
 				// Populating optional domain fields needs the newest history reader.
 				if (
 					name === "schema_version" &&
@@ -413,6 +418,8 @@ describe("OneHarness", () => {
 			history_stream_envelope: HistoryStreamEnvelopeSchema,
 			run_stream_envelope: RunStreamEnvelopeSchema,
 			domain_audit: DomainAuditSchema,
+			export_verdict: ExportVerdictSchema,
+			domain_export_options: DomainExportOptionsSchema,
 		};
 		expect(contractMatrix.cases.length).toBeGreaterThan(0);
 		for (const fixture of contractMatrix.cases) {
@@ -510,6 +517,86 @@ describe("OneHarness", () => {
 			"confidentiality domain operation failed",
 		);
 		expect(await client.domainAudit(options)).toEqual([]);
+
+		// Export: a check that passes unless the content of the request it reads
+		// on stdin holds `reject` or its `history_ids` name `blocked-id`, and
+		// prints what the verdict must never carry. It runs on this interpreter,
+		// so the journey needs no shell.
+		const check = [
+			process.execPath,
+			"-e",
+			'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{console.log("check-output-marker");const r=JSON.parse(s);process.exit(JSON.stringify(r.content).includes("reject")||r.history_ids.includes("blocked-id")?1:0)})',
+		];
+		await writeFile(
+			config,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n[[domains.hidden.export.note]]\nname = 'scan'\ncommand = ${JSON.stringify(check)}\n`,
+		);
+		const request = { domain: "hidden", kind: "note", config: [config] };
+		expect(
+			await client.domainExport({ ...request, content: { text: "fine" } }),
+		).toEqual({
+			verdict: "pass",
+			checks: [{ name: "scan", verdict: "pass" }],
+		});
+		// A fail is the answer, with the check's output nowhere in it.
+		expect(
+			await client.domainExport({
+				...request,
+				content: ["reject"],
+			}),
+		).toEqual({
+			verdict: "fail",
+			checks: [{ name: "scan", verdict: "fail" }],
+		});
+		// The history ids reach the check as the request's `history_ids`: the
+		// same content passes beside an id the check accepts and fails beside
+		// the one it rejects.
+		expect(
+			await client.domainExport({
+				...request,
+				content: { text: "fine" },
+				historyIds: ["an-id"],
+			}),
+		).toEqual({
+			verdict: "pass",
+			checks: [{ name: "scan", verdict: "pass" }],
+		});
+		expect(
+			await client.domainExport({
+				...request,
+				content: { text: "fine" },
+				historyIds: ["an-id", "blocked-id"],
+			}),
+		).toEqual({
+			verdict: "fail",
+			checks: [{ name: "scan", verdict: "fail" }],
+		});
+		expect(
+			await client.domainExport({ ...request, kind: "undeclared", content: 1 }),
+		).toEqual({ verdict: "fail", checks: [] });
+		// An error is neither verdict: outside a live area there is no ledger.
+		await expect(
+			client.domainExport({ ...request, content: 1, liveHistory: true }),
+		).rejects.toThrow("needs a live area of this domain");
+		await expect(
+			// @ts-expect-error -- the contract requires `content`; this proves the runtime refusal.
+			client.domainExport(request),
+		).rejects.toThrow("invalid oneharness domain export options");
+		// A CLI that stops reading before the document is written is a failed
+		// call, not a hang: the broken pipe rejects it. (A shell script stands in
+		// for that CLI, so this half is the POSIX platforms'.)
+		if (process.platform !== "win32") {
+			const deaf = resolve(directory, "deaf-cli.sh");
+			await writeFile(deaf, "#!/bin/sh\nexec 0<&-\nsleep 2\nexit 3\n", {
+				mode: 0o755,
+			});
+			await expect(
+				new OneHarness({ executable: deaf }).domainExport({
+					...request,
+					content: "x".repeat(8 * 1024 * 1024),
+				}),
+			).rejects.toThrow(/EPIPE/u);
+		}
 		const unavailable = new OneHarness({
 			executable: resolve(directory, "missing-cli"),
 		});

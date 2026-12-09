@@ -637,6 +637,25 @@ pub const CAPABILITIES: &[Capability] = &[
         uncovered: &[],
     },
     Capability {
+        method: "domainExport",
+        argv: &["domain", "export"],
+        options: Some("domain_export_options"),
+        stdout: StdoutShape::Json("export_verdict"),
+        alternate: None,
+        // The request's content and history ids ride stdin as the `--input -`
+        // document, so the content is on no argv.
+        stdin: true,
+        rust: "oneharness_core::io::confidentiality::Domain::export",
+        always: &["--json", "--input", "-"],
+        bindings: &[
+            bind("domain", FlagKind::Value("--domain")),
+            bind("kind", FlagKind::Value("--kind")),
+            bind("liveHistory", FlagKind::Switch("--live-history")),
+            bind("config", FlagKind::Repeated("--config")),
+        ],
+        uncovered: &[],
+    },
+    Capability {
         method: "run",
         argv: &["run"],
         options: Some("run_options"),

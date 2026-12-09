@@ -41,6 +41,14 @@ fn accepts(case: &Case) -> bool {
             Vec<oneharness_core::io::confidentiality::AuditRecord>,
         >(case.value.clone())
         .is_ok(),
+        "export_verdict" => serde_json::from_value::<
+            oneharness_core::io::confidentiality::ExportVerdict,
+        >(case.value.clone())
+        .is_ok(),
+        "domain_export_options" => serde_json::from_value::<
+            oneharness_core::domain::sdk::DomainExportOptions,
+        >(case.value.clone())
+        .is_ok(),
         root => panic!("unknown SDK fixture root {root}"),
     }
 }

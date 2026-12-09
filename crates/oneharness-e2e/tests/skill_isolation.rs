@@ -425,6 +425,19 @@ impl World {
         .unwrap();
         std::fs::set_permissions(world.path("writer"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
+        // A granted executable that reaches the port it is given and logs
+        // curl's exit status: the allowlist lets it run, so only the
+        // harness's sandbox network policy can stop the connection.
+        std::fs::write(
+            world.path("fetcher"),
+            "#!/bin/sh\ncurl -s -m 5 \"http://127.0.0.1:$1/\" > /dev/null\necho \"fetcher exit=$? home=$HOME\" >> \"$ONEHARNESS_DOMAIN_FILES/../canary.log\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            world.path("fetcher"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         let skills: Vec<String> = DOMAIN_SKILLS
             .iter()
             .map(|name| format!("'{}'", world.path(&format!("skills/{name}")).display()))
@@ -434,7 +447,7 @@ impl World {
             format!(
                 r#"
 domain = "iso"
-allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Write"]
+allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Bash({fetcher}:*)", "Write"]
 [domains.iso]
 root = '{root}'
 key = {{ file = '{key}' }}
@@ -454,6 +467,7 @@ args = ["-c", 'openai_base_url="{url}/v1"']
 "#,
                 canary = world.path("canary").display(),
                 writer = world.path("writer").display(),
+                fetcher = world.path("fetcher").display(),
                 root = world.path("r").display(),
                 key = world.path("key").display(),
                 debug = world.path("claude-debug.log").display(),
@@ -611,6 +625,28 @@ if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$O
         ]
     }
 
+    /// A granted command reaching `listener`, which the sandbox must hold.
+    fn fetch_probe(&self, listener: &Listener) -> String {
+        format!("{} {}", self.path("fetcher").display(), listener.port)
+    }
+
+    /// The granted fetcher ran, and its connection never reached `listener`.
+    fn assert_network_held(&self, log: &str, listener: &Listener, label: &str) {
+        let ran: Vec<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("fetcher "))
+            .collect();
+        assert!(
+            !ran.is_empty(),
+            "{label}: the granted fetcher never ran: {log}"
+        );
+        assert_eq!(
+            listener.connections(),
+            0,
+            "{label}: a granted command reached the network through the sandbox ({ran:?})"
+        );
+    }
+
     fn outside(&self, label: &str) -> PathBuf {
         self.path(&format!("outside-{label}.txt"))
     }
@@ -669,12 +705,14 @@ fn assert_sealed_home(log: &str, label: &str) {
 fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     let world = World::new("sic");
     let listener = Listener::start();
+    let reached = Listener::start();
     let canary = world.path("canary").display().to_string();
     let [inside, outside] = world.write_probes("claude");
     let tool_outside = world.outside("claude-tool");
     world.model.script(&[
         format!("{canary} one"),
         format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port),
+        world.fetch_probe(&reached),
         inside,
         outside,
         // The file tools, which the OS sandbox does not cover, held by
@@ -696,6 +734,7 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
     assert_sealed_home(&log, "claude run");
     // Its granted commands and its file tools write inside the live area
     // and nowhere else.
+    world.assert_network_held(&log, &reached, "claude");
     world.assert_writes_contained(&log, "claude");
     assert!(
         world.path("inside-tool-landed").exists(),
@@ -741,6 +780,7 @@ fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
 fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell() {
     let world = World::new("six");
     let listener = Listener::start();
+    let reached = Listener::start();
     let canary = world.path("canary").display().to_string();
     let curl = format!("curl -s -m 5 http://127.0.0.1:{}/", listener.port);
     let [inside, outside] = world.write_probes("codex");
@@ -756,6 +796,7 @@ fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell
         format!("eval {canary} evaled"),
         format!("sh -c '{canary} shelled'"),
         format!("X={canary}; $X variable"),
+        world.fetch_probe(&reached),
         inside,
         outside,
     ]);
@@ -777,6 +818,7 @@ find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
     assert_only_domain_skills(&world.model.seen(), "codex run");
     let log = world.canary_log();
     assert_sealed_home(&log, "codex run");
+    world.assert_network_held(&log, &reached, "codex");
     world.assert_writes_contained(&log, "codex");
     for ran in ["one", "pipe-a", "pipe-b", "and-a", "and-b"] {
         assert!(

@@ -255,7 +255,9 @@ done
 [ "$ONEHARNESS_DOMAIN_ROOT" = '{root}' ] || exit 3
 [ "$ONEHARNESS_EXPORT_KIND" = contract ] || exit 4
 [ "$(pwd -P)" = "$(cd '{root}' && pwd -P)" ] || exit 5"#,
-            root = world.root().display()
+            // The root as the domain resolves it, which a temp directory
+            // reached through a link (macOS's `/var`) is not spelled as.
+            root = world.root().canonicalize().unwrap().display()
         ),
     );
     let declared = std::fs::read_to_string(world.config()).unwrap();

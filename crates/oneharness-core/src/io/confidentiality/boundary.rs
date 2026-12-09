@@ -68,8 +68,11 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
 /// tool input could be matched against, so it is refused rather than guarded
 /// under a different one.
 fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
+    // The same resolution a domain's root gets, so the guard and the paths a
+    // sealed run is handed spell one location alike.
     let mut found = vec![path.to_path_buf()];
-    if let Ok(canonical) = std::fs::canonicalize(path) {
+    let canonical = super::resolved(path);
+    if canonical != path {
         found.push(canonical);
     }
     let mut spelled = Vec::new();
@@ -82,6 +85,53 @@ fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
         }
     }
     Ok(spelled)
+}
+
+/// `tool_input` beside the resolved spelling of each absolute path it names,
+/// for [`crate::domain::boundary::denies`] to read: a call that reaches a
+/// domain through a link nobody declared (macOS's `/var`, a link to an
+/// ancestor of the root) names it by a spelling no declaration holds, and
+/// resolves to the one the guard does. A path is a whole string or one
+/// shell word of it, under the home directory when spelled `~/` or `$HOME/`.
+#[must_use]
+pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
+    fn texts<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
+        match value {
+            serde_json::Value::String(text) => found.push(text),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| texts(item, found)),
+            serde_json::Value::Object(fields) => {
+                fields.values().for_each(|field| texts(field, found));
+            }
+            _ => {}
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut found = Vec::new();
+    texts(tool_input, &mut found);
+    let mut resolved = Vec::new();
+    for text in found {
+        let words = text
+            .split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c))
+            .chain([text]);
+        for word in words {
+            let homed = ["~/", "$HOME/", "${HOME}/"]
+                .iter()
+                .find_map(|prefix| word.strip_prefix(prefix))
+                .zip(home.as_deref())
+                .map(|(rest, home)| home.join(rest));
+            let path = homed.unwrap_or_else(|| PathBuf::from(word));
+            if !path.is_absolute() {
+                continue;
+            }
+            let spelled = super::resolved(&path);
+            if spelled != Path::new(word) {
+                if let Some(spelled) = spelled.to_str() {
+                    resolved.push(serde_json::Value::String(spelled.to_string()));
+                }
+            }
+        }
+    }
+    serde_json::json!([tool_input, resolved])
 }
 
 /// The oneharness executable a per-run guard hook runs: `current` (this

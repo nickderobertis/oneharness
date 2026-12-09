@@ -57,6 +57,11 @@ environments remove `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
 `OPENAI_BASE_URL`, and set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 On macOS, the Anthropic key travels by environment, never the Keychain.
 
+A domain's root is resolved once, where the domain is: links and platform
+aliases on the way to it (macOS's `/var`) are followed, so its live areas, its
+records, `ONEHARNESS_DOMAIN_ROOT` and every path a sealed child inherits spell
+one location one way, whichever spelling the declaration used.
+
 Plaintext lives in `<root>/live/<id>`. `Domain::open_live` creates a live area;
 `LiveArea` exposes `path`, `tmp`, `harness_dir`, `work_dir`, `child_env`, and
 `close`. `child_env` propagates the domain and an internal area reference;
@@ -189,8 +194,9 @@ input names:
 
 - a declared domain's root, its key file, or one of its `protect` paths (the
   path or anything beneath it, in its declared, resolved or home-relative
-  spelling), unless the calling process is inside that domain
-  (`ONEHARNESS_DOMAIN`);
+  spelling, or in any spelling that resolves to it through a link: each
+  absolute path a call names is also read as the filesystem resolves it),
+  unless the calling process is inside that domain (`ONEHARNESS_DOMAIN`);
 - an OS keyring lookup (`secret-tool`, `security find-generic-password`,
   `cmdkey`), unless the calling process is inside a domain whose key is a
   keyring entry and the lookup names that domain's keyring service and no

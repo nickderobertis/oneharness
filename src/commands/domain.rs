@@ -167,7 +167,11 @@ fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
             let own = std::env::var("ONEHARNESS_DOMAIN")
                 .ok()
                 .and_then(|name| DomainName::try_from(name).ok());
-            boundary::denies(&tool_input, &domains, own.as_ref())
+            boundary::denies(
+                &confidentiality::resolving(&tool_input),
+                &domains,
+                own.as_ref(),
+            )
         });
     if decided != Some(false) {
         print_text(&format!(

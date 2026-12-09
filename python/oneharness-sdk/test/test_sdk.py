@@ -233,14 +233,16 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 await client.domain_init(options)
             self.assertEqual(await client.domain_audit(options), [])
 
-            # Export: a check that passes unless the request it reads on stdin
-            # holds `reject`, and prints what the verdict must never carry. It
+            # Export: a check that passes unless the content of the request it
+            # reads on stdin holds `reject` or its `history_ids` name
+            # `blocked-id`, and prints what the verdict must never carry. It
             # runs on this interpreter, so the journey needs no shell.
             check = [
                 sys.executable,
                 "-c",
-                "import sys; data = sys.stdin.read(); print('check-output-marker'); "
-                "sys.exit(1 if 'reject' in data else 0)",
+                "import json, sys; request = json.load(sys.stdin); print('check-output-marker'); "
+                "sys.exit(1 if 'reject' in json.dumps(request['content']) "
+                "or 'blocked-id' in request['history_ids'] else 0)",
             ]
             config.write_text(
                 f"[domains.hidden]\nroot = '{root}'\nkey = {{ file = '{directory / 'key'}' }}\n"
@@ -264,13 +266,28 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                     "domain": "hidden",
                     "kind": "note",
                     "content": ["reject"],
-                    "history_ids": ["an-id"],
                     "config": [str(config)],
                 }
             )
             self.assertEqual(
                 failed, {"verdict": "fail", "checks": [{"name": "scan", "verdict": "fail"}]}
             )
+            # The history ids reach the check as the request's `history_ids`:
+            # the same content passes beside an id the check accepts and fails
+            # beside the one it rejects.
+            for history_ids, verdict in ((["an-id"], "pass"), (["an-id", "blocked-id"], "fail")):
+                named = await client.domain_export(
+                    {
+                        "domain": "hidden",
+                        "kind": "note",
+                        "content": {"text": "fine"},
+                        "history_ids": history_ids,
+                        "config": [str(config)],
+                    }
+                )
+                self.assertEqual(
+                    named, {"verdict": verdict, "checks": [{"name": "scan", "verdict": verdict}]}
+                )
             undeclared = await client.domain_export(
                 {"domain": "hidden", "kind": "undeclared", "content": 1, "config": [str(config)]}
             )

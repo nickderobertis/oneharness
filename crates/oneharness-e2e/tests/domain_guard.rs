@@ -626,8 +626,22 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
 
     // A hooks file of the home's own that cannot be read stops the run before
     // anything spawns: the overlay would otherwise drop the user's hooks.
-    for unreadable in ["not a hooks file", "[]", r#"{"hooks":{"PreToolUse":{}}}"#] {
-        std::fs::write(world.path("codex-home/hooks.json"), unreadable).unwrap();
+    // The last case is one the filesystem refuses to read at all (a directory
+    // where the file belongs), which is a different failure from text that is
+    // not a hooks document.
+    for unreadable in [
+        "not a hooks file",
+        "[]",
+        r#"{"hooks":{"PreToolUse":{}}}"#,
+        "a directory",
+    ] {
+        let hooks = world.path("codex-home/hooks.json");
+        if unreadable == "a directory" {
+            std::fs::remove_file(&hooks).unwrap();
+            std::fs::create_dir(&hooks).unwrap();
+        } else {
+            std::fs::write(&hooks, unreadable).unwrap();
+        }
         let _ = std::fs::remove_file(world.path("argv"));
         let refused = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
         assert_eq!(refused.status.code(), Some(2), "{unreadable}: {refused:?}");
@@ -641,7 +655,7 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
         let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
         assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
     }
-    std::fs::remove_file(world.path("codex-home/hooks.json")).unwrap();
+    std::fs::remove_dir(world.path("codex-home/hooks.json")).unwrap();
 
     // A Codex run that cannot be given an overlay says the rules are withheld.
     let homeless = world.run("codex", &[("CODEX_HOME", &world.s("no-such-home"))], &[]);

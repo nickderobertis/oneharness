@@ -518,13 +518,14 @@ describe("OneHarness", () => {
 		);
 		expect(await client.domainAudit(options)).toEqual([]);
 
-		// Export: a check that passes unless the request it reads on stdin holds
-		// `reject`, and prints what the verdict must never carry. It runs on this
-		// interpreter, so the journey needs no shell.
+		// Export: a check that passes unless the content of the request it reads
+		// on stdin holds `reject` or its `history_ids` name `blocked-id`, and
+		// prints what the verdict must never carry. It runs on this interpreter,
+		// so the journey needs no shell.
 		const check = [
 			process.execPath,
 			"-e",
-			'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{console.log("check-output-marker");process.exit(s.includes("reject")?1:0)})',
+			'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{console.log("check-output-marker");const r=JSON.parse(s);process.exit(JSON.stringify(r.content).includes("reject")||r.history_ids.includes("blocked-id")?1:0)})',
 		];
 		await writeFile(
 			config,
@@ -542,7 +543,29 @@ describe("OneHarness", () => {
 			await client.domainExport({
 				...request,
 				content: ["reject"],
+			}),
+		).toEqual({
+			verdict: "fail",
+			checks: [{ name: "scan", verdict: "fail" }],
+		});
+		// The history ids reach the check as the request's `history_ids`: the
+		// same content passes beside an id the check accepts and fails beside
+		// the one it rejects.
+		expect(
+			await client.domainExport({
+				...request,
+				content: { text: "fine" },
 				historyIds: ["an-id"],
+			}),
+		).toEqual({
+			verdict: "pass",
+			checks: [{ name: "scan", verdict: "pass" }],
+		});
+		expect(
+			await client.domainExport({
+				...request,
+				content: { text: "fine" },
+				historyIds: ["an-id", "blocked-id"],
 			}),
 		).toEqual({
 			verdict: "fail",

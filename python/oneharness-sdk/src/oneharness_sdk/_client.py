@@ -582,8 +582,10 @@ class OneHarness:
                 "domain_export_options",
                 "export_verdict",
                 accept_json_on_nonzero=True,
+                # `_input` has renamed the validated options to the manifest's
+                # camelCase, so the ids are read under that spelling.
                 stdin=lambda parsed: json.dumps(
-                    {"content": parsed["content"], "history_ids": parsed.get("history_ids", [])}
+                    {"content": parsed["content"], "history_ids": parsed.get("historyIds", [])}
                 ),
             ),
         )

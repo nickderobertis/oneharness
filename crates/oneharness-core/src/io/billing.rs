@@ -16,10 +16,21 @@ pub const SCRUBBED_ENV: [&str; 8] = [
     "OPENAI_BASE_URL",
 ];
 
-/// The harnesses whose sealed credential this crate verifies. Every other
-/// registered harness is refused `billing` before anything spawns, whatever
-/// its domain bills: Codex among them, until its own check lands.
+/// The harnesses whose sealed credential this crate verifies under every
+/// billing. Codex is verified too, but only for an `api-key` domain
+/// ([`CODEX_API_KEY_HARNESS`]); every other registered harness, and Codex
+/// under any other billing, is refused `billing` before anything spawns.
 pub const CREDENTIAL_VERIFIED_HARNESSES: [&str; 1] = ["claude-code"];
+
+/// The harness whose sealed credential is verified only when its domain bills
+/// `api-key`: by an OpenAI key logged into its routed `CODEX_HOME`.
+pub const CODEX_API_KEY_HARNESS: &str = "codex";
+
+/// The Codex `config.toml` a sealed `api-key` home is given before its login:
+/// the stored key is the only login Codex may use, it stays in the home's
+/// `auth.json`, and nothing is reported to Codex's analytics.
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The three settings are spike-codex-api-key's measured overlay (its predicate-login capture), and `domain::billing::codex_overlay_is_api_key_only` re-reads this file after the login, so a drift between the two refuses every sealed Codex run in the domain_codex journeys.
+const CODEX_API_KEY_OVERLAY: &str = "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n\n[analytics]\nenabled = false\n";
 
 /// Prepare a cleared variant's isolated environment. Errors carry classification only.
 // llmlint: ignore[invalid_states_unrepresentable] Task item 3 freezes billing::prepare(domain, variant: &str, live, interactive: bool) for the stacked boundary and Codex tasks; this boundary validates the selector and clearance.
@@ -38,7 +49,16 @@ pub fn prepare(
     } else {
         CredentialCheck::Handshake
     };
-    prepare_in(domain, &identity, live, check, &project, &[])
+    prepare_in(
+        domain,
+        &identity,
+        live,
+        check,
+        &project,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
 }
 
 /// The environment every process sealed in `live` runs with, whatever it is:
@@ -83,12 +103,21 @@ pub(crate) enum CredentialCheck {
     Handshake,
     /// By a prompt-less provider request here, for a session with no handshake.
     Request,
+    /// Not at all: nothing is spawned (`--print-command`), so no login or
+    /// request is made either; the selector, clearance and key still are.
+    Planned,
 }
 
 /// [`prepare`] for a caller that knows the run's project directory and its
 /// explicit environment: a relative `env_file` resolves against `project`
 /// (a run's `--cwd`, not the process directory), and `explicit` (a run's
 /// `--env`) beats every config layer, as it does for an unsealed child.
+/// `bin` is the executable a Codex login runs: the run's resolved one, else
+/// (for [`prepare`]) the variant's configured `bin`, else `codex` on `PATH`.
+/// Every preflight process's capture is pushed onto `evidence` beside being
+/// sealed in the domain's `billing` records, so a run can seal it into the
+/// record of the candidate it vetted too.
+#[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input the run engine already holds at its single call site (the identity, area, check, project, explicit env, resolved bin and evidence sink); bundling them would add a type only that call builds.
 pub(crate) fn prepare_in(
     domain: &Domain,
     identity: &crate::domain::harness::HarnessIdentity,
@@ -96,6 +125,8 @@ pub(crate) fn prepare_in(
     check: CredentialCheck,
     project: &std::path::Path,
     explicit: &[(String, String)],
+    bin: Option<&str>,
+    evidence: &mut Vec<serde_json::Value>,
 ) -> Result<Vec<(String, String)>, BillingFailure> {
     let variant = identity.as_str();
     let (harness, name) = (identity.base(), identity.variant().ok_or(BillingFailure)?);
@@ -122,10 +153,12 @@ pub(crate) fn prepare_in(
     {
         return Err(BillingFailure);
     }
-    if !CREDENTIAL_VERIFIED_HARNESSES.contains(&harness) {
+    let api_key = domain.declaration().billing == Some(Billing::ApiKey);
+    let verified = CREDENTIAL_VERIFIED_HARNESSES.contains(&harness)
+        || (api_key && harness == CODEX_API_KEY_HARNESS);
+    if !verified {
         return Err(BillingFailure);
     }
-    let api_key = domain.declaration().billing == Some(Billing::ApiKey);
     let config = live
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
@@ -136,45 +169,197 @@ pub(crate) fn prepare_in(
             config.to_string_lossy().into_owned(),
         ));
         if api_key {
-            // The layering an unsealed child gets: `[env]`, `[harness.<id>.env]`,
-            // the variant's own sources, then the explicit environment.
-            let mut selected =
-                crate::io::identity::variant_environment(domain.environment(), variant, project)
-                    .map_err(|_| BillingFailure)?;
-            selected.extend(explicit.iter().cloned());
-            let key = selected
-                .into_iter()
-                .rev()
-                .find(|(name, _)| name == "ANTHROPIC_API_KEY")
-                .map(|(_, value)| value)
-                .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok())
-                .filter(|_| {
-                    !configured
-                        .unset_env
-                        .iter()
-                        .any(|name| name == "ANTHROPIC_API_KEY")
-                })
-                .ok_or(BillingFailure)?;
-            if key.is_empty() || key.contains(['\r', '\n']) {
-                return Err(BillingFailure);
-            }
+            let key = selected_key(domain, variant, project, explicit, "ANTHROPIC_API_KEY")?;
             if check == CredentialCheck::Request {
-                check_anthropic_key(domain, &key)?;
+                check_anthropic_key(domain, &key, evidence)?;
             }
             env.push(("ANTHROPIC_API_KEY".into(), key));
         }
+    } else if harness == CODEX_API_KEY_HARNESS {
+        // Codex has no prompt-less handshake, so every sealed Codex start,
+        // a run's or a person's, is checked here, handshake or not.
+        let key = selected_key(domain, variant, project, explicit, "OPENAI_API_KEY")?;
+        let bin = bin.or(configured.bin.as_deref()).unwrap_or("codex");
+        env.push(("CODEX_HOME".into(), config.to_string_lossy().into_owned()));
+        if check != CredentialCheck::Planned {
+            log_codex_in(domain, bin, &config, &env, &key, evidence)?;
+            let stored = codex_stored_login(&config)?;
+            if stored != key
+                || env
+                    .iter()
+                    .any(|(name, _)| SCRUBBED_ENV.contains(&name.as_str()))
+            {
+                return Err(BillingFailure);
+            }
+            check_openai_key(domain, &stored, evidence)?;
+        }
+        // Codex itself ignores it; a sealed command that calls the API
+        // directly (`domain exec`) bills the same key.
+        env.push(("OPENAI_API_KEY".into(), key));
     }
     Ok(env)
 }
 
-/// curl receives the credential through stdin, never a process argument. A
-/// missing client, redirect, non-200, malformed URL or transport error refuses.
-fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure> {
+/// The key `name` a sealed child bills, through the layering an unsealed
+/// child gets: `[env]`, `[harness.<id>.env]`, the variant's own sources,
+/// then the explicit environment, and the ambient variable only when none
+/// names it; never one the variant's `unset_env` removes.
+fn selected_key(
+    domain: &Domain,
+    variant: &str,
+    project: &std::path::Path,
+    explicit: &[(String, String)],
+    name: &str,
+) -> Result<String, BillingFailure> {
+    let configured = domain.variant(variant).ok_or(BillingFailure)?;
+    let mut selected =
+        crate::io::identity::variant_environment(domain.environment(), variant, project)
+            .map_err(|_| BillingFailure)?;
+    selected.extend(explicit.iter().cloned());
+    let key = selected
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value)
+        .or_else(|| std::env::var(name).ok())
+        .filter(|_| !configured.unset_env.iter().any(|unset| unset == name))
+        .ok_or(BillingFailure)?;
+    if key.is_empty() || key.contains(['\r', '\n']) {
+        return Err(BillingFailure);
+    }
+    Ok(key)
+}
+
+/// Write the API-key overlay into a fresh sealed Codex home and log `key`
+/// into it with `codex login --with-api-key`, the key on stdin. What the
+/// login prints is sealed in the domain record, never returned.
+fn log_codex_in(
+    domain: &Domain,
+    bin: &str,
+    home: &std::path::Path,
+    env: &[(String, String)],
+    key: &str,
+    evidence: &mut Vec<serde_json::Value>,
+) -> Result<(), BillingFailure> {
     use crate::io::runner::{run_job, Job};
-    use std::time::Duration;
+    std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY).map_err(|_| BillingFailure)?;
+    let job = Job {
+        argv: vec![bin.into(), "login".into(), "--with-api-key".into()],
+        cwd: Some(home.to_path_buf()),
+        env: env.to_vec(),
+        env_remove: SCRUBBED_ENV
+            .iter()
+            .chain(&["OPENAI_API_KEY"])
+            .map(|name| name.to_string())
+            .collect(),
+        timeout: std::time::Duration::from_secs(30),
+        stdin: Some(format!("{key}\n")),
+    };
+    let capture = run_job(&job);
+    seal_evidence(domain, "login", &capture, evidence)?;
+    if capture.exit_code == Some(0) {
+        Ok(())
+    } else {
+        Err(BillingFailure)
+    }
+}
+
+/// The key a sealed Codex home's login stored, once its `auth.json` and
+/// `config.toml` both say Codex can bill nothing else
+/// (`domain::billing::codex_stored_api_key`, `codex_overlay_is_api_key_only`).
+/// A link at either file is refused rather than followed.
+fn codex_stored_login(home: &std::path::Path) -> Result<String, BillingFailure> {
+    let read = |name: &str| {
+        let path = home.join(name);
+        let kind = std::fs::symlink_metadata(&path)
+            .map_err(|_| BillingFailure)?
+            .file_type();
+        if !kind.is_file() {
+            return Err(BillingFailure);
+        }
+        std::fs::read_to_string(path).map_err(|_| BillingFailure)
+    };
+    let config: toml::Table = read("config.toml")?.parse().map_err(|_| BillingFailure)?;
+    if !crate::domain::billing::codex_overlay_is_api_key_only(&config) {
+        return Err(BillingFailure);
+    }
+    let auth: serde_json::Value =
+        serde_json::from_str(&read("auth.json")?).map_err(|_| BillingFailure)?;
+    crate::domain::billing::codex_stored_api_key(&auth)
+        .map(str::to_string)
+        .ok_or(BillingFailure)
+}
+
+/// Seal a preflight process's whole capture under the domain's `billing`
+/// records, and hand it to `evidence`: the domain record is the only place
+/// its output may be read.
+fn seal_evidence(
+    domain: &Domain,
+    step: &str,
+    capture: &crate::domain::report::Capture,
+    evidence: &mut Vec<serde_json::Value>,
+) -> Result<(), BillingFailure> {
+    let record = serde_json::json!({"step":step,"stdout":capture.stdout,"stderr":capture.stderr,"error":capture.error});
+    let bytes = serde_json::to_vec(&record).map_err(|_| BillingFailure)?;
+    evidence.push(record);
+    domain
+        .store()
+        .map_err(|_| BillingFailure)?
+        .put("billing", &uuid::Uuid::now_v7().to_string(), &bytes)
+        .map_err(|_| BillingFailure)?;
+    Ok(())
+}
+
+/// The Anthropic key's prompt-less `GET /v1/models`.
+fn check_anthropic_key(
+    domain: &Domain,
+    key: &str,
+    evidence: &mut Vec<serde_json::Value>,
+) -> Result<(), BillingFailure> {
     // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the prompt-less GET /v1/models preflight; https://platform.claude.com/docs/en/api/models/list is the provider source, and domains_billing observes the real HTTP request without a credentialed live probe.
     let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.anthropic.com/v1/models".into());
+    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the API-key preflight; x-api-key and anthropic-version are documented at https://platform.claude.com/docs/en/api/overview and the pinned 2023-06-01 version at https://platform.claude.com/docs/en/api/versioning; the local HTTP journey verifies the request.
+    check_key(
+        domain,
+        &url,
+        &[
+            &format!("x-api-key: {key}"),
+            "anthropic-version: 2023-06-01",
+        ],
+        evidence,
+    )
+}
+
+/// The OpenAI key's prompt-less `GET /v1/models`, the key Codex stored.
+fn check_openai_key(
+    domain: &Domain,
+    key: &str,
+    evidence: &mut Vec<serde_json::Value>,
+) -> Result<(), BillingFailure> {
+    // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] spike-codex-api-key's measured predicate (its key_check, 200 in 856 ms) is this request; https://platform.openai.com/docs/api-reference/models/list is the provider source, and domain_codex observes the real HTTP request at a local stub.
+    let url = std::env::var("ONEHARNESS_CODEX_KEY_CHECK_URL")
+        .unwrap_or_else(|_| "https://api.openai.com/v1/models".into());
+    check_key(
+        domain,
+        &url,
+        &[&format!("Authorization: Bearer {key}")],
+        evidence,
+    )
+}
+
+/// One prompt-less authenticated GET. curl receives the credential through
+/// stdin, never a process argument, and its whole capture is sealed in the
+/// domain record. A missing client, redirect, non-200, malformed URL or
+/// transport error refuses.
+fn check_key(
+    domain: &Domain,
+    url: &str,
+    headers: &[&str],
+    evidence: &mut Vec<serde_json::Value>,
+) -> Result<(), BillingFailure> {
+    use crate::io::runner::{run_job, Job};
+    use std::time::Duration;
     let authority = url
         .split_once("://")
         .map(|(_, rest)| rest.split('/').next().unwrap_or(""));
@@ -188,26 +373,36 @@ fn check_anthropic_key(domain: &Domain, key: &str) -> Result<(), BillingFailure>
     {
         return Err(BillingFailure);
     }
-    if key.contains(['"', '\\']) {
+    if headers
+        .iter()
+        .any(|header| header.contains(['"', '\\', '\r', '\n']))
+    {
         return Err(BillingFailure);
     }
+    let mut config = format!("url = \"{url}\"\n");
+    for header in headers {
+        config.push_str(&format!("header = \"{header}\"\n"));
+    }
     let job = Job {
-        argv: vec!["curl".into(), "--disable".into(), "--silent".into(), "--max-time".into(), "10".into(),
-            "--write-out".into(), "\n%{http_code}".into(), "--config".into(), "-".into()],
-        cwd: None, env: vec![], env_remove: vec![], timeout: Duration::from_secs(12),
-        // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the API-key preflight; x-api-key and anthropic-version are documented at https://platform.claude.com/docs/en/api/overview and the pinned 2023-06-01 version at https://platform.claude.com/docs/en/api/versioning; the local HTTP journey verifies the request.
-        stdin: Some(format!("url = \"{url}\"\nheader = \"x-api-key: {key}\"\nheader = \"anthropic-version: 2023-06-01\"\n")),
+        argv: vec![
+            "curl".into(),
+            "--disable".into(),
+            "--silent".into(),
+            "--max-time".into(),
+            "10".into(),
+            "--write-out".into(),
+            "\n%{http_code}".into(),
+            "--config".into(),
+            "-".into(),
+        ],
+        cwd: None,
+        env: vec![],
+        env_remove: vec![],
+        timeout: Duration::from_secs(12),
+        stdin: Some(config),
     };
     let capture = run_job(&job);
-    let evidence = serde_json::to_vec(
-        &serde_json::json!({"stdout":capture.stdout,"stderr":capture.stderr,"error":capture.error}),
-    )
-    .map_err(|_| BillingFailure)?;
-    domain
-        .store()
-        .map_err(|_| BillingFailure)?
-        .put("billing", &uuid::Uuid::now_v7().to_string(), &evidence)
-        .map_err(|_| BillingFailure)?;
+    seal_evidence(domain, "key-check", &capture, evidence)?;
     if capture.exit_code == Some(0) && capture.stdout.ends_with("\n200") {
         Ok(())
     } else {

@@ -24,6 +24,16 @@
 //!                   the controlled turn instead of one reply, so a gated run
 //!                   can be interrupted; MOCK_SYSTEM_FILE_RECORD is honoured
 //!                   before the handshake.
+//!   (`login --with-api-key`)  act like **`codex login`**: read the key from
+//!                   stdin, store `{"auth_mode":"apikey","OPENAI_API_KEY":key}`
+//!                   (MOCK_CODEX_LOGIN_AUTH, a JSON object, merged over it) in
+//!                   `$CODEX_HOME/auth.json`, append MOCK_CODEX_LOGIN_CONFIG to
+//!                   `$CODEX_HOME/config.toml`, write MOCK_CODEX_LOGIN_STDOUT /
+//!                   MOCK_CODEX_LOGIN_STDERR, append the argv as one JSON line
+//!                   to MOCK_CODEX_LOGIN_LOG, and exit MOCK_CODEX_LOGIN_EXIT
+//!                   (default 0); nothing else is honoured
+//!   MOCK_CODEX_EXEC_COUNT  if set, one line is appended here by every
+//!                   invocation whose argv holds `exec` (a Codex turn)
 //!   MOCK_ARGV_FILE  if set, the received argv (one per line) is written here
 //!   MOCK_INPUT_FILE if set, `{"argv":[…],"stdin":"…"}` is written here: the
 //!                   received argv and ALL of stdin, byte-exact (an argument
@@ -3207,6 +3217,54 @@ fn fire_hook(command: &str) {
     }
 }
 
+/// `codex login --with-api-key`: the key on stdin stored in `$CODEX_HOME`.
+fn codex_login() -> ! {
+    let mut key = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut key);
+    let key = key.trim_end_matches(['\r', '\n']);
+    if let Ok(path) = std::env::var("MOCK_CODEX_LOGIN_LOG") {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let argv: Vec<String> = std::env::args().collect();
+            let _ = writeln!(file, "{}", serde_json::json!({ "argv": argv }));
+        }
+    }
+    let Some(home) = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from) else {
+        eprintln!("CODEX_HOME is not set");
+        std::process::exit(1);
+    };
+    let mut auth = serde_json::json!({"auth_mode": "apikey", "OPENAI_API_KEY": key});
+    if let Ok(serde_json::Value::Object(extra)) = std::env::var("MOCK_CODEX_LOGIN_AUTH")
+        .map(|text| serde_json::from_str(&text).unwrap_or_default())
+    {
+        for (name, value) in extra {
+            auth[name] = value;
+        }
+    }
+    let _ = std::fs::write(home.join("auth.json"), auth.to_string());
+    if let Ok(extra) = std::env::var("MOCK_CODEX_LOGIN_CONFIG") {
+        let config = home.join("config.toml");
+        let existing = std::fs::read_to_string(&config).unwrap_or_default();
+        let _ = std::fs::write(config, format!("{extra}\n{existing}"));
+    }
+    if let Ok(text) = std::env::var("MOCK_CODEX_LOGIN_STDOUT") {
+        print!("{text}");
+    }
+    if let Ok(text) = std::env::var("MOCK_CODEX_LOGIN_STDERR") {
+        eprint!("{text}");
+    }
+    let _ = std::io::stdout().flush();
+    std::process::exit(
+        std::env::var("MOCK_CODEX_LOGIN_EXIT")
+            .ok()
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0),
+    );
+}
+
 pub fn run() -> ! {
     #[cfg(windows)]
     if std::env::var_os("ONEHARNESS_MOCK_NATIVE_DESCENDANT").is_some() {
@@ -3218,6 +3276,22 @@ pub fn run() -> ! {
     if std::env::var_os("ONEHARNESS_MOCK_APP_SERVER_HELPER").is_some() {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
+
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv == ["login", "--with-api-key"] {
+        codex_login();
+    }
+    if argv.iter().any(|arg| arg == "exec") {
+        if let Ok(path) = std::env::var("MOCK_CODEX_EXEC_COUNT") {
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(file, "exec");
+            }
         }
     }
 

@@ -1324,6 +1324,8 @@ fn run_inner(
     for (spec, selected_id, unit_model, unit_prompt) in &units {
         let spec = *spec;
         let jobs_before = jobs.len();
+        let resolved = detect::resolve_named(spec, selected_id, &overrides);
+        let mut preflight = Vec::new();
         let billing_env = sealed.map(|sealed| {
             let identity = selected_id
                 .parse::<HarnessIdentity>()
@@ -1332,11 +1334,27 @@ fn run_inner(
                 &sealed.domain,
                 &identity,
                 &sealed.live,
-                crate::io::billing::CredentialCheck::Handshake,
+                if args.print_command {
+                    crate::io::billing::CredentialCheck::Planned
+                } else {
+                    crate::io::billing::CredentialCheck::Handshake
+                },
                 &project_start,
                 &cli_env,
+                Some(&resolved.bin),
+                &mut preflight,
             )
         });
+        if let (Some(writer), false) = (&history_writer, preflight.is_empty()) {
+            writer.queue_preflight(selected_id, serde_json::Value::Array(preflight));
+        }
+        // A sealed Codex home is the only home its turn may read a login from:
+        // an overlay links it, never the user's own.
+        let sealed_codex_home = billing_env
+            .as_ref()
+            .and_then(|env| env.as_ref().ok())
+            .and_then(|env| env.iter().find(|(name, _)| name == "CODEX_HOME"))
+            .map(|(_, home)| PathBuf::from(home));
         // THIS candidate's control mechanism, not the run's: every one of them
         // can serve the turn, so each is planned for the delivery and output
         // format its own mechanism needs. `validate_control` already refused a
@@ -1345,15 +1363,16 @@ fn run_inner(
         // The prompt this candidate would open its turn with, kept only when it
         // is planned for the control delivery (so it never appears on the argv).
         let mut unit_control_prompt: Option<String> = None;
+        // A pooled app-server runs on the user's own home, outside the domain.
         let unit_app_server = (unit_control == Some(control::ControlShape::CodexAppServer)
-            && cfg.app_server_for(selected_id) == crate::domain::config::AppServerMode::Shared)
-            .then(|| SharedAppServer {
-                plugins: cfg.plugins_for(selected_id),
-            });
+            && cfg.app_server_for(selected_id) == crate::domain::config::AppServerMode::Shared
+            && sealed.is_none())
+        .then(|| SharedAppServer {
+            plugins: cfg.plugins_for(selected_id),
+        });
         // On a batch run each result records the prompt it ran (they differ);
         // on an ordinary run the single top-level `prompt` covers them all.
         let result_prompt = batch_run.then(|| unit_prompt.to_string());
-        let resolved = detect::resolve_named(spec, selected_id, &overrides);
         // Explicit format (CLI or config) always wins (and was validated above
         // when a named session is in play). Otherwise events/streaming selects the
         // harness's transcript-bearing format; absent that, the named-session
@@ -1365,6 +1384,11 @@ fn run_inner(
         let telemetry_spec = history_writer.is_some().then_some(spec.telemetry).flatten();
         let chosen_format = if sealed.is_some() && spec.id == "claude-code" {
             OutputFormat::StreamJson
+        } else if sealed.is_some() && spec.id == crate::io::billing::CODEX_API_KEY_HARNESS {
+            // The event stream is where a revoked key shows itself.
+            unit_control
+                .and_then(ControlShape::required_format)
+                .unwrap_or(OutputFormat::Json)
         } else {
             unit_control
                 .and_then(ControlShape::required_format)
@@ -1510,6 +1534,9 @@ fn run_inner(
         // home, which only some runs can be given.
         let codex_isolation = match isolation.as_ref().filter(|_| spec.id == "codex") {
             None => None,
+            Some(isolation) if sealed_codex_home.is_some() => {
+                sealed_codex_home.clone().map(|home| (isolation, home))
+            }
             Some(isolation) => match codex_isolation_home(
                 &unit_grant,
                 cfg,
@@ -1616,7 +1643,12 @@ fn run_inner(
         // starts its own app-server there: a pooled server's rules are its
         // home's, which would grant every lease or none.
         #[cfg(target_os = "linux")]
-        let codex_overlay = CodexOverlayPlan::of(&unit_grant, codex_isolation);
+        let codex_overlay = CodexOverlayPlan::of(&unit_grant, codex_isolation).map(|mut plan| {
+            if let Some(home) = &sealed_codex_home {
+                plan.real_home = home.clone();
+            }
+            plan
+        });
         #[cfg(target_os = "linux")]
         let unit_app_server = if codex_overlay.is_some() {
             None
@@ -1821,6 +1853,9 @@ fn run_inner(
                 .and_then(|sealed| sealed.domain.declaration().billing)
             {
                 job_env.push(runner::ClaudeBillingGate::from(billing).environment());
+            }
+            if sealed_codex_home.is_some() {
+                job_env.push((runner::CODEX_BILLING_GATE.into(), "1".into()));
             }
             let mut env_remove = cfg
                 .variant_for(selected_id)

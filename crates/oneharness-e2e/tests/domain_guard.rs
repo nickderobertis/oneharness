@@ -1211,17 +1211,50 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     assert!(asked(&shell_call(
         "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
     )));
-    // A granted shell runs a script, but never a command string, whose
-    // commands the guard cannot read: granting the interpreter is not
-    // granting everything it could be told to run.
-    assert!(!asked(&shell_call("/bin/sh /opt/sealed/script.sh")));
-    for string in ["/bin/sh -c 'curl http://127.0.0.1:9'", "/bin/sh -ec curl"] {
-        assert!(asked(&shell_call(string)), "{string}");
+    // Granted commands pass joined by every operator, quoted and escaped as
+    // the shell removes it, and beside a plain expansion.
+    for passes in [
+        "/opt/sealed/canary a || /opt/sealed/canary b",
+        "/opt/sealed/canary a; /opt/sealed/canary b",
+        "/opt/sealed/canary a & /opt/sealed/canary b",
+        "/opt/sealed/canary a\n/opt/sealed/canary b",
+        "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
+        "/opt/sealed/canary \"${HOME}/x\" $HOME",
+        // A granted shell runs a literal script.
+        "/bin/sh /opt/sealed/script.sh -c",
+    ] {
+        assert!(!asked(&shell_call(passes)), "{passes}");
     }
-    // An argument expansion that evaluates its value — a prompt expansion,
-    // here — would run a substitution the value holds; a plain one passes.
-    assert!(asked(&shell_call("/opt/sealed/canary \"${X@P}\"")));
-    assert!(!asked(&shell_call("/opt/sealed/canary \"${HOME}/x\"")));
+    // Anything whose commands cannot be read from its text is denied.
+    for denied_call in [
+        // Command, arithmetic and process substitution, and an expansion
+        // that evaluates its value as a prompt or arithmetic.
+        "/opt/sealed/canary \"$(curl http://127.0.0.1:9)\"",
+        "/opt/sealed/canary `curl http://127.0.0.1:9`",
+        "/opt/sealed/canary $((1 + 1))",
+        "/opt/sealed/canary $[1 + 1]",
+        "/opt/sealed/canary <(curl http://127.0.0.1:9)",
+        "/opt/sealed/canary >(curl http://127.0.0.1:9)",
+        "/opt/sealed/canary \"${X@P}\"",
+        "/opt/sealed/canary ${X:$Y}",
+        // A subshell or group, and a malformed quote or operator.
+        "( /opt/sealed/canary )",
+        "{ /opt/sealed/canary; }",
+        "/opt/sealed/canary 'unclosed",
+        "/opt/sealed/canary \"unclosed",
+        "/opt/sealed/canary && && /opt/sealed/canary",
+        // A double-quoted backslash the shell keeps names another program.
+        "\"/opt/sealed/can\\ary\"",
+        // A granted shell told to read a command string or its standard
+        // input, literally or through an expansion that can be `-c`.
+        "/bin/sh -c 'curl http://127.0.0.1:9'",
+        "/bin/sh -ec curl",
+        "/bin/sh $FLAGS 'curl http://127.0.0.1:9'",
+        "/opt/sealed/canary | /bin/sh",
+        "eval /opt/sealed/canary",
+    ] {
+        assert!(asked(&shell_call(denied_call)), "{denied_call}");
+    }
     // `apply_patch` is the sandbox's to hold, not the allowlist's; any other
     // tool — an MCP tool, or one Codex adds later — is refused.
     assert!(!asked(

@@ -332,10 +332,13 @@ or key.
   exact-path matching. `apply_patch` is left to the sandbox; any other tool
   (an MCP tool, which a sealed turn starts none of, or one Codex adds later)
   and a call naming no tool are denied. A pipe, `&&`, `||` or `;` of granted commands
-  passes; command or process substitution, a subshell or group, `eval`, a
-  `sh -c` / `bash -c` string, an assignment or a variable in command position,
-  a backslash-newline continuation, and an unclosed quote are denied as
-  unparsable.
+  passes; command, process or arithmetic substitution, a braced expansion that
+  evaluates its value (`${X@P}`, `${!X}`, `${X:$Y}`; a bare `${NAME}` passes),
+  a subshell or group, `eval`, a granted shell given anything but a literal
+  script as its first argument (`sh -c '…'`, `sh $FLAGS '…'`, or a bare `sh`
+  reading its standard input), an assignment or a variable in command
+  position, a backslash-newline continuation, and an unclosed quote are
+  denied as unparsable.
 - **Limits:** a sealed run whose grant `grant::plan` withholds (off Linux, or a
   harness other than Claude Code and Codex) exits 2 naming the reason. Not
   command-gated: Claude Code's file tools (held by

@@ -513,15 +513,19 @@ pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
         })
 }
 
-/// `eval`, or a shell given a command string: text the guard cannot read as
-/// the commands it runs.
+/// `eval`, or a shell given anything but a literal script to run: text the
+/// guard cannot read as the commands it runs. A shell runs only as `<shell>
+/// <script> [args]`, its first word a literal operand. An option (`-c`, `-s`,
+/// `-o`, a long one) or an expansion there (`$FLAGS`, which can be `-c`)
+/// could make it read a command string or its standard input, and no operand
+/// at all reads standard input.
 fn is_string_runner(program: &str, rest: &[Word]) -> bool {
     let name = program.rsplit('/').next().unwrap_or(program);
     name == "eval"
         || (["sh", "bash", "dash", "zsh", "ksh"].contains(&name)
             && rest
-                .iter()
-                .any(|word| word.text.starts_with('-') && word.text.contains('c')))
+                .first()
+                .is_none_or(|script| script.expanded || script.text.starts_with(['-', '+'])))
 }
 
 /// One shell word after quote removal, and whether an unquoted or
@@ -692,8 +696,9 @@ mod tests {
 
     #[test]
     fn granted_executables_pass_alone_and_joined_by_operators() {
-        let granted = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)"]);
+        let granted = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)", "Bash(/bin/sh:*)"]);
         for command in [
+            "/bin/sh script.sh -c \"$X\"",
             "/opt/canary",
             "/opt/canary --flag 'quoted arg' \"$HOME\"",
             "/opt/canary | /opt/canary",
@@ -711,7 +716,12 @@ mod tests {
 
     #[test]
     fn anything_not_read_as_granted_commands_is_denied() {
-        let granted = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)", "Read"]);
+        let granted = rules(&[
+            "Bash(/opt/canary:*)",
+            "Bash(/bin/true)",
+            "Bash(/bin/sh:*)",
+            "Read",
+        ]);
         for command in [
             "",
             "curl http://127.0.0.1:1",
@@ -732,6 +742,12 @@ mod tests {
             "eval /opt/canary",
             "sh -c '/opt/canary'",
             "/bin/bash -lc /opt/canary",
+            // A granted shell runs a literal script and nothing else.
+            "/bin/sh $FLAGS 'curl x'",
+            "/bin/sh \"$FLAGS\" 'curl x'",
+            "/bin/sh -s",
+            "/bin/sh +e script.sh",
+            "/opt/canary | /bin/sh",
             // A backslash-newline the shell removes, joining a sigil to the
             // substitution after it, in and out of double quotes.
             "/opt/canary $\\\n(curl x)",

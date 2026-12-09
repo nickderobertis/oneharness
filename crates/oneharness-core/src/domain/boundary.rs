@@ -185,9 +185,10 @@ pub fn claude_settings(domains: &[Guarded], own: Option<&DomainName>, guard: &st
 }
 
 /// The Codex exec-policy statements of the same isolation: each keyring
-/// lookup command forbidden, and each [`PATH_COMMANDS`] executable forbidden
-/// from taking a guarded path as its first argument. A [`GuardedPath`] holds
-/// no control character, so its JSON string literal is a Starlark one too.
+/// lookup command forbidden, and each plain file command (`cat`, `ls`, `rm`
+/// and the like) forbidden from taking a guarded path as its first argument.
+/// A [`GuardedPath`] holds no control character, so its JSON string literal
+/// is a Starlark one too.
 #[must_use]
 pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
     let literal = |text: &str| Value::String(text.to_string()).to_string();

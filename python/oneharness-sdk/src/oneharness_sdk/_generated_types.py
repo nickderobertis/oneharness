@@ -366,7 +366,8 @@ DomainDeclarationDomainKeyDeclaration = Union[
 
 
 class _DomainDeclarationOptional(TypedDict, total=False):
-    pass
+    files: list[str]
+    skills: list[str]
 
 
 class DomainDeclaration(_DomainDeclarationOptional):

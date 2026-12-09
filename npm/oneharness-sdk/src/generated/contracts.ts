@@ -114,6 +114,7 @@ export type TimingSource = "provider_measured" | "stdout_observed";
  */
 export type FailureKind =
   | "billing"
+  | "sandbox"
   | "auth"
   | "rate_limit"
   | "model_not_found"

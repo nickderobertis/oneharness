@@ -144,6 +144,7 @@ export type Setting =
  */
 export type FailureKind =
   | "billing"
+  | "sandbox"
   | "auth"
   | "rate_limit"
   | "model_not_found"

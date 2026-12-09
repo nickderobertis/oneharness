@@ -36,6 +36,8 @@ pub mod normalize;
 pub mod recorded;
 pub mod render;
 pub mod report;
+// A sealed turn's harness sandbox settings and its Codex command allowlist.
+pub mod sandbox;
 pub mod sdk;
 pub mod select;
 pub mod session;

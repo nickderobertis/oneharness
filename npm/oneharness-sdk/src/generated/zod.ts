@@ -419,10 +419,12 @@ export const DomainDeclarationSchema: z.ZodType<DomainDeclaration> = z.strictObj
   export: z
     .record(z.string(), z.array(z.lazy(() => ExportCheckSchema)))
     .refine((value) => value !== undefined, { message: "Required" }),
+  files: z.array(z.string()).optional(),
   key: z.lazy(() => DomainKeyDeclarationSchema).refine((value) => value !== undefined, { message: "Required" }),
   protect: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   root: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   root_from: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  skills: z.array(z.string()).optional(),
 });
 
 export const DomainExportOptionsSchema: z.ZodType<DomainExportOptions> = z.strictObject({
@@ -550,6 +552,7 @@ export const ExportVerdictSchema: z.ZodType<ExportVerdict> = z.strictObject({
 
 export const FailureKindSchema: z.ZodType<FailureKind> = z.union([
   z.literal("billing"),
+  z.literal("sandbox"),
   z.literal("auth"),
   z.literal("rate_limit"),
   z.literal("model_not_found"),
@@ -816,6 +819,7 @@ export const HistoryEventLineSchema: z.ZodType<HistoryEventLine> = z.union([
           z.literal("1.12"),
           z.literal("1.13"),
           z.literal("1.14"),
+          z.literal("1.15"),
         ])
         .refine((value) => value !== undefined, { message: "Required" }),
       session_name: z
@@ -833,7 +837,7 @@ export const HistoryEventLineSchema: z.ZodType<HistoryEventLine> = z.union([
     }),
     z.union([
       z.looseObject({
-        schema_version: z.literal("1.14").optional(),
+        schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
       }),
       z.looseObject({
         domain: z.null().optional(),
@@ -896,7 +900,7 @@ export const HistoryEventLineSchema: z.ZodType<HistoryEventLine> = z.union([
     }),
     z.union([
       z.looseObject({
-        schema_version: z.literal("1.14").optional(),
+        schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
       }),
       z.looseObject({
         domain: z.null().optional(),
@@ -1034,6 +1038,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
             z.literal("1.12"),
             z.literal("1.13"),
             z.literal("1.14"),
+            z.literal("1.15"),
           ])
           .refine((value) => value !== undefined, { message: "Required" }),
         session_name: z
@@ -1052,7 +1057,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
       }),
       z.union([
         z.looseObject({
-          schema_version: z.literal("1.14").optional(),
+          schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
         }),
         z.looseObject({
           domain: z.null().optional(),
@@ -1119,7 +1124,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
       }),
       z.union([
         z.looseObject({
-          schema_version: z.literal("1.14").optional(),
+          schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
         }),
         z.looseObject({
           domain: z.null().optional(),
@@ -1227,6 +1232,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -1261,7 +1267,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -1363,6 +1369,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -1403,7 +1410,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -1501,6 +1508,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -1527,7 +1535,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -1623,6 +1631,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -1657,7 +1666,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -1751,6 +1760,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -1788,7 +1798,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -1884,6 +1894,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -1912,7 +1923,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -1959,6 +1970,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                   }),
@@ -1998,6 +2010,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                     z.literal("1.12"),
                     z.literal("1.13"),
                     z.literal("1.14"),
+                    z.literal("1.15"),
                   ])
                   .refine((value) => value !== undefined, { message: "Required" }),
                 status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
@@ -2022,6 +2035,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
                   z.literal("1.12"),
                   z.literal("1.13"),
                   z.literal("1.14"),
+                  z.literal("1.15"),
                 ])
                 .refine((value) => value !== undefined, { message: "Required" }),
             }),
@@ -2033,7 +2047,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
           }),
           z.looseObject({
             schema_version: z
-              .union([z.literal("1.13"), z.literal("1.14")])
+              .union([z.literal("1.13"), z.literal("1.14"), z.literal("1.15")])
               .refine((value) => value !== undefined, { message: "Required" }),
             skills: z.array(z.looseObject({})).refine((value) => value !== undefined, { message: "Required" }),
           }),
@@ -2066,6 +2080,7 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
               z.literal("1.12"),
               z.literal("1.13"),
               z.literal("1.14"),
+              z.literal("1.15"),
             ])
             .refine((value) => value !== undefined, { message: "Required" }),
         }),
@@ -2217,6 +2232,28 @@ export const HistoryLineSchema: z.ZodType<HistoryLine> = z.union([
           ])
           .optional(),
         schema_version: z.literal("1.14").refine((value) => value !== undefined, { message: "Required" }),
+      }),
+      z.looseObject({
+        failure_kind: z
+          .union([
+            z.literal(null),
+            z.literal("billing"),
+            z.literal("sandbox"),
+            z.literal("auth"),
+            z.literal("rate_limit"),
+            z.literal("model_not_found"),
+            z.literal("quota"),
+            z.literal("session_not_found"),
+            z.literal("tool_deferred"),
+            z.literal("untrusted_directory"),
+            z.literal("input_too_large"),
+            z.literal("model_mismatch"),
+            z.literal("server_overloaded"),
+            z.literal("app_server_lost"),
+            z.literal("unsupported_input"),
+          ])
+          .optional(),
+        schema_version: z.literal("1.15").refine((value) => value !== undefined, { message: "Required" }),
       }),
     ]),
   ),
@@ -2562,6 +2599,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                         z.literal("1.12"),
                         z.literal("1.13"),
                         z.literal("1.14"),
+                        z.literal("1.15"),
                       ])
                       .refine((value) => value !== undefined, { message: "Required" }),
                     session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -2593,7 +2631,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                   }),
                   z.union([
                     z.looseObject({
-                      schema_version: z.literal("1.14").optional(),
+                      schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                     }),
                     z.looseObject({
                       domain: z.null().optional(),
@@ -2832,7 +2870,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -2948,6 +2986,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                       z.literal("1.12"),
                       z.literal("1.13"),
                       z.literal("1.14"),
+                      z.literal("1.15"),
                     ])
                     .refine((value) => value !== undefined, { message: "Required" }),
                   session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -2973,7 +3012,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3070,6 +3109,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                       z.literal("1.12"),
                       z.literal("1.13"),
                       z.literal("1.14"),
+                      z.literal("1.15"),
                     ])
                     .refine((value) => value !== undefined, { message: "Required" }),
                   session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -3093,7 +3133,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3186,6 +3226,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                       z.literal("1.12"),
                       z.literal("1.13"),
                       z.literal("1.14"),
+                      z.literal("1.15"),
                     ])
                     .refine((value) => value !== undefined, { message: "Required" }),
                   session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -3217,7 +3258,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3310,6 +3351,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                       z.literal("1.12"),
                       z.literal("1.13"),
                       z.literal("1.14"),
+                      z.literal("1.15"),
                     ])
                     .refine((value) => value !== undefined, { message: "Required" }),
                   session: z.string().refine((value) => value !== undefined, { message: "Required" }),
@@ -3344,7 +3386,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3464,7 +3506,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3596,7 +3638,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3716,7 +3758,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 }),
                 z.union([
                   z.looseObject({
-                    schema_version: z.literal("1.14").optional(),
+                    schema_version: z.union([z.literal("1.14"), z.literal("1.15")]).optional(),
                   }),
                   z.looseObject({
                     domain: z.null().optional(),
@@ -3763,6 +3805,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                       z.literal("1.12"),
                       z.literal("1.13"),
                       z.literal("1.14"),
+                      z.literal("1.15"),
                     ])
                     .refine((value) => value !== undefined, { message: "Required" }),
                 }),
@@ -3802,6 +3845,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                   z.literal("1.12"),
                   z.literal("1.13"),
                   z.literal("1.14"),
+                  z.literal("1.15"),
                 ])
                 .refine((value) => value !== undefined, { message: "Required" }),
               status: z.union([z.literal("nonzero"), z.literal("timeout"), z.literal("cancelled")]).optional(),
@@ -3826,6 +3870,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                 z.literal("1.12"),
                 z.literal("1.13"),
                 z.literal("1.14"),
+                z.literal("1.15"),
               ])
               .refine((value) => value !== undefined, { message: "Required" }),
           }),
@@ -3837,7 +3882,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
         }),
         z.looseObject({
           schema_version: z
-            .union([z.literal("1.13"), z.literal("1.14")])
+            .union([z.literal("1.13"), z.literal("1.14"), z.literal("1.15")])
             .refine((value) => value !== undefined, { message: "Required" }),
           skills: z.array(z.looseObject({})).refine((value) => value !== undefined, { message: "Required" }),
         }),
@@ -3870,6 +3915,7 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
             z.literal("1.12"),
             z.literal("1.13"),
             z.literal("1.14"),
+            z.literal("1.15"),
           ])
           .refine((value) => value !== undefined, { message: "Required" }),
       }),
@@ -4021,6 +4067,28 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
         ])
         .optional(),
       schema_version: z.literal("1.14").refine((value) => value !== undefined, { message: "Required" }),
+    }),
+    z.looseObject({
+      failure_kind: z
+        .union([
+          z.literal(null),
+          z.literal("billing"),
+          z.literal("sandbox"),
+          z.literal("auth"),
+          z.literal("rate_limit"),
+          z.literal("model_not_found"),
+          z.literal("quota"),
+          z.literal("session_not_found"),
+          z.literal("tool_deferred"),
+          z.literal("untrusted_directory"),
+          z.literal("input_too_large"),
+          z.literal("model_mismatch"),
+          z.literal("server_overloaded"),
+          z.literal("app_server_lost"),
+          z.literal("unsupported_input"),
+        ])
+        .optional(),
+      schema_version: z.literal("1.15").refine((value) => value !== undefined, { message: "Required" }),
     }),
   ]),
 ) as unknown as z.ZodType<HistoryRecord>;

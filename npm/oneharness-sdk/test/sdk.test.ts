@@ -282,18 +282,30 @@ function populate(
 				// `content` is the caller's own, so any value populates it.
 				value[name] =
 					child === true ? name : populate(child as JsonSchema, scope);
-				// Populating optional domain fields needs the newest history reader.
+				// Populating optional domain fields needs the newest history reader,
+				// or — for a line kind whose own versions stop short of it (a
+				// run-started line) — the newest of its own that still reads them.
 				if (
 					name === "schema_version" &&
 					typeof value[name] === "string" &&
 					value[name].startsWith("1.")
 				) {
-					const versions =
-						JSON.stringify(bundle.history_record).match(/"1\.\d+"/g) ?? [];
-					value[name] = versions
-						.map((version) => version.slice(1, -1))
-						.sort((a, b) => Number(a.split(".")[1]) - Number(b.split(".")[1]))
-						.at(-1);
+					const minor = (version: string) => Number(version.split(".")[1]);
+					const newest = (versions: string[]) =>
+						versions.sort((a, b) => minor(a) - minor(b)).at(-1);
+					const all = (
+						JSON.stringify(bundle.history_record).match(/"1\.\d+"/g) ?? []
+					).map((version) => version.slice(1, -1));
+					const own = (child as JsonSchema).enum;
+					const domainReaders = Array.isArray(own)
+						? (own as string[]).filter((version) => minor(version) >= 14)
+						: [];
+					value[name] =
+						Array.isArray(own) &&
+						!own.includes(newest([...all])) &&
+						domainReaders.length > 0
+							? newest(domainReaders)
+							: newest(all);
 				}
 			}
 			const extra = node.additionalProperties;

@@ -43,8 +43,12 @@ use crate::domain::usage::UtcInstant;
 /// newer reader. That is what lets an additive field ship without rewriting the
 /// shape of every record — and what makes each version constant below the exact
 /// gate for the one field it introduced.
-pub const SCHEMA_VERSION: &str = "1.14";
+pub const SCHEMA_VERSION: &str = "1.15";
 pub const FIRST_DOMAIN_SCHEMA_VERSION: &str = "1.14";
+/// v1.15 introduced the `sandbox` failure kind: a sealed turn whose harness
+/// could not run inside its built-in sandbox. A v1.14 reader's `failure_kind`
+/// enum has no such value.
+pub const FIRST_SANDBOX_SCHEMA_VERSION: &str = "1.15";
 /// v1.13 introduced `skills`: the required skills a run delivered (see
 /// [`HistoryRecord::skills`]). A v1.12 reader has no such field.
 pub const FIRST_REQUIRED_SKILLS_SCHEMA_VERSION: &str = "1.13";
@@ -104,7 +108,7 @@ pub(crate) const FIRST_EVENT_SCHEMA_VERSION: &str = "1.0";
 /// Every event-sourced history version this build reads, oldest first. Order is
 /// the contract: a field introduced in version N is legible to N and everything
 /// after it, which is what [`version_at_least`] answers.
-pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 15] = [
+pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 16] = [
     FIRST_EVENT_SCHEMA_VERSION,
     PREVIOUS_CURRENT_SCHEMA_VERSION,
     OBSERVED_TIMING_SCHEMA_VERSION,
@@ -120,6 +124,7 @@ pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 15] = [
     FIRST_UNSUPPORTED_INPUT_SCHEMA_VERSION,
     FIRST_REQUIRED_SKILLS_SCHEMA_VERSION,
     FIRST_DOMAIN_SCHEMA_VERSION,
+    FIRST_SANDBOX_SCHEMA_VERSION,
 ];
 
 fn version_rank(version: &str) -> Option<usize> {
@@ -2231,6 +2236,7 @@ pub(crate) fn gated_failure_kind_version(
 ) -> Option<&'static str> {
     match failure_kind? {
         FailureKind::Billing => Some("1.14"),
+        FailureKind::Sandbox => Some(FIRST_SANDBOX_SCHEMA_VERSION),
         FailureKind::SessionNotFound => Some(FIRST_SESSION_NOT_FOUND_SCHEMA_VERSION),
         FailureKind::UntrustedDirectory | FailureKind::InputTooLarge => {
             Some(FIRST_PRECONDITION_SCHEMA_VERSION)

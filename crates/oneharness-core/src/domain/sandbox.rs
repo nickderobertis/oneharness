@@ -1,0 +1,539 @@
+//! A sealed turn's write containment by its harness's own built-in sandbox,
+//! and the command allowlist a sealed Codex turn's guard applies.
+//!
+//! The pure half: the settings and argv each harness is handed, the role
+//! arguments that would escape the sandbox, the output that says a harness
+//! could not start its sandbox, and the shell parsing that decides whether a
+//! Codex command runs only granted executables. Writing the settings into a
+//! sealed run's own configuration is the `io` layer's (`io::sandbox`).
+//!
+//! The keys come from each harness's own documentation as of Claude Code
+//! 2.1.337 (sandboxing, settings and permissions pages) and codex-cli 0.159.2
+//! (sandboxing docs and `codex-rs` config types), each confirmed present in
+//! the installed release.
+
+use crate::domain::grant::{Arguments, ResolvedRule, RuleKind};
+use serde_json::{json, Value};
+
+/// The oldest Claude Code release that knows
+/// `permissions.blockWritesOutsideWorkingDirectories`, which holds the file
+/// tools the OS sandbox does not cover. An older one ends a sealed turn
+/// `sandbox` before it is spawned.
+pub const CLAUDE_MIN_VERSION: (u64, u64, u64) = (2, 1, 314);
+
+/// The tools a sealed Claude Code turn never has: sealed tool commands reach
+/// no host, and these would reach one past the sandbox.
+pub const CLAUDE_DISALLOWED_TOOLS: [&str; 2] = ["WebFetch", "WebSearch"];
+
+/// The `startup_failure_reason` Claude Code's `result` event carries when
+/// `sandbox.failIfUnavailable` refused to start (2.1.337, captured with
+/// bubblewrap and socat missing on Linux).
+pub const CLAUDE_SANDBOX_UNAVAILABLE: &str = "sandbox_required_unavailable";
+
+/// What Codex prints when its Linux sandbox cannot be prepared (strings of the
+/// codex-cli 0.159.2 binary's sandbox setup errors).
+pub const CODEX_SANDBOX_UNAVAILABLE: [&str; 3] = [
+    "failed to verify Linux sandbox capabilities",
+    "failed to prepare process sandbox",
+    "failed to start fs sandbox helper runtime",
+];
+
+/// Claude Code's sandbox and permission settings for a sealed turn whose one
+/// writable directory is `live`: the OS sandbox on (refusing to start
+/// without it), no command run outside it or approved by it alone, writes
+/// only under `live`, no network host for tool commands, and the file tools
+/// held to the working directories.
+#[must_use]
+pub fn claude_settings(live: &str) -> Value {
+    json!({
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "autoAllowBashIfSandboxed": false,
+            "excludedCommands": [],
+            "filesystem": { "allowWrite": [live] },
+            "network": { "allowedDomains": [], "strictAllowlist": true },
+        },
+        "permissions": {
+            "additionalDirectories": [live],
+            "blockWritesOutsideWorkingDirectories": true,
+        },
+    })
+}
+
+/// The argv a sealed Claude Code turn gains beside its settings: the web
+/// tools disallowed and no MCP server but the (empty) one the run names.
+#[must_use]
+pub fn claude_args() -> Vec<String> {
+    vec![
+        "--disallowedTools".into(),
+        CLAUDE_DISALLOWED_TOOLS.join(","),
+        "--strict-mcp-config".into(),
+    ]
+}
+
+/// A sealed `domain exec --harness claude-code:…` session's user settings:
+/// [`claude_settings`], with what a sealed run's argv carries stated as
+/// settings (the person's command line is theirs): `dontAsk`, the resolved
+/// rules allowed and the web tools denied, and no project MCP server enabled.
+#[must_use]
+pub fn claude_exec_settings(live: &str, rules: &[String]) -> Value {
+    let mut settings = claude_settings(live);
+    settings["permissions"]["defaultMode"] = json!("dontAsk");
+    settings["permissions"]["allow"] = json!(rules);
+    settings["permissions"]["deny"] = json!(CLAUDE_DISALLOWED_TOOLS);
+    settings["enableAllProjectMcpServers"] = json!(false);
+    settings
+}
+
+/// `version_output` (`claude --version`) names a release that knows every
+/// setting [`claude_settings`] relies on. Only a parsed release older than
+/// [`CLAUDE_MIN_VERSION`] is refused: output naming no version is not a
+/// Claude Code release this can judge.
+#[must_use]
+pub fn claude_version_too_old(version_output: &str) -> bool {
+    let Some(word) = version_output.split_whitespace().next() else {
+        return false;
+    };
+    let mut parts = word.split('.').map(str::parse::<u64>);
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => {
+            (major, minor, patch) < CLAUDE_MIN_VERSION
+        }
+        _ => false,
+    }
+}
+
+/// The sealed Codex home's sandbox settings, appended to its `config.toml`:
+/// `workspace-write` with `live` its one writable root, no network for
+/// commands, neither `/tmp` nor `$TMPDIR` writable, and approval `never`.
+/// `live` is a TOML basic string (JSON string escaping is TOML's).
+#[must_use]
+pub fn codex_config(live: &str) -> String {
+    let live = Value::String(live.to_string());
+    format!(
+        "sandbox_mode = \"workspace-write\"\napproval_policy = \"never\"\n\n\
+         [sandbox_workspace_write]\nwritable_roots = [{live}]\nnetwork_access = false\n\
+         exclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n\n\
+         [features]\nhooks = true\n"
+    )
+}
+
+/// The argv a sealed Codex `exec` turn gains so its sandbox is
+/// `workspace-write`: `-s workspace-write` on a fresh turn, and on `codex exec
+/// resume`, which rejects `--sandbox`, the `-c sandbox_mode=` override.
+/// Nothing under a mode that already names a sandbox (`read-only`, `plan`,
+/// `auto`), which [`crate::domain::harness`] states in the same two spellings.
+#[must_use]
+pub fn codex_args(mode_names_sandbox: bool, resumed: bool) -> Vec<String> {
+    match (mode_names_sandbox, resumed) {
+        (true, _) => Vec::new(),
+        (false, false) => vec!["-s".into(), "workspace-write".into()],
+        (false, true) => vec!["-c".into(), "sandbox_mode=workspace-write".into()],
+    }
+}
+
+/// The first argument of a sealed role or variant that escapes its harness's
+/// sandbox, as it is named in the refusal: a bypass flag, a sandbox wider
+/// than `workspace-write`, an approval reviewer, or a non-empty
+/// `excludedCommands` in an inline settings document.
+#[must_use]
+pub fn escape(args: &[String]) -> Option<String> {
+    const FLAGS: [&str; 4] = [
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--approve-for-me",
+        "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions",
+    ];
+    for (index, arg) in args.iter().enumerate() {
+        let next = args.get(index + 1).map(String::as_str);
+        if let Some(flag) = FLAGS.iter().find(|flag| arg == *flag) {
+            return Some((*flag).to_string());
+        }
+        let sandbox = match arg.as_str() {
+            "-s" | "--sandbox" => next,
+            other => other
+                .strip_prefix("--sandbox=")
+                .or_else(|| other.strip_prefix("-s").filter(|rest| !rest.is_empty())),
+        };
+        if sandbox == Some("danger-full-access") {
+            return Some(if arg.ends_with("danger-full-access") {
+                arg.clone()
+            } else {
+                format!("{arg} danger-full-access")
+            });
+        }
+        if arg == "--permission-mode" && next == Some("bypassPermissions") {
+            return Some("--permission-mode bypassPermissions".into());
+        }
+        let config = match arg.as_str() {
+            "-c" | "--config" => next,
+            other => other
+                .strip_prefix("--config=")
+                .or_else(|| other.strip_prefix("-c").filter(|rest| !rest.is_empty())),
+        };
+        if let Some((key, value)) = config.and_then(|kv| kv.split_once('=')) {
+            let key = key.trim();
+            if key == "approvals_reviewer" || key.ends_with(".approvals_reviewer") {
+                return Some("approvals_reviewer".into());
+            }
+            if key == "sandbox_mode" && value.trim().trim_matches('"') == "danger-full-access" {
+                return Some("sandbox_mode=danger-full-access".into());
+            }
+        }
+        if arg.contains("excludedCommands") && !excluded_commands_empty(arg) {
+            return Some("excludedCommands".into());
+        }
+    }
+    None
+}
+
+/// Whether an argument mentioning `excludedCommands` is an inline settings
+/// document whose every `excludedCommands` is an empty list. Anything else —
+/// text that is not JSON, or one non-empty list — names commands run outside
+/// the sandbox.
+fn excluded_commands_empty(arg: &str) -> bool {
+    fn all_empty(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => fields.iter().all(|(key, field)| {
+                if key == "excludedCommands" {
+                    field.as_array().is_some_and(Vec::is_empty)
+                } else {
+                    all_empty(field)
+                }
+            }),
+            Value::Array(items) => items.iter().all(all_empty),
+            _ => true,
+        }
+    }
+    serde_json::from_str::<Value>(arg).is_ok_and(|value| all_empty(&value))
+}
+
+/// Whether a finished Claude Code turn's output says its required sandbox
+/// could not start.
+#[must_use]
+pub fn claude_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
+    stdout.lines().any(|line| {
+        serde_json::from_str::<Value>(line).is_ok_and(|event| {
+            event.get("startup_failure_reason").and_then(Value::as_str)
+                == Some(CLAUDE_SANDBOX_UNAVAILABLE)
+        })
+    }) || stderr.contains("sandbox required but unavailable")
+}
+
+/// Whether a finished Codex turn's output says its sandbox could not start.
+#[must_use]
+pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
+    CODEX_SANDBOX_UNAVAILABLE
+        .iter()
+        .any(|marker| stdout.contains(marker) || stderr.contains(marker))
+}
+
+/// Whether every simple command of the shell `command` runs an executable a
+/// rule of `rules` grants, by the grant's exact-path matching.
+///
+/// Commands joined by `|`, `||`, `&&`, `;`, `&` or a newline are each checked;
+/// a command is granted when its first word is exactly a granted path, with
+/// no further word unless its rule takes arguments (`Bash(<abs>:*)`).
+/// Anything whose commands cannot be read from its text is denied: command or
+/// process substitution, a subshell or group, `eval`, a `sh -c`/`bash -c`
+/// string, a variable or an assignment in command position, or an unclosed
+/// quote.
+#[must_use]
+pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
+    let Some(commands) = simple_commands(command) else {
+        return false;
+    };
+    !commands.is_empty()
+        && commands.iter().all(|words| {
+            let Some((first, rest)) = words.split_first() else {
+                return false;
+            };
+            if first.expanded || first.text.contains('=') || is_string_runner(&first.text, rest) {
+                return false;
+            }
+            rules.iter().any(|rule| match rule.kind() {
+                RuleKind::Executable { path, arguments } => {
+                    path.as_str() == first.text && (rest.is_empty() || *arguments == Arguments::Any)
+                }
+                RuleKind::Other { .. } => false,
+            })
+        })
+}
+
+/// `eval`, or a shell given a command string: text the guard cannot read as
+/// the commands it runs.
+fn is_string_runner(program: &str, rest: &[Word]) -> bool {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    name == "eval"
+        || (["sh", "bash", "dash", "zsh", "ksh"].contains(&name)
+            && rest
+                .iter()
+                .any(|word| word.text.starts_with('-') && word.text.contains('c')))
+}
+
+/// One shell word after quote removal, and whether an unquoted or
+/// double-quoted `$` made its text depend on the environment.
+#[derive(Debug, PartialEq, Eq)]
+struct Word {
+    text: String,
+    expanded: bool,
+}
+
+/// `command` split into simple commands of words, or `None` for text whose
+/// commands cannot be read from it.
+fn simple_commands(command: &str) -> Option<Vec<Vec<Word>>> {
+    let mut commands = vec![Vec::new()];
+    let mut word: Option<Word> = None;
+    let mut chars = command.chars().peekable();
+    let finish = |word: &mut Option<Word>, commands: &mut Vec<Vec<Word>>| {
+        if let Some(done) = word.take() {
+            commands.last_mut().expect("one command").push(done);
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '`' => return None,
+            '$' => {
+                if matches!(chars.peek(), Some('(')) {
+                    return None;
+                }
+                let current = word.get_or_insert(Word {
+                    text: String::new(),
+                    expanded: false,
+                });
+                current.text.push('$');
+                current.expanded = true;
+            }
+            '<' | '>' if matches!(chars.peek(), Some('(')) => return None,
+            '(' | ')' | '{' | '}' if word.is_none() => return None,
+            '\'' => {
+                let current = word.get_or_insert(Word {
+                    text: String::new(),
+                    expanded: false,
+                });
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        other => current.text.push(other),
+                    }
+                }
+            }
+            '"' => {
+                let current = word.get_or_insert(Word {
+                    text: String::new(),
+                    expanded: false,
+                });
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '`' => return None,
+                        '$' => {
+                            if matches!(chars.peek(), Some('(')) {
+                                return None;
+                            }
+                            current.text.push('$');
+                            current.expanded = true;
+                        }
+                        '\\' => current.text.push(chars.next()?),
+                        other => current.text.push(other),
+                    }
+                }
+            }
+            '\\' => {
+                let escaped = chars.next()?;
+                if escaped != '\n' {
+                    word.get_or_insert(Word {
+                        text: String::new(),
+                        expanded: false,
+                    })
+                    .text
+                    .push(escaped);
+                }
+            }
+            '|' | '&' | ';' | '\n' => {
+                finish(&mut word, &mut commands);
+                if matches!(chars.peek(), Some(next) if *next == c && c != '\n') {
+                    chars.next();
+                }
+                commands.push(Vec::new());
+            }
+            c if c.is_whitespace() => finish(&mut word, &mut commands),
+            other => word
+                .get_or_insert(Word {
+                    text: String::new(),
+                    expanded: false,
+                })
+                .text
+                .push(other),
+        }
+    }
+    finish(&mut word, &mut commands);
+    // A trailing `;` or `&` leaves an empty command; an empty one between
+    // two operators is a syntax error the shell refuses anyway.
+    if commands.last().is_some_and(Vec::is_empty) {
+        commands.pop();
+    }
+    if commands.iter().any(Vec::is_empty) {
+        return None;
+    }
+    Some(commands)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::grant::resolve;
+    use crate::domain::mode::PermissionMode;
+
+    fn rules(rules: &[&str]) -> Vec<ResolvedRule> {
+        resolve(
+            &rules
+                .iter()
+                .map(|rule| (*rule).to_string())
+                .collect::<Vec<_>>(),
+            PermissionMode::Default,
+            &|_| None,
+        )
+        .unwrap()
+        .rules()
+        .to_vec()
+    }
+
+    #[test]
+    fn granted_executables_pass_alone_and_joined_by_operators() {
+        let granted = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)"]);
+        for command in [
+            "/opt/canary",
+            "/opt/canary --flag 'quoted arg' \"$HOME\"",
+            "/opt/canary | /opt/canary",
+            "/opt/canary && /opt/canary; /opt/canary || /bin/true",
+            "/opt/canary > out.txt",
+            "/opt/canary &",
+        ] {
+            assert!(shell_command_granted(command, &granted), "{command}");
+        }
+    }
+
+    #[test]
+    fn anything_not_read_as_granted_commands_is_denied() {
+        let granted = rules(&["Bash(/opt/canary:*)", "Bash(/bin/true)", "Read"]);
+        for command in [
+            "",
+            "curl http://127.0.0.1:1",
+            "/opt/canary | curl http://127.0.0.1:1",
+            "$(curl http://127.0.0.1:1)",
+            "/opt/canary \"$(curl x)\"",
+            "/opt/canary `curl x`",
+            "/opt/canary <(curl x)",
+            "eval /opt/canary",
+            "sh -c '/opt/canary'",
+            "/bin/bash -lc /opt/canary",
+            "$X",
+            "\"$X\" arg",
+            "X=1 /opt/canary",
+            "( /opt/canary )",
+            "{ /opt/canary; }",
+            "/bin/true arg",
+            "/opt/canary 'unclosed",
+            "/opt/canary && && /opt/canary",
+            "canary",
+        ] {
+            assert!(!shell_command_granted(command, &granted), "{command}");
+        }
+    }
+
+    #[test]
+    fn every_listed_escape_is_named() {
+        let cases: [(&[&str], &str); 9] = [
+            (
+                &["--dangerously-bypass-approvals-and-sandbox"],
+                "--dangerously-bypass-approvals-and-sandbox",
+            ),
+            (&["-s", "danger-full-access"], "-s danger-full-access"),
+            (
+                &["--sandbox=danger-full-access"],
+                "--sandbox=danger-full-access",
+            ),
+            (&["--approve-for-me"], "--approve-for-me"),
+            (&["-c", "approvals_reviewer=auto"], "approvals_reviewer"),
+            (
+                &["-c", "sandbox_mode=\"danger-full-access\""],
+                "sandbox_mode=danger-full-access",
+            ),
+            (
+                &["--settings", r#"{"sandbox":{"excludedCommands":["git"]}}"#],
+                "excludedCommands",
+            ),
+            (
+                &["--permission-mode", "bypassPermissions"],
+                "--permission-mode bypassPermissions",
+            ),
+            (
+                &["--dangerously-skip-permissions"],
+                "--dangerously-skip-permissions",
+            ),
+        ];
+        for (args, named) in cases {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+            assert_eq!(escape(&args).as_deref(), Some(named), "{args:?}");
+        }
+        let fine: Vec<String> = [
+            "-c",
+            "model_reasoning_effort=high",
+            "--settings",
+            r#"{"sandbox":{"excludedCommands":[]}}"#,
+            "-s",
+            "workspace-write",
+        ]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect();
+        assert_eq!(escape(&fine), None);
+    }
+
+    #[test]
+    fn only_a_parsed_older_release_is_too_old() {
+        assert!(claude_version_too_old("2.1.313 (Claude Code)"));
+        assert!(claude_version_too_old("1.9.999"));
+        assert!(!claude_version_too_old("2.1.314 (Claude Code)"));
+        assert!(!claude_version_too_old("2.2.0"));
+        assert!(!claude_version_too_old("{\"result\":\"mock ok\"}"));
+        assert!(!claude_version_too_old(""));
+    }
+
+    #[test]
+    fn unavailable_sandboxes_are_read_from_each_harness_output() {
+        let refused =
+            r#"{"type":"result","startup_failure_reason":"sandbox_required_unavailable"}"#;
+        assert!(claude_sandbox_unavailable(refused, ""));
+        assert!(!claude_sandbox_unavailable(r#"{"type":"result"}"#, ""));
+        assert!(codex_sandbox_unavailable(
+            "",
+            "error: failed to verify Linux sandbox capabilities: bwrap"
+        ));
+        assert!(!codex_sandbox_unavailable("sandbox denied the write", ""));
+    }
+
+    #[test]
+    fn codex_settings_parse_as_the_documented_toml() {
+        let config: toml::Table = codex_config("/r/live/a \"b\"").parse().unwrap();
+        assert_eq!(config["sandbox_mode"].as_str(), Some("workspace-write"));
+        assert_eq!(config["approval_policy"].as_str(), Some("never"));
+        let write = config["sandbox_workspace_write"].as_table().unwrap();
+        assert_eq!(
+            write["writable_roots"].as_array().unwrap()[0].as_str(),
+            Some("/r/live/a \"b\"")
+        );
+        assert_eq!(write["network_access"].as_bool(), Some(false));
+        assert_eq!(write["exclude_slash_tmp"].as_bool(), Some(true));
+        assert_eq!(write["exclude_tmpdir_env_var"].as_bool(), Some(true));
+        assert_eq!(codex_args(false, false), ["-s", "workspace-write"]);
+        assert_eq!(
+            codex_args(false, true),
+            ["-c", "sandbox_mode=workspace-write"]
+        );
+        assert!(codex_args(true, true).is_empty());
+    }
+}

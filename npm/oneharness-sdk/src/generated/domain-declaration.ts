@@ -25,10 +25,20 @@ export interface DomainDeclaration {
   export: {
     [k: string]: ExportCheck[];
   };
+  /**
+   * Shared domain files, by name ([`DOMAIN_FILE_NAME_PATTERN`]), kept
+   * encrypted in the domain store and materialized in each live area.
+   */
+  files?: string[] | undefined;
   key: DomainKeyDeclaration;
   protect: string[];
   root: string | null;
   root_from: string | null;
+  /**
+   * Absolute skill directories, each copied whole into every sealed run's
+   * fresh harness configuration directory (`<config dir>/skills/<name>/`).
+   */
+  skills?: string[] | undefined;
 }
 export interface ExportCheck {
   cache_inputs: CacheInput[];

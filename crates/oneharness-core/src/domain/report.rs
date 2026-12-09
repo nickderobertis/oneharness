@@ -143,7 +143,10 @@ pub struct OverlayTimings {
 /// value, with its provenance).
 /// `0.19` adds confidentiality-domain identity and content counts, tool
 /// categories, and the non-fallback `billing` refusal.
-pub const SCHEMA_VERSION: &str = "0.19";
+/// `0.20` adds the non-fallback `sandbox` [`FailureKind`]: a sealed turn whose
+/// harness could not run inside its built-in sandbox. The new enum value is
+/// why the bump matters.
+pub const SCHEMA_VERSION: &str = "0.20";
 
 /// One required skill as a run delivered it ([`RunResult::skills`]).
 ///

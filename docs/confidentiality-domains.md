@@ -2,14 +2,19 @@
 
 A named `domain` seals a configuration. Domain names match `[a-z0-9-]+`. `ONEHARNESS_DOMAIN` applies the same
 selection to nested calls. Configuration and `extends` retain their normal
-layering. The report schema is 0.19 and history schema is 1.14. Without a domain,
-behavior is unchanged apart from schema versions.
+layering. The report schema is 0.20 and history schema is 1.15 (domains arrived
+in 1.14, the `sandbox` failure kind in 1.15). Without a domain, behavior is
+unchanged apart from schema versions.
 
 A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 `root_from` environment variable, and a `key` containing exactly one `keyring`
 (service and account), absolute `file`, or `file_from` variable. Optional
 `billing` selects `api-key` or `subscription` for every run. `protect` contains
-absolute paths guarded like the root and defaults to empty. Export kinds are arbitrary
+absolute paths guarded like the root and defaults to empty. `skills` lists
+absolute skill directories (no two with one directory name) copied into each
+sealed run's fresh configuration directory, and `files` names shared domain
+files (`[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}`, never holding `.conflict-`); both
+default to empty (*Sealed sandbox, skills and files* below). Export kinds are arbitrary
 configured names matching `[a-z0-9-]+`; oneharness assigns them no meaning.
 Each `[[domains.NAME.export.KIND]]` supplies a name, command argv, timeout
 (default 300 seconds), cacheable flag (default false), and `cache_inputs`

@@ -295,8 +295,16 @@ pub fn escape(args: &[String]) -> Option<String> {
                 format!("{arg} danger-full-access")
             });
         }
-        if arg == "--permission-mode" && next == Some("bypassPermissions") {
-            return Some("--permission-mode bypassPermissions".into());
+        let mode = match arg.as_str() {
+            "--permission-mode" => next,
+            other => other.strip_prefix("--permission-mode="),
+        };
+        if mode == Some("bypassPermissions") {
+            return Some(if arg == "--permission-mode" {
+                "--permission-mode bypassPermissions".into()
+            } else {
+                arg.clone()
+            });
         }
         let config = match arg.as_str() {
             "-c" | "--config" => next,
@@ -304,24 +312,56 @@ pub fn escape(args: &[String]) -> Option<String> {
                 .strip_prefix("--config=")
                 .or_else(|| other.strip_prefix("-c").filter(|rest| !rest.is_empty())),
         };
-        if let Some((key, value)) = config.and_then(|kv| kv.split_once('=')) {
-            let key = key.trim();
-            if key == "approvals_reviewer" || key.ends_with(".approvals_reviewer") {
-                return Some("approvals_reviewer".into());
-            }
-            let value = value.trim().trim_matches('"');
-            if key == "sandbox_mode" && value == "danger-full-access" {
-                return Some("sandbox_mode=danger-full-access".into());
-            }
-            if key == "web_search" && value != "disabled" {
-                return Some(format!("web_search={value}"));
-            }
+        if let Some(escaping) = config.and_then(config_escape) {
+            return Some(escaping);
         }
         if arg.contains("excludedCommands") && !excluded_commands_empty(arg) {
             return Some("excludedCommands".into());
         }
     }
     None
+}
+
+/// The Codex config tables a sealed turn's containment is made of: its
+/// sandbox and approval, the hooks its guard runs through, its MCP servers
+/// and tools, and the profiles any of those could be selected from.
+const CODEX_SEALED_KEYS: [&str; 10] = [
+    "sandbox_mode",
+    "sandbox_workspace_write",
+    "approval_policy",
+    "approvals_reviewer",
+    "features",
+    "hooks",
+    "mcp_servers",
+    "tools",
+    "profile",
+    "profiles",
+];
+
+/// How a Codex `-c key=value` override escapes a sealed turn's sandbox, as the
+/// refusal names it. Fail-closed: any override of a table the containment is
+/// made of escapes, except the two values that keep it at least as narrow
+/// (`sandbox_mode` `workspace-write` or `read-only`, `web_search` `disabled`).
+fn config_escape(override_: &str) -> Option<String> {
+    let (key, value) = override_.split_once('=')?;
+    let key = key.trim();
+    let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+    // A dotted key at any depth (`profiles.x.approvals_reviewer`) or quoted
+    // segment is judged by every segment, so no spelling slips past.
+    let segments: Vec<&str> = key
+        .split('.')
+        .map(|segment| segment.trim().trim_matches(|c| c == '"' || c == '\''))
+        .collect();
+    if segments.contains(&"approvals_reviewer") {
+        return Some("approvals_reviewer".into());
+    }
+    match segments.as_slice() {
+        ["sandbox_mode"] if matches!(value, "workspace-write" | "read-only") => None,
+        ["web_search"] if value == "disabled" => None,
+        ["web_search"] => Some(format!("web_search={value}")),
+        [root, ..] if CODEX_SEALED_KEYS.contains(root) => Some(format!("{key}={value}")),
+        _ => None,
+    }
 }
 
 /// Whether an argument mentioning `excludedCommands` is an inline settings
@@ -582,7 +622,32 @@ mod tests {
 
     #[test]
     fn every_listed_escape_is_named() {
-        let cases: [(&[&str], &str); 11] = [
+        let cases: [(&[&str], &str); 18] = [
+            (
+                &["--permission-mode=bypassPermissions"],
+                "--permission-mode=bypassPermissions",
+            ),
+            (
+                &["-c", "sandbox_workspace_write.network_access=true"],
+                "sandbox_workspace_write.network_access=true",
+            ),
+            (
+                &["-c", "sandbox_workspace_write.writable_roots=[\"/\"]"],
+                "sandbox_workspace_write.writable_roots=[\"/\"]",
+            ),
+            (&["--config=features.hooks=false"], "features.hooks=false"),
+            (
+                &["-c", "approval_policy=on-request"],
+                "approval_policy=on-request",
+            ),
+            (
+                &["-c", "profiles.x.approvals_reviewer=auto"],
+                "approvals_reviewer",
+            ),
+            (
+                &["-c", "mcp_servers.x.command=\"/bin/x\""],
+                "mcp_servers.x.command=/bin/x",
+            ),
             (&["--search"], "--search"),
             (&["-c", "web_search=\"live\""], "web_search=live"),
             (
@@ -626,6 +691,10 @@ mod tests {
             "workspace-write",
             "-c",
             "web_search=disabled",
+            "-c",
+            "sandbox_mode=read-only",
+            "--permission-mode",
+            "dontAsk",
         ]
         .iter()
         .map(|arg| (*arg).to_string())
@@ -662,12 +731,17 @@ mod tests {
     /// its masked path, length and limit, and fitting exactly at it.
     #[test]
     fn a_sandbox_socket_past_its_platform_budget_is_named_with_its_length_and_limit() {
-        let tmp = |root: &str| std::path::PathBuf::from(format!("{root}/live/{}/tmp", "a".repeat(16)));
+        let tmp =
+            |root: &str| std::path::PathBuf::from(format!("{root}/live/{}/tmp", "a".repeat(16)));
         let shown = std::path::Path::new("/SHOWN");
         for (socket, root_budget) in [(CLAUDE_LINUX_SOCKET, 47), (CLAUDE_MACOS_SOCKET, 56)] {
             assert_eq!(max_root(socket), root_budget, "{socket:?}");
             let fits = format!("/{}", "r".repeat(root_budget - 1));
-            assert_eq!(sandbox_socket_too_long(socket, &tmp(&fits), shown), None, "{socket:?}");
+            assert_eq!(
+                sandbox_socket_too_long(socket, &tmp(&fits), shown),
+                None,
+                "{socket:?}"
+            );
             let deep = format!("/{}", "r".repeat(root_budget));
             let refusal = sandbox_socket_too_long(socket, &tmp(&deep), shown).unwrap();
             let named = format!("`/SHOWN/{}`, {} bytes", socket.name, socket.limit + 1);
@@ -676,7 +750,10 @@ mod tests {
                 refusal.contains(&format!("{}-byte unix-socket address limit", socket.limit)),
                 "{refusal}"
             );
-            assert!(refusal.contains(&format!("at most {root_budget} bytes")), "{refusal}");
+            assert!(
+                refusal.contains(&format!("at most {root_budget} bytes")),
+                "{refusal}"
+            );
         }
         assert_eq!(CLAUDE_MACOS_SOCKET.name, "srt-mux-XXXXX-X.sock");
         assert!(CLAUDE_LINUX_SOCKET.name.starts_with("claude-http-"));

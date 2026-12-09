@@ -30,7 +30,8 @@ struct World {
 
 impl World {
     fn new(tag: &str) -> World {
-        let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("dx-{tag}")).unwrap();
+        let dir =
+            ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("dx-{tag}")).unwrap();
         let world = World { dir };
         // The check of the `live` kind records the ids it was handed, and
         // whether it could read each one's sealed session.

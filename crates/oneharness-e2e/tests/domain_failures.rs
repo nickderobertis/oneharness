@@ -55,7 +55,11 @@ fn sealed_failures_schema_errors_and_fallback_are_shape_only() {
             vec!["json", "text", "stream"]
         };
         for view in views {
-            let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("{}{}", &scenario[..2], &view[..1])).unwrap();
+            let scratch = ScratchDir::under(
+                &oneharness_e2e::short_temp_root(),
+                &format!("{}{}", &scenario[..2], &view[..1]),
+            )
+            .unwrap();
             let root = scratch.join("failure-root-canary");
             let key = scratch.join("key");
             let shared = scratch.join("shared");

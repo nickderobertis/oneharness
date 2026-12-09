@@ -1026,7 +1026,10 @@ fn run_inner(
         // Claude Code's sandbox binds a unix socket under the area's `tmp`;
         // past the address budget no sandboxed command could run, so the run
         // is refused before anything spawns, saying why.
-        if selected_ids.iter().any(|id| id.split(':').next() == Some("claude-code")) {
+        if selected_ids
+            .iter()
+            .any(|id| id.split(':').next() == Some("claude-code"))
+        {
             if let Some(why) = sealed.live.claude_socket_refusal() {
                 return Err(sealed_refusal(&why));
             }

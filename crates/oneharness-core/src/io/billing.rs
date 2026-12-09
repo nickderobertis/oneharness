@@ -223,8 +223,14 @@ pub(crate) fn seal_codex_home(
             .or_insert_with(|| toml::Value::Table(toml::Table::new()));
         if let toml::Value::Table(projects) = projects {
             let mut entry = toml::Table::new();
-            entry.insert("trust_level".into(), toml::Value::String("untrusted".into()));
-            projects.insert(project.to_string_lossy().into_owned(), toml::Value::Table(entry));
+            entry.insert(
+                "trust_level".into(),
+                toml::Value::String("untrusted".into()),
+            );
+            projects.insert(
+                project.to_string_lossy().into_owned(),
+                toml::Value::Table(entry),
+            );
         }
     }
     std::fs::write(&path, config.to_string())?;

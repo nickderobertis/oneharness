@@ -121,7 +121,11 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
             _ => (),
         }
         let passes = matches!(*name, "api-key" | "route-other");
-        let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("b-acct-{index}")).unwrap();
+        let scratch = ScratchDir::under(
+            &oneharness_e2e::short_temp_root(),
+            &format!("b-acct-{index}"),
+        )
+        .unwrap();
         let config = config(&scratch, "claude-code");
         let input = scratch.join("input");
         let output = sealed_cli(&config, "")
@@ -527,7 +531,11 @@ fn interactive_billing_checks_key_before_launch_and_fails_closed() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     for status in [200, 302, 401, 0, -1, -2, -3, -4] {
-        let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("b-int-{status}")).unwrap();
+        let scratch = ScratchDir::under(
+            &oneharness_e2e::short_temp_root(),
+            &format!("b-int-{status}"),
+        )
+        .unwrap();
         let config = config(&scratch, "claude-code");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -695,7 +703,11 @@ fn sealed_credential_is_selected_through_every_layer_an_unsealed_run_reads() {
         ("[harness.claude-code.variant.api-key.env]", "variant-key"),
     ];
     for depth in 0..=layers.len() + 1 {
-        let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("b-layer-{depth}")).unwrap();
+        let scratch = ScratchDir::under(
+            &oneharness_e2e::short_temp_root(),
+            &format!("b-layer-{depth}"),
+        )
+        .unwrap();
         let path = config(&scratch, "claude-code");
         // The fixture ends inside its own `[env]` table, so the first layer's
         // key joins it rather than opening the table a second time.
@@ -741,7 +753,11 @@ fn sealed_env_file_resolves_against_the_run_cwd_and_a_missing_one_refuses() {
         }
     };
     for present in [true, false] {
-        let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("b-envf-{present}")).unwrap();
+        let scratch = ScratchDir::under(
+            &oneharness_e2e::short_temp_root(),
+            &format!("b-envf-{present}"),
+        )
+        .unwrap();
         let path = config(&scratch, "claude-code");
         let text = std::fs::read_to_string(&path).unwrap().replace(
             "[harness.claude-code.variant.api-key]\n",
@@ -979,7 +995,11 @@ fn interactive_billing_refuses_misleading_http_authorities_and_escaped_keys() {
     .iter()
     .enumerate()
     {
-        let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("b-url-{index}")).unwrap();
+        let scratch = ScratchDir::under(
+            &oneharness_e2e::short_temp_root(),
+            &format!("b-url-{index}"),
+        )
+        .unwrap();
         let config = config(&scratch, "claude-code");
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", "interactive_billing_child"])
@@ -1586,7 +1606,8 @@ fn contradictory_native_evidence_stops_a_failure_the_chain_would_fall_through() 
     // on the buffered and the streaming driver alike.
     for stream in ["--no-stream", "--stream"] {
         for credential in ["key", "subscription"] {
-            let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "b-natfall").unwrap();
+            let scratch =
+                ScratchDir::under(&oneharness_e2e::short_temp_root(), "b-natfall").unwrap();
             let path = config(&scratch, "claude-code");
             let output = sealed_cli(&path, "")
                 .args(["run", "--config"])

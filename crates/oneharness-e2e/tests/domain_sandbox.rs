@@ -77,7 +77,8 @@ impl World {
     /// fake `HOME` and `USERPROFILE` each hold a canary skill, instruction file
     /// and MCP server for every harness, and `HOME` a git identity.
     fn new(tag: &str) -> World {
-        let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("ds-{tag}")).unwrap();
+        let dir =
+            ScratchDir::under(&oneharness_e2e::short_temp_root(), &format!("ds-{tag}")).unwrap();
         let world = World {
             dir,
             key_check: key_check(),
@@ -642,6 +643,21 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
             "claude-code:api-key",
             vec!["--settings", r#"{"sandbox":{"excludedCommands":["curl"]}}"#],
             "excludedCommands",
+        ),
+        (
+            "claude-code:api-key",
+            vec!["--permission-mode=bypassPermissions"],
+            "--permission-mode=bypassPermissions",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "sandbox_workspace_write.network_access=true"],
+            "sandbox_workspace_write.network_access=true",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "features.hooks=false"],
+            "features.hooks=false",
         ),
     ] {
         let mut extra = vec!["--"];

@@ -334,7 +334,8 @@ or key.
   and a call naming no tool are denied. A pipe, `&&`, `||` or `;` of granted commands
   passes; command or process substitution, a subshell or group, `eval`, a
   `sh -c` / `bash -c` string, an assignment or a variable in command position,
-  and an unclosed quote are denied as unparsable.
+  a backslash-newline continuation, and an unclosed quote are denied as
+  unparsable.
 - **Limits:** a sealed run whose grant `grant::plan` withholds (off Linux, or a
   harness other than Claude Code and Codex) exits 2 naming the reason. Not
   command-gated: Claude Code's file tools (held by

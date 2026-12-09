@@ -1205,6 +1205,11 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
         "/opt/sealed/bare | /opt/sealed/canary x"
     )));
     assert!(asked(&shell_call("/opt/sealed/bare --flag")));
+    // A backslash-newline the shell removes would join `$` to the `(` of a
+    // substitution running curl.
+    assert!(asked(&shell_call(
+        "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
+    )));
     // `apply_patch` is the sandbox's to hold, not the allowlist's; any other
     // tool — an MCP tool, or one Codex adds later — is refused.
     assert!(!asked(

@@ -484,6 +484,12 @@ pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
 /// quote.
 #[must_use]
 pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
+    // The shell removes a backslash-newline before it reads anything else,
+    // so one can join a `$` or `<` to the `(` after it; rather than read
+    // the text as the shell would, a command holding one is denied.
+    if command.contains("\\\n") {
+        return false;
+    }
     let Some(commands) = simple_commands(command) else {
         return false;
     };
@@ -684,6 +690,11 @@ mod tests {
             "eval /opt/canary",
             "sh -c '/opt/canary'",
             "/bin/bash -lc /opt/canary",
+            // A backslash-newline the shell removes, joining a sigil to the
+            // substitution after it, in and out of double quotes.
+            "/opt/canary $\\\n(curl x)",
+            "/opt/canary <\\\n(curl x)",
+            "/opt/canary \"$\\\n(curl x)\"",
             // The shell keeps a backslash before an ordinary character in
             // double quotes, so this names another executable.
             "\"/opt/can\\ary\"",

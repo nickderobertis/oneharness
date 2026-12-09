@@ -288,7 +288,17 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
     let unreachable = KeyCheck::unreachable();
     // Each refusal at a key check answering 200 is one the stored login or
     // the overlay gives before the check is reached; the rest are the check's.
-    let cases: [Refusal<'_>; 10] = [
+    let cases: [Refusal<'_>; 12] = [
+        (
+            "linked login",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_AUTH_LINK", "1")],
+        ),
+        (
+            "unreadable overlay",
+            &passing,
+            &[("MOCK_CODEX_LOGIN_CONFIG", "[unclosed")],
+        ),
         ("refused key", &refusing, &[]),
         ("unreachable key check", &unreachable, &[]),
         (
@@ -371,6 +381,19 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
     assert_eq!(logins.lines().count(), 1, "{logins}");
     assert_eq!(world.execs(), 0);
     assert!(!world.path("later-spawned").exists());
+}
+
+#[test]
+fn print_command_plans_a_sealed_codex_turn_without_logging_in() {
+    let world = World::new("planned");
+    let passing = KeyCheck::answering(200, "{}");
+    let output = world.run(&passing, &[], &["--print-command"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("exec"));
+    assert!(!world.path("logins.jsonl").exists());
+    assert!(passing.served().is_empty());
+    assert_eq!(world.execs(), 0);
+    assert_eq!(world.live_areas(), 0);
 }
 
 #[test]

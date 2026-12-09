@@ -31,7 +31,9 @@
 //!                   `$CODEX_HOME/config.toml`, write MOCK_CODEX_LOGIN_STDOUT /
 //!                   MOCK_CODEX_LOGIN_STDERR, append the argv as one JSON line
 //!                   to MOCK_CODEX_LOGIN_LOG, and exit MOCK_CODEX_LOGIN_EXIT
-//!                   (default 0); nothing else is honoured
+//!                   (default 0); with MOCK_CODEX_LOGIN_AUTH_LINK the login is
+//!                   stored beside the home and `auth.json` links to it;
+//!                   nothing else is honoured
 //!   MOCK_CODEX_EXEC_COUNT  if set, one line is appended here by every
 //!                   invocation whose argv holds `exec` (a Codex turn)
 //!   MOCK_ARGV_FILE  if set, the received argv (one per line) is written here
@@ -3244,7 +3246,16 @@ fn codex_login() -> ! {
             auth[name] = value;
         }
     }
-    let _ = std::fs::write(home.join("auth.json"), auth.to_string());
+    // MOCK_CODEX_LOGIN_AUTH_LINK: store the login beside the home and leave
+    // `auth.json` a link to it, a file the sealed check must not follow.
+    if std::env::var_os("MOCK_CODEX_LOGIN_AUTH_LINK").is_some() {
+        let stored = home.with_extension("auth.json");
+        let _ = std::fs::write(&stored, auth.to_string());
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(&stored, home.join("auth.json"));
+    } else {
+        let _ = std::fs::write(home.join("auth.json"), auth.to_string());
+    }
     if let Ok(extra) = std::env::var("MOCK_CODEX_LOGIN_CONFIG") {
         let config = home.join("config.toml");
         let existing = std::fs::read_to_string(&config).unwrap_or_default();

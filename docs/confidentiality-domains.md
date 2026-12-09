@@ -161,8 +161,11 @@ covers:
 An identical repeat under an unchanged key runs no check and answers `pass`;
 anything else runs every check. If any input the key covers cannot be read
 (a `cache_inputs` path, a check's executable, a named session's sealed
-content), no key exists: the pass is not cached and none is looked up, so a
-pass cached while a session was readable is not reused once it is not.
+content), or a `cache_inputs` directory holds an entry name or link target
+that is not Unicode, no key exists: the pass is not cached and none is looked
+up, so a pass cached while a session was readable is not reused once it is
+not. Only a pass is cached: a failed or unanswered export runs its checks
+again on every repeat.
 
 `--live-history` adds the history ids of the live area the process runs inside
 (`Domain::inherited_live()`, then `LiveArea::history_ids()`) to the input's

@@ -289,7 +289,8 @@ fn digest_file(path: &Path) -> Option<String> {
 
 /// A file's content, or a directory's every entry by name, recursively. A
 /// link inside a directory is keyed by its target text and never followed, so
-/// a cycle cannot hang the walk.
+/// a cycle cannot hang the walk. A name or target that is not Unicode has no
+/// exact text to key on, so the tree has no digest and its pass stays uncached.
 fn digest_tree(path: &Path) -> Option<String> {
     if !fs::metadata(path).ok()?.is_dir() {
         return digest_file(path);
@@ -303,16 +304,13 @@ fn digest_tree(path: &Path) -> Option<String> {
     for entry in entries {
         let kind = entry.file_type().ok()?;
         let content = if kind.is_symlink() {
-            fs::read_link(entry.path())
-                .ok()?
-                .to_string_lossy()
-                .into_owned()
+            fs::read_link(entry.path()).ok()?.to_str()?.to_owned()
         } else {
             digest_tree(&entry.path())?
         };
         hasher.update(
             serde_json::to_vec(&(
-                entry.file_name().to_string_lossy(),
+                entry.file_name().to_str()?,
                 kind.is_dir(),
                 kind.is_symlink(),
                 content,

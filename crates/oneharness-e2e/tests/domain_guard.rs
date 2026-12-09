@@ -262,6 +262,15 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
         // the guard cannot read is denied rather than waved through.
         let unrelated = shell_call(&format!("ls {}", world.s("project")));
         assert!(!asked(None, &unrelated) && !asked(Some("alpha"), &unrelated));
+        // A path is found however deep in the tool's input it sits.
+        let nested = |path: String| {
+            json!({"tool_name": "MultiEdit", "tool_input": {
+                "edits": [{"old": "a"}, {"target": {"paths": ["notes", path]}}],
+            }})
+        };
+        let (theirs, own) = (nested(world.s("beta.key")), nested(world.s("alpha.key")));
+        assert!(asked(None, &theirs) && asked(Some("alpha"), &theirs));
+        assert!(asked(None, &own) && !asked(Some("alpha"), &own));
         // Nor is a path whose name only extends a guarded one that domain's.
         let siblings = shell_call(&format!(
             "cat {}-sibling/notes {}.bak",

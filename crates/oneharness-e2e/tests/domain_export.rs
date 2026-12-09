@@ -425,6 +425,68 @@ fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
     world.declare(&table("note", "failing", &failing, "cacheable = true"));
     assert_eq!(world.export("note", &content, &[]).0, 1);
     assert_eq!(world.runs("failing"), 1);
+
+    // Only a pass is cached: an identical export a cacheable check failed, or
+    // gave no answer to, runs that check again and leaves the store no entry.
+    let killed = world.check("killed", "kill -KILL $$");
+    world.declare(&format!(
+        "{}{}",
+        table("note", "failing", &failing, "cacheable = true"),
+        table("unanswered", "killed", &killed, "cacheable = true"),
+    ));
+    let cached = world.cached();
+    for (kind, check, outcome, already) in [
+        ("note", "failing", "fail", 1),
+        ("unanswered", "killed", "error", 0),
+    ] {
+        for repeat in 1..=2 {
+            let (code, verdict) = world.export(kind, &content, &[]);
+            assert_eq!(code, 1, "{kind}");
+            assert_eq!(verdict["checks"][0]["verdict"], outcome, "{kind}");
+            assert_eq!(world.runs(check), already + repeat, "{kind}");
+        }
+    }
+    assert_eq!(world.cached(), cached);
+}
+
+/// A directory entry or link target that is not Unicode has no exact text to
+/// key a pass on, so no pass over that tree is cached or reused. (A filesystem
+/// that refuses such a name cannot hold the case, which Linux's do not.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cache_input_name_the_key_cannot_hold_exactly_leaves_the_pass_uncached() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let world = World::new("names");
+    std::fs::create_dir(world.path("terms")).unwrap();
+    let count = world.check("count", "exit 0");
+    world.declare(&table(
+        "note",
+        "count",
+        &count,
+        "cacheable = true\ncache_inputs = ['terms']",
+    ));
+    let content = json!({"text": "fine"});
+    let export = || {
+        assert_eq!(world.export("note", &content, &[]).0, 0);
+        world.runs("count")
+    };
+    assert_eq!((export(), export()), (1, 1));
+    let cached = world.cached();
+
+    let unnamed = OsStr::from_bytes(b"caf\xe9");
+    let file = world.path("terms").join(unnamed);
+    std::fs::write(&file, "").unwrap();
+    assert_eq!((export(), export()), (2, 3), "an entry name");
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(unnamed, world.path("terms/link")).unwrap();
+    assert_eq!((export(), export()), (4, 5), "a link target");
+    assert_eq!(world.cached(), cached);
+
+    // With the tree as it first was, the pass cached then answers again.
+    std::fs::remove_file(world.path("terms/link")).unwrap();
+    assert_eq!(export(), 5);
 }
 
 #[test]

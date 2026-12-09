@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
@@ -509,7 +509,9 @@ describe("OneHarness", () => {
 	test("domain administration creates, inspects, audits and refuses overwrite", async () => {
 		const directory = await scratch("domain-sdk");
 		const config = resolve(directory, "domain.toml");
-		const root = resolve(directory, "sealed");
+		// Short, under `/tmp` on unix: a sealed Claude Code turn binds its
+		// sandbox socket inside the live area, within a `sun_path` budget.
+		const root = resolve(await controlScratch("d"), "s");
 		await writeFile(
 			config,
 			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\n`,
@@ -626,11 +628,51 @@ describe("OneHarness", () => {
 			config,
 			`domain = 'hidden'\n[domains.hidden]\nroot = '${root}'\nbilling = 'api-key'\nkey = { file = '${resolve(directory, "key")}' }\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n`,
 		);
+		// A sealed run works only inside a live area of its domain: one
+		// `domain exec` holds open while its command waits on stdin.
+		const holder = spawn(
+			binary,
+			[
+				"domain",
+				"exec",
+				"hidden",
+				"--config",
+				config,
+				"--",
+				process.execPath,
+				"-e",
+				"process.stdout.write(process.env._ONEHARNESS_DOMAIN_LIVE + '\\n'); process.stdin.resume();",
+			],
+			{
+				env: {
+					...process.env,
+					ONEHARNESS_NO_CONFIG: "0",
+					ONEHARNESS_DOMAIN: "",
+				},
+				stdio: ["pipe", "pipe", "inherit"],
+			},
+		);
+		const closed = new Promise<number | null>((done) =>
+			holder.on("close", (code) => done(code)),
+		);
+		const live = await new Promise<string>((done, fail) => {
+			let seen = "";
+			holder.stdout.on("data", (chunk: Buffer) => {
+				seen += chunk.toString();
+				if (seen.includes("\n")) done(seen.trim());
+			});
+			holder.on("error", fail);
+			holder.on("close", () => fail(new Error(`domain exec ended: ${seen}`)));
+		});
 		const runner = new OneHarness({
 			executable: binary,
 			env: {
 				ONEHARNESS_NO_CONFIG: "0",
 				ONEHARNESS_DOMAIN: "",
+				_ONEHARNESS_DOMAIN_LIVE: live,
+				// A sealed Claude Code turn spawns only a release that names
+				// a sandbox-capable version.
+				MOCK_CLAUDE_VERSION: "2.1.337",
 				ANTHROPIC_API_KEY: "synthetic-key",
 				MOCK_BILLING_ACCOUNT: JSON.stringify({
 					apiKeySource: "ANTHROPIC_API_KEY",
@@ -656,7 +698,10 @@ describe("OneHarness", () => {
 			bins: { "claude-code": mock },
 			env: { MOCK_STDOUT: '{"type":"result","result":"domain-sdk-reply"}' },
 			timeoutSeconds: 5,
+			cwd: live,
 		});
+		holder.stdin.end();
+		expect(await closed).toBe(0);
 		const id = (await runner.historyPointers({ file: pointer })).pointers[0]
 			?.history_id;
 		if (!id) throw new Error("sealed run wrote no history pointer");

@@ -214,6 +214,15 @@ fn allowlisted(tool: Option<&str>, tool_input: &serde_json::Value, grants: &[Str
     })
 }
 
+/// Shared file names as one comma-separated list.
+fn names(names: &[confidentiality::SharedFileName]) -> String {
+    names
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
     let mut config = merged(&args.config, false)?;
     if !config.domains.contains_key(&*args.name) {
@@ -252,15 +261,12 @@ fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
     // conflicting copies it stored.
     if let Some(closed) = closed {
         if !closed.sealed.is_empty() {
-            eprintln!(
-                "oneharness: domain files sealed: {}",
-                closed.sealed.join(", ")
-            );
+            eprintln!("oneharness: domain files sealed: {}", names(&closed.sealed));
         }
         if !closed.conflicted.is_empty() {
             eprintln!(
                 "oneharness: domain files conflicted: {}",
-                closed.conflicted.join(", ")
+                names(&closed.conflicted)
             );
         }
     }

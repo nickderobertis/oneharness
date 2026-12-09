@@ -197,10 +197,10 @@ pub(crate) fn copy_skills(
     Ok(())
 }
 
-/// Whether every declared skill is a directory this process can read, so a
-/// sealed start can refuse one that is not before anything is created.
+/// The first declared skill that is not a directory this process can read, so
+/// a sealed start can refuse it before anything is created.
 #[must_use]
-pub(crate) fn skills_readable(domain: &Domain) -> Option<std::path::PathBuf> {
+pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathBuf> {
     domain
         .declaration()
         .skills

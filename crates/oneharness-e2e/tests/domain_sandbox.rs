@@ -722,6 +722,26 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         ],
     );
     ended_sandbox(&claude, "claude unavailable");
+    // Claude Code whose sandbox started but failed for a command: the turn
+    // went on and exited 0, yet no command could run, so it is the
+    // sandbox's failure too and never falls through.
+    std::fs::remove_file(world.record()).unwrap();
+    let failed = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &[],
+        &[
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            (
+                "MOCK_STDOUT",
+                concat!(
+                    r#"{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Sandbox is required but failed to initialize"}]}}"#,
+                    "\n",
+                    r#"{"type":"result","result":"no command ran"}"#
+                ),
+            ),
+        ],
+    );
+    ended_sandbox(&failed, "claude sandbox failed for a command");
     // A Claude Code release older than 2.1.314: refused before it is spawned.
     std::fs::remove_file(world.record()).unwrap();
     let old = world.sealed_run(

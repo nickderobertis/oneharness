@@ -113,7 +113,7 @@ impl Domain {
             if !inside {
                 return Err(ExecError::OutsideLive);
             }
-            if crate::io::billing::skills_readable(self).is_some() {
+            if crate::io::billing::first_unreadable_skill(self).is_some() {
                 return Err(DomainError::Invalid.into());
             }
         }

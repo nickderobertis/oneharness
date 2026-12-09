@@ -1034,7 +1034,7 @@ fn run_inner(
                 return Err(sealed_refusal(&why));
             }
         }
-        if let Some(skill) = crate::io::billing::skills_readable(&sealed.domain) {
+        if let Some(skill) = crate::io::billing::first_unreadable_skill(&sealed.domain) {
             return Err(sealed_refusal(&format!(
                 "the domain's skill `{}` is not a directory this run can read",
                 skill.display()

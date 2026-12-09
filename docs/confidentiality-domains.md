@@ -367,7 +367,9 @@ as `<name>.conflict-<live id>` and materialized beside it in later areas, for a
 cleared person to merge. A conflict copy is sealed like the file it stands for:
 an edit replaces it, deleting it removes it from the store, and an edit that
 loses a race on it is stored as a copy of its own rather than over the other
-area's. The close reads its record of what the area materialized (which sits in
+area's. A deletion whose area read a version another area has since
+replaced has no content to keep as a copy: it changes nothing, and the newer
+version stays stored. The close reads its record of what the area materialized (which sits in
 the area) back only as declared names and their copies, and fails on anything
 else — removing the area all the same. `CloseOutcome` carries only the names sealed and conflicted, which
 `domain exec` prints on stderr (`domain files sealed: …`, `domain files

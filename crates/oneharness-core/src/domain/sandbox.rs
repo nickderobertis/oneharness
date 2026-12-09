@@ -222,17 +222,40 @@ pub const SEALED_TMP_OVERHEAD: usize = "/live/".len() + 16 + "/tmp".len();
 /// The sealed Codex home's sandbox settings, merged into its `config.toml`:
 /// `workspace-write` with `live` its one writable root, no network for
 /// commands, neither `/tmp` nor `$TMPDIR` writable, approval `never`, no web
-/// search tool, and hooks loaded (the guard).
-/// `live` is a TOML basic string (JSON string escaping is TOML's).
+/// search tool, and hooks loaded (the guard). Built as TOML values, so any
+/// `live` path text is one string value, whatever characters it holds.
+#[must_use]
+pub fn codex_settings(live: &str) -> toml::Table {
+    let table = |entries: Vec<(&str, toml::Value)>| {
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect::<toml::Table>()
+    };
+    table(vec![
+        ("sandbox_mode", "workspace-write".into()),
+        ("approval_policy", "never".into()),
+        ("web_search", "disabled".into()),
+        (
+            "sandbox_workspace_write",
+            toml::Value::Table(table(vec![
+                ("writable_roots", toml::Value::Array(vec![live.into()])),
+                ("network_access", false.into()),
+                ("exclude_slash_tmp", true.into()),
+                ("exclude_tmpdir_env_var", true.into()),
+            ])),
+        ),
+        (
+            "features",
+            toml::Value::Table(table(vec![("hooks", true.into())])),
+        ),
+    ])
+}
+
+/// [`codex_settings`] as the TOML document a `config.toml` holds.
 #[must_use]
 pub fn codex_config(live: &str) -> String {
-    let live = Value::String(live.to_string());
-    format!(
-        "sandbox_mode = \"workspace-write\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\n\n\
-         [sandbox_workspace_write]\nwritable_roots = [{live}]\nnetwork_access = false\n\
-         exclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n\n\
-         [features]\nhooks = true\n"
-    )
+    codex_settings(live).to_string()
 }
 
 /// `config` (a sealed Codex home's `config.toml`) with [`codex_config`]'s
@@ -251,10 +274,7 @@ pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
             }
         }
     }
-    let settings: toml::Table = codex_config(live)
-        .parse()
-        .expect("the sealed Codex settings are valid TOML");
-    merge(config, settings);
+    merge(config, codex_settings(live));
 }
 
 /// Which `codex exec` invocation a sealed turn is.
@@ -819,14 +839,16 @@ mod tests {
 
     #[test]
     fn codex_settings_parse_as_the_documented_toml() {
-        let config: toml::Table = codex_config("/r/live/a \"b\"").parse().unwrap();
+        // A path holding a quote and a DEL, which JSON string escaping
+        // would leave raw and TOML refuses, is still one string value.
+        let config: toml::Table = codex_config("/r/live/a \"b\"\u{7f}").parse().unwrap();
         assert_eq!(config["sandbox_mode"].as_str(), Some("workspace-write"));
         assert_eq!(config["approval_policy"].as_str(), Some("never"));
         assert_eq!(config["web_search"].as_str(), Some("disabled"));
         let write = config["sandbox_workspace_write"].as_table().unwrap();
         assert_eq!(
             write["writable_roots"].as_array().unwrap()[0].as_str(),
-            Some("/r/live/a \"b\"")
+            Some("/r/live/a \"b\"\u{7f}")
         );
         assert_eq!(write["network_access"].as_bool(), Some(false));
         assert_eq!(write["exclude_slash_tmp"].as_bool(), Some(true));

@@ -29,10 +29,32 @@ const STATE: &str = "files-state.json";
 #[non_exhaustive]
 pub struct CloseOutcome {
     /// Each shared file this area changed and stored as the new version.
-    pub sealed: Vec<String>,
+    pub sealed: Vec<SharedFileName>,
     /// Each `<name>.conflict-<live id>` stored because the file changed in
     /// the store after this area read it.
-    pub conflicted: Vec<String>,
+    pub conflicted: Vec<SharedFileName>,
+}
+
+/// The name of a file a domain's store keeps: a declared shared file, or a
+/// `<name>.conflict-<live id>` copy of one. Only this crate builds one, from
+/// a validated declared name and live area id, so it is always one plain path
+/// component; it displays and serializes as that text.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SharedFileName(StoredName);
+
+impl std::fmt::Display for SharedFileName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.component())
+    }
+}
+
+impl serde::Serialize for SharedFileName {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0.component())
+    }
 }
 
 /// A shared file name the domain declares: validated once, so every path
@@ -376,13 +398,13 @@ impl LiveArea {
                     Some(bytes) => binding.store.write_file(&name, bytes)?,
                     None => binding.store.remove_file(&name)?,
                 }
-                outcome.sealed.push(name.component());
+                outcome.sealed.push(SharedFileName(name));
             } else if let Some(bytes) = current {
                 // A copy of its own, even over a conflicting copy another
                 // area changed first, so neither area's edit is lost.
                 let copy = name.conflict(self.id()?);
                 binding.store.write_file(&copy, &bytes)?;
-                outcome.conflicted.push(copy.component());
+                outcome.conflicted.push(SharedFileName(copy));
             }
         }
         Ok(outcome)

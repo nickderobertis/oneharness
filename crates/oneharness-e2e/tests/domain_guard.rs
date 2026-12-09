@@ -1185,7 +1185,13 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
         command
             .args(["domain", "guard", "--format", "codex", "--config"])
             .arg(world.path("oneharness.toml"))
-            .args(["--allowlist", "--grant", "Bash(/opt/sealed/canary:*)"])
+            .args([
+                "--allowlist",
+                "--grant",
+                "Bash(/opt/sealed/canary:*)",
+                "--grant",
+                "Bash(/opt/sealed/bare)",
+            ])
             .env("ONEHARNESS_DOMAIN", "alpha");
         let output = piped(&mut command, &payload.to_string());
         assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -1194,6 +1200,12 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     // A granted executable runs; anything else in command position does not.
     assert!(!asked(&shell_call("/opt/sealed/canary --flag")));
     assert!(asked(&shell_call("curl http://127.0.0.1:9")));
+    // A grant with no `:*` runs its executable bare, never with arguments.
+    assert!(!asked(&shell_call("/opt/sealed/bare")));
+    assert!(!asked(&shell_call(
+        "/opt/sealed/bare | /opt/sealed/canary x"
+    )));
+    assert!(asked(&shell_call("/opt/sealed/bare --flag")));
     // Another tool is the sandbox's to hold, not the allowlist's.
     assert!(!asked(
         &json!({"tool_name": "apply_patch", "tool_input": {"patch": "x"}})

@@ -20,7 +20,7 @@ pub(crate) use boundary::sealed_codex_guard;
 pub use boundary::{guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
-pub use files::CloseOutcome;
+pub use files::{CloseOutcome, SharedFileName};
 const LIVE_ENV: &str = "_ONEHARNESS_DOMAIN_LIVE";
 
 /// Errors deliberately carry no underlying filesystem or provider diagnostics.

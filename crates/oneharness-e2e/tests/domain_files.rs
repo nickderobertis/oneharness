@@ -639,3 +639,21 @@ fn a_link_or_directory_in_place_of_a_shared_file_is_refused_and_never_read() {
     );
     assert_eq!(world.read_shared(), "kept\n");
 }
+
+#[test]
+fn a_deletion_that_loses_a_race_leaves_the_newer_version_stored() {
+    let world = World::new("delete-race");
+    world.run(r#"printf 'base\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#);
+    // One area edits the file and closes first; another, open at the same
+    // time, deleted it. The edit is the newer version: the deletion, having
+    // no content to keep as a copy, changes nothing and reports nothing.
+    let (edited, deleted, _) = world.race(
+        r#"printf 'newer\n' > "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+        r#"rm "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+    );
+    assert_eq!(edited, "oneharness: domain files sealed: terms.yaml");
+    assert_eq!(deleted, "");
+    assert_eq!(world.stored(), ["terms.yaml"]);
+    assert_eq!(world.read_shared(), "newer\n");
+    assert_eq!(world.live_areas(), 0);
+}

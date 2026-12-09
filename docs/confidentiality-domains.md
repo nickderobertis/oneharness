@@ -199,8 +199,14 @@ input names:
   unless the calling process is inside that domain (`ONEHARNESS_DOMAIN`);
 - an OS keyring lookup (`secret-tool`, `security find-generic-password`,
   `cmdkey`), unless the calling process is inside a domain whose key is a
-  keyring entry and the lookup names that domain's keyring service and no
-  other domain's.
+  keyring entry and the call is one plain lookup of that domain's keyring
+  service, naming no other domain's. The service is read from the lookup's
+  own service argument (`secret-tool lookup ... service <service> ...`,
+  `security find-generic-password ... -s <service> ...`,
+  `cmdkey /list:<service>`), never from anywhere else in the call: a lookup
+  with no such argument, an option or operand the guard does not know, or a
+  command line that chains, pipes, substitutes or redirects is denied inside
+  the domain too.
 
 A payload that is not a hook payload carrying a tool's input object, a
 configuration it cannot load, or a declared root, key or `protect` path that is

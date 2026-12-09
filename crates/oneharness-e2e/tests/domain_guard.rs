@@ -343,6 +343,19 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             Some("alpha"),
             "secret-tool lookup service svc-alpha; secret-tool lookup service svc-beta"
         ));
+        // Nor does its own service named anywhere but the one lookup's own
+        // service argument: a second command, or a lookup it does not hold.
+        for unheld in [
+            "secret-tool search --all; echo svc-alpha",
+            "secret-tool lookup service svc-alpha && secret-tool search --all",
+            "secret-tool lookup service svc-alpha | cat",
+            "secret-tool lookup account svc-alpha",
+            "security find-generic-password -a svc-alpha -w",
+            "security dump-keychain find-generic-password svc-alpha",
+            "cmdkey /list:svc-alpha /delete:svc-alpha",
+        ] {
+            assert!(keyring(Some("alpha"), unheld), "{format}: {unheld}");
+        }
     }
 }
 

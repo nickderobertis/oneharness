@@ -130,10 +130,97 @@ fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
     }
 }
 
+/// The characters a lookup's argv may be written in: words, their separators
+/// and plain quoting. Anything else (`;`, `|`, `&`, `$`, a backtick, a
+/// redirect, a newline) can start a second command or rewrite an argument, so
+/// a text holding one is no single lookup.
+fn argv_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || " \t_-./:@=+,'\"".contains(character)
+}
+
+/// `text` as one plain command's argv, or `None` when it is anything a shell
+/// would read as more than that. A word may be wrapped whole in one pair of
+/// quotes; a quote anywhere else refuses the text.
+fn plain_argv(text: &str) -> Option<Vec<&str>> {
+    if !text.chars().all(argv_char) {
+        return None;
+    }
+    text.split_ascii_whitespace()
+        .map(|word| {
+            let bare = ['\'', '"']
+                .into_iter()
+                .find_map(|quote| word.strip_prefix(quote)?.strip_suffix(quote))
+                .unwrap_or(word);
+            (!bare.is_empty() && !bare.contains(['\'', '"'])).then_some(bare)
+        })
+        .collect()
+}
+
+/// Whether `secret-tool`'s arguments are `lookup` over attribute pairs that
+/// hold the lookup to `service`: a `service` attribute, every one of them
+/// naming it.
+fn secret_tool_names(arguments: &[&str], service: &str) -> bool {
+    let Some((&"lookup", pairs)) = arguments.split_first() else {
+        return false;
+    };
+    let mut services = pairs
+        .chunks(2)
+        .filter(|pair| pair[0] == "service")
+        .peekable();
+    pairs.len() % 2 == 0 && services.peek().is_some() && services.all(|pair| pair[1] == service)
+}
+
+/// Whether `security`'s arguments are `find-generic-password` under options
+/// that hold the lookup to `service`: only the options the subcommand
+/// documents, no keychain operand, and `-s` given, every time naming it.
+fn security_names(arguments: &[&str], service: &str) -> bool {
+    let Some((&"find-generic-password", mut options)) = arguments.split_first() else {
+        return false;
+    };
+    let mut named = false;
+    while let Some((option, rest)) = options.split_first() {
+        options = match *option {
+            "-g" | "-w" => rest,
+            "-s" | "-a" | "-c" | "-C" | "-D" | "-G" | "-j" | "-l" => {
+                let Some((value, rest)) = rest.split_first() else {
+                    return false;
+                };
+                if *option == "-s" {
+                    if *value != service {
+                        return false;
+                    }
+                    named = true;
+                }
+                rest
+            }
+            _ => return false,
+        };
+    }
+    named
+}
+
+/// Whether `text` is exactly one keyring lookup held to `service`: a single
+/// plain command (nothing chained, substituted or redirected) whose service
+/// argument, parsed as the lookup command itself parses it, is `service`. The
+/// service appearing elsewhere in the text constrains nothing and passes
+/// nothing: `secret-tool search --all; echo svc-a` is no lookup of `svc-a`.
+fn looks_up_only(text: &str, service: &KeyringService) -> bool {
+    let service = service.as_str();
+    match plain_argv(text).as_deref() {
+        Some(["secret-tool", arguments @ ..]) => secret_tool_names(arguments, service),
+        Some(["security", arguments @ ..]) => security_names(arguments, service),
+        Some(["cmdkey" | "cmdkey.exe", target]) => target
+            .strip_prefix("/list:")
+            .is_some_and(|target| target == service),
+        _ => false,
+    }
+}
+
 /// Whether a tool call with input `tool_input` crosses a boundary the calling
 /// process, inside `own` or outside every domain, is held behind: the input
 /// names a path of another declared domain, or runs a keyring lookup other
-/// than one naming the keyring service of `own` and no other domain's.
+/// than the one plain lookup of the keyring service of `own` that names no
+/// other domain's.
 #[must_use]
 pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
     let mut texts = Vec::new();
@@ -147,13 +234,13 @@ pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>)
         let path = others(domains, own)
             .flat_map(|domain| &domain.paths)
             .any(|path| names_path(text, path));
-        let own_named = own_service
+        let own_lookup = own_service
             .as_ref()
-            .is_some_and(|own| names_word(text, own.as_str()));
+            .is_some_and(|own| looks_up_only(text, own));
         let other_named = others(domains, own)
             .filter_map(service)
             .any(|other| names_word(text, other.as_str()));
-        let keyring = keyring_lookup(text) && (!own_named || other_named);
+        let keyring = keyring_lookup(text) && (!own_lookup || other_named);
         path || keyring
     })
 }
@@ -325,6 +412,84 @@ mod tests {
             ("security find-generic-password -s svc-a -w", None, true),
             ("security list-keychains", None, false),
             ("cmdkey.exe /list", Some("a"), true),
+            ("cmdkey /list:svc-a", Some("a"), false),
+            ("cmdkey /list:svc-a /delete:svc-a", Some("a"), true),
+            (
+                "secret-tool lookup 'service' \"svc-a\" account me",
+                Some("a"),
+                false,
+            ),
+            // The service named anywhere but the lookup's own service
+            // argument constrains nothing.
+            ("secret-tool search --all; echo svc-a", Some("a"), true),
+            (
+                "secret-tool lookup service svc-a; secret-tool search --all",
+                Some("a"),
+                true,
+            ),
+            (
+                "secret-tool lookup service svc-a && secret-tool search --all",
+                Some("a"),
+                true,
+            ),
+            (
+                "secret-tool lookup service svc-a | tee out",
+                Some("a"),
+                true,
+            ),
+            (
+                "secret-tool lookup service $(echo x) svc-a",
+                Some("a"),
+                true,
+            ),
+            (
+                "secret-tool lookup service svc-a\nsecret-tool search --all",
+                Some("a"),
+                true,
+            ),
+            ("secret-tool lookup account svc-a", Some("a"), true),
+            (
+                "secret-tool lookup service other account svc-a",
+                Some("a"),
+                true,
+            ),
+            (
+                "secret-tool lookup service svc-a service other",
+                Some("a"),
+                true,
+            ),
+            ("secret-tool lookup service svc-a account", Some("a"), true),
+            ("secret-tool lookup service 'svc-a", Some("a"), true),
+            ("secret-tool lookup", Some("a"), true),
+            ("secret-tool search service svc-a", Some("a"), true),
+            ("env secret-tool lookup service svc-a", Some("a"), true),
+            (
+                "security find-generic-password -a svc-a -w",
+                Some("a"),
+                true,
+            ),
+            (
+                "security find-generic-password -a me -s svc-a -g",
+                Some("a"),
+                false,
+            ),
+            (
+                "security find-generic-password -s other -s svc-a",
+                Some("a"),
+                true,
+            ),
+            (
+                "security find-generic-password -s svc-a login.keychain",
+                Some("a"),
+                true,
+            ),
+            ("security find-generic-password -s", Some("a"), true),
+            ("security find-generic-password -w", Some("a"), true),
+            (
+                "security dump-keychain find-generic-password svc-a",
+                Some("a"),
+                true,
+            ),
             ("echo my-secret-tool-notes", None, false),
         ] {
             assert_eq!(

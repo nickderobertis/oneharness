@@ -280,6 +280,17 @@ sandbox helper runtime" on its stderr, in an error event or in a command's
 output. Only the harness's own reports count: the model's text quoting one of
 these markers does not end the turn.
 
+A sandbox that starts but cannot confine a command fails closed rather than
+being reported unavailable: on Ubuntu 26.04, AppArmor's
+`bwrap-userns-restrict` profile denies bubblewrap's children every
+capability, so Claude Code's seccomp helper cannot set up its nested user
+namespace and each sandboxed command exits 1 (`apply-seccomp: write
+/proc/self/setgroups … Permission denied`) while the turn itself ends `ok`.
+On such a host, unload the profile (`sudo apparmor_parser -R
+/etc/apparmor.d/bwrap-userns-restrict`) for sealed Claude Code turns to run
+commands; `bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user -- unshare
+--user --map-root-user true` succeeding shows the nested namespace starts.
+
 **The socket limit.** Claude Code's sandbox binds unix sockets under the
 `TMPDIR` it is handed — the live area's `tmp` — and a unix-socket address is
 limited by `sun_path`, the terminating NUL included. The longest socket, its

@@ -37,7 +37,10 @@ pub const CLAUDE_SANDBOX_UNAVAILABLE: &str = "sandbox_required_unavailable";
 pub const CLAUDE_SANDBOX_FAILED: &str = "Sandbox is required but failed to initialize";
 
 /// What Codex prints when its Linux sandbox cannot be prepared (strings of the
-/// codex-cli 0.159.2 binary's sandbox setup errors).
+/// codex-cli binary's sandbox setup errors, present from 0.159.2 through the
+/// 0.172.0 CI pins). Drift-gated against the installed release's own native
+/// executable by the `skill-isolation` target
+/// (`the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own`).
 pub const CODEX_SANDBOX_UNAVAILABLE: [&str; 3] = [
     "failed to verify Linux sandbox capabilities",
     "failed to prepare process sandbox",

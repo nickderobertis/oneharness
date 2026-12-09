@@ -627,3 +627,68 @@ find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
         "the project's MCP server started under domain exec"
     );
 }
+
+/// The native executables an npm-installed `codex` launcher can run: every
+/// `vendor/<target>/bin/codex` under the package the launcher on `PATH`
+/// belongs to (its own and its platform packages').
+fn codex_executables() -> Vec<PathBuf> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                walk(&path, found);
+            } else if kind.is_file()
+                && path.file_name().is_some_and(|name| name == "codex")
+                && path.parent().is_some_and(|bin| bin.ends_with("bin"))
+                && path.components().any(|part| part.as_os_str() == "vendor")
+            {
+                found.push(path);
+            }
+        }
+    }
+    let launcher = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .map(|dir| dir.join("codex"))
+        .find(|candidate| candidate.is_file())
+        .expect("codex on PATH");
+    let package = std::fs::canonicalize(launcher)
+        .unwrap()
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .to_path_buf();
+    let mut found = Vec::new();
+    walk(&package, &mut found);
+    found
+}
+
+/// The diagnostics oneharness reads a Codex sandbox that could not start
+/// from are the installed release's own: each is in the native executable
+/// this host's `codex` runs, so a release that rewords one fails here, not
+/// as a turn misread as the model's.
+#[test]
+#[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
+fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() {
+    let executables = codex_executables();
+    assert!(!executables.is_empty(), "no native codex executable found");
+    let native = executables
+        .iter()
+        .find(|path| {
+            Command::new(path)
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        })
+        .unwrap_or_else(|| panic!("none of {executables:?} runs here"));
+    let bytes = std::fs::read(native).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE {
+        assert!(
+            text.contains(marker),
+            "{} no longer carries {marker:?}",
+            native.display()
+        );
+    }
+}

@@ -1766,6 +1766,7 @@ fn run_inner(
                     home,
                     sealed.live.path(),
                     &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
+                    &[],
                 )
                 .map_err(|_| sealed_error())?;
             }

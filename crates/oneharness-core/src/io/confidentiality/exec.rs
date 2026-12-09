@@ -242,10 +242,27 @@ impl Domain {
                 .map_err(|_| DomainError::Io)?;
         } else if harness.starts_with("codex:") {
             let home = named("CODEX_HOME").ok_or(DomainError::Invalid)?;
+            // The session starts here: this directory and its git worktree
+            // root are the projects `codex` would trust itself.
+            let mut untrusted = Vec::new();
+            if let Ok(cwd) = std::env::current_dir() {
+                let root = std::process::Command::new("git")
+                    .args(["rev-parse", "--show-toplevel"])
+                    .current_dir(&cwd)
+                    .stderr(std::process::Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+                    .and_then(|output| String::from_utf8(output.stdout).ok())
+                    .map(|root| std::path::PathBuf::from(root.trim_end()));
+                untrusted.push(super::resolving_path(&cwd));
+                untrusted.extend(root);
+            }
             crate::io::billing::seal_codex_home(
                 &home,
                 live.path(),
                 &super::sealed_codex_guard(&[], rules),
+                &untrusted,
             )
             .map_err(|_| DomainError::Io)?;
         }

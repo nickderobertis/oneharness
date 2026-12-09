@@ -177,6 +177,12 @@ lint-workflows:
 e2e:
     bash scripts/nx run oneharness-e2e:test
 
+# The real-CLI skill-isolation and allowlist journeys: the real Claude Code and
+# Codex (the pinned CLIs, bubblewrap and socat installed) against a local
+# scripted model, no credential. Linux only; `check (ubuntu-latest)` runs it.
+skill-isolation:
+    bash scripts/nx run oneharness-e2e:skill-isolation
+
 # Package the reusable crate and the binary exactly as Cargo will verify them at
 # publish time. It guards a release from the PR that precedes it — `just gate`
 # and ci.yml's `package` job — and deliberately NOT from `check`, which

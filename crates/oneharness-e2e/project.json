@@ -87,6 +87,19 @@
         "oneharness:build",
         "oneharness-mock-harness:build"
       ]
+    },
+    "skill-isolation": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "bash scripts/check-temp-leaks.sh cargo test -p oneharness-e2e --locked --test skill_isolation -- --ignored --test-threads 1"
+        ],
+        "parallel": false
+      },
+      "cache": false,
+      "dependsOn": [
+        "oneharness:build"
+      ]
     }
   }
 }

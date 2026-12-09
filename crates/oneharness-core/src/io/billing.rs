@@ -202,16 +202,31 @@ pub(crate) fn skills_readable(domain: &Domain) -> Option<std::path::PathBuf> {
 /// one writable root, no network, approval `never`) after its login was
 /// checked, and the guard hook `guard` that holds its shell commands to the
 /// run's grant.
+/// Each of `untrusted` is declared an untrusted Codex project: `codex exec`
+/// otherwise trusts its working directory itself and loads that project's
+/// `.codex/config.toml` (its MCP servers included), which a person's session
+/// has no argv of oneharness's to disable.
 pub(crate) fn seal_codex_home(
     home: &std::path::Path,
     live: &std::path::Path,
     guard: &str,
+    untrusted: &[std::path::PathBuf],
 ) -> std::io::Result<()> {
     let path = home.join("config.toml");
     let mut config: toml::Table = std::fs::read_to_string(&path)?
         .parse()
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
     crate::domain::sandbox::apply_codex_config(&mut config, &live.to_string_lossy());
+    for project in untrusted {
+        let projects = config
+            .entry("projects")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let toml::Value::Table(projects) = projects {
+            let mut entry = toml::Table::new();
+            entry.insert("trust_level".into(), toml::Value::String("untrusted".into()));
+            projects.insert(project.to_string_lossy().into_owned(), toml::Value::Table(entry));
+        }
+    }
     std::fs::write(&path, config.to_string())?;
     std::fs::write(
         home.join("hooks.json"),

@@ -452,24 +452,70 @@ fn excluded_commands_empty(arg: &str) -> bool {
 }
 
 /// Whether a finished Claude Code turn's output says its required sandbox
-/// could not start.
+/// could not start: its `result` event's startup refusal, its stderr
+/// refusal, or a command's `tool_result` carrying [`CLAUDE_SANDBOX_FAILED`].
+/// Only the harness's own reports count — the model's text quoting a marker
+/// is never read as one.
 #[must_use]
 pub fn claude_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
-    stdout.lines().any(|line| {
-        serde_json::from_str::<Value>(line).is_ok_and(|event| {
+    stderr.contains("sandbox required but unavailable")
+        || json_events(stdout).any(|event| {
             event.get("startup_failure_reason").and_then(Value::as_str)
                 == Some(CLAUDE_SANDBOX_UNAVAILABLE)
+                || (event.get("type").and_then(Value::as_str) == Some("user")
+                    && event
+                        .pointer("/message/content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|block| {
+                            block.get("type").and_then(Value::as_str) == Some("tool_result")
+                        })
+                        .any(|block| text_of(block.get("content")).contains(CLAUDE_SANDBOX_FAILED)))
         })
-    }) || stderr.contains("sandbox required but unavailable")
-        || stdout.contains(CLAUDE_SANDBOX_FAILED)
 }
 
-/// Whether a finished Codex turn's output says its sandbox could not start.
+/// Whether a finished Codex turn's output says its sandbox could not start:
+/// a marker on its stderr, in an `error` or `turn.failed` event, or in a
+/// command item's output. An agent message quoting one is not a report.
 #[must_use]
 pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
-    CODEX_SANDBOX_UNAVAILABLE
-        .iter()
-        .any(|marker| stdout.contains(marker) || stderr.contains(marker))
+    let reported = |text: &str| {
+        CODEX_SANDBOX_UNAVAILABLE
+            .iter()
+            .any(|marker| text.contains(marker))
+    };
+    reported(stderr)
+        || json_events(stdout).any(|event| match event.get("type").and_then(Value::as_str) {
+            Some("error" | "turn.failed") => reported(&event.to_string()),
+            Some("item.started" | "item.updated" | "item.completed") => {
+                let item = &event["item"];
+                item.get("type").and_then(Value::as_str) == Some("command_execution")
+                    && reported(&text_of(item.get("aggregated_output")))
+            }
+            _ => false,
+        })
+}
+
+/// Each line of `stdout` that parses as a JSON event.
+fn json_events(stdout: &str) -> impl Iterator<Item = Value> + '_ {
+    stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+}
+
+/// The text a tool result or output field carries: a string, or the `text`
+/// of each block of a list.
+fn text_of(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
 }
 
 /// Whether every simple command of the shell `command` runs an executable a
@@ -819,6 +865,34 @@ mod tests {
             "error: failed to verify Linux sandbox capabilities: bwrap"
         ));
         assert!(!codex_sandbox_unavailable("sandbox denied the write", ""));
+        let command = r#"{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"failed to prepare process sandbox: bwrap"}}"#;
+        assert!(codex_sandbox_unavailable(command, ""));
+        let failed = r#"{"type":"turn.failed","error":{"message":"failed to start fs sandbox helper runtime"}}"#;
+        assert!(codex_sandbox_unavailable(failed, ""));
+    }
+
+    /// The model's own text quoting a marker is not the harness reporting
+    /// it: a turn whose answer mentions the failure still ran.
+    #[test]
+    fn a_model_quoting_a_sandbox_marker_is_not_a_sandbox_failure() {
+        let quoted = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Sandbox is required but failed to initialize means sandbox_required_unavailable"}]}}"#;
+        let result = r#"{"type":"result","result":"Sandbox is required but failed to initialize"}"#;
+        assert!(!claude_sandbox_unavailable(
+            &format!("{quoted}\n{result}"),
+            ""
+        ));
+        assert!(!claude_sandbox_unavailable(
+            "Sandbox is required but failed to initialize",
+            ""
+        ));
+        let listed = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Sandbox is required but failed to initialize"}]}]}}"#;
+        assert!(claude_sandbox_unavailable(listed, ""));
+        let message = r#"{"type":"item.completed","item":{"type":"agent_message","text":"failed to prepare process sandbox"}}"#;
+        assert!(!codex_sandbox_unavailable(message, ""));
+        assert!(!codex_sandbox_unavailable(
+            "failed to prepare process sandbox",
+            ""
+        ));
     }
 
     /// Each platform's socket refused one byte past its budget, named with

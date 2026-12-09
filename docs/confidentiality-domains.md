@@ -276,7 +276,9 @@ through to a later chain entry: Claude Code's `failIfUnavailable` refusal
 socat missing on Linux, or native Windows) or a command result saying "Sandbox
 is required but failed to initialize"; Codex's "failed to verify Linux sandbox
 capabilities", "failed to prepare process sandbox" or "failed to start fs
-sandbox helper runtime".
+sandbox helper runtime" on its stderr, in an error event or in a command's
+output. Only the harness's own reports count: the model's text quoting one of
+these markers does not end the turn.
 
 **The socket limit.** Claude Code's sandbox binds unix sockets under the
 `TMPDIR` it is handed — the live area's `tmp` — and a unix-socket address is

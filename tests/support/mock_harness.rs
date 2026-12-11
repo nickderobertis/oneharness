@@ -365,6 +365,24 @@
 //!   MOCK_CODEX_COMPLETE_TURN   with MOCK_CODEX_APP_SERVER_LOG, end the turn on
 //!                              its own (`turn/completed`) instead of holding it
 //!                              open until an interrupt arrives.
+//!   MOCK_CODEX_SHELL_CALLS     newline-separated shell commands a Codex turn
+//!                              (`exec`, or the stdio `app-server`'s
+//!                              `turn/start`) runs as tool calls, each first
+//!                              through its `PreToolUse` command hooks as Codex
+//!                              loads them: only with `features.hooks=true`,
+//!                              from `$CODEX_HOME/hooks.json` and any `-c
+//!                              hooks.PreToolUse=<toml>`, and only when trusted
+//!                              (`exec --dangerously-bypass-hook-trust`, or a
+//!                              thread whose `config.bypass_hook_trust` is
+//!                              true). A deny (`permissionDecision: deny`, or
+//!                              exit 2) skips the command. One JSON line per
+//!                              call, `{command, home, hooks, denied, output}`,
+//!                              is appended to MOCK_CODEX_SHELL_LOG. With
+//!                              MOCK_CODEX_ROLLOUT_CALLS an `exec` turn also
+//!                              appends its rollout under `$CODEX_HOME/sessions`.
+//!   (`app-server --dangerously-bypass-hook-trust`)  refused exactly as
+//!                              codex-cli 0.159.2 refuses it: the flag is
+//!                              `exec`'s alone, so the server exits 2.
 //!   MOCK_CODEX_ROLLOUT_CALLS   with MOCK_CODEX_APP_SERVER_LOG (or a per-thread
 //!                              knob of the shared server), a turn that
 //!                              completes first appends the captured per-call
@@ -2455,6 +2473,9 @@ fn run_codex_app_server(log_path: &str) -> ! {
     let mut thread_tokens = [0u64; 3];
     // The thread the turns run on: the fresh one, or the one a resume named.
     let mut thread = "mock-codex-thread".to_string();
+    // Whether the open request trusted the hooks the server loaded.
+    let mut thread_trusts_hooks = false;
+    let server_argv: Vec<String> = std::env::args().skip(1).collect();
     for line in std::io::BufRead::lines(std::io::stdin().lock()) {
         let Ok(line) = line else { break };
         append(&line);
@@ -2464,6 +2485,13 @@ fn run_codex_app_server(log_path: &str) -> ! {
             continue;
         };
         let id = message.get("id").cloned().unwrap_or(Value::Null);
+        if matches!(
+            message.get("method").and_then(Value::as_str),
+            Some("thread/start" | "thread/resume")
+        ) {
+            thread_trusts_hooks =
+                message.pointer("/params/config/bypass_hook_trust") == Some(&json!(true));
+        }
         match message.get("method").and_then(Value::as_str) {
             Some("initialize") => send(&json!({"jsonrpc": "2.0", "id": id, "result": {}})),
             Some("turn/start")
@@ -2571,6 +2599,7 @@ fn run_codex_app_server(log_path: &str) -> ! {
                     "method": "turn/started",
                     "params": {"threadId": thread, "turn": {"id": "mock-codex-turn", "status": "inProgress"}},
                 }));
+                codex_shell_calls(&server_argv, thread_trusts_hooks);
                 // A key the provider refuses mid-turn: Codex reports each
                 // retry as an `error` notification and holds the turn open.
                 if mock_var_os("MOCK_CODEX_KEY_REJECTED").is_some() {
@@ -3394,6 +3423,128 @@ fn fire_hook(command: &str) {
     }
 }
 
+/// The `codex exec` flag that runs hooks without their persisted trust.
+const HOOK_TRUST_FLAG: &str = "--dangerously-bypass-hook-trust";
+
+/// The `PreToolUse` command hooks a Codex invocation of `argv` loads, as
+/// Codex loads them: none unless `features.hooks=true`; else those of
+/// `$CODEX_HOME/hooks.json`, then those of each `-c hooks.PreToolUse=<toml>`.
+fn codex_pre_tool_use_hooks(argv: &[String]) -> Vec<String> {
+    let overrides: Vec<&str> = argv
+        .windows(2)
+        .filter(|pair| pair[0] == "-c" || pair[0] == "--config")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    if !overrides.contains(&"features.hooks=true") {
+        return Vec::new();
+    }
+    let mut groups = Vec::new();
+    let home = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap_or_default());
+    if let Some(file) = std::fs::read_to_string(home.join("hooks.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    {
+        groups.extend(
+            file["hooks"]["PreToolUse"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    for value in overrides
+        .iter()
+        .filter_map(|given| given.strip_prefix("hooks.PreToolUse="))
+    {
+        let table: toml::Table = toml::from_str(&format!("v = {value}"))
+            .expect("a hooks.PreToolUse override is a TOML value");
+        let json = serde_json::to_value(&table["v"]).unwrap_or_default();
+        groups.extend(json.as_array().cloned().unwrap_or_default());
+    }
+    groups
+        .iter()
+        .flat_map(|group| group["hooks"].as_array().cloned().unwrap_or_default())
+        .filter(|hook| hook["type"] == "command")
+        .filter_map(|hook| hook["command"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// MOCK_CODEX_SHELL_CALLS: run each scripted shell command as a Codex turn's
+/// tool call, through the turn's `PreToolUse` hooks when they are `trusted`
+/// (an untrusted hook is skipped, as Codex skips it), logging each outcome.
+fn codex_shell_calls(argv: &[String], trusted: bool) {
+    use std::process::{Command, Stdio};
+    let Ok(calls) = mock_var("MOCK_CODEX_SHELL_CALLS") else {
+        return;
+    };
+    let hooks = if trusted {
+        codex_pre_tool_use_hooks(argv)
+    } else {
+        Vec::new()
+    };
+    let home = std::env::var("CODEX_HOME").unwrap_or_default();
+    for call in calls.lines().filter(|call| !call.trim().is_empty()) {
+        let payload = serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": call},
+        })
+        .to_string();
+        let denied = hooks.iter().any(|hook| {
+            let Ok(mut child) = Command::new("sh")
+                .args(["-c", hook])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+            else {
+                return false;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(payload.as_bytes());
+            }
+            let Ok(output) = child.wait_with_output() else {
+                return false;
+            };
+            output.status.code() == Some(2)
+                || serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok_and(
+                    |verdict| {
+                        verdict
+                            .pointer("/hookSpecificOutput/permissionDecision")
+                            .and_then(serde_json::Value::as_str)
+                            == Some("deny")
+                    },
+                )
+        });
+        let output = if denied {
+            String::new()
+        } else {
+            Command::new("sh")
+                .args(["-c", call])
+                .stderr(Stdio::null())
+                .output()
+                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+                .unwrap_or_default()
+        };
+        if let Ok(path) = mock_var("MOCK_CODEX_SHELL_LOG") {
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let line = serde_json::json!({
+                    "command": call,
+                    "home": home,
+                    "hooks": hooks.len(),
+                    "denied": denied,
+                    "output": output,
+                });
+                // One write per line: two parallel turns share the log.
+                let _ = log.write_all(format!("{line}\n").as_bytes());
+            }
+        }
+    }
+}
+
 /// `codex login --with-api-key`: the key on stdin stored in `$CODEX_HOME`.
 fn codex_login() -> ! {
     let mut key = String::new();
@@ -3625,6 +3776,31 @@ pub fn run() -> ! {
 
     if let Ok(command) = std::env::var("MOCK_HOOK_COMMAND") {
         fire_hook(&command);
+    }
+
+    // codex-cli 0.159.2's `app-server` has no hook-trust flag; clap refuses it.
+    if argv.first().is_some_and(|first| first == "app-server")
+        && argv.iter().any(|arg| arg == HOOK_TRUST_FLAG)
+    {
+        let _ = write!(
+            std::io::stderr(),
+            "error: unexpected argument '{HOOK_TRUST_FLAG}' found\n\nUsage: codex app-server [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n"
+        );
+        std::process::exit(2);
+    }
+    if argv.first().is_some_and(|first| first == "exec") {
+        codex_shell_calls(&argv, argv.iter().any(|arg| arg == HOOK_TRUST_FLAG));
+        if mock_var_os("MOCK_CODEX_ROLLOUT_CALLS").is_some() {
+            if let Some(thread) = std::env::var("MOCK_STDOUT").ok().and_then(|stdout| {
+                stdout.lines().find_map(|line| {
+                    serde_json::from_str::<serde_json::Value>(line).ok()?["thread_id"]
+                        .as_str()
+                        .map(str::to_string)
+                })
+            }) {
+                append_rollout_calls(std::env::var_os("CODEX_HOME"), &thread);
+            }
+        }
     }
 
     record_system_file(&argv);

@@ -1368,6 +1368,7 @@ fn run_inner(
     // the shared app-server (`app_server = "shared"`, the default), so the
     // driver leases the pooled server instead of spawning its own.
     let mut control_app_servers: Vec<Option<SharedAppServer>> = Vec::with_capacity(units.len());
+    let mut control_hook_trust: Vec<bool> = Vec::with_capacity(units.len());
     // Temp files backing off-argv system prompts, cleaned up on drop (covers every
     // return path below). Never populated under --print-command (nothing spawns).
     let mut temp_files = TempPromptFiles(Vec::new(), sealed.map(|sealed| sealed.live.tmp()));
@@ -1608,6 +1609,16 @@ fn run_inner(
         let mut mock_args = mock_wiring
             .as_ref()
             .map_or_else(Vec::new, |wiring| wiring.extra_args_for(spec.id));
+        // `codex app-server` refuses the hook-trust flag `codex exec` takes
+        // (codex-cli 0.159.2 exits 2 on it), so a turn driven over it is given
+        // the same trust on its thread instead (`Dialogue::trusting_hooks`).
+        let app_server_turn = unit_control == Some(control::ControlShape::CodexAppServer);
+        let mut unit_hook_trust = false;
+        if app_server_turn {
+            let before = mock_args.len();
+            mock_args.retain(|arg| arg != HOOK_TRUST_FLAG);
+            unit_hook_trust = mock_args.len() != before;
+        }
         // Claude Code reads one `--settings` document, so a mocked run's hook
         // settings join the isolation's instead of riding a flag of their own.
         let claude_isolation = isolation.as_ref().filter(|_| spec.id == "claude-code");
@@ -1637,11 +1648,27 @@ fn run_inner(
             extra.extend(["--settings".to_string(), PLANNED_ISOLATION.to_string()]);
         }
         // Codex takes the same isolation through a per-run overlay of its
-        // home, which only some runs can be given.
+        // home, which only some runs can be given — or, for an unsealed turn
+        // that needs no overlay for a grant, through its argv alone.
+        #[cfg(target_os = "linux")]
+        let guard_on_argv = spec.id == "codex"
+            && isolation.is_some()
+            && sealed_codex_home.is_none()
+            && unit_grant.codex_home().is_none();
+        #[cfg(not(target_os = "linux"))]
+        let guard_on_argv = false;
         let codex_isolation = match isolation.as_ref().filter(|_| spec.id == "codex") {
             None => None,
             Some(isolation) if sealed_codex_home.is_some() => {
                 sealed_codex_home.clone().map(|home| (isolation, home))
+            }
+            // The turn keeps the identity's own `CODEX_HOME`, so its login,
+            // sessions and transcript stay that identity's: an overlay would
+            // stand one home in for every identity of the run and take the
+            // files Codex writes there with it. The guard is the boundary.
+            Some(isolation) if guard_on_argv => {
+                extra.extend(isolation.codex_hook_args());
+                None
             }
             Some(isolation) => match codex_isolation_home(
                 &unit_grant,
@@ -1671,13 +1698,17 @@ fn run_inner(
         // hooks on any platform; elsewhere only an overlay's are.
         let sealed_codex = sealed_codex_home.is_some();
         #[cfg(not(target_os = "linux"))]
-        let loads_hooks = sealed_codex;
+        let loads_hooks = sealed_codex || guard_on_argv;
         #[cfg(target_os = "linux")]
-        let loads_hooks = sealed_codex || codex_isolation.is_some();
+        let loads_hooks = sealed_codex || guard_on_argv || codex_isolation.is_some();
         if loads_hooks {
             // Codex loads a hooks file nobody has reviewed only when told to
             // (a mocked run's hook delivery asks for the same).
             for flag in hook_flags(spec) {
+                if app_server_turn && flag == [HOOK_TRUST_FLAG] {
+                    unit_hook_trust = true;
+                    continue;
+                }
                 if !extra
                     .iter()
                     .any(|given| flag.last() == Some(&given.as_str()))
@@ -2131,6 +2162,7 @@ fn run_inner(
         );
         control_prompts.push(unit_control_prompt);
         control_app_servers.push(unit_app_server);
+        control_hook_trust.push(unit_hook_trust);
         #[cfg(target_os = "linux")]
         unit_overlays.push(unit_overlay);
         unit_overlay_env.push(overlay_env);
@@ -2201,6 +2233,7 @@ fn run_inner(
             handle: listener.handle_ref(),
             prompts: &control_prompts,
             app_servers: &control_app_servers,
+            hook_trust: &control_hook_trust,
             cwd: control_cwd(args)?,
             mode,
             // The same token the argv path puts on the anchor's `--resume`, on
@@ -3792,6 +3825,9 @@ struct ControlledRun<'a> {
     /// One entry per plan entry: `Some` for a candidate whose turn runs on the
     /// shared Codex app-server.
     app_servers: &'a [Option<SharedAppServer>],
+    /// One entry per plan entry: whether that candidate's Codex thread runs
+    /// the hooks its app-server loaded without their persisted trust.
+    hook_trust: &'a [bool],
     cwd: control::AbsolutePath,
     mode: PermissionMode,
     /// The stored conversation this run continues, and the identity that minted
@@ -3888,7 +3924,14 @@ impl ControlledRun<'_> {
                     .map_or(ApprovalPosture::of(self.mode), |declared| declared.posture),
                 shell_environment_policy: pooled.as_ref().map(|pooled| pooled.policy().clone()),
             },
-        );
+        )
+        .map(|dialogue| {
+            if self.hook_trust.get(index).copied().unwrap_or(false) {
+                dialogue.trusting_hooks()
+            } else {
+                dialogue
+            }
+        });
         // One arm per mechanism family, chosen from the shape right here: a
         // conversation binds as itself and carries its own protocol, so nothing
         // downstream is handed a shape that could contradict it.
@@ -6886,6 +6929,10 @@ enum UnitGrant {
 /// What `--print-command` shows in place of the per-run settings file a
 /// run inside or beside a declared domain would write.
 const PLANNED_ISOLATION: &str = "<domain-settings>";
+
+/// The `codex exec` flag that runs hooks without their persisted trust, which
+/// `codex app-server` does not take.
+const HOOK_TRUST_FLAG: &str = "--dangerously-bypass-hook-trust";
 
 /// The flags that have `spec`'s harness load a hooks file nobody reviewed:
 /// the registry's probe-verified opt-in for the mock hook, reused for the

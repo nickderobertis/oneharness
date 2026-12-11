@@ -271,6 +271,9 @@ pub struct Dialogue {
     /// replacement turn exists; ACP answers `session/prompt` only when the turn
     /// ends, so it has none to wait for (see [`Self::awaits_redirect_answer`]).
     redirect_answer: RedirectAnswer,
+    /// Whether the thread runs the hooks its server loaded without their
+    /// persisted trust ([`Self::trusting_hooks`]).
+    trusts_hooks: bool,
 }
 
 /// Where the server's answer to a redirected turn's request is.
@@ -312,7 +315,23 @@ impl Dialogue {
             text_item: None,
             pending_redirect: None,
             redirect_answer: RedirectAnswer::None,
+            trusts_hooks: false,
         })
+    }
+
+    /// Have a Codex thread run the hooks its app-server loaded without their
+    /// persisted trust, as `codex exec --dangerously-bypass-hook-trust` does.
+    ///
+    /// `codex app-server` takes no such flag (codex-cli 0.159.2 exits 2 on
+    /// it): its one route is the thread's own `config` map, whose
+    /// `bypass_hook_trust` key the server lifts out of the request overrides
+    /// (codex-rs/app-server/src/config_manager.rs) — what Codex's own TUI sends.
+    /// So `thread/start` and `thread/resume` carry it; `turn/start` has no
+    /// `config` map. A shape other than Codex's has no such key and is unchanged.
+    #[must_use]
+    pub fn trusting_hooks(mut self) -> Self {
+        self.trusts_hooks = self.shape == ControlShape::CodexAppServer;
+        self
     }
 
     /// The frames that open the conversation, written before any line is read.
@@ -902,8 +921,16 @@ impl Dialogue {
         if let Some(model) = &self.config.model {
             params["model"] = json!(model);
         }
-        if let Some(policy) = &self.config.shell_environment_policy {
-            params["config"] = policy.thread_config();
+        let mut config = self
+            .config
+            .shell_environment_policy
+            .as_ref()
+            .map_or_else(|| json!({}), |policy| policy.thread_config());
+        if self.trusts_hooks {
+            config["bypass_hook_trust"] = json!(true);
+        }
+        if config.as_object().is_some_and(|map| !map.is_empty()) {
+            params["config"] = config;
         }
         params
     }
@@ -1448,6 +1475,58 @@ mod tests {
         assert!(codex_opened(&mut own_child)["params"]
             .get("config")
             .is_none());
+    }
+
+    /// A thread trusting its server's hooks says so in the `config` map of
+    /// both frames that open one — beside a pooled dispatch's environment
+    /// when it has one — and never on `turn/start`; ACP has no such key.
+    #[test]
+    fn codex_trusting_hooks_rides_the_thread_config_on_start_and_resume() {
+        use crate::domain::app_server::{DispatchMarker, EnvPlatform, ShellEnvironmentPolicy};
+        let policy = ShellEnvironmentPolicy::for_dispatch(
+            &[("A".to_string(), "1".to_string())],
+            &[],
+            &DispatchMarker::new("m").unwrap(),
+            EnvPlatform::Unix,
+        );
+        for (resume, shell_environment_policy) in [
+            (None, None),
+            (
+                DialogueResume::new(ControlShape::CodexAppServer, "th-old".to_string()),
+                Some(policy.clone()),
+            ),
+        ] {
+            let mut d = Dialogue::new(
+                ControlShape::CodexAppServer,
+                DialogueConfig {
+                    shell_environment_policy: shell_environment_policy.clone(),
+                    resume,
+                    ..config()
+                },
+            )
+            .unwrap()
+            .trusting_hooks();
+            let opened = codex_opened(&mut d);
+            assert_eq!(opened["params"]["config"]["bypass_hook_trust"], true);
+            if let Some(policy) = &shell_environment_policy {
+                assert_eq!(
+                    opened["params"]["config"]["shell_environment_policy"],
+                    policy.thread_config()["shell_environment_policy"],
+                    "{opened}"
+                );
+            }
+            let step = d.on_line(
+                r#"{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"th-1"},"model":"gpt-5-codex"}}"#,
+            );
+            let turn = parse(&step.frames()[0]);
+            assert!(turn["params"].get("config").is_none(), "{turn}");
+        }
+        let mut acp = Dialogue::new(ControlShape::AcpCancel, config())
+            .unwrap()
+            .trusting_hooks();
+        acp.open();
+        let step = acp.on_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+        assert!(!step.frames()[0].contains("bypass_hook_trust"));
     }
 
     /// The model rides every codex frame that takes one, and it is the

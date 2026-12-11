@@ -1501,8 +1501,6 @@ const SEATBELT_REFUSING: [&str; 2] = [
     "(version 1)(allow default)(deny system-mac-syscall)",
 ];
 
-/// `sandbox-exec` under `outer`, applying a profile of its own to
-/// `/usr/bin/true`.
 #[cfg(target_os = "macos")]
 fn nested_seatbelt(outer: &str) -> std::process::Output {
     let profile = "(version 1)(allow default)";

@@ -189,4 +189,15 @@ run_phase cursor not-invoked invoked "$tmp/not-a-directory/transcripts"
 $out"
 expect_output "an unwritable transcript directory" "could not keep the cursor skill-invoked transcript under $tmp/not-a-directory/transcripts"
 expect_output "an unwritable transcript directory" "PASS: cursor surfaced"
+
+# A transcript that cannot be written where its directory exists (here a
+# directory stands at its path) is likewise only noted, and the other turn's
+# transcript is still kept.
+mkdir -p "$tmp/blocked/cursor-skill-invoked.out" || fail "could not create $tmp/blocked/cursor-skill-invoked.out"
+run_phase cursor not-invoked invoked "$tmp/blocked"
+[ "$rc" -eq 0 ] || fail "a transcript that cannot be written must not fail the phase (exit 0), got exit $rc. Its output:
+$out"
+expect_output "an unwritable transcript" "could not keep the cursor skill-invoked transcript under $tmp/blocked"
+expect_output "an unwritable transcript" "PASS: cursor surfaced"
+expect_transcript cursor "$tmp/blocked/cursor-skill-not-invoked.out" not-invoked
 assert_no_leftovers "the failing turns"

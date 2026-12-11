@@ -1,5 +1,4 @@
 //! Library runs stay active while the real CLI decrypts their growing history.
-#![cfg(unix)]
 
 use oneharness_core::domain::{config::FileConfig, events::ActionEvent};
 use oneharness_core::io::{
@@ -14,8 +13,11 @@ fn history_cli_reads_a_running_session_in_a_shared_live_area() {
     let profile = std::env::current_exe().unwrap();
     let profile = profile.parent().unwrap().parent().unwrap();
     running_history_cli_journey(
-        &profile.join("oneharness"),
-        &profile.join("oneharness-mock-harness"),
+        &profile.join(format!("oneharness{}", std::env::consts::EXE_SUFFIX)),
+        &profile.join(format!(
+            "oneharness-mock-harness{}",
+            std::env::consts::EXE_SUFFIX
+        )),
         std::thread::current().name().unwrap(),
     );
 }

@@ -890,34 +890,59 @@ mod tests {
         .is_ok());
     }
 
-    #[cfg(unix)]
+    /// Link `link` to the directory `target` (on Windows a directory
+    /// symbolic link, which an account makes only holding the privilege, as
+    /// the GitHub-hosted runners' administrator does).
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    }
+
+    /// Remove a link [`link_dir`] made: Windows removes a directory link as
+    /// the directory it stands for, Unix as a file.
+    fn unlink_dir(link: &Path) {
+        #[cfg(unix)]
+        fs::remove_file(link).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(link).unwrap();
+    }
+
+    /// Link `link` to the file `target`.
+    fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        return std::os::windows::fs::symlink_file(target, link);
+    }
+
     #[test]
     fn store_and_live_area_refuse_link_redirection_and_nonregular_keys() {
-        use std::os::unix::fs::symlink;
         let scratch = ScratchDir::new("domain-link-boundaries").unwrap();
         let domain = domain(&scratch);
         domain.init().unwrap();
         let outside = scratch.join("outside");
         fs::create_dir(&outside).unwrap();
-        symlink(&outside, domain.root().join("history")).unwrap();
+        link_dir(&outside, &domain.root().join("history"));
         assert!(domain.store().is_err());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-        fs::remove_file(domain.root().join("history")).unwrap();
+        unlink_dir(&domain.root().join("history"));
         let store = domain.store().unwrap();
         let reference = store.put("session", "id", b"private-content").unwrap();
         assert_eq!(
             store.get(&reference, "validated-reader").unwrap(),
             b"private-content"
         );
-        symlink(&outside, domain.root().join("live")).unwrap();
+        link_dir(&outside, &domain.root().join("live"));
         fs::create_dir(outside.join("inherited")).unwrap();
         assert!(domain.live_at(&outside.join("inherited")).is_err());
         assert!(domain.open_live("turn").is_err());
-        fs::remove_file(domain.root().join("live")).unwrap();
+        unlink_dir(&domain.root().join("live"));
         let live = domain.open_live("turn").unwrap();
-        symlink(&outside, live.path().join("harness")).unwrap();
+        link_dir(&outside, &live.path().join("harness"));
         assert!(live.harness_dir("claude-code-api-key").is_err());
-        fs::remove_file(live.path().join("harness")).unwrap();
+        unlink_dir(&live.path().join("harness"));
         assert!(live.harness_dir("claude-code-api-key").is_ok());
         live.close().unwrap();
         fs::remove_file(scratch.join("key")).unwrap();
@@ -1047,11 +1072,8 @@ mod tests {
         assert!(live.harness_dir("../escape").is_err());
         assert!(domain.open_live("../escape").is_err());
         fs::write(live.tmp().join("native.jsonl"), "native-output-canary").unwrap();
-        #[cfg(unix)]
-        {
-            fs::write(scratch.join("outside"), "linked-content-canary").unwrap();
-            std::os::unix::fs::symlink(scratch.join("outside"), live.tmp().join("linked")).unwrap();
-        }
+        fs::write(scratch.join("outside"), "linked-content-canary").unwrap();
+        symlink(&scratch.join("outside"), &live.tmp().join("linked")).unwrap();
         assert!(domain
             .seal_live(&live, &"other:history/session".parse().unwrap())
             .is_err());
@@ -1078,10 +1100,8 @@ mod tests {
         live.close().unwrap();
         assert!(!path.exists());
     }
-    #[cfg(unix)]
     #[test]
     fn storage_files_and_ledger_reject_links_and_malformed_entries() {
-        use std::os::unix::fs::symlink;
         let scratch = ScratchDir::new("domain-storage-links").unwrap();
         let domain = domain(&scratch);
         domain.init().unwrap();

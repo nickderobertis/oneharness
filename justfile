@@ -178,8 +178,9 @@ e2e:
     bash scripts/nx run oneharness-e2e:test
 
 # The real-CLI skill-isolation and allowlist journeys: the real Claude Code and
-# Codex (the pinned CLIs, bubblewrap and socat installed) against a local
-# scripted model, no credential. Linux only; `check (ubuntu-latest)` runs it.
+# Codex (the pinned CLIs installed, and on Linux bubblewrap and socat) against a
+# local scripted model, no credential. Linux and macOS; `check (ubuntu-latest)`
+# and `check (macos-latest)` run it.
 skill-isolation:
     bash scripts/nx run oneharness-e2e:skill-isolation
 

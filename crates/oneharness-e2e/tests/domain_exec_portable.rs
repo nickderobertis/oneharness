@@ -258,7 +258,9 @@ fn guard_allowlist(record: &serde_json::Value) -> String {
 /// Code's `dontAsk` allow rules (`--allowedTools` for a run, its user
 /// settings for a session) and Codex's guard `--allowlist` — wherever `run`
 /// applies the grant (Linux and macOS). Where `run` withholds it (Windows),
-/// both refuse with exit 2 naming the platform, and no harness starts.
+/// both refuse with exit 2 naming the platform, and no harness starts. A
+/// cleared harness with no proven per-run mechanism (OpenCode) is refused
+/// the same way by both on every platform, naming its own reason.
 #[test]
 fn exec_with_a_harness_applies_the_allowlist_a_sealed_run_gives() {
     use serde_json::{json, Value};
@@ -297,6 +299,10 @@ bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["phi"]
 env = {{ OPENAI_API_KEY = "openai-synthetic-key" }}
+[harness.opencode.variant.api-key]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["phi"]
 "#,
             root = scratch.join("root").display(),
             key = scratch.join("key").display(),
@@ -459,6 +465,55 @@ env = {{ OPENAI_API_KEY = "openai-synthetic-key" }}
             assert_eq!(guard_allowlist(ran), expected);
             assert_eq!(guard_allowlist(session), expected);
         }
+    }
+    // A cleared harness with no proven per-run mechanism: `run` withholds
+    // its grant on every platform, so a session refuses it before spawn,
+    // naming the harness's own reason (or, on Windows, the platform's).
+    let reason = if granted {
+        "is not a no-mutation guarantee"
+    } else {
+        "withheld on Windows"
+    };
+    for (verb, command) in [
+        (
+            "run",
+            vec![
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                config_text,
+                "--prompt",
+                "p",
+                "--harness",
+                "opencode:api-key",
+            ],
+        ),
+        (
+            "exec",
+            vec![
+                oh.to_str().unwrap(),
+                "domain",
+                "exec",
+                "phi",
+                "--config",
+                config_text,
+                "--harness",
+                "opencode:api-key",
+                "--",
+                mock.to_str().unwrap(),
+                "session",
+            ],
+        ),
+    ] {
+        let output = in_area(&command, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "opencode {verb}: {output:?}");
+        assert!(
+            stderr.contains("`opencode:api-key` withholds the run-level allowlist")
+                && stderr.contains(reason),
+            "opencode {verb}: {stderr}"
+        );
+        assert!(records().is_empty(), "opencode {verb} started a harness");
     }
     assert_eq!(
         std::fs::read_dir(scratch.join("root/live"))

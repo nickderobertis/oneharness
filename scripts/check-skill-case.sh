@@ -77,7 +77,10 @@ else
   marker="$(printf '%s' "$prompt" | grep -oE 'ONEHARNESS-LIVE-[0-9]+' | head -n 1)"
   recording="$SKILL_TEST_FIXTURES/$harness-skill-$replay.jsonl"
   # Command substitution drops the recording's final line feed; keep it.
-  MOCK_STDOUT="$(sed -E "s/ONEHARNESS-LIVE-[0-9]+/$marker/g" "$recording" && printf x)"
+  MOCK_STDOUT="$(sed -E "s/ONEHARNESS-LIVE-[0-9]+/$marker/g" "$recording" && printf x)" || {
+    echo "check-skill-case wrapper: could not read the recording $recording; check that tests/fixtures holds it" >&2
+    exit 2
+  }
   MOCK_STDOUT="${MOCK_STDOUT%x}"
   export MOCK_STDOUT
 fi

@@ -643,7 +643,9 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
 }
 
 /// The guard an unsealed Codex argv carries as a `-c hooks.PreToolUse=`
-/// override, if any: its one hook command.
+/// override, if any: its one hook command. Only the Linux-only Codex
+/// journeys read it.
+#[cfg(target_os = "linux")]
 fn argv_guard(argv: &str) -> Option<String> {
     let value = argv
         .lines()
@@ -888,6 +890,7 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
 // llmlint: ignore-end[e2e_not_mocked]
 
 /// The shell calls a mocked Codex turn logged, one JSON value each.
+#[cfg(target_os = "linux")]
 fn shell_log(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()

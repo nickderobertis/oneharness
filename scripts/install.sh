@@ -342,8 +342,20 @@ extract() {
   case "$_archive" in
     *.tar.gz) tar -xzf "$_archive" -C "$_dest" ;;
     *.zip)
-      have unzip || err "need 'unzip' to extract $_archive"
-      unzip -q "$_archive" -d "$_dest"
+      if have unzip; then
+        unzip -q "$_archive" -d "$_dest"
+      elif have powershell.exe && have cygpath; then
+        # Git Bash on Windows ships no unzip; PowerShell's Expand-Archive is
+        # always there. Paths go through the environment, not the command
+        # text, so no quote in them can reach the script.
+        # shellcheck disable=SC2016 # $env:… is PowerShell's, expanded there.
+        OH_ZIP="$(cygpath -w "$_archive")" OH_DEST="$(cygpath -w "$_dest")" \
+          powershell.exe -NoProfile -NonInteractive -Command \
+          'Expand-Archive -LiteralPath $env:OH_ZIP -DestinationPath $env:OH_DEST -Force' ||
+          err "PowerShell Expand-Archive failed to extract $_archive"
+      else
+        err "need 'unzip' (or PowerShell on Windows) to extract $_archive"
+      fi
       ;;
     *) err "unknown archive type: $_archive" ;;
   esac

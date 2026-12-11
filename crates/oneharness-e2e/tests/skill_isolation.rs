@@ -1170,6 +1170,65 @@ fn assert_own_home(result: &Value) {
     );
 }
 
+/// How long a journey's shared app-server lingers once its last lease ends
+/// (milliseconds), so [`PoolDrained`] waits seconds rather than the default
+/// minute.
+const LINGER_MS: u64 = 5000;
+
+/// Waits, when dropped, until no process carries `root` in its environment:
+/// the shared app-server (its `CODEX_HOME`) and its sweeper (its
+/// `XDG_STATE_HOME`) outlive the dispatch that started them by their linger,
+/// and a server still running when its scratch directory is removed writes
+/// into its home again on its way out — a directory the leak gate then
+/// reports. Declared after the [`ScratchDir`] so it drops first, on a panic
+/// as on a pass.
+struct PoolDrained {
+    root: PathBuf,
+}
+
+impl PoolDrained {
+    /// Every other process whose environment names `root`.
+    fn holders(&self) -> Vec<String> {
+        let needle = self.root.to_string_lossy().into_owned();
+        let own = std::process::id().to_string();
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_string_lossy().into_owned();
+                if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let environ = std::fs::read(entry.path().join("environ")).ok()?;
+                String::from_utf8_lossy(&environ)
+                    .contains(&needle)
+                    .then_some(pid)
+            })
+            .collect()
+    }
+}
+
+impl Drop for PoolDrained {
+    fn drop(&mut self) {
+        let limit = std::time::Duration::from_millis(LINGER_MS)
+            + oneharness_core::io::server_pool::DEAD_LEASE_SWEEP_INTERVAL * 2
+            + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + limit;
+        let mut holders = self.holders();
+        while !holders.is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            holders = self.holders();
+        }
+        if !holders.is_empty() && !std::thread::panicking() {
+            panic!(
+                "processes {holders:?} still hold {} {limit:?} after the journey: the shared app-server or its sweeper never stopped",
+                self.root.display()
+            );
+        }
+    }
+}
+
 /// The command of a report's `results` entry for `harness`.
 fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>) {
     let result = report["results"]
@@ -1195,6 +1254,9 @@ fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>)
 #[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
 fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
     let dir = ScratchDir::new("hook-trust").unwrap();
+    let _drained = PoolDrained {
+        root: dir.to_path_buf(),
+    };
     // llmlint: ignore[e2e_not_mocked] Only the paid model API is doubled, as the header says; no credential is needed.
     let model = Model::start();
     let codex = install_codex(&dir.join("codex"));
@@ -1239,18 +1301,23 @@ fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() 
         ),
     )
     .unwrap();
+    // Only `PATH` comes from the ambient environment. A shared app-server's
+    // thread restates every dispatch variable its scrubbed server lacks in
+    // `shell_environment_policy.set`, and Codex 0.159.2 wraps each command in
+    // one `bash -c` argument carrying a few hundred bytes of shell per such
+    // variable: a CI runner's few hundred variables pass Linux's 128 KiB
+    // per-argument limit, and the command fails to start (E2BIG) before
+    // any hook could matter.
     let env = |command: &mut Command| {
-        for (key, _) in std::env::vars_os() {
-            let key = key.to_string_lossy();
-            if key.starts_with("ONEHARNESS_") || key.starts_with("XDG_") {
-                command.env_remove(&*key);
-            }
-        }
         command
-            .env_remove("OPENAI_API_KEY")
-            .env_remove("CODEX_HOME")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", path("home"))
             .env("XDG_STATE_HOME", path("state"))
+            .env(
+                oneharness_core::io::app_server::LINGER_ENV,
+                LINGER_MS.to_string(),
+            )
             .current_dir(path("project"));
     };
     // Each identity's own Codex home, logged in with a key of its own.

@@ -7,6 +7,75 @@ use oneharness_core::io::{
 };
 use std::path::Path;
 
+/// Native Windows, where a sealed Claude Code turn is refused before spawn
+/// (Claude Code has no sandbox there): the library's sealed runs are Codex
+/// turns there, its stand-in logging in and answering as Codex does.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The harness the library's sealed runs are turns of.
+const HARNESS: &str = if NATIVE_WINDOWS {
+    "codex"
+} else {
+    "claude-code"
+};
+
+/// Codex's stand-in: its login, then an `exec --json` turn carrying the same
+/// canaries as [`CLAUDE_STAND_IN`]'s (a tool, its input and output, a reply
+/// and a stderr line), its prompt read from stdin.
+const CODEX_STAND_IN: &str = r#"if [ "$1" = "login" ]; then key=$(cat); printf '{"auth_mode":"apikey","OPENAI_API_KEY":"%s"}' "$key" > "$CODEX_HOME/auth.json"; exit 0; fi
+if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
+cat > /dev/null
+printf '%s\n' '{"type":"thread.started","thread_id":"01a2467f-f632-79e3-abab-f0cd57d24a7c"}'
+printf '%s\n' '{"type":"turn.started"}'
+printf '%s\n' '{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"tool-canary input-canary","aggregated_output":"","exit_code":null,"status":"in_progress"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"tool-canary input-canary","aggregated_output":"output-canary","exit_code":0,"status":"completed"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"reply-canary"}}'
+printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}'
+printf '%s\n' 'stderr-canary' >&2"#;
+
+/// Claude Code's stand-in: a sealed run starts only on a verified
+/// credential, so it answers the `initialize` request before it takes the
+/// prompt, and the sealed run's `--version` probe as a release new enough for
+/// the sandbox, which no turn's marker records.
+const CLAUDE_STAND_IN: &str = r#"if [ "$1" = "--version" ]; then echo "2.1.314 (Claude Code)"; exit 0; fi
+if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
+IFS= read -r request
+id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"request_id\":\"$id\",\"subtype\":\"success\",\"response\":{\"account\":{\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"apiProvider\":\"firstParty\",\"tokenSource\":\"none\"}}}}"
+IFS= read -r prompt
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-id","name":"tool-canary","input":{"value":"input-canary"}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-id","content":"output-canary"}]}}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"reply-canary"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","result":"reply-canary"}'
+printf '%s\n' 'stderr-canary' >&2"#;
+
+/// A local stand-in for the provider's prompt-less key check answering every
+/// request 200, for as long as the test process lives: a sealed Codex run's
+/// login is checked there before its turn.
+fn key_check_always_200() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
+
 struct Sink {
     events: Vec<ActionEvent>,
 }
@@ -46,25 +115,16 @@ fn library_full_content_and_inherited_live_ledger() {
     let scratch = ScratchDir::under(&short, "domain-library").unwrap();
     let root = scratch.join("private");
     let script = scratch.join("harness");
-    // A sealed run starts only on a verified credential, so the stand-in
-    // answers Claude Code's `initialize` request before it takes the prompt.
-    // It answers the sealed run's `--version` probe as a release new enough
-    // for the sandbox, which no turn's marker records.
     let script = sh_fixture(
         &script,
-        r#"if [ "$1" = "--version" ]; then echo "2.1.314 (Claude Code)"; exit 0; fi
-if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
-IFS= read -r request
-id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
-printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"request_id\":\"$id\",\"subtype\":\"success\",\"response\":{\"account\":{\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"apiProvider\":\"firstParty\",\"tokenSource\":\"none\"}}}}"
-IFS= read -r prompt
-printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-id","name":"tool-canary","input":{"value":"input-canary"}}]}}'
-printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-id","content":"output-canary"}]}}'
-printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"reply-canary"}]}}'
-printf '%s\n' '{"type":"result","subtype":"success","result":"reply-canary"}'
-printf '%s\n' 'stderr-canary' >&2"#,
+        if NATIVE_WINDOWS {
+            CODEX_STAND_IN
+        } else {
+            CLAUDE_STAND_IN
+        },
     );
-    let config = format!("domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
+    let config = format!("domain = 'hidden'\nharnesses = ['{HARNESS}:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.{HARNESS}.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
+    let key_check = key_check_always_200();
     let config_path = scratch.join("oneharness.toml");
     std::fs::write(&config_path, &config).unwrap();
     let parsed: FileConfig = toml::from_str(&config).unwrap();
@@ -86,6 +146,8 @@ printf '%s\n' 'stderr-canary' >&2"#,
         .envs(live.child_env())
         .env("OH_DOMAIN_LIBRARY_CHILD", "1")
         .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("OPENAI_API_KEY", "synthetic-key")
+        .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check)
         .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
         .env("OH_DOMAIN_LIBRARY_BIN", &script)
         // A sealed run works only from inside the area it inherits.
@@ -130,6 +192,8 @@ printf '%s\n' 'stderr-canary' >&2"#,
             .env("ONEHARNESS_DOMAIN", "hidden")
             .env("OH_DOMAIN_LIBRARY_CHILD", mode)
             .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("OPENAI_API_KEY", "synthetic-key")
+            .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check)
             .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
             .env("OH_DOMAIN_LIBRARY_BIN", &script)
             .env("OH_DOMAIN_LIBRARY_INHERITED_KEY", &inherited_key)
@@ -245,7 +309,7 @@ fn child_journey() {
             cwd: Some(live.work_dir()),
             stream: Some(true),
             bin: vec![format!(
-                "claude-code={}",
+                "{HARNESS}={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(domain.root().parent().unwrap().join("shared")),
@@ -279,7 +343,7 @@ fn child_journey() {
             stream: Some(true),
             events: true,
             bin: vec![format!(
-                "claude-code={}",
+                "{HARNESS}={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(domain.root().parent().unwrap().join("shared")),
@@ -459,7 +523,7 @@ fn child_journey() {
             stream: Some(true),
             events: true,
             bin: vec![format!(
-                "claude-code={}",
+                "{HARNESS}={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(live.path().join("shared")),

@@ -8,6 +8,44 @@ use oneharness_core::io::{
 };
 use std::path::Path;
 
+/// Native Windows, where a sealed Claude Code turn is refused before spawn
+/// (Claude Code has no sandbox there): the running sessions are sealed Codex
+/// turns there.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The harness the running sessions are turns of.
+const HARNESS: &str = if NATIVE_WINDOWS {
+    "codex"
+} else {
+    "claude-code"
+};
+
+/// A local stand-in for a provider's prompt-less key check answering every
+/// request 200, for as long as the test process lives.
+fn key_check_always_200() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
+
 #[test]
 fn history_cli_reads_a_running_session_in_a_shared_live_area() {
     let profile = std::env::current_exe().unwrap();
@@ -31,7 +69,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
     let root = scratch.join("private");
     let config_path = scratch.join("oneharness.toml");
     let config = format!(
-        "domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
+        "domain = 'hidden'\nharnesses = ['{HARNESS}:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.{HARNESS}.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
         root.to_string_lossy(), root.join("key").to_string_lossy()
     );
     std::fs::write(&config_path, &config).unwrap();
@@ -50,6 +88,8 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         .envs(live.child_env())
         .env("OH_DOMAIN_RUNNING_CONFIG", &config_path)
         .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("OPENAI_API_KEY", "synthetic-key")
+        .env("ONEHARNESS_CODEX_KEY_CHECK_URL", key_check_always_200())
         .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
         // A sealed run works only from inside the area it inherits.
         .current_dir(live.work_dir())
@@ -108,11 +148,21 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
     let domain = Domain::from_config(&config).unwrap().unwrap();
     let live = domain.inherited_live().unwrap().unwrap();
     let cancel = CancelToken::new();
-    // Claude Code's stream, since only a verified credential may run sealed.
-    let transcript = concat!(
-        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"running-tool\",\"name\":\"Read\",\"input\":{}}]}}\n",
-        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"running-tool\",\"content\":\"running-event-canary\"}]}}"
-    );
+    // The harness's own stream, a tool call whose output is the canary.
+    let transcript = if NATIVE_WINDOWS {
+        concat!(
+            "{\"type\":\"thread.started\",\"thread_id\":\"01a2467f-f632-79e3-abab-f0cd57d24a7c\"}\n",
+            "{\"type\":\"turn.started\"}\n",
+            "{\"type\":\"item.started\",\"item\":{\"id\":\"item_0\",\"type\":\"command_execution\",\"command\":\"cat notes\",\"aggregated_output\":\"\",\"exit_code\":null,\"status\":\"in_progress\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"command_execution\",\"command\":\"cat notes\",\"aggregated_output\":\"running-event-canary\",\"exit_code\":0,\"status\":\"completed\"}}"
+        )
+    } else {
+        // Claude Code's stream, since only a verified credential may run sealed.
+        concat!(
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"running-tool\",\"name\":\"Read\",\"input\":{}}]}}\n",
+            "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"running-tool\",\"content\":\"running-event-canary\"}]}}"
+        )
+    };
     std::thread::scope(|scope| {
         let _guard = CancelOnDrop(cancel.clone());
         let mut handles = Vec::new();
@@ -125,20 +175,27 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
                 stream: Some(true),
                 events: true,
                 timeout: Some(10),
-                bin: vec![format!("claude-code={}", mock.display())],
+                bin: vec![format!("{HARNESS}={}", mock.display())],
                 history_dir: Some(live.path().join("shared")),
-                env: vec![
-                    r#"MOCK_BILLING_ACCOUNT={"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#.into(),
-                    format!("MOCK_STDOUT={transcript}"),
+                env: [
+                    // Claude Code's verified `initialize` account; Codex's
+                    // login is checked at the key check instead.
+                    (!NATIVE_WINDOWS).then(|| {
+                        r#"MOCK_BILLING_ACCOUNT={"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#.to_string()
+                    }),
+                    Some(format!("MOCK_STDOUT={transcript}")),
                     // Held open after its answer until the journey cancels it.
-                    "MOCK_SLEEP_MS=60000".into(),
+                    Some("MOCK_SLEEP_MS=60000".into()),
                     // Cancelled mid-sleep, it never flushes a coverage profile;
                     // keep the truncated file out of the coverage merge.
-                    format!(
+                    Some(format!(
                         "LLVM_PROFILE_FILE={}",
                         live.path().join("killed-mock-%p.profraw").display()
-                    ),
-                ],
+                    )),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
                 ..Default::default()
             };
             let token = cancel.clone();

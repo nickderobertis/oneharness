@@ -33,6 +33,15 @@ fn mock_bin(id: &str) -> String {
 const VERIFIED_ACCOUNT: &str =
     r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
 
+/// Native Windows, where a sealed Claude Code turn is refused before spawn
+/// (Claude Code has no sandbox there): a journey about the boundary seals a
+/// Codex turn there instead, and one about sealed Claude Code asserts the
+/// refusal.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// A captured real `codex exec --json` turn billed by a stored API key.
+const CODEX_TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
+
 /// Two declared domains, `alpha` and `beta`, each with a root, a key file and
 /// a `protect` path, and a second config declaring two keyring-keyed domains.
 struct World {
@@ -508,7 +517,8 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
 
 /// The `Read` and `Edit` denies Claude Code's settings carry for `path`.
 fn claude_denies(path: &str) -> Vec<String> {
-    let rooted = format!("//{}", path.trim_start_matches('/'));
+    // Claude Code spells every separator `/`, a Windows path's too.
+    let rooted = format!("//{}", path.replace('\\', "/").trim_start_matches('/'));
     ["Read", "Edit"]
         .iter()
         .flat_map(|tool| [format!("{tool}({rooted})"), format!("{tool}({rooted}/**)")])
@@ -683,6 +693,28 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
     assert!(hooks.iter().any(|hook| hook.contains("domain guard")));
     assert!(denies(&spied, "beta"));
 
+    // Sealed in alpha on native Windows: refused before spawn, for the
+    // sandbox Claude Code does not have there.
+    if NATIVE_WINDOWS {
+        std::fs::remove_file(&record).unwrap();
+        let refused = world.sealed_run(
+            "claude-code:cleared",
+            &[
+                ("ONEHARNESS_DOMAIN", "alpha"),
+                ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+                ("MOCK_SETTINGS_RECORD", record.to_str().unwrap()),
+            ],
+            &[],
+        );
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains(oneharness_core::domain::sandbox::CLAUDE_WINDOWS_REFUSAL),
+            "{refused:?}"
+        );
+        assert!(!record.exists(), "a refused sealed turn was spawned");
+        return;
+    }
     // Sealed in alpha: beta's paths and the guard, and none of alpha's.
     let sealed = settings(&world.sealed_run(
         "claude-code:cleared",
@@ -1470,6 +1502,11 @@ fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     );
 }
 
+/// Sealed inside the only declared domain, a turn is handed no deny rule and
+/// no domain guard: Claude Code's one settings document is its sandbox's
+/// alone. On native Windows, where the sealed turn is Codex's, its home holds
+/// no forbidding rules file, its argv no guard override, and its one hook is
+/// the allowlist guard its sandbox always carries.
 #[test]
 fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() {
     let world = World::new("none");
@@ -1484,6 +1521,34 @@ fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() 
         format!("{}{}", &config[..beta], &config[harness..]),
     )
     .unwrap();
+    if NATIVE_WINDOWS {
+        let record = world.path("sealed.jsonl");
+        let output = world.sealed_run(
+            "codex:cleared",
+            &[
+                ("ONEHARNESS_DOMAIN", "alpha"),
+                ("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check_always_200()),
+                ("MOCK_SEALED_RECORD", record.to_str().unwrap()),
+                ("MOCK_STDOUT", CODEX_TURN),
+            ],
+            &[],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let started: Vec<Value> = std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["argv"][0] != "login")
+            .collect();
+        assert_eq!(started.len(), 1, "{started:?}");
+        let argv = started[0]["argv"].to_string();
+        assert!(!argv.contains("hooks.PreToolUse"), "{argv}");
+        assert!(started[0]["config"].get("rules").is_none(), "{started:?}");
+        let hooks = started[0]["config"]["hooks.json"]["file"].as_str().unwrap();
+        assert!(hooks.contains("--format codex --allowlist"), "{hooks}");
+        assert!(!hooks.contains(&world.s("alpha")), "{hooks}");
+        return;
+    }
     let output = world.sealed_run(
         "claude-code:cleared",
         &[
@@ -1510,6 +1575,32 @@ fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() 
     assert_eq!(keys, ["permissions", "sandbox"], "{settings}");
     assert_eq!(settings["permissions"].get("deny"), None, "{settings}");
     assert!(!settings.to_string().contains("domain guard"), "{settings}");
+}
+
+/// A local stand-in for a provider's prompt-less key check that answers every
+/// request 200 for as long as the test process lives.
+fn key_check_always_200() -> String {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
 }
 
 #[test]

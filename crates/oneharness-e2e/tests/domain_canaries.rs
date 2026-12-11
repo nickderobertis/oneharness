@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts what the domain boundary lets out of a sealed run's transcript, so it needs a transcript holding a canary in each channel: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; the transcripts are captured Claude Code and Codex shapes, and `just skill-isolation` drives the real CLIs through the same sealed path.
 //! The shared boundary is observed as a consumer sees it: a real CLI, files,
 //! and an audited decrypt, with a distinct marker for each content channel.
 use oneharness_core::io::scratch::ScratchDir;

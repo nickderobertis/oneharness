@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts where a sealed run's failure, schema and fallback output is stored, which needs a harness that fails on demand: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; `just skill-isolation` drives the real CLIs through the same sealed path.
 //! Failure, fallback and schema content crosses only the encrypted boundary.
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};

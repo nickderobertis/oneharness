@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts oneharness's own billing gate (key selection, verification, refusal before spawn), with the harness only receiving the result: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; the paid `live-*` suites and `just skill-isolation` bill the real CLIs.
 //! Sealed billing gates driven through the real binary and subprocess responder.
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;

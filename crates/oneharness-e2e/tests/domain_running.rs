@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts the history CLI reading a sealed session while it is still running, which needs a turn held open on demand: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; on Windows a POSIX-shell stand-in plays Codex's login and `exec --json` stream, as the real CLI is proved by `just skill-isolation`.
 //! Library runs stay active while the real CLI decrypts their growing history.
 
 use oneharness_core::domain::{config::FileConfig, events::ActionEvent};

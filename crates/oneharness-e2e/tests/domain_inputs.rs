@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts where a sealed run's file-backed input and interrupt land in the live area, with the harness only as the vehicle: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; `just skill-isolation` drives the real CLIs through the same sealed path.
 //! What a sealed run is handed beside its prompt — a file-backed input, and a
 //! supervisor's interrupt — driven through the real binary over the mock harness.
 use oneharness_core::io::scratch::ScratchDir;

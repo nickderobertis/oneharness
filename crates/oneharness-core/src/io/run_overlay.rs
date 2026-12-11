@@ -833,6 +833,9 @@ mod tests {
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     }
 
+    // Linux only: it needs `/dev/full`, which macOS has no device for. The
+    // cleanup it drives is the same code on every Unix.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_thread_index_copy_that_fails_after_opening_its_destination_removes_it() {
         // The `-wal` destination is a link to `/dev/full`: `fs::copy` opens it

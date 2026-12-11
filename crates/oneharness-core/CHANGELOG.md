@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.40.0...oneharness-core-v0.40.1) - 2026-12-11
+
+### Fixed
+
+- *(codex)* keep the domain guard on app-server turns without the flag app-server refuses ([#1728](https://github.com/nickderobertis/oneharness/pull/1728))
+
 ## [0.40.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.39.1...oneharness-core-v0.40.0) - 2026-12-09
 
 ### Added

@@ -504,6 +504,16 @@ fn assert_codex_sealed_home(record: &Value) {
             "{hooks}"
         );
     }
+    // The guard's trust is persisted, keyed by the hooks file Codex reads, so
+    // a Codex given no trust flag (a person's own, in a session) runs it.
+    let source = Path::new(record["env"]["CODEX_HOME"].as_str().unwrap()).join("hooks.json");
+    let expected =
+        oneharness_core::domain::boundary::codex_hook_trust(&hooks, &source.to_string_lossy());
+    assert_eq!(expected.len(), 1, "{hooks}");
+    let state = config["hooks"]["state"].as_table().unwrap();
+    for (key, trust) in &expected {
+        assert_eq!(state.get(key), Some(trust), "{key} in {state}");
+    }
     // No grant rules file: a granted `prefix_rule` would run its command
     // outside the sandbox.
     assert!(record["config"].get("rules").is_none(), "{record}");

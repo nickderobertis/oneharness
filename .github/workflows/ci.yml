@@ -202,7 +202,7 @@ jobs:
       # and its allowlist. Claude Code's Linux sandbox needs bubblewrap and
       # socat; the namespaces were permitted above. On the Mac leg both CLIs
       # sandbox with Seatbelt, which ships with macOS, so only they install.
-      # llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] No external service is reached: both CLIs run against a scripted model on 127.0.0.1 with synthetic keys, so the journeys are deterministic and belong on the required Linux check; only npm installs reach the network (this step's, and the hook-trust journey's own install of the Codex release it is about), as the pinned-CLI verification above does.
+      # llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] No external service is reached: both CLIs run against a scripted model on 127.0.0.1 with synthetic keys, so the journeys are deterministic and belong on the required Linux and macOS checks; only npm installs reach the network (this step's, and the hook-trust journey's own install of the Codex release it is about), as the pinned-CLI verification above does.
       - name: Install the pinned Claude Code and Codex, bubblewrap and socat
         if: matrix.os == 'ubuntu-latest'
         run: |

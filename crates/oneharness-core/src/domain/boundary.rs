@@ -38,12 +38,24 @@ pub const SECURITY_SECRET_READS: [&str; 5] = [
     "export",
 ];
 
-/// Whether this platform's filesystems name a path case-insensitively by
-/// default — APFS on macOS and NTFS on Windows — so that `/D/PHI` reaches
-/// `/d/phi`. There the guard matches a guarded path, and the keyring lookup
-/// commands, in any letter case; on Linux it matches them exactly, as the
-/// filesystem does. A compile-time fact about the build, never a probe.
-pub const PATHS_CASE_INSENSITIVE: bool = cfg!(any(target_os = "macos", windows));
+/// How the guard matches a guarded path, and the keyring lookup commands,
+/// against a tool input's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathCase {
+    /// Byte for byte, as a case-sensitive filesystem names a path.
+    Exact,
+    /// In any letter case, as a case-insensitive filesystem names a path.
+    Insensitive,
+}
+
+/// How this platform's filesystems name a path by default: case-insensitively
+/// on APFS (macOS) and NTFS (Windows), so that `/D/PHI` reaches `/d/phi`, and
+/// exactly on Linux. A compile-time fact about the build, never a probe.
+pub const PLATFORM_PATH_CASE: PathCase = if cfg!(any(target_os = "macos", windows)) {
+    PathCase::Insensitive
+} else {
+    PathCase::Exact
+};
 
 /// One spelling of a guarded path: never empty, and free of control
 /// characters, so it is something a tool input can name and a rule can quote.
@@ -247,21 +259,22 @@ fn looks_up_only(text: &str, service: &KeyringService) -> bool {
 /// other domain's.
 #[must_use]
 pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
-    denies_folding(tool_input, domains, own, PATHS_CASE_INSENSITIVE)
+    denies_matching(tool_input, domains, own, PLATFORM_PATH_CASE)
 }
 
-/// [`denies`], with whether paths and lookup commands are matched in any
-/// letter case (`fold`) given rather than this platform's
-/// [`PATHS_CASE_INSENSITIVE`], so either platform's matching is testable on
-/// every build. The own domain's lookup exception is matched exactly either
-/// way: folding only ever denies more.
+/// [`denies`], with how paths and lookup commands are matched (`case`) given
+/// rather than this platform's [`PLATFORM_PATH_CASE`], so either platform's
+/// matching is testable on every build. The own domain's lookup exception is
+/// matched exactly either way: case-insensitive matching only ever denies
+/// more.
 #[must_use]
-pub fn denies_folding(
+pub fn denies_matching(
     tool_input: &Value,
     domains: &[Guarded],
     own: Option<&DomainName>,
-    fold: bool,
+    case: PathCase,
 ) -> bool {
+    let fold = case == PathCase::Insensitive;
     let mut texts = Vec::new();
     strings(tool_input, &mut texts);
     let service = |domain: &'_ Guarded| domain.keyring_service.clone();
@@ -871,19 +884,23 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                denies_folding(&call(command), &domains, own, true),
+                denies_matching(&call(command), &domains, own, PathCase::Insensitive),
                 folded_denied,
                 "folded: {command}"
             );
             assert_eq!(
-                denies_folding(&call(command), &domains, own, false),
+                denies_matching(&call(command), &domains, own, PathCase::Exact),
                 exact_denied,
                 "exact: {command}"
             );
         }
         assert_eq!(
-            PATHS_CASE_INSENSITIVE,
-            cfg!(any(target_os = "macos", windows))
+            PLATFORM_PATH_CASE,
+            if cfg!(any(target_os = "macos", windows)) {
+                PathCase::Insensitive
+            } else {
+                PathCase::Exact
+            }
         );
     }
 

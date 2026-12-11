@@ -1041,13 +1041,15 @@ fn run_inner(
                 "the `bypass` mode escapes the harness sandbox a sealed turn runs in",
             ));
         }
+        // A harness with no sandbox on this platform (Claude Code on native
+        // Windows), or a role argument that escapes its sandbox, is refused
+        // before anything spawns, exactly as `domain exec --harness` refuses.
         for id in &selected_ids {
             let mut role_args = cfg.args_for(id).to_vec();
             role_args.extend(args.passthrough.iter().cloned());
-            if let Some(escape) = crate::domain::sandbox::escape(&role_args) {
-                return Err(sealed_refusal(&format!(
-                    "`{id}` carries `{escape}`, which escapes the harness sandbox a sealed turn runs in"
-                )));
+            if let Some(why) = crate::domain::sandbox::sealed_refusal(id, &role_args, cfg!(windows))
+            {
+                return Err(sealed_refusal(&why));
             }
         }
     }
@@ -1818,11 +1820,18 @@ fn run_inner(
                     UnitGrant::SealedCodex { rules, .. } => rules.as_slice(),
                     _ => &[],
                 };
+                let role_args: Vec<String> = cfg
+                    .args_for(selected_id)
+                    .iter()
+                    .chain(&args.passthrough)
+                    .cloned()
+                    .collect();
                 crate::io::billing::seal_codex_home(
                     home,
                     sealed.live.path(),
                     &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
                     &[],
+                    crate::domain::sandbox::codex_windows_sandbox(&role_args),
                 )
                 .map_err(|_| sealed_error())?;
             }
@@ -7131,7 +7140,12 @@ fn plan_unit_grant(
             refusal,
         }
     })?;
-    let platform_reason = grant::platform_withheld_reason();
+    // A sealed Codex grant is its guard's, which Windows reads too.
+    let platform_reason = if policy == GrantPolicy::Sealed {
+        grant::sealed_platform_withheld_reason(spec.id)
+    } else {
+        grant::platform_withheld_reason()
+    };
     let planned = grant::plan(spec.id, &resolved, platform_reason.as_deref());
     // A sealed run applies its allowlist or does not run: a withheld grant is
     // refused, and a Codex grant is the guard's to enforce, never a rules file

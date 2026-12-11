@@ -210,9 +210,9 @@ pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathB
 }
 
 /// Give a sealed Codex home its sandbox (`workspace-write`, the live area its
-/// one writable root, no network, approval `never`) after its login was
-/// checked, and the guard hook `guard` that holds its shell commands to the
-/// run's grant.
+/// one writable root, no network, approval `never`, and on Windows the
+/// confined backend `windows` names) after its login was checked, and the
+/// guard hook `guard` that holds its shell commands to the run's grant.
 /// Each of `untrusted` is declared an untrusted Codex project: `codex exec`
 /// otherwise trusts its working directory itself and loads that project's
 /// `.codex/config.toml` (its MCP servers included), which a person's session
@@ -222,12 +222,17 @@ pub(crate) fn seal_codex_home(
     live: &std::path::Path,
     guard: &str,
     untrusted: &[std::path::PathBuf],
+    windows: crate::domain::sandbox::WindowsSandbox,
 ) -> std::io::Result<()> {
     let path = home.join("config.toml");
     let mut config: toml::Table = std::fs::read_to_string(&path)?
         .parse()
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-    crate::domain::sandbox::apply_codex_config(&mut config, &live.to_string_lossy());
+    crate::domain::sandbox::apply_codex_config_for(
+        &mut config,
+        &live.to_string_lossy(),
+        cfg!(windows).then_some(windows),
+    );
     for project in untrusted {
         let projects = config
             .entry("projects")

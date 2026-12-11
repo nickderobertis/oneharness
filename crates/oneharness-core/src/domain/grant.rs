@@ -41,8 +41,12 @@ impl ExecutablePath {
     /// `word` as an executable path, or `None` when it is not one.
     #[must_use]
     pub fn new(word: &str) -> Option<ExecutablePath> {
+        // A Windows path's separator is `\\`, which only POSIX shells read
+        // as an escape: there the sealed guard reads commands in a grammar
+        // that matches `\\` and `/` alike (`sandbox::CommandShell::Windows`).
+        let syntax = |c: char| SHELL_SYNTAX.contains(&c) && !(cfg!(windows) && c == '\\');
         let plain = !word.is_empty()
-            && !word.contains(SHELL_SYNTAX)
+            && !word.contains(syntax)
             && !word.contains(['*', '?', '['])
             && !word.chars().any(|c| c.is_whitespace() || c.is_control());
         (plain && std::path::Path::new(word).is_absolute())
@@ -569,6 +573,23 @@ pub fn platform_withheld_reason() -> Option<String> {
     None
 }
 
+/// Why a *sealed* turn of harness `id` (a base id) withholds the run-level
+/// allowlist on this platform, or `None` where it applies. A sealed Codex
+/// turn's grant is its domain guard's to enforce, not Codex's own rules, and
+/// the guard reads Windows commands in their own grammar
+/// (`sandbox::CommandShell::Windows`), so on Windows it applies to sealed
+/// Codex as on Linux and macOS: the `skill-isolation` journeys prove it
+/// against the real Codex on `check (windows-latest)`. Every other harness
+/// keeps [`platform_withheld_reason`]'s answer (a sealed Claude Code turn is
+/// refused on Windows before its grant is planned).
+#[must_use]
+pub fn sealed_platform_withheld_reason(id: &str) -> Option<String> {
+    if cfg!(windows) && id == CODEX {
+        return None;
+    }
+    platform_withheld_reason()
+}
+
 /// The diagnostic a run that withholds `resolved` on harness `id` (a base
 /// id) carries: the withheld rules, as written, and `reason`.
 #[must_use]
@@ -977,6 +998,19 @@ mod tests {
             .collect();
         let named = format!("that enforce it ({}, on {p});", enforcing.join(" and "));
         assert!(flat.contains(&named), "README no longer states: {named}");
+    }
+
+    #[test]
+    fn a_sealed_codex_grant_applies_wherever_its_guard_is_proven() {
+        assert_eq!(sealed_platform_withheld_reason(CODEX), None);
+        assert_eq!(
+            sealed_platform_withheld_reason(CLAUDE),
+            platform_withheld_reason()
+        );
+        assert_eq!(
+            sealed_platform_withheld_reason("opencode"),
+            platform_withheld_reason()
+        );
     }
 
     #[test]

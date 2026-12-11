@@ -100,6 +100,101 @@ pub const CODEX_SANDBOX_UNAVAILABLE: [&str; 3] = [
 /// (macos-latest)` by the same `skill-isolation` journey.
 pub const CODEX_SEATBELT_UNAVAILABLE: [&str; 1] = ["failed to prepare Seatbelt sandbox"];
 
+/// What Codex prints when its Windows sandbox cannot be prepared or started
+/// (codex-cli 0.172.0's win32 executable, read from its strings and its
+/// `codex-rs/sandboxing` and `windows-sandbox-rs` sources): the sandbox
+/// transform's own refusals for the restricted-token (`elevated`) and `mxc`
+/// backends, and the error line the sandbox wrapper process prints into a
+/// command's output when it could not start the command — as when the
+/// elevated backend's setup is missing (`sandbox setup required`) or was
+/// refused. Drift-gated against the installed release on `check
+/// (windows-latest)` by the same `skill-isolation` journey.
+pub const CODEX_WINDOWS_SANDBOX_UNAVAILABLE: [&str; 4] = [
+    "failed to prepare Windows sandbox",
+    "failed to prepare MXC sandbox",
+    "windows sandbox failed: ",
+    "Windows sandbox setup failed: ",
+];
+
+/// Why a sealed Claude Code turn is refused on native Windows, before
+/// anything is spawned: Claude Code ships no sandbox there (its commands run
+/// unsandboxed), so no turn of it could be confined to its live area.
+pub const CLAUDE_WINDOWS_REFUSAL: &str = "Claude Code offers no released sandbox on native \
+Windows, so a sealed turn cannot be confined there; use a sealed Codex profile, which runs in \
+Codex's Windows sandbox, or run Claude Code under WSL2";
+
+/// The Windows sandbox backend a sealed Codex turn runs in, as Codex's
+/// `[windows] sandbox` setting names it. Only the confined backends are
+/// here: `unelevated` (a restricted token with no network confinement) is an
+/// escape a sealed role or variant is refused for ([`escape`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowsSandbox {
+    /// Dedicated low-privilege sandbox users, ACLs and firewall egress rules,
+    /// after the host's administrator-approved setup. The default.
+    #[default]
+    Elevated,
+    /// Windows' own process containers, on the Windows 11 builds that ship
+    /// them; no administrator setup.
+    Mxc,
+}
+
+impl WindowsSandbox {
+    /// The value Codex's `[windows] sandbox` setting takes.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WindowsSandbox::Elevated => "elevated",
+            WindowsSandbox::Mxc => "mxc",
+        }
+    }
+}
+
+/// The Windows backend a sealed Codex turn whose role or variant carries
+/// `args` runs in: the last confined backend a `-c windows.sandbox=<value>`
+/// override names, else [`WindowsSandbox::Elevated`]. A backend that is not
+/// confined is never chosen here; [`escape`] refuses it first.
+#[must_use]
+pub fn codex_windows_sandbox(args: &[String]) -> WindowsSandbox {
+    let mut chosen = WindowsSandbox::default();
+    for (index, arg) in args.iter().enumerate() {
+        let config = match arg.as_str() {
+            "-c" | "--config" => args.get(index + 1).map(String::as_str),
+            other => other
+                .strip_prefix("--config=")
+                .or_else(|| other.strip_prefix("-c").filter(|rest| !rest.is_empty())),
+        };
+        if let Some((key, value)) = config.and_then(|config| config.split_once('=')) {
+            if config_segments(key) == ["windows", "sandbox"] {
+                match unquoted(value) {
+                    "elevated" => chosen = WindowsSandbox::Elevated,
+                    "mxc" => chosen = WindowsSandbox::Mxc,
+                    _ => {}
+                }
+            }
+        }
+    }
+    chosen
+}
+
+/// Why a sealed turn of harness `id` (`<base>[:<variant>]`) whose role or
+/// variant carries `args` is refused before anything is spawned, or `None`
+/// when it may run. `windows` is whether the turn would run on native Windows,
+/// where Claude Code has no sandbox ([`CLAUDE_WINDOWS_REFUSAL`]). Anywhere,
+/// an argument that escapes the harness's sandbox ([`escape`]) is refused,
+/// naming it. `run` and `domain exec --harness` both refuse by this, so a
+/// person's session and a run say the same thing.
+#[must_use]
+pub fn sealed_refusal(id: &str, args: &[String], windows: bool) -> Option<String> {
+    if windows && id.split(':').next() == Some("claude-code") {
+        return Some(format!("`{id}`: {CLAUDE_WINDOWS_REFUSAL}"));
+    }
+    escape(args).map(|escape| {
+        format!(
+            "`{id}` carries `{escape}`, which escapes the harness sandbox a sealed turn runs in"
+        )
+    })
+}
+
 /// Claude Code's sandbox and permission settings for a sealed turn whose one
 /// writable directory is `live`: the OS sandbox on (refusing to start
 /// without it), no command run outside it or approved by it alone, writes
@@ -281,13 +376,22 @@ pub const SEALED_TMP_OVERHEAD: usize = "/live/".len() + 16 + "/tmp".len();
 /// `live` path text is one string value, whatever characters it holds.
 #[must_use]
 pub fn codex_settings(live: &str) -> toml::Table {
+    codex_settings_for(live, None)
+}
+
+/// [`codex_settings`], with the Windows backend a turn on native Windows
+/// runs in (`windows`): Codex's `[windows] sandbox`, and no login shell (a
+/// PowerShell login shell loads the profile under the real user's Documents
+/// folder, which no routed variable moves). `None` off Windows.
+#[must_use]
+pub fn codex_settings_for(live: &str, windows: Option<WindowsSandbox>) -> toml::Table {
     let table = |entries: Vec<(&str, toml::Value)>| {
         entries
             .into_iter()
             .map(|(key, value)| (key.to_string(), value))
             .collect::<toml::Table>()
     };
-    table(vec![
+    let mut settings = table(vec![
         ("sandbox_mode", "workspace-write".into()),
         ("approval_policy", "never".into()),
         ("web_search", "disabled".into()),
@@ -304,7 +408,15 @@ pub fn codex_settings(live: &str) -> toml::Table {
             "features",
             toml::Value::Table(table(vec![("hooks", true.into())])),
         ),
-    ])
+    ]);
+    if let Some(backend) = windows {
+        settings.insert("allow_login_shell".into(), false.into());
+        settings.insert(
+            "windows".into(),
+            toml::Value::Table(table(vec![("sandbox", backend.as_str().into())])),
+        );
+    }
+    settings
 }
 
 /// [`codex_settings`] as the TOML document a `config.toml` holds.
@@ -317,6 +429,15 @@ pub fn codex_config(live: &str) -> String {
 /// settings merged in: each table key by key, so the home's own tables keep
 /// what they hold and the sandbox settings stay top-level keys.
 pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
+    apply_codex_config_for(config, live, None);
+}
+
+/// [`apply_codex_config`], with [`codex_settings_for`]'s Windows backend.
+pub fn apply_codex_config_for(
+    config: &mut toml::Table,
+    live: &str,
+    windows: Option<WindowsSandbox>,
+) {
     fn merge(into: &mut toml::Table, from: toml::Table) {
         for (key, value) in from {
             match (into.get_mut(&key), value) {
@@ -329,7 +450,7 @@ pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
             }
         }
     }
-    merge(config, codex_settings(live));
+    merge(config, codex_settings_for(live, windows));
 }
 
 /// Which `codex exec` invocation a sealed turn is.
@@ -442,9 +563,10 @@ pub fn escape(args: &[String]) -> Option<String> {
 }
 
 /// The Codex config tables a sealed turn's containment is made of: its
-/// sandbox and approval, the hooks its guard runs through, its MCP servers
-/// and tools, and the profiles any of those could be selected from.
-const CODEX_SEALED_KEYS: [&str; 10] = [
+/// sandbox and approval, its Windows backend, the hooks its guard runs
+/// through, its MCP servers and tools, and the profiles any of those could be
+/// selected from.
+const CODEX_SEALED_KEYS: [&str; 11] = [
     "sandbox_mode",
     "sandbox_workspace_write",
     "approval_policy",
@@ -455,6 +577,7 @@ const CODEX_SEALED_KEYS: [&str; 10] = [
     "tools",
     "profile",
     "profiles",
+    "windows",
 ];
 
 /// How a Codex `-c key=value` override escapes a sealed turn's sandbox, as the
@@ -464,13 +587,10 @@ const CODEX_SEALED_KEYS: [&str; 10] = [
 fn config_escape(override_: &str) -> Option<String> {
     let (key, value) = override_.split_once('=')?;
     let key = key.trim();
-    let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+    let value = unquoted(value);
     // A dotted key at any depth (`profiles.x.approvals_reviewer`) or quoted
     // segment is judged by every segment, so no spelling slips past.
-    let segments: Vec<&str> = key
-        .split('.')
-        .map(|segment| segment.trim().trim_matches(|c| c == '"' || c == '\''))
-        .collect();
+    let segments = config_segments(key);
     if segments.contains(&"approvals_reviewer") {
         return Some("approvals_reviewer".into());
     }
@@ -478,9 +598,25 @@ fn config_escape(override_: &str) -> Option<String> {
         ["sandbox_mode"] if matches!(value, "workspace-write" | "read-only") => None,
         ["web_search"] if value == "disabled" => None,
         ["web_search"] => Some(format!("web_search={value}")),
+        // Only the confined Windows backends: `unelevated` holds no network,
+        // and any other `windows` setting could loosen the one chosen.
+        ["windows", "sandbox"] if matches!(value, "elevated" | "mxc") => None,
         [root, ..] if CODEX_SEALED_KEYS.contains(root) => Some(format!("{key}={value}")),
         _ => None,
     }
+}
+
+/// A Codex `-c` override's key as its dotted segments, each unquoted.
+fn config_segments(key: &str) -> Vec<&str> {
+    key.trim()
+        .split('.')
+        .map(|segment| segment.trim().trim_matches(|c| c == '"' || c == '\''))
+        .collect()
+}
+
+/// A Codex `-c` override's value with its surrounding quotes removed.
+fn unquoted(value: &str) -> &str {
+    value.trim().trim_matches(|c| c == '"' || c == '\'')
 }
 
 /// Whether an argument mentioning `excludedCommands` is an inline settings
@@ -535,8 +671,8 @@ pub fn claude_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
 }
 
 /// Whether a finished Codex turn's output says its sandbox could not start:
-/// a marker of [`CODEX_SANDBOX_UNAVAILABLE`] or [`CODEX_SEATBELT_UNAVAILABLE`]
-/// on its stderr, in an `error` or `turn.failed` event, or in a command
+/// a marker of [`CODEX_SANDBOX_UNAVAILABLE`], [`CODEX_SEATBELT_UNAVAILABLE`]
+/// or [`CODEX_WINDOWS_SANDBOX_UNAVAILABLE`] on its stderr, in an `error` or `turn.failed` event, or in a command
 /// item's output, or a command's output line opening with
 /// [`SEATBELT_FAILED`]. An agent message quoting one is not a report.
 #[must_use]
@@ -545,6 +681,7 @@ pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
         CODEX_SANDBOX_UNAVAILABLE
             .iter()
             .chain(&CODEX_SEATBELT_UNAVAILABLE)
+            .chain(&CODEX_WINDOWS_SANDBOX_UNAVAILABLE)
             .any(|marker| text.contains(marker))
     };
     reported(stderr)
@@ -588,39 +725,217 @@ fn text_of(content: Option<&Value>) -> String {
     }
 }
 
+/// The command language a sealed turn's shell commands are read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandShell {
+    /// A POSIX shell, as Codex runs commands on Linux and macOS.
+    Posix,
+    /// Native Windows, where Codex runs a command in PowerShell by default
+    /// and the model may name `cmd` or a POSIX shell instead: a command is
+    /// read in a grammar every one of the three reads the same way.
+    Windows,
+}
+
+impl CommandShell {
+    /// The language commands are read in on this build: [`CommandShell::Windows`]
+    /// on Windows, [`CommandShell::Posix`] elsewhere. A compile-time fact
+    /// about the build, never a probe.
+    pub const HOST: CommandShell = if cfg!(windows) {
+        CommandShell::Windows
+    } else {
+        CommandShell::Posix
+    };
+}
+
 /// Whether every simple command of the shell `command` runs an executable a
-/// rule of `rules` grants, by the grant's exact-path matching.
-///
-/// Commands joined by `|`, `||`, `&&`, `;`, `&` or a newline are each checked;
-/// a command is granted when its first word is exactly a granted path, with
-/// no further word unless its rule takes arguments (`Bash(<abs>:*)`), and
-/// every word is literal text. Anything else is denied, whatever the
-/// executable: any word carrying a parameter, command, arithmetic or process
-/// expansion (`$X`, `${X@P}`, `$(…)`, a backquote, `<(…)`), an unquoted
-/// pattern, tilde or brace (`*`, `?`, `[…]`, `~`, `{a,b}`), a redirection
-/// (`<`, `>`), a subshell or group, `eval`, a shell given an option or no
-/// script (`sh -c`, `bash -s`), an assignment in command position, or an
-/// unclosed quote.
+/// rule of `rules` grants, by the grant's exact-path matching, read in this
+/// build's [`CommandShell::HOST`] language ([`shell_command_granted_in`]).
 #[must_use]
 pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
-    let Some(commands) = simple_commands(command) else {
+    shell_command_granted_in(CommandShell::HOST, command, rules)
+}
+
+/// Whether every simple command of `command`, read as `shell` reads it, runs
+/// an executable a rule of `rules` grants.
+///
+/// [`CommandShell::Posix`]: commands joined by `|`, `||`, `&&`, `;`, `&` or a
+/// newline are each checked; a command is granted when its first word is
+/// exactly a granted path, with no further word unless its rule takes
+/// arguments (`Bash(<abs>:*)`), and every word is literal text. Anything else
+/// is denied, whatever the executable: any word carrying a parameter,
+/// command, arithmetic or process expansion (`$X`, `${X@P}`, `$(…)`, a
+/// backquote, `<(…)`), an unquoted pattern, tilde or brace (`*`, `?`, `[…]`,
+/// `~`, `{a,b}`), a redirection (`<`, `>`), a subshell or group, `eval`, a
+/// shell given an option or no script (`sh -c`, `bash -s`), an assignment in
+/// command position, or an unclosed quote.
+///
+/// [`CommandShell::Windows`]: the same, with a granted path matched in any
+/// letter case and with `\` and `/` alike (`C:\Tools\x` is `c:/tools/x`),
+/// PowerShell's call operator `&` allowed before a literal executable, and
+/// anything PowerShell, `cmd` or a POSIX shell would read as more than
+/// literal words denied: a variable or substitution in any spelling (`$`,
+/// `%`, `!`, a backquote), a script block, subexpression, splat, array, type
+/// or redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a
+/// typographic quote PowerShell reads as a quote, `cmd`'s and PowerShell's
+/// string runners (`cmd`, `powershell`, `pwsh`, `Invoke-Expression`, `iex`),
+/// and inside a quoted word any character `cmd` would act on there.
+#[must_use]
+pub fn shell_command_granted_in(
+    shell: CommandShell,
+    command: &str,
+    rules: &[ResolvedRule],
+) -> bool {
+    let commands = match shell {
+        CommandShell::Posix => simple_commands(command),
+        CommandShell::Windows => windows_commands(command),
+    };
+    let Some(commands) = commands else {
         return false;
+    };
+    let same = |granted: &str, typed: &str| match shell {
+        CommandShell::Posix => granted == typed,
+        CommandShell::Windows => windows_path_key(granted) == windows_path_key(typed),
     };
     !commands.is_empty()
         && commands.iter().all(|words| {
             let Some((first, rest)) = words.split_first() else {
                 return false;
             };
-            if first.contains('=') || is_string_runner(first, rest) {
+            let runner = match shell {
+                CommandShell::Posix => is_string_runner(first, rest),
+                CommandShell::Windows => {
+                    is_windows_string_runner(first) || is_string_runner(&windows_stem(first), rest)
+                }
+            };
+            if first.contains('=') || runner {
                 return false;
             }
             rules.iter().any(|rule| match rule.kind() {
                 RuleKind::Executable { path, arguments } => {
-                    path.as_str() == first && (rest.is_empty() || *arguments == Arguments::Any)
+                    same(path.as_str(), first) && (rest.is_empty() || *arguments == Arguments::Any)
                 }
                 RuleKind::Other { .. } => false,
             })
         })
+}
+
+/// A Windows path as the filesystem compares it: in any letter case, with
+/// `\` and `/` alike.
+fn windows_path_key(path: &str) -> String {
+    path.to_lowercase().replace('\\', "/")
+}
+
+/// Whether `program` is one of Windows' own string runners, by its file name
+/// in any case and with or without an extension: `cmd` (`/c`, `/k`),
+/// PowerShell (`-Command`, `-EncodedCommand`, or a positional command) and
+/// PowerShell's `Invoke-Expression`. Each runs text the guard cannot read as
+/// the commands it is.
+fn is_windows_string_runner(program: &str) -> bool {
+    ["cmd", "powershell", "pwsh", "invoke-expression", "iex"]
+        .contains(&windows_stem(program).as_str())
+}
+
+/// A Windows program's file name in lower case, without the executable
+/// extension Windows would add (`C:\\Git\\bin\\Bash.EXE` is `bash`).
+fn windows_stem(program: &str) -> String {
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_lowercase();
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if ["exe", "com", "bat", "cmd"].contains(&extension) => {
+            stem.to_string()
+        }
+        _ => name,
+    }
+}
+
+/// A typographic quote, which PowerShell reads as the quote it resembles.
+fn typographic_quote(c: char) -> bool {
+    ('\u{2018}'..='\u{201e}').contains(&c)
+}
+
+/// `command` split into simple commands of literal words, read in the
+/// grammar [`CommandShell::Windows`] states, or `None` for anything else.
+fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
+    let mut commands: Vec<Vec<String>> = vec![Vec::new()];
+    let mut word: Option<String> = None;
+    let mut called = false;
+    let mut chars = command.chars().peekable();
+    let finish = |word: &mut Option<String>, commands: &mut Vec<Vec<String>>| {
+        if let Some(done) = word.take() {
+            commands.last_mut().expect("one command").push(done);
+        }
+    };
+    // What `cmd` acts on even inside quotes, and so what no quoted word may
+    // hold: its variables and escape, its operators, and the other quote.
+    let cmd_active = |c: char| "%!^&|<>".contains(c) || c.is_control() || typographic_quote(c);
+    while let Some(c) = chars.next() {
+        match c {
+            '$' | '`' | '%' | '!' | '^' | '@' | ',' | '(' | ')' | '{' | '}' | '[' | ']' | '<'
+            | '>' | '*' | '?' | '~' => return None,
+            c if typographic_quote(c) => return None,
+            '\'' => {
+                let current = word.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        // PowerShell's escaped quote inside a quoted word.
+                        '\'' if chars.peek() == Some(&'\'') => {
+                            chars.next();
+                            current.push('\'');
+                        }
+                        '\'' => break,
+                        '"' => return None,
+                        c if cmd_active(c) => return None,
+                        other => current.push(other),
+                    }
+                }
+            }
+            '"' => {
+                let current = word.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        // `""` is PowerShell's escaped quote and `\"` a
+                        // POSIX shell's: each reads the word another way.
+                        '"' if chars.peek() == Some(&'"') => return None,
+                        '"' => break,
+                        '\\' if chars.peek() == Some(&'"') => return None,
+                        '$' | '`' => return None,
+                        c if cmd_active(c) => return None,
+                        other => current.push(other),
+                    }
+                }
+            }
+            // PowerShell's call operator, once, before a command's first word.
+            '&' if word.is_none()
+                && commands.last().is_some_and(Vec::is_empty)
+                && chars.peek() != Some(&'&')
+                && !called =>
+            {
+                called = true;
+            }
+            '|' | '&' | ';' | '\n' => {
+                finish(&mut word, &mut commands);
+                if matches!(c, '|' | '&') && chars.peek() == Some(&c) {
+                    chars.next();
+                }
+                called = false;
+                commands.push(Vec::new());
+            }
+            ' ' | '\t' => finish(&mut word, &mut commands),
+            c if c.is_whitespace() || c.is_control() => return None,
+            other => word.get_or_insert_with(String::new).push(other),
+        }
+    }
+    finish(&mut word, &mut commands);
+    if commands.last().is_some_and(Vec::is_empty) {
+        commands.pop();
+    }
+    if commands.iter().any(Vec::is_empty) {
+        return None;
+    }
+    Some(commands)
 }
 
 /// `eval`, or a shell given anything but a literal script to run: text the
@@ -1113,5 +1428,247 @@ mod tests {
             ["-c", "sandbox_mode=workspace-write"]
         );
         assert!(codex_args(PermissionMode::ReadOnly, CodexTurn::Resumed).is_empty());
+    }
+
+    fn windows_rules(rules: &[&str]) -> Vec<ResolvedRule> {
+        let rules = resolve(
+            &rules
+                .iter()
+                .map(|rule| (*rule).to_string())
+                .collect::<Vec<_>>(),
+            PermissionMode::Default,
+            &|_| None,
+        )
+        .unwrap()
+        .rules()
+        .to_vec();
+        rules
+    }
+
+    /// The Windows grammar is pure text, so it is read the same on every
+    /// build; its rules are spelled as Windows absolute paths only where the
+    /// host's own `Path::is_absolute` would accept them.
+    fn windows_granted(command: &str) -> bool {
+        let rules = if cfg!(windows) {
+            windows_rules(&["Bash(C:/Tools/canary.exe:*)", "Bash(C:/Tools/bare.exe)"])
+        } else {
+            windows_rules(&["Bash(/Tools/canary.exe:*)", "Bash(/Tools/bare.exe)"])
+        };
+        let command = if cfg!(windows) {
+            command.to_string()
+        } else {
+            command
+                .replace("C:\\", "\\")
+                .replace("C:/", "/")
+                .replace("c:\\", "\\")
+        };
+        shell_command_granted_in(CommandShell::Windows, &command, &rules)
+    }
+
+    #[test]
+    fn a_windows_command_runs_a_granted_path_in_any_case_and_separator() {
+        for command in [
+            "C:\\Tools\\canary.exe",
+            "C:/Tools/canary.exe one",
+            "c:\\tools\\CANARY.EXE one",
+            "C:\\Tools/canary.exe 'quoted arg' \"double (x86) arg\"",
+            "& 'C:\\Tools\\canary.exe' one",
+            "& \"C:\\Tools\\canary.exe\" one",
+            "C:\\Tools\\canary.exe a; C:\\Tools\\canary.exe b",
+            "C:\\Tools\\canary.exe a && C:\\Tools\\canary.exe b || C:\\Tools\\bare.exe",
+            "C:\\Tools\\canary.exe a | C:\\Tools\\canary.exe b",
+            "C:\\Tools\\canary.exe 'it''s'",
+            "C:\\Tools\\canary.exe a\nC:\\Tools\\canary.exe b",
+            "C:\\Tools\\canary.exe --flag=x -n:y #comment",
+        ] {
+            assert!(windows_granted(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_windows_command_any_shell_would_read_as_more_is_denied() {
+        for command in [
+            "",
+            "C:\\Tools\\other.exe",
+            "C:\\Tools\\bare.exe arg",
+            "C:\\Tools\\canary.exe | C:\\Tools\\other.exe",
+            // Variables and substitutions, in PowerShell's, cmd's and a
+            // POSIX shell's spellings.
+            "C:\\Tools\\canary.exe $env:USERPROFILE",
+            "C:\\Tools\\canary.exe \"$HOME\"",
+            "C:\\Tools\\canary.exe $(Get-Content x)",
+            "C:\\Tools\\canary.exe %USERPROFILE%",
+            "C:\\Tools\\canary.exe !X!",
+            "C:\\Tools\\canary.exe `whoami`",
+            "C:\\Tools\\canary.exe \"a`nb\"",
+            // Script blocks, subexpressions, splats, arrays, types.
+            "& { C:\\Tools\\other.exe }",
+            "& $exe",
+            "& (Get-Command x)",
+            "C:\\Tools\\canary.exe @args",
+            "C:\\Tools\\canary.exe a,b",
+            "[Windows.Security.Credentials.PasswordVault]::new()",
+            "C:\\Tools\\canary.exe (C:\\Tools\\other.exe)",
+            // Redirections and cmd's escape.
+            "C:\\Tools\\canary.exe > out.txt",
+            "C:\\Tools\\canary.exe 2>&1",
+            "C:\\Tools\\canary.exe a^&b",
+            // cmd acts on these inside quotes.
+            "C:\\Tools\\canary.exe 'a & C:\\Tools\\other.exe'",
+            "C:\\Tools\\canary.exe \"a&b\"",
+            "C:\\Tools\\canary.exe 'a \" & b'",
+            "C:\\Tools\\canary.exe \"%TEMP%\"",
+            // Quotes read another way by another shell.
+            "C:\\Tools\\canary.exe \"a\"\"b\"",
+            "C:\\Tools\\canary.exe \"a\\\" b\"",
+            "C:\\Tools\\canary.exe \u{201c}a\u{201d}",
+            "C:\\Tools\\canary.exe 'unclosed",
+            // String runners, whatever their path or case.
+            "cmd /c C:\\Tools\\canary.exe",
+            "C:\\Windows\\System32\\CMD.EXE /c x",
+            "powershell -EncodedCommand ZQBjAGgAbwA=",
+            "pwsh -c x",
+            "iex 'C:\\Tools\\canary.exe'",
+            "Invoke-Expression x",
+            "& & C:\\Tools\\canary.exe",
+            "X=1 C:\\Tools\\canary.exe",
+            "C:\\Tools\\canary.exe *.txt",
+            "C:\\Tools\\canary.exe ~",
+            "C:\\Tools\\canary.exe\u{a0}x",
+            "C:\\Tools\\canary.exe;;C:\\Tools\\canary.exe",
+        ] {
+            assert!(!windows_granted(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn a_posix_shell_runner_is_named_by_its_windows_file_name_too() {
+        let rules = if cfg!(windows) {
+            windows_rules(&["Bash(C:/Git/bin/bash.exe:*)"])
+        } else {
+            windows_rules(&["Bash(/Git/bin/bash.exe:*)"])
+        };
+        let prefix = if cfg!(windows) { "C:" } else { "" };
+        let run = |args: &str| {
+            shell_command_granted_in(
+                CommandShell::Windows,
+                &format!("{prefix}\\Git\\bin\\BASH.EXE {args}"),
+                &rules,
+            )
+        };
+        assert!(run("script.sh"));
+        assert!(!run("-c 'C:/x'"));
+        assert!(!run(""));
+    }
+
+    #[test]
+    fn this_build_reads_commands_in_its_own_shell() {
+        assert_eq!(
+            CommandShell::HOST,
+            if cfg!(windows) {
+                CommandShell::Windows
+            } else {
+                CommandShell::Posix
+            }
+        );
+    }
+
+    #[test]
+    fn a_sealed_codex_turn_runs_in_the_confined_backend_its_role_names() {
+        let args = |args: &[&str]| {
+            args.iter()
+                .map(|arg| (*arg).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(codex_windows_sandbox(&[]), WindowsSandbox::Elevated);
+        assert_eq!(
+            codex_windows_sandbox(&args(&["-c", "windows.sandbox=\"mxc\""])),
+            WindowsSandbox::Mxc
+        );
+        assert_eq!(
+            codex_windows_sandbox(&args(&[
+                "--config=windows.sandbox=mxc",
+                "-c",
+                "windows.sandbox='elevated'"
+            ])),
+            WindowsSandbox::Elevated
+        );
+        for named in [
+            &["-c", "windows.sandbox=mxc"][..],
+            &["-cwindows.sandbox=elevated"],
+        ] {
+            assert_eq!(escape(&args(named)), None, "{named:?}");
+        }
+        for (named, escaped) in [
+            (
+                &["-c", "windows.sandbox=\"unelevated\""][..],
+                "windows.sandbox=unelevated",
+            ),
+            (
+                &["--config=windows.sandbox=unelevated"],
+                "windows.sandbox=unelevated",
+            ),
+            (
+                &["-c", "windows={sandbox=\"unelevated\"}"],
+                "windows={sandbox=\"unelevated\"}",
+            ),
+            (
+                &["-c", "windows.sandbox_private_desktop=false"],
+                "windows.sandbox_private_desktop=false",
+            ),
+        ] {
+            assert_eq!(escape(&args(named)).as_deref(), Some(escaped), "{named:?}");
+        }
+        assert_eq!(
+            sealed_refusal("codex:api", &args(&["-c", "windows.sandbox=unelevated"]), true).as_deref(),
+            Some("`codex:api` carries `windows.sandbox=unelevated`, which escapes the harness sandbox a sealed turn runs in")
+        );
+        assert_eq!(
+            sealed_refusal("codex:api", &args(&["-c", "windows.sandbox=mxc"]), true),
+            None
+        );
+    }
+
+    #[test]
+    fn a_sealed_claude_code_turn_is_refused_on_windows_alone() {
+        let refusal = sealed_refusal("claude-code:api", &[], true).unwrap();
+        assert!(refusal.starts_with("`claude-code:api`: Claude Code offers no released sandbox"));
+        assert!(refusal.contains("sealed Codex profile") && refusal.contains("WSL2"));
+        assert_eq!(sealed_refusal("claude-code:api", &[], false), None);
+        assert_eq!(sealed_refusal("codex", &[], true), None);
+    }
+
+    #[test]
+    fn a_windows_codex_home_names_its_backend_and_no_login_shell() {
+        let windows: toml::Table = codex_settings_for("C:/r/live/a", Some(WindowsSandbox::Mxc))
+            .to_string()
+            .parse()
+            .unwrap();
+        assert_eq!(windows["windows"]["sandbox"].as_str(), Some("mxc"));
+        assert_eq!(windows["allow_login_shell"].as_bool(), Some(false));
+        assert_eq!(
+            windows["sandbox_workspace_write"]["writable_roots"][0].as_str(),
+            Some("C:/r/live/a")
+        );
+        let mut home: toml::Table = "[windows]\nsandbox = \"unelevated\"\n".parse().unwrap();
+        apply_codex_config_for(&mut home, "C:/r/live/a", Some(WindowsSandbox::Elevated));
+        assert_eq!(home["windows"]["sandbox"].as_str(), Some("elevated"));
+        let elsewhere = codex_settings("/r/live/a");
+        assert!(!elsewhere.contains_key("windows") && !elsewhere.contains_key("allow_login_shell"));
+    }
+
+    #[test]
+    fn a_windows_sandbox_that_could_not_start_is_read_from_the_turns_output() {
+        for marker in CODEX_WINDOWS_SANDBOX_UNAVAILABLE {
+            let item = json!({"type": "item.completed", "item": {"type": "command_execution",
+                "aggregated_output": format!("{marker}sandbox setup required: marker missing")}});
+            assert!(codex_sandbox_unavailable(&item.to_string(), ""), "{marker}");
+            assert!(codex_sandbox_unavailable("", marker), "{marker}");
+            let message = json!({"type": "item.completed", "item": {"type": "agent_message", "text": marker}});
+            assert!(
+                !codex_sandbox_unavailable(&message.to_string(), ""),
+                "{marker}"
+            );
+        }
     }
 }

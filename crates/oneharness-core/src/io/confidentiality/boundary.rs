@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// control character is refused: a path the guard cannot place is a domain it
 /// would silently leave open.
 pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = home_dir();
     config
         .domains
         .iter()
@@ -80,11 +80,63 @@ fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
         spelled.push(path.to_str().ok_or(DomainError::Invalid)?.to_string());
         if let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) {
             let rest = rest.to_str().ok_or(DomainError::Invalid)?;
-            spelled.push(format!("~/{rest}"));
-            spelled.push(format!("$HOME/{rest}"));
+            for prefix in HOME_PREFIXES {
+                spelled.push(format!("{prefix}/{rest}"));
+            }
         }
     }
     Ok(spelled)
+}
+
+/// How a shell spells the home directory at the head of a path: a POSIX
+/// shell's `~` and `$HOME` everywhere, and on Windows also `cmd`'s
+/// `%USERPROFILE%` and PowerShell's `$env:USERPROFILE` (in either of its
+/// spellings). Windows matches each in any letter case and with either
+/// separator after it (`domain::boundary::PathCase::Windows`).
+const HOME_PREFIXES: &[&str] = if cfg!(windows) {
+    &[
+        "~",
+        "$HOME",
+        "${HOME}",
+        "%USERPROFILE%",
+        "$env:USERPROFILE",
+        "${env:USERPROFILE}",
+    ]
+} else {
+    &["~", "$HOME", "${HOME}"]
+};
+
+/// The home directory a tool input's home spellings name: `HOME`, else on
+/// Windows `USERPROFILE`, the profile Windows itself names.
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| std::env::var_os("USERPROFILE"))
+                .flatten()
+                .filter(|home| !home.is_empty())
+        })
+        .map(PathBuf::from)
+}
+
+/// `word` with a leading home spelling ([`HOME_PREFIXES`], then `/`, or on
+/// Windows `\\` and in any letter case) replaced by `home`.
+fn homed(word: &str, home: &Path) -> Option<PathBuf> {
+    HOME_PREFIXES.iter().find_map(|prefix| {
+        let head = word.get(..prefix.len())?;
+        let same = if cfg!(windows) {
+            head.eq_ignore_ascii_case(prefix)
+        } else {
+            head == *prefix
+        };
+        let rest = word[prefix.len()..].strip_prefix('/').or_else(|| {
+            cfg!(windows)
+                .then(|| word[prefix.len()..].strip_prefix('\\'))
+                .flatten()
+        })?;
+        same.then(|| home.join(rest))
+    })
 }
 
 /// `tool_input` beside the resolved spelling of each absolute path it names,
@@ -105,7 +157,7 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
             _ => {}
         }
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = home_dir();
     let mut found = Vec::new();
     texts(tool_input, &mut found);
     let mut resolved = Vec::new();
@@ -114,11 +166,7 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
             .split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c))
             .chain([text]);
         for word in words {
-            let homed = ["~/", "$HOME/", "${HOME}/"]
-                .iter()
-                .find_map(|prefix| word.strip_prefix(prefix))
-                .zip(home.as_deref())
-                .map(|(rest, home)| home.join(rest));
+            let homed = home.as_deref().and_then(|home| homed(word, home));
             let path = homed.unwrap_or_else(|| PathBuf::from(word));
             if !path.is_absolute() {
                 continue;
@@ -151,6 +199,69 @@ fn guard_executable(current: Option<PathBuf>, on_path: impl FnOnce() -> Option<P
         )
 }
 
+/// The shell a harness runs its hook command through: a POSIX shell, but
+/// for Codex on Windows, which runs it with `cmd /C` (codex-cli 0.172.0's
+/// `hooks` engine, `COMSPEC` else `cmd.exe`), where a single quote quotes
+/// nothing. Claude Code runs its hooks in a POSIX shell (Git Bash) there too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookShell {
+    Posix,
+    Cmd,
+}
+
+impl HookShell {
+    /// The shell harness `harness` (a base id) runs a hook command in here.
+    pub(crate) fn of(harness: &str) -> HookShell {
+        if cfg!(windows) && harness == "codex" {
+            HookShell::Cmd
+        } else {
+            HookShell::Posix
+        }
+    }
+
+    fn word(self, word: &str) -> String {
+        match self {
+            HookShell::Posix => shell_word(word),
+            HookShell::Cmd => cmd_word(word),
+        }
+    }
+}
+
+/// `word` as one word of a `cmd /C` command line, as the program it starts
+/// reads its arguments back (the C runtime's rules): plain text as it is,
+/// anything else in double quotes, where `cmd` acts on none of `&|<>()^`.
+/// A `"` is the C runtime's `\"`, and a run of backslashes before one is
+/// doubled; a path word never holds either.
+fn cmd_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/\\._-:+=@,".contains(&byte));
+    if plain {
+        return word.to_string();
+    }
+    let mut quoted = String::from('"');
+    let mut backslashes = 0;
+    for c in word.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            other => {
+                quoted.push_str(&"\\".repeat(backslashes));
+                quoted.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
 /// `word` as one POSIX shell word: a harness runs its hook command through a shell.
 fn shell_word(word: &str) -> String {
     let word = word.replace('\\', "/");
@@ -168,16 +279,16 @@ fn shell_word(word: &str) -> String {
 /// The guard hook's command line up to its `--format` value: the CLI,
 /// reloading exactly `config_files` (a sealed child's relocated home
 /// discovers none of them).
-pub(crate) fn guard_command(config_files: &[PathBuf]) -> String {
+pub(crate) fn guard_command(config_files: &[PathBuf], shell: HookShell) -> String {
     let executable = guard_executable(std::env::current_exe().ok(), || {
         which::which("oneharness").ok()
     });
-    let mut guard = format!("{} domain guard", shell_word(&executable));
+    let mut guard = format!("{} domain guard", shell.word(&executable));
     for file in config_files {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
         guard.push_str(&format!(
             " --config {}",
-            shell_word(&file.to_string_lossy())
+            shell.word(&file.to_string_lossy())
         ));
     }
     guard.push_str(" --format");
@@ -190,9 +301,10 @@ pub(crate) fn sealed_codex_guard(
     config_files: &[PathBuf],
     rules: &[crate::domain::grant::ResolvedRule],
 ) -> String {
-    let mut guard = format!("{} codex --allowlist", guard_command(config_files));
+    let shell = HookShell::of("codex");
+    let mut guard = format!("{} codex --allowlist", guard_command(config_files, shell));
     for rule in rules {
-        guard.push_str(&format!(" {}", shell_word(&rule.resolved())));
+        guard.push_str(&format!(" {}", shell.word(&rule.resolved())));
     }
     guard
 }
@@ -203,8 +315,8 @@ pub(crate) fn sealed_codex_guard(
 pub struct RunIsolation {
     domains: Vec<Guarded>,
     own: Option<DomainName>,
-    /// The guard's command line up to its `--format` value.
-    guard: String,
+    /// The files the guard reloads.
+    config_files: Vec<PathBuf>,
 }
 
 impl RunIsolation {
@@ -231,8 +343,17 @@ impl RunIsolation {
         Ok(Some(Self {
             domains,
             own: own.cloned(),
-            guard: guard_command(config_files),
+            config_files: config_files.to_vec(),
         }))
+    }
+
+    /// The guard's command line for harness `harness` (a base id), quoted
+    /// for the shell it runs hooks in, through its `--format` value.
+    fn guard(&self, harness: &str) -> String {
+        format!(
+            "{} {harness}",
+            guard_command(&self.config_files, HookShell::of(harness))
+        )
     }
 
     /// Claude Code's per-run `--settings` document.
@@ -241,7 +362,7 @@ impl RunIsolation {
         crate::domain::boundary::claude_settings(
             &self.domains,
             self.own.as_ref(),
-            &format!("{} claude-code", self.guard),
+            &self.guard("claude-code"),
         )
     }
 
@@ -257,14 +378,14 @@ impl RunIsolation {
     pub fn codex_hook_args(&self) -> [String; 2] {
         [
             "-c".to_string(),
-            crate::domain::boundary::codex_hook_override(&format!("{} codex", self.guard)),
+            crate::domain::boundary::codex_hook_override(&self.guard("codex")),
         ]
     }
 
     /// The overlay home's `hooks.json`, over the real home's own (`existing`).
     #[must_use]
     pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {
-        crate::domain::boundary::codex_hooks(existing, &format!("{} codex", self.guard))
+        crate::domain::boundary::codex_hooks(existing, &self.guard("codex"))
     }
 }
 
@@ -291,5 +412,30 @@ mod tests {
         assert_eq!(shell_word("C:\\bin\\oh.exe"), "C:/bin/oh.exe");
         assert_eq!(shell_word("/a dir/it's $HOME"), r"'/a dir/it'\''s $HOME'");
         assert_eq!(shell_word(""), "''");
+    }
+
+    /// A `cmd /C` word reads back, under the C runtime's argument rules, as
+    /// the word it was: `cmd` acts on nothing inside the quotes.
+    #[test]
+    fn a_cmd_hook_word_is_double_quoted_whenever_cmd_would_split_or_act_on_it() {
+        assert_eq!(cmd_word("C:\\bin\\oh.exe"), "C:\\bin\\oh.exe");
+        assert_eq!(cmd_word("Bash(C:/x:*)"), "\"Bash(C:/x:*)\"");
+        assert_eq!(
+            cmd_word("C:\\Program Files\\oh.exe"),
+            "\"C:\\Program Files\\oh.exe\""
+        );
+        assert_eq!(cmd_word("a & b"), "\"a & b\"");
+        assert_eq!(cmd_word("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(cmd_word("a dir\\"), "\"a dir\\\\\"");
+        assert_eq!(cmd_word(""), "\"\"");
+        assert_eq!(HookShell::of("claude-code"), HookShell::Posix);
+        assert_eq!(
+            HookShell::of("codex"),
+            if cfg!(windows) {
+                HookShell::Cmd
+            } else {
+                HookShell::Posix
+            }
+        );
     }
 }

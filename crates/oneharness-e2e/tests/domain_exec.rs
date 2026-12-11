@@ -34,6 +34,21 @@ fn record_env(to: &Path) -> String {
 const VERIFIED_ACCOUNT: &str =
     r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
 
+/// Native Windows, where a sealed Claude Code turn is refused before spawn
+/// (Claude Code has no sandbox there): the runs a command makes inside the
+/// domain are sealed Codex turns there, and a Claude Code session is refused.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The cleared variant the domain's sealed runs start.
+const VEHICLE: &str = if NATIVE_WINDOWS {
+    "codex:api-key"
+} else {
+    "claude-code:api-key"
+};
+
+/// A captured real `codex exec --json` turn billed by a stored API key.
+const CODEX_TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
+
 struct World {
     dir: ScratchDir,
 }
@@ -66,7 +81,7 @@ done"#,
             world.config(),
             format!(
                 r#"
-harnesses = ["claude-code:api-key"]
+harnesses = ["{vehicle}"]
 history = true
 history_dir = '{shared}'
 [domains.priv]
@@ -98,6 +113,7 @@ cleared_domains = ["priv"]
 [env]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
+                vehicle = VEHICLE,
                 shared = world.path("shared").display(),
                 root = world.root().display(),
                 key = world.path("key").display(),
@@ -221,6 +237,31 @@ LLVM_PROFILE_FILE = '{profile}'
     }
 }
 
+/// A local stand-in for the provider's prompt-less key check answering every
+/// request 200, for as long as the test process lives.
+fn key_check_always_200() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
+
 /// A local stand-in for the provider's prompt-less key check: it answers one
 /// request with `status`, or nothing listens at all when `status` is `None`.
 /// Returns the URL, and what the one request it served carried.
@@ -284,17 +325,24 @@ exit 7"#,
         ),
     );
     let nested_env = world.path("nested-env.json");
-    let output = world.exec(
-        &[],
-        &[&inner],
-        &[
+    let checked = key_check_always_200();
+    let mut envs = vec![
+        ("MOCK_ENV_FILE", nested_env.to_str().unwrap()),
+        ("CODEX_API_KEY", "scrubbed-marker"),
+        ("OPENAI_BASE_URL", "scrubbed-marker"),
+    ];
+    if NATIVE_WINDOWS {
+        envs.extend([
+            ("MOCK_STDOUT", CODEX_TURN),
+            ("ONEHARNESS_CODEX_KEY_CHECK_URL", checked.as_str()),
+        ]);
+    } else {
+        envs.extend([
             ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
             ("MOCK_STDOUT", transcript),
-            ("MOCK_ENV_FILE", nested_env.to_str().unwrap()),
-            ("CODEX_API_KEY", "scrubbed-marker"),
-            ("OPENAI_BASE_URL", "scrubbed-marker"),
-        ],
-    );
+        ]);
+    }
+    let output = world.exec(&[], &[&inner], &envs);
     // The command's own exit status is exec's.
     assert_eq!(output.status.code(), Some(7), "{output:?}");
 
@@ -327,7 +375,11 @@ exit 7"#,
         nested["_ONEHARNESS_DOMAIN_LIVE"],
         env["_ONEHARNESS_DOMAIN_LIVE"]
     );
-    assert_eq!(nested["ANTHROPIC_API_KEY"], "variant-key");
+    if NATIVE_WINDOWS {
+        assert_eq!(nested["OPENAI_API_KEY"], "openai-variant-key");
+    } else {
+        assert_eq!(nested["ANTHROPIC_API_KEY"], "variant-key");
+    }
     assert_eq!(world.lines("kept"), ["kept"]);
     // ...and exec removed it when the command exited.
     assert_eq!(world.live_areas(), 0);
@@ -487,6 +539,31 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
         ("CLAUDE_CODE_OAUTH_TOKEN", "scrubbed-marker"),
         ("ANTHROPIC_AUTH_TOKEN", "scrubbed-marker"),
     ];
+
+    // On native Windows a Claude Code session is refused before its billing
+    // is checked or the command starts, for the sandbox it does not have
+    // there; a variant the domain does not clear is still a usage error.
+    if NATIVE_WINDOWS {
+        let (url, _) = key_check(None);
+        let mut envs = ambient.to_vec();
+        envs.push(("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL", &url));
+        for variant in ["claude-code:api-key", "claude-code:keyless"] {
+            let refused = world.exec_in_area(&["--harness", variant], &[&claude], &envs);
+            assert_eq!(refused.status.code(), Some(2), "{variant}: {refused:?}");
+            assert!(
+                String::from_utf8_lossy(&refused.stderr)
+                    .contains(oneharness_core::domain::sandbox::CLAUDE_WINDOWS_REFUSAL),
+                "{variant}: {refused:?}"
+            );
+        }
+        for variant in ["claude-code:subscription", "claude-code:undeclared"] {
+            let refused = world.exec_in_area(&["--harness", variant], &[&claude], &envs);
+            assert_eq!(refused.status.code(), Some(2), "{variant}: {refused:?}");
+        }
+        assert!(!world.path("claude-env").exists());
+        assert_eq!(world.live_areas(), 0);
+        return;
+    }
 
     // The key check answers 200: the stand-in runs with the variant's key and
     // a configuration directory of its own.

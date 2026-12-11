@@ -3132,14 +3132,30 @@ fn run_controlled_turn(log_path: &str) -> ! {
 /// MOCK_SYSTEM_FILE_RECORD: what the native system file held while the harness ran.
 fn record_system_file(argv: &[String]) {
     if let Ok(record) = std::env::var("MOCK_SYSTEM_FILE_RECORD") {
-        let path = argv
+        // Claude Code's flag and file, or Codex's `-c model_instructions_file=`
+        // override, whose value is a TOML basic string.
+        let (flag, path) = argv
             .windows(2)
-            .find(|w| w[0] == "--append-system-prompt-file" || w[0] == "--system-prompt-file")
+            .find_map(|w| {
+                if w[0] == "--append-system-prompt-file" || w[0] == "--system-prompt-file" {
+                    return Some((w[0].clone(), w[1].clone()));
+                }
+                let value = w[1]
+                    .strip_prefix("model_instructions_file=")
+                    .filter(|_| w[0] == "-c")?;
+                let path = value
+                    .strip_prefix('"')
+                    .and_then(|value| value.strip_suffix('"'))
+                    .unwrap_or(value)
+                    .replace("\\\\", "\\")
+                    .replace("\\\"", "\"");
+                Some(("model_instructions_file".to_string(), path))
+            })
             .expect("native system file flag");
-        let contents = std::fs::read_to_string(&path[1]).expect("native system file contents");
+        let contents = std::fs::read_to_string(&path).expect("native system file contents");
         std::fs::write(
             record,
-            serde_json::json!({"flag": path[0], "path": path[1], "contents": contents}).to_string(),
+            serde_json::json!({"flag": flag, "path": path, "contents": contents}).to_string(),
         )
         .expect("record native system delivery");
     }

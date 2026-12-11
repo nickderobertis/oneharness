@@ -9,6 +9,73 @@ use std::process::Command;
 const VERIFIED_ACCOUNT: &str =
     r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
 
+/// Native Windows, where a sealed Claude Code turn is refused (it has no
+/// sandbox there): these journeys are about what a sealed run is handed, so
+/// there they seal a Codex turn instead.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The cleared variant a sealed run here starts.
+const VEHICLE: &str = if NATIVE_WINDOWS {
+    "codex:cleared"
+} else {
+    "claude-code:cleared"
+};
+
+/// A captured real `codex exec --json` turn billed by a stored API key.
+const CODEX_TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
+
+/// The environment a sealed [`VEHICLE`] turn answering `reply` runs under:
+/// its key, and the mock's turn.
+fn vehicle_turn(reply: &str) -> Vec<(&'static str, String)> {
+    if NATIVE_WINDOWS {
+        vec![
+            ("OPENAI_API_KEY", "synthetic-key".into()),
+            (
+                "MOCK_STDOUT",
+                CODEX_TURN.replace("\"text\":\"ok\"", &format!("\"text\":\"{reply}\"")),
+            ),
+        ]
+    } else {
+        vec![
+            ("ANTHROPIC_API_KEY", "synthetic-key".into()),
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT.into()),
+            (
+                "MOCK_STDOUT",
+                format!(r#"{{"type":"result","result":"{reply}"}}"#),
+            ),
+        ]
+    }
+}
+
+/// A local stand-in for a provider's prompt-less key check: every request
+/// answers 200. It lives as long as the test process.
+fn key_check() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+            }
+        });
+        url
+    })
+}
+
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
         .unwrap()
@@ -26,7 +93,9 @@ fn cli() -> Command {
             command.env_remove(key);
         }
     }
-    command.env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
+    command
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+        .env("ONEHARNESS_CODEX_KEY_CHECK_URL", key_check());
     command
 }
 
@@ -61,7 +130,7 @@ fn files(path: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// One sealed Claude Code profile whose every shared place is inside `dir`.
+/// One sealed [`VEHICLE`] profile whose every shared place is inside `dir`.
 struct Sealed {
     root: PathBuf,
     shared: PathBuf,
@@ -88,23 +157,28 @@ fn sealed(dir: &Path) -> Sealed {
         format!(
             r#"
 domain = "hidden"
-harnesses = ["claude-code:cleared"]
-history_dir = '{}'
-history_pointer_file = '{}'
+harnesses = ["{vehicle}"]
+history_dir = '{shared}'
+history_pointer_file = '{pointer}'
 [domains.hidden]
-root = '{}'
-key = {{ file = '{}' }}
+root = '{root}'
+key = {{ file = '{key}' }}
 billing = "api-key"
 [harness.claude-code.variant.cleared]
-bin = '{}'
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["hidden"]
+[harness.codex.variant.cleared]
+bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["hidden"]
 "#,
-            sealed.shared.display(),
-            sealed.pointer.display(),
-            sealed.root.display(),
-            key.display(),
-            binary("oneharness-mock-harness").display()
+            vehicle = VEHICLE,
+            shared = sealed.shared.display(),
+            pointer = sealed.pointer.display(),
+            root = sealed.root.display(),
+            key = key.display(),
+            mock = binary("oneharness-mock-harness").display()
         ),
     )
     .unwrap();
@@ -153,7 +227,9 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
     let host_tmp = scratch.join("host-tmp");
     std::fs::create_dir_all(&host_tmp).unwrap();
     // The host's temporary directory is the run's own to replace: it is set
-    // again inside the area, past the one `domain exec` routes there.
+    // again inside the area, past the one `domain exec` routes there. Codex
+    // takes a system text in a file only as its replacement
+    // (`model_instructions_file`); Claude Code appends one.
     let output = in_live_area(&sealed.config, "export TMPDIR=\"$0\"", &host_tmp)
         .args(["run", "--config"])
         .arg(&sealed.config)
@@ -163,14 +239,10 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
             "--prompt",
             "prompt-canary",
         ])
+        .args(NATIVE_WINDOWS.then_some("--replace-system"))
         .args(["--format", "json", "--timeout", "5"])
-        .env("ANTHROPIC_API_KEY", "synthetic-key")
-        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .envs(vehicle_turn("reply-canary"))
         .env("MOCK_SYSTEM_FILE_RECORD", &record)
-        .env(
-            "MOCK_STDOUT",
-            r#"{"type":"result","result":"reply-canary"}"#,
-        )
         .output()
         .unwrap();
     let outward = format!(
@@ -255,12 +327,7 @@ fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() 
             .args(["--prompt", "prompt-canary", "--format", "json"])
             .args(["--compact", "--timeout", "5"])
             .args(extra)
-            .env("ANTHROPIC_API_KEY", "synthetic-key")
-            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
-            .env(
-                "MOCK_STDOUT",
-                r#"{"type":"result","result":"reply-canary"}"#,
-            )
+            .envs(vehicle_turn("reply-canary"))
             .output()
             .unwrap();
         let outward = format!(

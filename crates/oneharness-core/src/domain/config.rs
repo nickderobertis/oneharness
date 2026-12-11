@@ -2728,7 +2728,10 @@ mod tests {
             "That containment is proven against the pinned real CLIs on Linux (bubblewrap) and \
              on macOS (Seatbelt)"
         ));
-        assert!(flat.contains("Windows is not yet proven."));
+        assert!(flat.contains(
+            "On native Windows the same is proven for Codex, in its confined `elevated` sandbox"
+        ));
+        assert!(flat.contains("### Native Windows"));
         assert!(include_str!("../../../../docs/contract.md").contains(DOMAIN_NAME_PATTERN));
         let contract = include_str!("../../../../docs/contract.md");
         assert!(contract.contains(&format!(

@@ -981,10 +981,10 @@ mod tests {
         let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
         let p = PROVEN_PLATFORM;
         for stated in [
-            format!("**It applies on {p} only; on Windows and every other platform every harness withholds it.**"),
-            format!("| Harness | run-level `allowed_tools` ({p}; every harness withholds it elsewhere) |"),
+            format!("**It applies on {p}, and for Codex on Windows; on Windows every other harness withholds it, and on every other platform every harness does.**"),
+            format!("| Harness | run-level `allowed_tools` ({p}, and Codex on Windows; withheld elsewhere) |"),
             format!("`--tools` gains `Bash` ({p}; withheld elsewhere) |"),
-            format!("adds one `prefix_rule` per rule ({p}; withheld elsewhere) |"),
+            format!("adds one `prefix_rule` per rule ({p}, and Windows; withheld elsewhere) |"),
             format!("The table below is the {p} behaviour."),
         ] {
             assert!(flat.contains(&stated), "README no longer states: {stated}");
@@ -1000,7 +1000,10 @@ mod tests {
             .filter(|spec| withheld_reason(spec.id).is_none())
             .map(|spec| readme_name(spec.id))
             .collect();
-        let named = format!("that enforce it ({}, on {p});", enforcing.join(" and "));
+        let named = format!(
+            "that enforce it ({} on {p}, and Codex on Windows);",
+            enforcing.join(" and ")
+        );
         assert!(flat.contains(&named), "README no longer states: {named}");
     }
 

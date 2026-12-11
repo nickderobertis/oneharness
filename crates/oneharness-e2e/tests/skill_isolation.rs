@@ -1161,9 +1161,12 @@ fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() 
 
 /// The hook trust a sealed Codex home persists for its guard
 /// (`boundary::codex_hook_trust`) is the trust the installed Codex computes
-/// itself: its own `app-server` lists the guard `trusted` under it, so a
-/// release that rekeys or rehashes hooks fails here, rather than a person's
-/// session whose Codex quietly skips the guard.
+/// itself: its own `app-server` lists the guard `trusted` under it, and every
+/// other handler shape the hash reads besides — a matcher or none, a timeout
+/// defaulted, raised to its floor or clamped to a short event's ceiling,
+/// `async` and `statusMessage` — so a release that rekeys or renormalizes
+/// hooks fails here, rather than a person's session whose Codex quietly skips
+/// the guard.
 #[test]
 #[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
 fn the_codex_hook_trust_oneharness_persists_is_the_installed_releases_own() {
@@ -1173,10 +1176,50 @@ fn the_codex_hook_trust_oneharness_persists_is_the_installed_releases_own() {
     let work = dir.join("work");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&work).unwrap();
-    let hooks = codex_hooks(
+    let mut hooks = codex_hooks(
         None,
         "'/opt/one harness' domain guard --format codex --allowlist 'Bash(/x:*)'",
     );
+    let shape = |command: &str, fields: Value| {
+        let mut handler = json!({"type": "command", "command": command});
+        handler
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        handler
+    };
+    let events = hooks["hooks"].as_object_mut().unwrap();
+    events["PreToolUse"].as_array_mut().unwrap().push(json!({
+        "matcher": "^Bash$",
+        "hooks": [shape("echo timed", json!({"timeout": 30, "statusMessage": "checking"}))],
+    }));
+    for (event, handlers) in [
+        (
+            "PostToolUse",
+            vec![shape("echo floor", json!({"timeout": 0, "async": false}))],
+        ),
+        (
+            "SessionEnd",
+            vec![
+                shape("echo short default", json!({})),
+                shape("echo short clamped", json!({"timeout": 60})),
+            ],
+        ),
+        (
+            "Stop",
+            vec![
+                shape("echo plain", json!({})),
+                shape("echo async", json!({"async": true})),
+            ],
+        ),
+    ] {
+        events.insert(event.into(), json!([{"hooks": handlers}]));
+    }
+    let expected = events
+        .values()
+        .flat_map(|groups| groups.as_array().unwrap())
+        .flat_map(|group| group["hooks"].as_array().unwrap())
+        .count();
     let source = home.join("hooks.json");
     let mut state = toml::Table::new();
     state.insert(
@@ -1227,19 +1270,22 @@ fn the_codex_hook_trust_oneharness_persists_is_the_installed_releases_own() {
     let listed = answer(2);
     let _ = server.kill();
     let _ = server.wait();
-    let guard: Vec<&Value> = listed["result"]["data"]
+    let listed_hooks: Vec<&Value> = listed["result"]["data"]
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|entry| entry["hooks"].as_array().into_iter().flatten())
-        .filter(|hook| {
-            hook["command"]
-                .as_str()
-                .is_some_and(|c| c.contains("domain guard"))
-        })
         .collect();
-    assert_eq!(guard.len(), 1, "{listed}");
-    assert_eq!(guard[0]["trustStatus"], "trusted", "{listed}");
+    assert_eq!(listed_hooks.len(), expected, "{listed}");
+    let guard = listed_hooks.iter().filter(|hook| {
+        hook["command"]
+            .as_str()
+            .is_some_and(|c| c.contains("domain guard"))
+    });
+    assert_eq!(guard.count(), 1, "{listed}");
+    for hook in listed_hooks {
+        assert_eq!(hook["trustStatus"], "trusted", "{hook}: {listed}");
+    }
 }
 
 /// The Claude Code executable the `claude` on `PATH` runs: the launcher

@@ -470,6 +470,30 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
         for no_secret in ["security list-keychains", "security find-certificate -a"] {
             assert!(!keyring(Some("alpha"), no_secret), "{format}: {no_secret}");
         }
+        // Where a command's name runs in any letter case (macOS, Windows), a
+        // recased secret read is denied, its own service's lookup included,
+        // since only the exact spelling is held as the own lookup; on Linux a
+        // recased name is no command and runs nothing.
+        let folding = cfg!(any(target_os = "macos", windows));
+        for recased in [
+            "SECURITY Find-Generic-Password -s svc-beta -w",
+            "Security DUMP-KEYCHAIN -d",
+            "SECURITY FIND-GENERIC-PASSWORD -s svc-alpha -w",
+            "Secret-Tool lookup service svc-beta",
+        ] {
+            assert_eq!(
+                keyring(Some("alpha"), recased),
+                folding,
+                "{format} inside alpha: {recased}"
+            );
+            assert_eq!(keyring(None, recased), folding, "{format}: {recased}");
+        }
+        // The exact own lookup is still held beside them.
+        let own = format!(
+            "{} -s svc-alpha -w",
+            "SECURITY FIND-GENERIC-PASSWORD".to_lowercase()
+        );
+        assert!(!keyring(Some("alpha"), &own), "{format}: {own}");
         // The one lookup stays the domain's own under whole-word quoting and
         // beside the lookup's other attributes and options.
         for held in [

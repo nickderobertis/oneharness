@@ -1144,11 +1144,14 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         world.records().is_empty(),
         "a Claude Code of unknown version was spawned"
     );
-    // Codex failing to prepare its Linux sandbox, by each of its own
-    // diagnostics.
-    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE {
+    // Codex failing to prepare its Linux or its macOS Seatbelt sandbox, by
+    // each of its own diagnostics.
+    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE
+        .iter()
+        .chain(&oneharness_core::domain::sandbox::CODEX_SEATBELT_UNAVAILABLE)
+    {
         let _ = std::fs::remove_file(world.record());
-        let stderr = format!("Error: {marker}: bwrap: setting up uid map\n");
+        let stderr = format!("Error: {marker}: setting up the sandbox\n");
         let codex = world.sealed_run(
             &["codex:api-key", "codex:later"],
             &[],
@@ -1178,6 +1181,32 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
             "codex command output",
             format!(
                 r#"{{"type":"item.completed","item":{{"type":"command_execution","aggregated_output":"{marker}: bwrap","exit_code":1}}}}"#
+            ),
+            "0",
+        ),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let codex = world.sealed_run(
+            &["codex:api-key", "codex:later"],
+            &[],
+            &[("MOCK_STDOUT", &stdout), ("MOCK_EXIT", exit)],
+        );
+        ended_sandbox(&codex, label);
+    }
+    // Codex's macOS Seatbelt preparation failure, in a failed turn's event or
+    // a command's output with the turn going on to exit 0: the sandbox's
+    // failure either way, and nothing later runs unsandboxed.
+    let seatbelt = oneharness_core::domain::sandbox::CODEX_SEATBELT_UNAVAILABLE[0];
+    for (label, stdout, exit) in [
+        (
+            "codex seatbelt turn.failed event",
+            format!(r#"{{"type":"turn.failed","error":{{"message":"{seatbelt}: profile"}}}}"#),
+            "1",
+        ),
+        (
+            "codex seatbelt command output",
+            format!(
+                r#"{{"type":"item.completed","item":{{"type":"command_execution","aggregated_output":"{seatbelt}: profile","exit_code":1}}}}"#
             ),
             "0",
         ),

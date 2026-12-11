@@ -219,11 +219,29 @@ impl HookShell {
         }
     }
 
-    fn word(self, word: &str) -> String {
+    fn word(self, word: &str) -> std::result::Result<String, Unquotable> {
         match self {
-            HookShell::Posix => shell_word(word),
+            HookShell::Posix => Ok(shell_word(word)),
             HookShell::Cmd => cmd_word(word),
         }
+    }
+}
+
+/// A hook word its shell cannot carry literally: `cmd` expands `%NAME%`
+/// before it reads any quoting, so a path holding `%` would reach the guard
+/// as some variable's value. Refused before anything spawns rather than
+/// handed to a hook that would load another configuration, or none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unquotable(String);
+
+impl std::fmt::Display for Unquotable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` holds `%`, which `cmd` expands inside any quoting, so the domain guard \
+             hook Codex runs on Windows cannot name it; move it to a path without `%`",
+            self.0
+        )
     }
 }
 
@@ -231,14 +249,18 @@ impl HookShell {
 /// reads its arguments back (the C runtime's rules): plain text as it is,
 /// anything else in double quotes, where `cmd` acts on none of `&|<>()^`.
 /// A `"` is the C runtime's `\"`, and a run of backslashes before one is
-/// doubled; a path word never holds either.
-fn cmd_word(word: &str) -> String {
+/// doubled; a path word never holds either. A word holding `%` is
+/// [`Unquotable`]: no quoting stops `cmd` expanding it.
+fn cmd_word(word: &str) -> std::result::Result<String, Unquotable> {
+    if word.contains('%') {
+        return Err(Unquotable(word.to_string()));
+    }
     let plain = !word.is_empty()
         && word
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"/\\._-:+=@,".contains(&byte));
     if plain {
-        return word.to_string();
+        return Ok(word.to_string());
     }
     let mut quoted = String::from('"');
     let mut backslashes = 0;
@@ -259,7 +281,7 @@ fn cmd_word(word: &str) -> String {
     }
     quoted.push_str(&"\\".repeat(backslashes * 2));
     quoted.push('"');
-    quoted
+    Ok(quoted)
 }
 
 /// `word` as one POSIX shell word: a harness runs its hook command through a shell.
@@ -278,35 +300,40 @@ fn shell_word(word: &str) -> String {
 
 /// The guard hook's command line up to its `--format` value: the CLI,
 /// reloading exactly `config_files` (a sealed child's relocated home
-/// discovers none of them).
-pub(crate) fn guard_command(config_files: &[PathBuf], shell: HookShell) -> String {
+/// discovers none of them). [`Unquotable`] where `shell` cannot carry the
+/// executable's or a file's path.
+pub(crate) fn guard_command(
+    config_files: &[PathBuf],
+    shell: HookShell,
+) -> std::result::Result<String, Unquotable> {
     let executable = guard_executable(std::env::current_exe().ok(), || {
         which::which("oneharness").ok()
     });
-    let mut guard = format!("{} domain guard", shell.word(&executable));
+    let mut guard = format!("{} domain guard", shell.word(&executable)?);
     for file in config_files {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
         guard.push_str(&format!(
             " --config {}",
-            shell.word(&file.to_string_lossy())
+            shell.word(&file.to_string_lossy())?
         ));
     }
     guard.push_str(" --format");
-    guard
+    Ok(guard)
 }
 
 /// A sealed Codex turn's guard: the domain boundary, and every shell command
 /// held to the executables `rules` (the run's resolved `allowed_tools`) grant.
+/// [`Unquotable`] where Codex's hook shell cannot carry a path or a rule.
 pub(crate) fn sealed_codex_guard(
     config_files: &[PathBuf],
     rules: &[crate::domain::grant::ResolvedRule],
-) -> String {
+) -> std::result::Result<String, Unquotable> {
     let shell = HookShell::of("codex");
-    let mut guard = format!("{} codex --allowlist", guard_command(config_files, shell));
+    let mut guard = format!("{} codex --allowlist", guard_command(config_files, shell)?);
     for rule in rules {
-        guard.push_str(&format!(" {}", shell.word(&rule.resolved())));
+        guard.push_str(&format!(" {}", shell.word(&rule.resolved())?));
     }
-    guard
+    Ok(guard)
 }
 
 /// What holds one run out of every declared domain but its own: the deny
@@ -315,8 +342,10 @@ pub(crate) fn sealed_codex_guard(
 pub struct RunIsolation {
     domains: Vec<Guarded>,
     own: Option<DomainName>,
-    /// The files the guard reloads.
-    config_files: Vec<PathBuf>,
+    /// The guard's command line for Claude Code and for Codex, each quoted
+    /// for the shell it runs hooks in, through its `--format` value.
+    claude_guard: String,
+    codex_guard: String,
 }
 
 impl RunIsolation {
@@ -327,7 +356,9 @@ impl RunIsolation {
     ///
     /// # Errors
     ///
-    /// A declared domain names a path [`guarded`] refuses.
+    /// A declared domain names a path [`guarded`] refuses, or the guard's
+    /// executable or a configuration file has a path Codex's hook shell
+    /// cannot carry (`%` on Windows).
     pub fn plan(
         config: &FileConfig,
         own: Option<&DomainName>,
@@ -340,20 +371,26 @@ impl RunIsolation {
         {
             return Ok(None);
         }
+        let guard = |harness: &str| {
+            guard_command(config_files, HookShell::of(harness))
+                .map(|command| format!("{command} {harness}"))
+                .map_err(|_| DomainError::Invalid)
+        };
         Ok(Some(Self {
             domains,
             own: own.cloned(),
-            config_files: config_files.to_vec(),
+            claude_guard: guard("claude-code")?,
+            codex_guard: guard("codex")?,
         }))
     }
 
-    /// The guard's command line for harness `harness` (a base id), quoted
-    /// for the shell it runs hooks in, through its `--format` value.
-    fn guard(&self, harness: &str) -> String {
-        format!(
-            "{} {harness}",
-            guard_command(&self.config_files, HookShell::of(harness))
-        )
+    /// The guard's command line for harness `harness` (a base id).
+    fn guard(&self, harness: &str) -> &str {
+        if harness == "codex" {
+            &self.codex_guard
+        } else {
+            &self.claude_guard
+        }
     }
 
     /// Claude Code's per-run `--settings` document.
@@ -362,7 +399,7 @@ impl RunIsolation {
         crate::domain::boundary::claude_settings(
             &self.domains,
             self.own.as_ref(),
-            &self.guard("claude-code"),
+            self.guard("claude-code"),
         )
     }
 
@@ -378,14 +415,14 @@ impl RunIsolation {
     pub fn codex_hook_args(&self) -> [String; 2] {
         [
             "-c".to_string(),
-            crate::domain::boundary::codex_hook_override(&self.guard("codex")),
+            crate::domain::boundary::codex_hook_override(self.guard("codex")),
         ]
     }
 
     /// The overlay home's `hooks.json`, over the real home's own (`existing`).
     #[must_use]
     pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {
-        crate::domain::boundary::codex_hooks(existing, &self.guard("codex"))
+        crate::domain::boundary::codex_hooks(existing, self.guard("codex"))
     }
 }
 
@@ -414,20 +451,43 @@ mod tests {
         assert_eq!(shell_word(""), "''");
     }
 
+    fn cmd_word_ok(word: &str) -> String {
+        cmd_word(word).unwrap()
+    }
+
+    /// A word holding `%` is refused on `cmd`, naming it, wherever it sits
+    /// in the guard's command line, and carried as it is in a POSIX shell.
+    #[test]
+    fn a_percent_word_is_refused_for_cmd_and_never_expanded() {
+        for word in ["C:\\a%USERPROFILE%\\x", "%", "Bash(C:/50%/x:*)"] {
+            let refused = cmd_word(word).unwrap_err();
+            assert_eq!(refused, Unquotable(word.to_string()));
+            assert!(refused.to_string().contains(word), "{refused}");
+        }
+        let config = [PathBuf::from("/cfg/100%PATH%/oneharness.toml")];
+        assert!(guard_command(&config, HookShell::Cmd)
+            .unwrap_err()
+            .to_string()
+            .contains("100%PATH%"));
+        assert!(guard_command(&config, HookShell::Posix)
+            .unwrap()
+            .contains("'/cfg/100%PATH%/oneharness.toml'"));
+    }
+
     /// A `cmd /C` word reads back, under the C runtime's argument rules, as
     /// the word it was: `cmd` acts on nothing inside the quotes.
     #[test]
     fn a_cmd_hook_word_is_double_quoted_whenever_cmd_would_split_or_act_on_it() {
-        assert_eq!(cmd_word("C:\\bin\\oh.exe"), "C:\\bin\\oh.exe");
-        assert_eq!(cmd_word("Bash(C:/x:*)"), "\"Bash(C:/x:*)\"");
+        assert_eq!(cmd_word_ok("C:\\bin\\oh.exe"), "C:\\bin\\oh.exe");
+        assert_eq!(cmd_word_ok("Bash(C:/x:*)"), "\"Bash(C:/x:*)\"");
         assert_eq!(
-            cmd_word("C:\\Program Files\\oh.exe"),
+            cmd_word_ok("C:\\Program Files\\oh.exe"),
             "\"C:\\Program Files\\oh.exe\""
         );
-        assert_eq!(cmd_word("a & b"), "\"a & b\"");
-        assert_eq!(cmd_word("say \"hi\""), "\"say \\\"hi\\\"\"");
-        assert_eq!(cmd_word("a dir\\"), "\"a dir\\\\\"");
-        assert_eq!(cmd_word(""), "\"\"");
+        assert_eq!(cmd_word_ok("a & b"), "\"a & b\"");
+        assert_eq!(cmd_word_ok("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(cmd_word_ok("a dir\\"), "\"a dir\\\\\"");
+        assert_eq!(cmd_word_ok(""), "\"\"");
         assert_eq!(HookShell::of("claude-code"), HookShell::Posix);
         assert_eq!(
             HookShell::of("codex"),

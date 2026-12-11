@@ -303,7 +303,7 @@ impl Domain {
             crate::io::billing::seal_codex_home(
                 &home,
                 live.path(),
-                &super::sealed_codex_guard(&[], rules),
+                &super::sealed_codex_guard(&[], rules).map_err(|_| DomainError::Invalid)?,
                 &untrusted,
                 crate::domain::sandbox::codex_windows_sandbox(
                     self.environment().args_for(harness.as_str()),

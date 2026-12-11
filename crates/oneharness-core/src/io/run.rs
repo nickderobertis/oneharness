@@ -859,8 +859,16 @@ fn run_inner(
         &config_files,
     )
     .map_err(|_| {
+        // A plan is refused for a domain path it cannot guard, or for a path
+        // Codex's hook shell cannot carry: name whichever it was.
+        let codex_shell = crate::io::confidentiality::HookShell::of("codex");
         OneharnessError::EnvConfigInvalid(
-            "a declared domain's root, key and protect paths must be absolute".to_string(),
+            match crate::io::confidentiality::guard_command(&config_files, codex_shell) {
+                Err(unquotable) => unquotable.to_string(),
+                Ok(_) => {
+                    "a declared domain's root, key and protect paths must be absolute".to_string()
+                }
+            },
         )
     })?;
     // A granted run killed before it could remove its overlay (SIGKILL) left
@@ -1815,10 +1823,14 @@ fn run_inner(
                     .chain(&args.passthrough)
                     .cloned()
                     .collect();
+                let guard = crate::io::confidentiality::sealed_codex_guard(&config_files, rules)
+                    .map_err(|unquotable| {
+                        OneharnessError::EnvConfigInvalid(format!("{SEALED_REFUSAL}{unquotable}"))
+                    })?;
                 crate::io::billing::seal_codex_home(
                     home,
                     sealed.live.path(),
-                    &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
+                    &guard,
                     &[],
                     crate::domain::sandbox::codex_windows_sandbox(&role_args),
                 )

@@ -38,9 +38,16 @@
 //! home to read each thread the run touched: finding no row, Codex locates the
 //! rollout under the real `sessions/` and writes the row with its real path.
 //!
-//! Compiled on Unix only: the grant is proven on Linux and macOS and withheld
-//! on Windows (`domain::grant::platform_withheld_reason`), so no Windows build
-//! ever opens an overlay.
+//! On Windows an entry is linked without the privilege a symbolic link there
+//! needs: a directory by a junction, which Codex writes through as it would a
+//! symlink, and a file by a hard link (a copy where the overlay and the home
+//! are on different volumes). Codex replaces `auth.json` by renaming a new
+//! file over it, which on a hard link replaces only the overlay's entry, so
+//! the login stays where it was until the sweep returns the new file to the
+//! real home, as it returns any file Codex created or replaced. On Windows an
+//! overlay is opened for an unsealed Codex run beside a declared domain (its
+//! guard); the run-level grant's rules file stays withheld there
+//! (`domain::grant::platform_withheld_reason`).
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -525,10 +532,11 @@ pub fn overlay_root() -> Option<PathBuf> {
     })
 }
 
+/// `dir`, created if missing, readable by its owner alone: mode 0700 on
+/// Unix, an owner-only protected DACL on Windows.
 fn create_private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    crate::io::confidentiality::restrict_to_owner(dir)
 }
 
 /// Reclaim every overlay whose run is gone.
@@ -658,8 +666,110 @@ fn dir_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
+}
+
+/// `link` made to reach `target` with no privilege: a junction to a
+/// directory, a hard link to a file, else a copy of it (a hard link cannot
+/// cross volumes).
+#[cfg(windows)]
+fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    if fs::metadata(target)?.is_dir() {
+        return junction(target, link);
+    }
+    fs::hard_link(target, link).or_else(|_| fs::copy(target, link).map(|_| ()))
+}
+
+/// Make `link` a new junction (an NTFS mount point) to the directory
+/// `target`, as `mklink /J` does: an empty directory given a mount-point
+/// reparse point whose substitute name is `\\??\\<absolute target>`.
+#[cfg(windows)]
+fn junction(target: &Path, link: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    // winioctl.h and winnt.h.
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_string());
+    let target = std::path::absolute(target)?;
+    let text = target
+        .to_str()
+        .ok_or_else(|| invalid("a junction target must be Unicode"))?;
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    if text.as_bytes().get(1) != Some(&b':') {
+        return Err(invalid("a junction targets a drive-letter path"));
+    }
+    let substitute: Vec<u16> = format!(r"\??\{text}").encode_utf16().collect();
+    let print: Vec<u16> = text.encode_utf16().collect();
+    let too_long = || invalid("a junction target is too long");
+    let substitute_bytes = u16::try_from(substitute.len() * 2).map_err(|_| too_long())?;
+    let print_bytes = u16::try_from(print.len() * 2).map_err(|_| too_long())?;
+    // The four offset and length fields, then both names, each terminated.
+    let data_len =
+        u16::try_from(8 + (substitute.len() + print.len() + 2) * 2).map_err(|_| too_long())?;
+    let mut buffer = Vec::with_capacity(8 + usize::from(data_len));
+    buffer.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    buffer.extend(data_len.to_le_bytes());
+    buffer.extend(0u16.to_le_bytes());
+    buffer.extend(0u16.to_le_bytes());
+    buffer.extend(substitute_bytes.to_le_bytes());
+    buffer.extend((substitute_bytes + 2).to_le_bytes());
+    buffer.extend(print_bytes.to_le_bytes());
+    for unit in substitute.iter().chain(&[0]).chain(&print).chain(&[0]) {
+        buffer.extend(unit.to_le_bytes());
+    }
+    let buffer_len = u32::try_from(buffer.len()).map_err(|_| too_long())?;
+    fs::create_dir(link)?;
+    let wide: Vec<u16> = link.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call;
+    // no security attributes or template handle are passed.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let error = io::Error::last_os_error();
+        let _ = fs::remove_dir(link);
+        return Err(error);
+    }
+    let mut returned = 0u32;
+    // SAFETY: `handle` is the directory opened above and still open; the
+    // input is `buffer`, `buffer_len` bytes long and alive for the call; no
+    // output buffer or overlapped structure is passed, and `returned` is a
+    // valid place for the byte count.
+    let set = unsafe {
+        DeviceIoControl(
+            handle,
+            FSCTL_SET_REPARSE_POINT,
+            buffer.as_ptr().cast(),
+            buffer_len,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    let error = (set == 0).then(io::Error::last_os_error);
+    // SAFETY: `handle` is open and closed exactly once, here.
+    unsafe { CloseHandle(handle) };
+    if let Some(error) = error {
+        let _ = fs::remove_dir(link);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Copy every thread-index file at `template`'s top level into `home`. A copy

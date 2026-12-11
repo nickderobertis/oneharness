@@ -50,12 +50,9 @@ pub mod registry;
 // caller reaches the same engine without a subprocess hop.
 pub mod run;
 pub mod runner;
-// The per-run overlay a run-level allowlist reaches a harness's home through.
-// Unix only: the grant applies on Linux and macOS
-// (`domain::grant::platform_withheld_reason`), and a declared domain's
-// isolation overlay reaches an unsealed Codex run on either; on Windows every
-// harness withholds the grant, so no overlay is built.
-#[cfg(unix)]
+// The per-run overlay a run-level allowlist and a declared domain's guard
+// reach a Codex home through, on every platform (`run_overlay`'s own docs say
+// how Windows links its entries).
 pub mod run_overlay;
 // A self-removing temp directory. Public because the three builds that need it
 // — this crate's unit tests, the binary crate's unit tests, and the

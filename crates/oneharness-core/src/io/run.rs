@@ -73,7 +73,6 @@ use crate::io::identity::{
 };
 use crate::io::lean as lean_io;
 use crate::io::model_catalog;
-#[cfg(unix)]
 use crate::io::run_overlay::{self, HelperLaunch, RunOverlay};
 use crate::io::runner::{self, Job, NextRun, Outcome, ProcessSupervisor, SpawnControls};
 use crate::io::server_pool;
@@ -868,7 +867,6 @@ fn run_inner(
     // the directory, and maybe its harness, behind with the owner lock
     // released. Every run that may spawn reclaims such orphans first; a live
     // run's overlay is locked and left alone. Only a Unix build ever makes one.
-    #[cfg(unix)]
     if !args.print_command {
         run_overlay::reclaim_orphans();
     }
@@ -1382,7 +1380,6 @@ fn run_inner(
     // Per unit beside it: the overlay a granted Codex unit runs through (with
     // what repairing the real home's thread index needs once the turn ends),
     // and the environment the overlay sets, which the result reports.
-    #[cfg(unix)]
     let mut unit_overlays: Vec<Option<UnitOverlay>> = Vec::with_capacity(units.len());
     let mut unit_overlay_env: Vec<std::collections::BTreeMap<String, String>> =
         Vec::with_capacity(units.len());
@@ -1669,13 +1666,10 @@ fn run_inner(
         // Codex takes the same isolation through a per-run overlay of its
         // home, which only some runs can be given — or, for an unsealed turn
         // that needs no overlay for a grant, through its argv alone.
-        #[cfg(unix)]
         let guard_on_argv = spec.id == "codex"
             && isolation.is_some()
             && sealed_codex_home.is_none()
             && unit_grant.codex_home().is_none();
-        #[cfg(not(unix))]
-        let guard_on_argv = false;
         let codex_isolation = match isolation.as_ref().filter(|_| spec.id == "codex") {
             None => None,
             Some(isolation) if sealed_codex_home.is_some() => {
@@ -1711,14 +1705,9 @@ fn run_inner(
                 }
             },
         };
-        #[cfg(not(unix))]
-        let _ = codex_isolation;
         // A sealed Codex home carries the guard hook itself, so its turn loads
         // hooks on any platform; elsewhere only an overlay's are.
         let sealed_codex = sealed_codex_home.is_some();
-        #[cfg(not(unix))]
-        let loads_hooks = sealed_codex || guard_on_argv;
-        #[cfg(unix)]
         let loads_hooks = sealed_codex || guard_on_argv || codex_isolation.is_some();
         if loads_hooks {
             // Codex loads a hooks file nobody has reviewed only when told to
@@ -1841,26 +1830,20 @@ fn run_inner(
         // A granted Codex turn runs on a home of its own, so a controlled one
         // starts its own app-server there: a pooled server's rules are its
         // home's, which would grant every lease or none.
-        #[cfg(unix)]
         let codex_overlay = CodexOverlayPlan::of(&unit_grant, codex_isolation).map(|mut plan| {
             if let Some(home) = &sealed_codex_home {
                 plan.real_home = home.clone();
             }
             plan
         });
-        #[cfg(unix)]
         let unit_app_server = if codex_overlay.is_some() {
             None
         } else {
             unit_app_server
         };
-        // Only a Unix build opens an overlay, the one thing that sets this; elsewhere
-        // every result reports the empty environment.
-        #[cfg(unix)]
+        // An overlay is the one thing that sets this; every other result
+        // reports the empty environment.
         let mut overlay_env = std::collections::BTreeMap::new();
-        #[cfg(not(unix))]
-        let overlay_env = std::collections::BTreeMap::new();
-        #[cfg(unix)]
         if codex_overlay.is_some() && args.print_command {
             overlay_env.insert(
                 "CODEX_HOME".to_string(),
@@ -1871,7 +1854,6 @@ fn run_inner(
                 run_overlay::PLANNED_OVERLAY.to_string(),
             );
         }
-        #[cfg(unix)]
         let mut unit_overlay: Option<UnitOverlay> = None;
 
         // Required skills join the unit's system text, so they ride the
@@ -2101,7 +2083,6 @@ fn run_inner(
             }
             // After the catalog: it is the real home's, shared with every
             // ungranted launch, never the overlay's.
-            #[cfg(unix)]
             if let Some(codex) = &codex_overlay {
                 let mut overlaid = open_codex_overlay(
                     codex,
@@ -2159,12 +2140,9 @@ fn run_inner(
         if spec.id == "codex" && jobs.len() > jobs_before {
             // An overlaid run's rollout is in the real home its `sessions/`
             // links to, which outlives the overlay.
-            #[cfg(unix)]
             let overlaid_home = unit_overlay
                 .as_ref()
                 .map(|overlaid| overlaid.real_home.clone());
-            #[cfg(not(unix))]
-            let overlaid_home: Option<PathBuf> = None;
             calls_plan.codex_home = overlaid_home.or_else(|| {
                 jobs.last().and_then(|job| {
                     lean_io::codex_home(&job.env, &job.env_remove, job.cwd.as_deref())
@@ -2184,7 +2162,6 @@ fn run_inner(
         control_prompts.push(unit_control_prompt);
         control_app_servers.push(unit_app_server);
         control_hook_trust.push(unit_hook_trust);
-        #[cfg(unix)]
         unit_overlays.push(unit_overlay);
         unit_overlay_env.push(overlay_env);
         unit_skills.push(skill_plan);
@@ -2636,7 +2613,6 @@ fn run_inner(
             record_skill_delivery(ledger, result, unit, args.print_command);
         }
     }
-    #[cfg(unix)]
     {
         for (result, overlaid) in results.iter_mut().zip(unit_overlays.iter_mut()) {
             if let Some(overlaid) = overlaid.take() {
@@ -6954,7 +6930,6 @@ enum UnitGrant {
     Unexpressible(lean::Diagnostic),
     /// Claude Code's `--allowedTools` entries. Like every applying variant,
     /// Unix only: on Windows the platform withholds the grant.
-    #[cfg(unix)]
     Claude {
         grant: grant::ClaudeGrant,
         statement: Option<String>,
@@ -6966,7 +6941,6 @@ enum UnitGrant {
         rules: Vec<grant::ResolvedRule>,
     },
     /// A Codex grant, applied through an overlay of `real_home`.
-    #[cfg(unix)]
     Codex {
         grant: grant::CodexGrant,
         statement: Option<String>,
@@ -7003,14 +6977,12 @@ fn hook_flags(spec: &HarnessSpec) -> Vec<&'static [&'static str]> {
 
 /// The per-run overlay of one Codex unit: the run-level grant's rules, a
 /// declared domain's isolation, or both, over one real home.
-#[cfg(unix)]
 struct CodexOverlayPlan<'a> {
     rules: String,
     real_home: PathBuf,
     isolation: Option<&'a crate::io::confidentiality::RunIsolation>,
 }
 
-#[cfg(unix)]
 impl<'a> CodexOverlayPlan<'a> {
     fn of(
         grant: &UnitGrant,
@@ -7042,7 +7014,6 @@ impl<'a> CodexOverlayPlan<'a> {
 impl UnitGrant {
     fn statement(&self) -> Option<&str> {
         match self {
-            #[cfg(unix)]
             UnitGrant::Claude { statement, .. } | UnitGrant::Codex { statement, .. } => {
                 statement.as_deref()
             }
@@ -7053,7 +7024,6 @@ impl UnitGrant {
 
     fn claude(&self) -> Option<&grant::ClaudeGrant> {
         match self {
-            #[cfg(unix)]
             UnitGrant::Claude { grant, .. } => Some(grant),
             _ => None,
         }
@@ -7062,7 +7032,6 @@ impl UnitGrant {
     fn diagnostics(&self) -> Vec<lean::Diagnostic> {
         match self {
             UnitGrant::Withheld(d) | UnitGrant::Unexpressible(d) => vec![d.clone()],
-            #[cfg(unix)]
             UnitGrant::Codex {
                 unmapped: Some(d), ..
             } => vec![d.clone()],
@@ -7071,7 +7040,6 @@ impl UnitGrant {
     }
 
     /// The real home a granted Codex unit's overlay links into.
-    #[cfg(unix)]
     fn codex_home(&self) -> Option<PathBuf> {
         match self {
             UnitGrant::Codex { real_home, .. } => Some(real_home.clone()),
@@ -7174,21 +7142,7 @@ fn plan_unit_grant(
         grant::GrantPlan::None => UnitGrant::None,
         grant::GrantPlan::Withheld(d) => UnitGrant::Withheld(d),
         grant::GrantPlan::Unexpressible(d) => UnitGrant::Unexpressible(d),
-        // Off Unix the platform's reason withholds every plan before one can
-        // apply (and on a Unix but Linux and macOS it does too), so the
-        // applying arms are compiled on Unix alone.
-        #[cfg(not(unix))]
-        grant::GrantPlan::Claude { .. } | grant::GrantPlan::Codex { .. } => {
-            let _ = (cwd, passthrough);
-            UnitGrant::Withheld(grant::withheld(
-                spec.id,
-                &resolved,
-                platform_reason.as_deref().unwrap_or_default(),
-            ))
-        }
-        #[cfg(unix)]
         grant::GrantPlan::Claude { grant, statement } => UnitGrant::Claude { grant, statement },
-        #[cfg(unix)]
         grant::GrantPlan::Codex {
             grant,
             statement,
@@ -7248,7 +7202,6 @@ fn unit_spawn_environment(
 
 /// The real home a Codex unit spawning with `env` can be given an overlay
 /// of, or why it cannot.
-#[cfg(unix)]
 fn codex_overlay_home_in(
     cfg: &crate::domain::config::FileConfig,
     selected_id: &str,
@@ -7285,23 +7238,6 @@ fn codex_isolation_home(
     cli_env: &[(String, String)],
     passthrough: &[String],
 ) -> Result<PathBuf, String> {
-    #[cfg(not(unix))]
-    {
-        let _ = (
-            unit_grant,
-            cfg,
-            spec,
-            mode,
-            project_start,
-            cwd,
-            lean_env,
-            cli_env,
-            passthrough,
-        );
-        let _ = selected_id;
-        Err(grant::platform_withheld_reason().unwrap_or_default())
-    }
-    #[cfg(unix)]
     {
         if let Some(real_home) = unit_grant.codex_home() {
             return Ok(real_home);
@@ -7331,7 +7267,6 @@ fn codex_isolation_home(
 /// value)`: the separate (`-c k=v`, `--config k=v`) and attached (`-ck=v`,
 /// `--config=k=v`) spellings Codex accepts, with whitespace around `=`
 /// trimmed and a quoted TOML string value unquoted.
-#[cfg(unix)]
 fn codex_config_overrides(args: &[String]) -> Vec<(String, String)> {
     let mut overrides = Vec::new();
     let mut args = args.iter();
@@ -7357,7 +7292,6 @@ fn codex_config_overrides(args: &[String]) -> Vec<(String, String)> {
 
 /// The real home this Codex run's grant can be applied through an overlay
 /// of, or why it cannot.
-#[cfg(unix)]
 fn codex_overlay_home<'a>(
     home: Option<&'a std::path::Path>,
     args: &[String],
@@ -7434,7 +7368,6 @@ fn codex_overlay_home<'a>(
 }
 
 /// A granted Codex unit's open overlay, with what finishing it needs.
-#[cfg(unix)]
 struct UnitOverlay {
     overlay: RunOverlay,
     home: PathBuf,
@@ -7452,7 +7385,6 @@ struct UnitOverlay {
     build: Duration,
 }
 
-#[cfg(unix)]
 impl UnitOverlay {
     fn launch_args() -> Vec<String> {
         [
@@ -7501,7 +7433,6 @@ impl UnitOverlay {
 
 /// Create a granted Codex unit's overlay: its home linking `real_home`, its
 /// per-run rules, and its own thread index seeded by `bin`.
-#[cfg(unix)]
 fn open_codex_overlay(
     plan: &CodexOverlayPlan<'_>,
     bin: &str,
@@ -7583,7 +7514,6 @@ fn open_codex_overlay(
     })
 }
 
-#[cfg(unix)]
 fn millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }

@@ -560,7 +560,12 @@ pub fn platform_withheld_reason() -> Option<String> {
     Some(format!(
         "the per-run allowlist is withheld on {PLATFORM}, where no test against a harness's real \
          CLI proves it applies to this run alone and nothing wider; it is proven on \
-         {PROVEN_PLATFORM} only"
+         {PROVEN_PLATFORM}{}",
+        if cfg!(windows) {
+            ", and for Codex on Windows"
+        } else {
+            " only"
+        }
     ))
 }
 
@@ -573,17 +578,16 @@ pub fn platform_withheld_reason() -> Option<String> {
     None
 }
 
-/// Why a *sealed* turn of harness `id` (a base id) withholds the run-level
-/// allowlist on this platform, or `None` where it applies. A sealed Codex
-/// turn's grant is its domain guard's to enforce, not Codex's own rules, and
-/// the guard reads Windows commands in their own grammar
-/// (`sandbox::CommandShell::Windows`), so on Windows it applies to sealed
-/// Codex as on Linux and macOS: the `skill-isolation` journeys prove it
-/// against the real Codex on `check (windows-latest)`. Every other harness
-/// keeps [`platform_withheld_reason`]'s answer (a sealed Claude Code turn is
-/// refused on Windows before its grant is planned).
+/// Why harness `id` (a base id) withholds the run-level allowlist on this
+/// platform, or `None` where it applies: [`platform_withheld_reason`]'s
+/// answer, but for Codex on Windows. There a sealed Codex turn's grant is its
+/// domain guard's, which reads Windows commands in their own grammar
+/// (`sandbox::CommandShell::Windows`), and an unsealed one's is the per-run
+/// overlay's rules file beside the same guard (`io::run_overlay`, junctions
+/// and hard links on Windows); the `skill-isolation` journeys prove the
+/// sealed grant against the real Codex on `check (windows-latest)`.
 #[must_use]
-pub fn sealed_platform_withheld_reason(id: &str) -> Option<String> {
+pub fn platform_withheld_reason_for(id: &str) -> Option<String> {
     if cfg!(windows) && id == CODEX {
         return None;
     }
@@ -1001,14 +1005,14 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_codex_grant_applies_wherever_its_guard_is_proven() {
-        assert_eq!(sealed_platform_withheld_reason(CODEX), None);
+    fn a_codex_grant_applies_wherever_its_guard_is_proven() {
+        assert_eq!(platform_withheld_reason_for(CODEX), None);
         assert_eq!(
-            sealed_platform_withheld_reason(CLAUDE),
+            platform_withheld_reason_for(CLAUDE),
             platform_withheld_reason()
         );
         assert_eq!(
-            sealed_platform_withheld_reason("opencode"),
+            platform_withheld_reason_for("opencode"),
             platform_withheld_reason()
         );
     }

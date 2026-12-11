@@ -48,8 +48,11 @@ fn withholding() -> Vec<&'static str> {
     HARNESSES
         .into_iter()
         .filter(|id| {
-            !cfg!(any(target_os = "linux", target_os = "macos"))
-                || !matches!(*id, "claude-code" | "codex")
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
+                !matches!(*id, "claude-code" | "codex")
+            } else {
+                !(cfg!(windows) && *id == "codex")
+            }
         })
         .collect()
 }

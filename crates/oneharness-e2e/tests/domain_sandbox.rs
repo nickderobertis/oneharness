@@ -831,10 +831,12 @@ fn a_sealed_claude_code_or_unelevated_codex_run_is_refused_before_spawn() {
 /// on Linux and macOS Claude Code is started in `dontAsk` with exactly the
 /// resolved rules as `--allowedTools`, and Codex on a per-run overlay whose
 /// rules allow exactly the granted executable and whose hooks carry the
-/// domain guard, and no withheld diagnostic is printed; on Windows the run
-/// goes ahead with the grant dropped, its report naming the withheld rules.
+/// domain guard, and no withheld diagnostic is printed. On Windows Codex is
+/// handed the same overlay (its entries junctions and hard links), and a
+/// Claude Code run goes ahead with the grant dropped, its report naming the
+/// withheld rules.
 #[test]
-fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagnostic_elsewhere() {
+fn an_unsealed_runs_grant_is_applied_where_proven_and_dropped_with_a_diagnostic_elsewhere() {
     let world = World::new("unsealed-grant");
     let canary = if NATIVE_WINDOWS {
         format!("C:{CANARY}")
@@ -890,7 +892,9 @@ fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagn
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
         let record = &records[0];
         let argv = record["argv"].as_array().unwrap();
-        if !GRANTED {
+        // Codex holds its grant on Windows too (its per-run overlay's rules
+        // beside the guard); every other harness drops it there.
+        if !GRANTED && !harness.starts_with("codex") {
             assert_eq!(withheld.len(), 1, "{harness}: {withheld:?}");
             let message = withheld[0]["message"].as_str().unwrap();
             assert!(
@@ -924,10 +928,14 @@ fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagn
             .filter(|line| line.contains("decision=\"allow\""))
             .collect();
         assert_eq!(allowed.len(), 1, "{rules}");
-        assert!(allowed[0].contains(&format!("[\"{canary}\"]")), "{rules}");
-        let root = world.root().display().to_string();
+        let quoted = |text: &str| Value::String(text.to_string()).to_string();
         assert!(
-            rules.contains(&format!("\"{root}\"], decision=\"forbidden\")")),
+            allowed[0].contains(&format!("[{}]", quoted(&canary))),
+            "{rules}"
+        );
+        let root = quoted(&world.root().display().to_string());
+        assert!(
+            rules.contains(&format!("{root}], decision=\"forbidden\")")),
             "{rules}"
         );
         let hooks = config["hooks.json"]["file"]

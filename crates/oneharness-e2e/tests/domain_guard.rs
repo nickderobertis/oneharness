@@ -154,6 +154,8 @@ LLVM_PROFILE_FILE = '{profile}'
             .env("ONEHARNESS_CONFIG", self.path("user.toml"))
             .env("HOME", self.path("home"))
             .env("XDG_STATE_HOME", self.path("state"))
+            // Windows' per-user state directory, where a run overlay is made.
+            .env("LOCALAPPDATA", self.path("state"))
             .env("CODEX_HOME", self.path("codex-home"))
             .current_dir(self.path("project"));
         command
@@ -743,9 +745,14 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         .contains("domain guard"));
 }
 
+/// `text` as a rules file's `prefix_rule` spells a token: a JSON string,
+/// whose escapes a Windows path's backslashes need.
+fn quoted(text: &str) -> String {
+    Value::String(text.to_string()).to_string()
+}
+
 /// The guard an unsealed Codex argv carries as a `-c hooks.PreToolUse=`
 /// override, if any: its one hook command.
-#[cfg(unix)] // item 4 lifts this: its callers are the overlay and control journeys.
 fn argv_guard(argv: &str) -> Option<String> {
     let value = argv
         .lines()
@@ -758,7 +765,6 @@ fn argv_guard(argv: &str) -> Option<String> {
 }
 
 // llmlint: ignore-block[e2e_not_mocked] Beyond `mock_bin`'s seam, the double loads Codex's hook layers and refuses `app-server`'s hook-trust flag as 0.159.2 does; real Codex is the skill-isolation real-Codex journey.
-#[cfg(unix)] // item 4 lifts this: the per-run Codex overlay is Unix's alone.
 #[test]
 fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     let world = World::new("codex");
@@ -852,16 +858,16 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
         .unwrap();
     assert!(
         rules.contains(&format!(
-            "{}\"], decision=\"allow\"",
-            world.s("bin/granted")
+            "{}], decision=\"allow\"",
+            quoted(&world.s("bin/granted"))
         )),
         "{rules}"
     );
     for name in ["alpha", "beta"] {
         for suffix in ["", ".key", "-protected"] {
-            let path = world.s(&format!("{name}{suffix}"));
+            let path = quoted(&world.s(&format!("{name}{suffix}")));
             assert!(
-                rules.contains(&format!("\"{path}\"], decision=\"forbidden\")")),
+                rules.contains(&format!("{path}], decision=\"forbidden\")")),
                 "{path} is not forbidden in:\n{rules}"
             );
         }
@@ -950,23 +956,38 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
         overlay.starts_with(alpha_root.to_str().unwrap()) && overlay.contains("run-overlay"),
         "{overlay}"
     );
-    // The overlay links the sealed home's login, never the user's own.
-    let login = home["entries"]["auth.json"]["link"].as_str().unwrap();
-    assert!(
-        login.starts_with(alpha_root.join("live").to_str().unwrap()),
-        "{login}"
-    );
+    // The overlay links the sealed home's login, never the user's own: a
+    // link into the live area, or on Windows a hard link of the sealed
+    // home's own file (every directory link there still a junction into it).
+    let entries = home["entries"].as_object().unwrap();
+    if cfg!(windows) {
+        assert!(entries["auth.json"].get("file").is_some(), "{home}");
+        for (name, entry) in entries {
+            if let Some(target) = entry.get("link").and_then(Value::as_str) {
+                assert!(
+                    target.contains(alpha_root.join("live").to_str().unwrap()),
+                    "{name} -> {target}"
+                );
+            }
+        }
+    } else {
+        let login = entries["auth.json"]["link"].as_str().unwrap();
+        assert!(
+            login.starts_with(alpha_root.join("live").to_str().unwrap()),
+            "{login}"
+        );
+    }
     let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
         .as_str()
         .unwrap();
     for suffix in ["", ".key", "-protected"] {
-        let beta = world.s(&format!("beta{suffix}"));
+        let beta = quoted(&world.s(&format!("beta{suffix}")));
         assert!(
-            rules.contains(&format!("\"{beta}\"], decision=\"forbidden\")")),
+            rules.contains(&format!("{beta}], decision=\"forbidden\")")),
             "{rules}"
         );
-        let alpha = world.s(&format!("alpha{suffix}"));
-        assert!(!rules.contains(&format!("\"{alpha}\"]")), "{rules}");
+        let alpha = quoted(&world.s(&format!("alpha{suffix}")));
+        assert!(!rules.contains(&format!("{alpha}]")), "{rules}");
     }
     let hooks: Value =
         serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
@@ -990,7 +1011,7 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
 // llmlint: ignore-end[e2e_not_mocked]
 
 /// The shell calls a mocked Codex turn logged, one JSON value each.
-#[cfg(unix)] // item 4 lifts this: its callers are the overlay and control journeys.
+#[cfg(unix)] // Its one caller drives `--control`, whose socket is Unix's alone.
 fn shell_log(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -1007,7 +1028,10 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
 /// Each completes an ordinary operation on its own home's login, is denied
 /// every read of the domain's root, key file and protect paths and every
 /// retrieval of a domain's keyring key, and keeps its transcript at home.
-#[cfg(unix)] // item 4 lifts this: the per-run Codex overlay is Unix's alone.
+// Unix alone: half of it is a `--control` turn, whose socket is served on
+// Unix only (out of scope by ruling a0 item 3); the overlay it also drives
+// is proven on every platform by the journey above.
+#[cfg(unix)]
 #[test]
 fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exec() {
     let world = World::new("own-home");
@@ -1355,7 +1379,6 @@ fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
 
 /// A local stand-in for OpenAI's prompt-less key check, answering its one
 /// request 200; joining it returns that request, lowercased.
-#[cfg(unix)] // item 4 lifts this: its callers are the overlay journeys.
 fn key_check_answering_200() -> (String, std::thread::JoinHandle<String>) {
     use std::io::Read;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1467,7 +1490,6 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
 }
 
 /// The library's overlay, as an embedder building its own Codex run holds it.
-#[cfg(unix)] // item 4 lifts this: `io::run_overlay` is Unix's alone.
 #[test]
 fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     use oneharness_core::io::run_overlay::RunOverlay;

@@ -249,7 +249,7 @@ impl Domain {
         .map_err(|_| ExecError::Allowlist)?;
         // The session applies the allowlist exactly where `run` would for
         // the same harness, and, being sealed, refuses where `run` refuses.
-        let platform = crate::domain::grant::sealed_platform_withheld_reason(base);
+        let platform = crate::domain::grant::platform_withheld_reason_for(base);
         if let crate::domain::grant::GrantPlan::Withheld(diagnostic) =
             crate::domain::grant::plan(base, &resolved, platform.as_deref())
         {

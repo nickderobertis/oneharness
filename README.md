@@ -1661,11 +1661,11 @@ invalidating earlier ones):
 
   | harness | events via | `events_source` | `skills_invoked` |
   |---------|------------|-----------------|------------------|
-  | `opencode` | `json` (default) | `json:opencode-parts` | — (null) |
-  | `cursor` | `stream-json` (default) | `stream-json:cursor-tool-calls` | — (null) |
+  | `opencode` | `json` (default) | `json:opencode-parts` | reported |
+  | `cursor` | `stream-json` (default) | `stream-json:cursor-tool-calls` | reported |
   | `claude-code` | `--events` → `stream-json` (adds the required `--verbose`, and `--include-partial-messages` for per-call usage) | `stream-json:content-blocks` | reported |
   | `codex` | `exec --json` (default; `--events` needs no upgrade) | `json:codex-items` | reported |
-  | `qwen` | `--events` → `--output-format stream-json` | `stream-json:content-blocks` | — (null) |
+  | `qwen` | `--events` → `--output-format stream-json` | `stream-json:content-blocks` | reported |
   | `goose`, `crush`, `copilot` | no machine-readable transcript headlessly | — (null) | — (null) |
 
   <!-- llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate] -->
@@ -1705,13 +1705,13 @@ invalidating earlier ones):
   transcript oneharness reads (`events_source` is `null`), or when oneharness
   recognizes no skill-invocation shape for that harness, so a non-null value
   needs the transcript asked for the way `events` does (`--events` or
-  `--stream`). `claude-code` and `codex` report it (the last column of the
-  table above), each held to its real CLI by the same live e2e
-  (`oh_events_assert`); every other harness reports `null`, never a
-  misleading `[]`.
+  `--stream`). `claude-code`, `codex`, `qwen`, `opencode` and `cursor`
+  report it (the last column of the table above), each held to its real CLI
+  by the same live e2e (`oh_events_assert`); every other harness reports
+  `null`, never a misleading `[]`.
 
-  A harness identifies a skill by its directory, so the declared name is taken
-  from the front matter the transcript itself shows, else from the `SKILL.md`
+  Claude Code and Codex identify a skill by its directory, so the declared
+  name is taken from the front matter the transcript itself shows, else from the `SKILL.md`
   the transcript points at, read once the run has ended. It is the string YAML
   reads there, in whichever style it is written (plain, single- or
   double-quoted, or a literal or folded block scalar), exactly as decoded: a
@@ -1720,7 +1720,9 @@ invalidating earlier ones):
   one (the file is gone, or declares no string `name`), the string is the name
   of the skill's directory, which is the same name for any skill following the
   Agent Skills rule that `name` matches its directory. A recognized invocation
-  is never dropped.
+  is never dropped. Qwen Code's and OpenCode's `skill` tools name the skill by
+  its declared `name` directly, and Cursor's read of a `SKILL.md` shows the
+  front matter it declares that name in.
 - `failure_kind` / `failure_kind_source` — on a non-zero run, a coarse reason
   (`auth`, `rate_limit`, `model_not_found`, `quota`, `session_not_found`,
   `untrusted_directory`, `input_too_large`, `model_mismatch`) so a

@@ -13,6 +13,15 @@
 //!   and `rate_limit_event` lines, which describe the recording machine.
 //! - `claude-skill-unknown.jsonl` (Claude Code 2.1.337): a `Skill` call
 //!   naming a skill that does not exist, trimmed the same way.
+//! - `<harness>-skill-invoked.jsonl` and `<harness>-skill-not-invoked.jsonl`
+//!   for `qwen` (Qwen Code 0.28.4), `opencode` (OpenCode 1.19.6) and `cursor`
+//!   (cursor-agent 2026.11.22-e9042b2): the live skill case's two turns in a
+//!   project holding one skill, whose directory (`oh-live-tide-dir`) differs
+//!   from the `name` it declares (`oh-live-tide-table`), as
+//!   `scripts/e2e-lib.sh`'s `oh_events_assert` drove them on the harness's
+//!   live job: one asking what the skill answers, one with no use for it. Each
+//!   is the harness's stdout byte for byte but for the project directory,
+//!   spelled `/oneharness-fixture/project` in place of the runner's.
 //! - `qwen-stream-json-turn.jsonl` (Qwen Code 0.28.4): the real CLI answering
 //!   from `scripts/chat-capture-endpoint.py` in place of a model, as the live
 //!   suite's `oh_context_free_enforce` drives it.
@@ -45,6 +54,24 @@ const CLAUDE_UNKNOWN_SKILL: &str =
 const CLAUDE_NO_SKILL: &str = include_str!("../../../tests/fixtures/claude-stream-json-turn.jsonl");
 const CODEX_NO_SKILL: &str = include_str!("../../../tests/fixtures/codex-exec-turn.jsonl");
 const QWEN_TURN: &str = include_str!("../../../tests/fixtures/qwen-stream-json-turn.jsonl");
+const QWEN_SKILL: &str = include_str!("../../../tests/fixtures/qwen-skill-invoked.jsonl");
+const QWEN_NO_SKILL: &str = include_str!("../../../tests/fixtures/qwen-skill-not-invoked.jsonl");
+const OPENCODE_SKILL: &str = include_str!("../../../tests/fixtures/opencode-skill-invoked.jsonl");
+const OPENCODE_NO_SKILL: &str =
+    include_str!("../../../tests/fixtures/opencode-skill-not-invoked.jsonl");
+const CURSOR_SKILL: &str = include_str!("../../../tests/fixtures/cursor-skill-invoked.jsonl");
+const CURSOR_NO_SKILL: &str =
+    include_str!("../../../tests/fixtures/cursor-skill-not-invoked.jsonl");
+
+/// The live skill case's fixture skill: the `name` it declares.
+const LIVE_SKILL_NAME: &str = "oh-live-tide-table";
+
+/// Each harness recorded by the live skill case, with its two turns.
+const LIVE_SKILL_CASES: [(&str, &str, &str); 3] = [
+    ("qwen", QWEN_SKILL, QWEN_NO_SKILL),
+    ("opencode", OPENCODE_SKILL, OPENCODE_NO_SKILL),
+    ("cursor", CURSOR_SKILL, CURSOR_NO_SKILL),
+];
 
 /// The project directory Claude Code's recording was made in, as its
 /// transcript spells it: a `mktemp` directory that exists on no other machine.
@@ -873,12 +900,34 @@ fn a_timed_out_run_reports_the_skills_its_partial_transcript_shows() {
     }
 }
 
+/// Qwen Code and OpenCode name the skill by the `name` it declares, and
+/// Cursor's read shows that name: each live recording of a turn that asked
+/// what the skill answers reports it, though no `SKILL.md` is here to read.
+#[test]
+fn qwen_opencode_and_cursor_report_the_skill_their_live_recording_invoked() {
+    let project = Project::new("live-invoked");
+    for (harness, invoked, _) in LIVE_SKILL_CASES {
+        assert_eq!(
+            project.skills_invoked(harness, invoked),
+            serde_json::json!([LIVE_SKILL_NAME]),
+            "{harness}"
+        );
+    }
+}
+
 /// A transcript oneharness read, of a turn that used tools and no skill, is
-/// an empty list, never `null`.
+/// an empty list, never `null`. The live recordings' control turns ran in the
+/// project holding the skill.
 #[test]
 fn a_transcript_with_no_skill_invocation_reports_an_empty_list() {
     let project = Project::new("none-invoked");
-    for (harness, transcript) in [("claude-code", CLAUDE_NO_SKILL), ("codex", CODEX_NO_SKILL)] {
+    let recorded = LIVE_SKILL_CASES.map(|(harness, _, not_invoked)| (harness, not_invoked));
+    let cases = [
+        ("claude-code", CLAUDE_NO_SKILL),
+        ("codex", CODEX_NO_SKILL),
+        ("qwen", QWEN_TURN),
+    ];
+    for (harness, transcript) in cases.into_iter().chain(recorded) {
         for path in BOTH_PATHS {
             let result = project.result(harness, Some(transcript), path);
             assert!(
@@ -899,7 +948,7 @@ fn a_transcript_with_no_skill_invocation_reports_an_empty_list() {
 #[test]
 fn a_run_with_no_transcript_reports_null() {
     let project = Project::new("no-transcript");
-    for harness in ["claude-code", "codex"] {
+    for harness in ["claude-code", "codex", "qwen", "opencode", "cursor"] {
         for path in BOTH_PATHS {
             let result = project.result(harness, None, path);
             assert_eq!(result["status"], "ok", "{harness} {path:?}: {result}");
@@ -916,18 +965,38 @@ fn a_run_with_no_transcript_reports_null() {
     }
 }
 
-/// Qwen Code's transcript is read (`events_source` is set), but no shape of
-/// its skill invocations is recognized, so the field is `null` and never a
-/// misleading empty list.
+/// Output that is no transcript, such as a stream cut to text that is no
+/// JSON, says nothing about skills either: `null` for each harness whose
+/// recognizer the live skill case proved, never a misleading empty list.
+#[test]
+fn an_unreadable_stream_reports_null() {
+    let project = Project::new("unreadable");
+    for (harness, _, _) in LIVE_SKILL_CASES {
+        for path in BOTH_PATHS {
+            let result = project.result(harness, Some("oh-live-tide-table\nnot a record\n"), path);
+            assert!(
+                result["events_source"].is_null(),
+                "{harness} {path:?}: {result}"
+            );
+            assert!(
+                result.as_object().unwrap().contains_key("skills_invoked")
+                    && result["skills_invoked"].is_null(),
+                "{harness} {path:?}: {result}"
+            );
+        }
+    }
+}
+
+/// Goose declares no skill-invocation shape, yet reads a content-block
+/// transcript (`events_source` is set). Replaying Qwen Code's invoking
+/// recording through it, the field is `null`, never a list guessed from
+/// another harness's shape.
 #[test]
 fn a_harness_with_a_transcript_and_no_recognized_skill_shape_reports_null() {
-    let project = Project::new("qwen");
+    let project = Project::new("goose");
     for path in BOTH_PATHS {
-        let result = project.result("qwen", Some(QWEN_TURN), path);
-        assert_eq!(
-            result["events_source"], "stream-json:content-blocks",
-            "{path:?}: {result}"
-        );
+        let result = project.result("goose", Some(QWEN_SKILL), path);
+        assert!(result["events_source"].is_string(), "{path:?}: {result}");
         assert!(
             result.as_object().unwrap().contains_key("skills_invoked")
                 && result["skills_invoked"].is_null(),

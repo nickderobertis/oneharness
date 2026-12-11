@@ -13,6 +13,17 @@ use std::path::Path;
 /// turns there.
 const NATIVE_WINDOWS: bool = cfg!(windows);
 
+/// Codex's stand-in: its login, then an `exec --json` turn whose command's
+/// output is the canary, its prompt read from stdin, then held running until
+/// the journey cancels it.
+const CODEX_STAND_IN: &str = r#"if [ "$1" = "login" ]; then key=$(cat); printf '{"auth_mode":"apikey","OPENAI_API_KEY":"%s"}' "$key" > "$CODEX_HOME/auth.json"; exit 0; fi
+cat > /dev/null
+printf '%s\n' '{"type":"thread.started","thread_id":"01a2467f-f632-79e3-abab-f0cd57d24a7c"}'
+printf '%s\n' '{"type":"turn.started"}'
+printf '%s\n' '{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"cat notes","aggregated_output":"","exit_code":null,"status":"in_progress"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"cat notes","aggregated_output":"running-event-canary","exit_code":0,"status":"completed"}}'
+sleep 60"#;
+
 /// The harness the running sessions are turns of.
 const HARNESS: &str = if NATIVE_WINDOWS {
     "codex"
@@ -77,6 +88,9 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
     let domain = Domain::from_config(&config).unwrap().unwrap();
     domain.init().unwrap();
     let live = domain.open_live("concurrent").unwrap();
+    // Codex's stand-in: the mock harness answers a Codex turn only after its
+    // hold, so a script answers this one and then stays running.
+    let codex = oneharness_e2e::sh_fixture(&scratch.join("codex"), CODEX_STAND_IN);
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("ONEHARNESS_") {
@@ -87,6 +101,7 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
         .args(["--exact", test_name, "--nocapture"])
         .envs(live.child_env())
         .env("OH_DOMAIN_RUNNING_CONFIG", &config_path)
+        .env("OH_DOMAIN_RUNNING_CODEX", &codex)
         .env("ANTHROPIC_API_KEY", "synthetic-key")
         .env("OPENAI_API_KEY", "synthetic-key")
         .env("ONEHARNESS_CODEX_KEY_CHECK_URL", key_check_always_200())
@@ -148,20 +163,16 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
     let domain = Domain::from_config(&config).unwrap().unwrap();
     let live = domain.inherited_live().unwrap().unwrap();
     let cancel = CancelToken::new();
-    // The harness's own stream, a tool call whose output is the canary.
-    let transcript = if NATIVE_WINDOWS {
-        concat!(
-            "{\"type\":\"thread.started\",\"thread_id\":\"01a2467f-f632-79e3-abab-f0cd57d24a7c\"}\n",
-            "{\"type\":\"turn.started\"}\n",
-            "{\"type\":\"item.started\",\"item\":{\"id\":\"item_0\",\"type\":\"command_execution\",\"command\":\"cat notes\",\"aggregated_output\":\"\",\"exit_code\":null,\"status\":\"in_progress\"}}\n",
-            "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"command_execution\",\"command\":\"cat notes\",\"aggregated_output\":\"running-event-canary\",\"exit_code\":0,\"status\":\"completed\"}}"
-        )
+    // Claude Code's stream, since only a verified credential may run sealed:
+    // a tool call whose output is the canary. Codex's is its stand-in's own.
+    let transcript = concat!(
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"running-tool\",\"name\":\"Read\",\"input\":{}}]}}\n",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"running-tool\",\"content\":\"running-event-canary\"}]}}"
+    );
+    let harness = if NATIVE_WINDOWS {
+        std::path::PathBuf::from(std::env::var_os("OH_DOMAIN_RUNNING_CODEX").unwrap())
     } else {
-        // Claude Code's stream, since only a verified credential may run sealed.
-        concat!(
-            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"running-tool\",\"name\":\"Read\",\"input\":{}}]}}\n",
-            "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"running-tool\",\"content\":\"running-event-canary\"}]}}"
-        )
+        mock.to_path_buf()
     };
     std::thread::scope(|scope| {
         let _guard = CancelOnDrop(cancel.clone());
@@ -175,7 +186,7 @@ fn concurrent_runs(config_path: &str, cli: &Path, mock: &Path) {
                 stream: Some(true),
                 events: true,
                 timeout: Some(10),
-                bin: vec![format!("{HARNESS}={}", mock.display())],
+                bin: vec![format!("{HARNESS}={}", harness.display())],
                 history_dir: Some(live.path().join("shared")),
                 env: [
                     // Claude Code's verified `initialize` account; Codex's

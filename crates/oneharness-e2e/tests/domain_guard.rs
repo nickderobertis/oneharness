@@ -138,7 +138,12 @@ LLVM_PROFILE_FILE = '{profile}'
         let mut command = Command::new(binary("oneharness"));
         for (key, _) in std::env::vars_os() {
             let key = key.to_string_lossy();
-            if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") || key == "CODEX_HOME" {
+            // A harness home of the host's own is never the journey's.
+            if key.starts_with("ONEHARNESS_")
+                || key.starts_with("MOCK_")
+                || key == "CODEX_HOME"
+                || key == "CLAUDE_CONFIG_DIR"
+            {
                 command.env_remove(&*key);
             }
         }

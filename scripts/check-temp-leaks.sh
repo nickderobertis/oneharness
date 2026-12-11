@@ -50,7 +50,9 @@ scratch_source="$repo_root/crates/oneharness-core/src/io/scratch.rs"
 # token into.
 scratch_constant() {
   local value
-  value=$(sed -n 's/^\(pub \)\{0,1\}const '"$1"': &str = "\(.*\)";$/\2/p' "$scratch_source")
+  # ERE, so no backslash precedes a group or interval: sed 4.10's --posix
+  # (the portable-sed shim's) warns about each one in an 's' command.
+  value=$(sed -nE 's/^(pub )?const '"$1"': &str = "(.*)";$/\2/p' "$scratch_source")
   if [ -z "$value" ]; then
     echo "check-temp-leaks: could not read $1 from $scratch_source." >&2
     echo "  fix: restore the 'const $1: &str = \"...\";' declaration, or point this gate at wherever it moved to." >&2

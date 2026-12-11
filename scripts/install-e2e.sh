@@ -483,7 +483,7 @@ verify_zip_extraction_failures() {
   # empty; any other conversion echoes its path.
   mkdir -p "$stubs" ||
     fail "could not create the stand-in directory $stubs; check that the temp dir is writable"
-  cat >"$stubs/cygpath" <<'STUB'
+  cat >"$stubs/cygpath" <<'STUB' || fail "could not write the cygpath stand-in $stubs/cygpath; check that the temp dir is writable"
 #!/bin/sh
 case "${CYGPATH_STUB:-}:$2" in
   fail-zip:*.zip | fail-dest:*unpack)
@@ -494,15 +494,12 @@ case "${CYGPATH_STUB:-}:$2" in
 esac
 printf '%s\n' "$2"
 STUB
-  [ -s "$stubs/cygpath" ] || fail "could not write the cygpath stand-in $stubs/cygpath; check that the temp dir is writable"
-  cat >"$stubs/powershell.exe" <<STUB
+  cat >"$stubs/powershell.exe" <<STUB || fail "could not write the PowerShell stand-in $stubs/powershell.exe; check that the temp dir is writable"
 #!/bin/sh
 echo ran >"$work/zip-ps-ran"
 echo "Expand-Archive: stub refused" >&2
 exit 1
 STUB
-  [ -s "$stubs/powershell.exe" ] ||
-    fail "could not write the PowerShell stand-in $stubs/powershell.exe; check that the temp dir is writable"
   chmod +x "$stubs/cygpath" "$stubs/powershell.exe" ||
     fail "could not mark the cygpath/PowerShell stand-ins in $stubs executable; check that the temp dir is not mounted noexec"
   PATH="$shadow_path" command -v unzip >/dev/null 2>&1 &&

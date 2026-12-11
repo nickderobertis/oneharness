@@ -17,7 +17,7 @@
 //! hook-trust flag. It installs that release itself (`npm`, into its own
 //! scratch directory), since the job's pinned Codex may be a later one.
 #![cfg(target_os = "linux")]
-// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it. The same holds for the journey that installs Codex 0.159.2 itself: this node's acceptance criteria require it committed in the repository's end-to-end tests and run on the merge path by `check (ubuntu-latest)`, which is what this `#[ignore]`d target is; the offline `test` tier never installs or reaches anything.
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it. So is the journey that installs Codex 0.159.2 itself.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -1195,7 +1195,7 @@ fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>)
 #[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
 fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
     let dir = ScratchDir::new("hook-trust").unwrap();
-    // llmlint: ignore[e2e_not_mocked] This node's acceptance criteria require the model endpoint of this real Codex 0.159.2 journey to be answered by a local stand-in so no paid model is called and no credential is needed: the model API is the one boundary doubled, by a real local HTTP server, and the Codex release, its app-server, its hooks, the built `oneharness` and every file are real.
+    // llmlint: ignore[e2e_not_mocked] Only the paid model API is doubled, as the header says; no credential is needed.
     let model = Model::start();
     let codex = install_codex(&dir.join("codex"));
     let path = |name: &str| dir.join(name);

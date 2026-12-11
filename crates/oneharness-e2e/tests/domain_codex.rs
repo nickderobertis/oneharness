@@ -707,7 +707,7 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
     let passing = KeyCheck::answering(200, "{}");
     let frames = world.path("frames.log");
     let calls = world.path("calls.jsonl");
-    // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria hold a sealed controlled Codex turn to launching `codex app-server` without the hook-trust flag and sending the trust on its thread, shown on the merge path by `check (ubuntu-latest)`, which cannot run the paid, authenticated Codex: only that subprocess is the repository's double, which refuses the flag on `app-server` exactly as codex-cli 0.159.2 does and runs its scripted shell call through the hooks it loaded. The built `oneharness`, `domain exec` and every file are real; real Codex's app-server hook trust is held by the skill-isolation target's real-Codex journey.
+    // llmlint: ignore-block[e2e_not_mocked] Only Codex is doubled: it refuses `app-server`'s hook-trust flag as 0.159.2 does, which the gate cannot run for real; real Codex is the skill-isolation real-Codex journey.
     let output = world.run(
         &passing,
         &[

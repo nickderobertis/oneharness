@@ -655,7 +655,7 @@ fn argv_guard(argv: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-// llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name a Codex stand-in that refuses `--dangerously-bypass-hook-trust` on `app-server` exactly as codex-cli 0.159.2 does, run on the merge path by `check (ubuntu-latest)`, which cannot run the paid, authenticated Codex: only that subprocess is the repository's double, at the existing `--bin` seam, loading hooks from each layer Codex reads and running its scripted shell calls through them. The built `oneharness`, its guard, the hooks it runs and every file are real; real Codex 0.159.2 running the same guard is the skill-isolation target's real-Codex journey.
+// llmlint: ignore-block[e2e_not_mocked] Beyond `mock_bin`'s seam, the double loads Codex's hook layers and refuses `app-server`'s hook-trust flag as 0.159.2 does; real Codex is the skill-isolation real-Codex journey.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
@@ -896,7 +896,7 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
-// llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name a Codex stand-in that refuses `--dangerously-bypass-hook-trust` on `app-server` exactly as codex-cli 0.159.2 does, run on the merge path by `check (ubuntu-latest)`, which cannot run the paid, authenticated Codex: only that subprocess is the repository's double, at the existing `--bin` seam, loading hooks from each layer Codex reads and running its scripted shell calls through them. The built `oneharness`, its guard, the hooks it runs and every file are real; real Codex 0.159.2 running the same guard is the skill-isolation target's real-Codex journey.
+// llmlint: ignore-block[e2e_not_mocked] The same Codex double as the journey above.
 /// Under a declared domain, an unsealed Codex turn runs the domain guard's
 /// hook on the identity's own `CODEX_HOME`: over `codex app-server` — which
 /// refuses `exec`'s hook-trust flag, as codex-cli 0.159.2 does, and is given

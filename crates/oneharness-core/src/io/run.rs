@@ -1403,7 +1403,24 @@ fn run_inner(
             && resolved.available
             && !detect::probe_version(&resolved.bin)
                 .is_some_and(|version| crate::domain::sandbox::claude_version_supported(&version));
-        let sandbox_refused = too_old;
+        // A sealed Codex turn on macOS whose Seatbelt sandbox cannot start in
+        // this process ends `sandbox`, unspawned: Codex tells only the model
+        // when its sandbox refused a command (`sandbox::SEATBELT_PROBE`).
+        let seatbelt_refusal =
+            (sealed.is_some() && spec.id == "codex" && !args.print_command && resolved.available)
+                .then(seatbelt_refusal)
+                .flatten();
+        let sandbox_refusal = if too_old {
+            Some(format!(
+                "a sealed Claude Code turn needs release {}.{}.{} or later",
+                crate::domain::sandbox::CLAUDE_MIN_VERSION.0,
+                crate::domain::sandbox::CLAUDE_MIN_VERSION.1,
+                crate::domain::sandbox::CLAUDE_MIN_VERSION.2
+            ))
+        } else {
+            seatbelt_refusal.map(|line| format!("the Seatbelt sandbox cannot start: {line}"))
+        };
+        let sandbox_refused = sandbox_refusal.is_some();
         let billing_env = sealed.filter(|_| !sandbox_refused).map(|sealed| {
             let identity = identity
                 .as_ref()
@@ -1942,7 +1959,7 @@ fn run_inner(
                 result_prompt,
                 unit_model.clone(),
             ))));
-        } else if sandbox_refused {
+        } else if let Some(refusal) = sandbox_refusal {
             let mut result = skipped_result(
                 spec,
                 &resolved.bin,
@@ -1956,12 +1973,7 @@ fn run_inner(
             result.exit_code = Some(1);
             result.failure_kind = Some(signals::FailureKind::Sandbox);
             result.failure_kind_source = Some("sandbox".to_string());
-            result.error = Some(format!(
-                "a sealed Claude Code turn needs release {}.{}.{} or later",
-                crate::domain::sandbox::CLAUDE_MIN_VERSION.0,
-                crate::domain::sandbox::CLAUDE_MIN_VERSION.1,
-                crate::domain::sandbox::CLAUDE_MIN_VERSION.2
-            ));
+            result.error = Some(refusal);
             plan.push(Plan::Ready(Box::new(result)));
         } else if billing_env.as_ref().is_some_and(|env| env.is_err()) {
             let mut result = skipped_result(
@@ -5414,6 +5426,34 @@ fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun
         result.failure_kind_source = Some("billing".to_string());
         result.error = Some("billing verification failed".to_string());
     }
+}
+
+/// The refusal line of macOS's own `sandbox-exec` when it cannot apply
+/// [`SEATBELT_PROBE`](crate::domain::sandbox::SEATBELT_PROBE) in this
+/// process — as inside another Seatbelt sandbox that denies it — or `None`
+/// when the probe ran.
+#[cfg(target_os = "macos")]
+fn seatbelt_refusal() -> Option<String> {
+    let output = std::process::Command::new("/usr/bin/sandbox-exec")
+        .args([
+            "-p",
+            crate::domain::sandbox::SEATBELT_PROBE,
+            "/usr/bin/true",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    crate::domain::sandbox::seatbelt_probe_refusal(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+/// Seatbelt is macOS's alone: elsewhere a harness's own sandbox reports
+/// that it could not start.
+#[cfg(not(target_os = "macos"))]
+fn seatbelt_refusal() -> Option<String> {
+    None
 }
 
 /// End a sealed candidate `sandbox` when its harness reported it could not

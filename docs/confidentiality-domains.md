@@ -286,7 +286,11 @@ sandbox helper runtime" or (macOS) "failed to prepare Seatbelt sandbox" on its
 stderr, in an error event or in a command's output; and, on macOS, a command
 result of either harness with a line opening `sandbox-exec: ` (Seatbelt's own
 refusal, e.g. `sandbox-exec: sandbox_apply: Operation not permitted` inside a
-process already sandboxed). Each is drift-gated against the pinned release
+process already sandboxed). Codex tells only the model when Seatbelt refused
+a command — no event or stderr line carries it — so before a sealed Codex turn
+on macOS oneharness applies a no-op profile with `/usr/bin/sandbox-exec`
+itself, and a refusal there ends the turn `sandbox` before Codex is spawned.
+Each is drift-gated against the pinned release
 (and macOS's own `sandbox-exec`) by the `skill-isolation` target on its
 platform. Only the harness's own reports count: the model's text quoting one of
 these markers does not end the turn.

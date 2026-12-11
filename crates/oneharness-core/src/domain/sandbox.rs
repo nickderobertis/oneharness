@@ -59,6 +59,29 @@ pub const CLAUDE_SECCOMP_FAILED: &str = "apply-seccomp: ";
 /// `sandbox` on `check (macos-latest)`.
 pub const SEATBELT_FAILED: &str = "sandbox-exec: ";
 
+/// The Seatbelt profile oneharness applies with `/usr/bin/sandbox-exec`
+/// before a sealed Codex turn on macOS, to learn whether a Seatbelt sandbox
+/// can start in this process at all. Codex 0.172.0 reports a command its
+/// sandbox refused only to the model: the refusal ends the command before
+/// its begin event, so no `command_execution` item or stderr line carries
+/// it, and the turn would otherwise end `ok`.
+pub const SEATBELT_PROBE: &str = "(version 1)(allow default)";
+
+/// The refusal line of a [`SEATBELT_PROBE`] run that `sandbox-exec` could
+/// not apply — one that failed with a stderr line opening with
+/// [`SEATBELT_FAILED`] — or `None` when the probe ran or failed otherwise.
+#[must_use]
+pub fn seatbelt_probe_refusal(succeeded: bool, stderr: &str) -> Option<String> {
+    if succeeded {
+        return None;
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(SEATBELT_FAILED))
+        .map(str::to_string)
+}
+
 /// What Codex prints when its Linux sandbox cannot be prepared (strings of the
 /// codex-cli binary's sandbox setup errors, present from 0.159.2 through the
 /// 0.172.0 CI pins). Drift-gated against the installed release's own native
@@ -961,6 +984,17 @@ mod tests {
         // printed the words mid-line ran.
         let mentioned = r#"{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"grep found sandbox-exec: in notes"}}"#;
         assert!(!codex_sandbox_unavailable(mentioned, ""));
+    }
+
+    #[test]
+    fn a_refused_seatbelt_probe_is_named_by_its_refusal_line() {
+        let refused = "sandbox-exec: sandbox_apply: Operation not permitted\n";
+        assert_eq!(
+            seatbelt_probe_refusal(false, refused).as_deref(),
+            Some("sandbox-exec: sandbox_apply: Operation not permitted")
+        );
+        assert_eq!(seatbelt_probe_refusal(true, refused), None);
+        assert_eq!(seatbelt_probe_refusal(false, "true: killed\n"), None);
     }
 
     /// The model's own text quoting a marker is not the harness reporting

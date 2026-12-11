@@ -1552,9 +1552,11 @@ fn a_nested_seatbelt_refusal_opens_with_the_text_oneharness_reads() {
 /// A sealed turn whose Seatbelt sandbox cannot start ends `sandbox` and
 /// never runs a command unsandboxed: driven inside a Seatbelt profile that
 /// denies the Sandbox policy's system call ([`seatbelt_refusing_profile`]),
-/// each harness's own `sandbox-exec` is refused for every command, so the
-/// granted canary never runs and the run's result is the sandbox's failure,
-/// for Claude Code and for Codex alike.
+/// Claude Code's own `sandbox-exec` is refused for every command, and
+/// oneharness's Seatbelt probe is refused before Codex — which tells only the
+/// model of a refused command — is spawned at all, so the granted canary
+/// never runs and the run's result is the sandbox's failure, for Claude Code
+/// and for Codex alike.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
@@ -1582,6 +1584,13 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$
             !log.contains(&format!("{label}-unsandboxed")),
             "{label}: a command ran without its sandbox: {log}"
         );
+        if label == "codex" {
+            assert_eq!(
+                world.model.seen(),
+                "[]",
+                "codex was started though its Seatbelt sandbox cannot: {report}"
+            );
+        }
     }
 }
 

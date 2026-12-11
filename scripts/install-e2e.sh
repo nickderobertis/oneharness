@@ -506,8 +506,8 @@ STUB
     fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip)); fix the PATH shadowing in verify_zip_extraction_failures"
 
   # case | stand-ins on PATH | CYGPATH_STUB | diagnostic | PowerShell must run
-  # A diagnostic holds no apostrophe: notignored reads one in this heredoc as
-  # an open string and loses the ignore-end below it.
+  # Single quotes in a diagnostic stay paired, as in 'unzip': notignored reads
+  # a lone one in this heredoc as an open string and loses the ignore-end below.
   while IFS='|' read -r case_name case_path cyg_mode want ps_runs; do
     rm -rf "$work/zip-probe" "$work/zip-ps-ran" ||
       fail "could not clear the previous case's output under $work; check its permissions"

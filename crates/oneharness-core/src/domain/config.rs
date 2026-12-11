@@ -2723,9 +2723,12 @@ mod tests {
                 "missing domain schema version {version}"
             );
         }
-        assert!(document
-            .replace("\r\n", "\n")
-            .contains("macOS sealed\nwrites were not measured"));
+        let flat = document.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains(
+            "That containment is proven against the pinned real CLIs on Linux (bubblewrap) and \
+             on macOS (Seatbelt)"
+        ));
+        assert!(flat.contains("Windows is not yet proven."));
         assert!(include_str!("../../../../docs/contract.md").contains(DOMAIN_NAME_PATTERN));
         let contract = include_str!("../../../../docs/contract.md");
         assert!(contract.contains(&format!(

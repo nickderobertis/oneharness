@@ -14674,8 +14674,8 @@ fn a_run_level_allowed_tools_is_reported_never_synced_and_applied_by_run() {
             .filter(|d| d["setting"] == "allowed_tools")
             .cloned()
             .collect();
-        if cfg!(target_os = "linux") {
-            // The one platform a real-CLI test proves the grant on: applied.
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            // The platforms a real-CLI test proves the grant on: applied.
             let at = argv
                 .iter()
                 .position(|a| *a == "--allowedTools")

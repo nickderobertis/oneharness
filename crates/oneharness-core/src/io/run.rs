@@ -1053,8 +1053,11 @@ fn run_inner(
         for id in &selected_ids {
             let mut role_args = cfg.args_for(id).to_vec();
             role_args.extend(args.passthrough.iter().cloned());
-            if let Some(why) = crate::domain::sandbox::sealed_refusal(id, &role_args, cfg!(windows))
-            {
+            if let Some(why) = crate::domain::sandbox::sealed_refusal(
+                id,
+                &role_args,
+                crate::domain::sandbox::SealedPlatform::current(),
+            ) {
                 return Err(sealed_refusal(&why));
             }
         }

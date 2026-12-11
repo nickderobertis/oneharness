@@ -119,7 +119,7 @@ impl Domain {
             if let Some(why) = crate::domain::sandbox::sealed_refusal(
                 harness.as_str(),
                 self.environment().args_for(harness.as_str()),
-                cfg!(windows),
+                crate::domain::sandbox::SealedPlatform::current(),
             ) {
                 return Err(ExecError::Refused(why));
             }

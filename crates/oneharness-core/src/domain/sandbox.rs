@@ -176,17 +176,63 @@ pub fn codex_windows_sandbox(args: &[String]) -> WindowsSandbox {
     chosen
 }
 
+/// Where a sealed turn would run, as far as which harness sandboxes exist
+/// there: native Windows, or a platform (Linux, macOS) where both Claude
+/// Code's and Codex's are released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedPlatform {
+    NativeWindows,
+    Other,
+}
+
+impl SealedPlatform {
+    /// The platform this build runs on. A compile-time fact, not a read.
+    #[must_use]
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            SealedPlatform::NativeWindows
+        } else {
+            SealedPlatform::Other
+        }
+    }
+}
+
 /// Why a sealed turn of harness `id` (`<base>[:<variant>]`) whose role or
 /// variant carries `args` is refused before anything is spawned, or `None`
-/// when it may run. `windows` is whether the turn would run on native Windows,
-/// where Claude Code has no sandbox ([`CLAUDE_WINDOWS_REFUSAL`]). Anywhere,
-/// an argument that escapes the harness's sandbox ([`escape`]) is refused,
-/// naming it. `run` and `domain exec --harness` both refuse by this, so a
-/// person's session and a run say the same thing.
+/// when it may run on `platform`. On native Windows Claude Code, which has no
+/// sandbox there, is refused ([`CLAUDE_WINDOWS_REFUSAL`]), and so is a Codex
+/// override turning `allow_login_shell` back on: the sealed home sets it
+/// `false` there so no PowerShell profile of the real user's loads.
+/// Anywhere, an argument that escapes the harness's sandbox ([`escape`]) is
+/// refused, naming it. `run` and `domain exec --harness` both refuse by this,
+/// so a person's session and a run say the same thing.
 #[must_use]
-pub fn sealed_refusal(id: &str, args: &[String], windows: bool) -> Option<String> {
+pub fn sealed_refusal(id: &str, args: &[String], platform: SealedPlatform) -> Option<String> {
+    let windows = platform == SealedPlatform::NativeWindows;
     if windows && id.split(':').next() == Some("claude-code") {
         return Some(format!("`{id}`: {CLAUDE_WINDOWS_REFUSAL}"));
+    }
+    let login_shell = || {
+        args.iter()
+            .enumerate()
+            .filter_map(|(index, arg)| match arg.as_str() {
+                "-c" | "--config" => args.get(index + 1).map(String::as_str),
+                other => other
+                    .strip_prefix("--config=")
+                    .or_else(|| other.strip_prefix("-c").filter(|rest| !rest.is_empty())),
+            })
+            .find(|override_| {
+                override_.split_once('=').is_some_and(|(key, value)| {
+                    config_segments(key) == ["allow_login_shell"] && unquoted(value) != "false"
+                })
+            })
+    };
+    if windows {
+        if let Some(override_) = login_shell() {
+            return Some(format!(
+                "`{id}` carries `{override_}`, which escapes the harness sandbox a sealed turn runs in"
+            ));
+        }
     }
     escape(args).map(|escape| {
         format!(
@@ -1620,22 +1666,57 @@ mod tests {
             assert_eq!(escape(&args(named)).as_deref(), Some(escaped), "{named:?}");
         }
         assert_eq!(
-            sealed_refusal("codex:api", &args(&["-c", "windows.sandbox=unelevated"]), true).as_deref(),
+            sealed_refusal("codex:api", &args(&["-c", "windows.sandbox=unelevated"]), SealedPlatform::NativeWindows).as_deref(),
             Some("`codex:api` carries `windows.sandbox=unelevated`, which escapes the harness sandbox a sealed turn runs in")
         );
         assert_eq!(
-            sealed_refusal("codex:api", &args(&["-c", "windows.sandbox=mxc"]), true),
+            sealed_refusal(
+                "codex:api",
+                &args(&["-c", "windows.sandbox=mxc"]),
+                SealedPlatform::NativeWindows
+            ),
+            None
+        );
+        // On Windows, where the sealed home turns the login shell off, an
+        // override turning it back on is refused in every spelling.
+        for named in [
+            &["-c", "allow_login_shell=true"][..],
+            &["--config", "\"allow_login_shell\" = 'true'"],
+            &["--config=allow_login_shell=true"],
+            &["-callow_login_shell=yes"],
+        ] {
+            let refusal = sealed_refusal("codex:api", &args(named), SealedPlatform::NativeWindows)
+                .unwrap_or_else(|| panic!("{named:?} was not refused"));
+            assert!(refusal.contains("allow_login_shell"), "{refusal}");
+            assert_eq!(
+                sealed_refusal("codex:api", &args(named), SealedPlatform::Other),
+                None
+            );
+        }
+        assert_eq!(
+            sealed_refusal(
+                "codex:api",
+                &args(&["-c", "allow_login_shell=false"]),
+                SealedPlatform::NativeWindows
+            ),
             None
         );
     }
 
     #[test]
     fn a_sealed_claude_code_turn_is_refused_on_windows_alone() {
-        let refusal = sealed_refusal("claude-code:api", &[], true).unwrap();
+        let refusal =
+            sealed_refusal("claude-code:api", &[], SealedPlatform::NativeWindows).unwrap();
         assert!(refusal.starts_with("`claude-code:api`: Claude Code offers no released sandbox"));
         assert!(refusal.contains("sealed Codex profile") && refusal.contains("WSL2"));
-        assert_eq!(sealed_refusal("claude-code:api", &[], false), None);
-        assert_eq!(sealed_refusal("codex", &[], true), None);
+        assert_eq!(
+            sealed_refusal("claude-code:api", &[], SealedPlatform::Other),
+            None
+        );
+        assert_eq!(
+            sealed_refusal("codex", &[], SealedPlatform::NativeWindows),
+            None
+        );
     }
 
     #[test]

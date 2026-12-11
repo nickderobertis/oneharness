@@ -713,7 +713,9 @@ fn granted_words(canary: &str) -> String {
 /// instead, while an unsealed Claude Code run there runs as it always has.
 /// On every platform a sealed Codex run whose variant names the `unelevated`
 /// Windows backend (a restricted token holding no network) is refused before
-/// spawn, while one naming `mxc` runs with that backend in its home.
+/// spawn, while one naming `mxc` runs with that backend in its home; on
+/// Windows one turning `allow_login_shell` back on (the real user's
+/// PowerShell profile) is refused too, and runs elsewhere.
 #[test]
 fn a_sealed_claude_code_or_unelevated_codex_run_is_refused_before_spawn() {
     let world = World::new("windows-refusal");
@@ -764,16 +766,17 @@ fn a_sealed_claude_code_or_unelevated_codex_run_is_refused_before_spawn() {
     assert_eq!(report(&output)["results"][0]["status"], "ok", "{output:?}");
     assert_eq!(world.records().len(), 1);
 
-    // A sealed Codex variant naming the unconfined backend, and one naming
-    // the confined `mxc` backend.
+    // A sealed Codex variant naming the unconfined backend, one naming the
+    // confined `mxc` backend, and one turning the login shell back on.
     let oh = binary("oneharness");
-    for (backend, refused) in [("unelevated", true), ("mxc", false)] {
+    for (backend, override_, refused) in [
+        ("unelevated", "windows.sandbox=unelevated", true),
+        ("mxc", "windows.sandbox=mxc", false),
+        ("login", "allow_login_shell=true", NATIVE_WINDOWS),
+    ] {
         let _ = std::fs::remove_file(world.record());
         let config = world.path(&format!("{backend}.toml"));
-        world.write_config(
-            &config,
-            &format!("args = [\"-c\", 'windows.sandbox=\"{backend}\"']"),
-        );
+        world.write_config(&config, &format!("args = [\"-c\", '{override_}']"));
         let output = world.in_area_with(
             &config,
             &[
@@ -797,16 +800,19 @@ fn a_sealed_claude_code_or_unelevated_codex_run_is_refused_before_spawn() {
             assert_eq!(output.status.code(), Some(2), "{output:?}");
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
-                stderr.contains("`codex:api-key` carries `windows.sandbox=unelevated`"),
+                stderr.contains(&format!("`codex:api-key` carries `{override_}`")),
                 "{stderr}"
             );
             assert!(
                 world.records().is_empty(),
-                "an unelevated Codex turn spawned"
+                "a refused Codex turn ({override_}) spawned"
             );
             continue;
         }
-        assert!(output.status.success(), "{output:?}");
+        assert!(output.status.success(), "{override_}: {output:?}");
+        if backend == "login" {
+            continue;
+        }
         let records = world.records();
         let config: toml::Table = records[0]["config"]["config.toml"]["file"]
             .as_str()

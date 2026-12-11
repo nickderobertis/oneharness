@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.37.1](https://github.com/nickderobertis/oneharness/compare/v0.37.0...v0.37.1) - 2026-12-11
+
+### Fixed
+
+- *(codex)* keep the domain guard on app-server turns without the flag app-server refuses ([#1728](https://github.com/nickderobertis/oneharness/pull/1728))
+
 ## [0.37.0](https://github.com/nickderobertis/oneharness/compare/v0.36.1...v0.37.0) - 2026-12-09
 
 ### Added

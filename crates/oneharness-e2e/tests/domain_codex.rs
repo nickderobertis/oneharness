@@ -6,12 +6,10 @@
 //! seam (its `login --with-api-key` and its turn), since the paid,
 //! authenticated CLI cannot run in the deterministic gate; the key check is
 //! the real `curl` against a real socket, and every file is real.
-#![cfg(unix)]
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
@@ -23,7 +21,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// The key every cleared variant here bills.
@@ -145,8 +143,12 @@ LLVM_PROFILE_FILE = '{profile}'
         .unwrap();
         // llmlint: ignore-end[e2e_not_mocked]
         std::fs::write(world.path("key"), [5u8; 32]).unwrap();
-        std::fs::set_permissions(world.path("key"), std::fs::Permissions::from_mode(0o600))
-            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(world.path("key"), std::fs::Permissions::from_mode(0o600))
+                .unwrap();
+        }
         world
     }
 
@@ -814,24 +816,23 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
     // llmlint: ignore-block[e2e_not_mocked] This journey watches the key check's stderr for a canary, and the real curl run `--silent` against a real stub writes none; this wrapper only prepends one line and then execs the real curl, which still makes the real request the stub answers.
     let client = world.path("client");
     std::fs::create_dir(&client).unwrap();
-    let real =
-        String::from_utf8(Command::new("which").arg("curl").output().unwrap().stdout).unwrap();
-    let wrapper = client.join("curl");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\necho \"$CHECK_STDERR_CANARY\" >&2\nexec '{}' \"$@\"\n",
-            real.trim()
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(format!("curl{}", std::env::consts::EXE_SUFFIX)))
+        .find(|candidate| candidate.is_file())
+        .expect("no curl on PATH");
+    let _ = oneharness_e2e::sh_fixture(
+        &client.join("curl"),
+        &format!(
+            "echo \"$CHECK_STDERR_CANARY\" >&2\nexec '{}' \"$@\"",
+            real.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // llmlint: ignore-end[e2e_not_mocked]
-    let path = format!(
-        "{}:{}",
-        client.display(),
-        std::env::var("PATH").unwrap_or_default()
     );
+    // llmlint: ignore-end[e2e_not_mocked]
+    let path = std::env::join_paths(std::iter::once(client.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let path = path.to_str().unwrap();
     let passing = KeyCheck::answering(200, "passing-check-stdout-canary");
     let failing = KeyCheck::answering(401, "failing-check-stdout-canary");
     let mut canaries = Vec::new();
@@ -856,7 +857,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
             let output = world.run(
                 check,
                 &[
-                    ("PATH", &path),
+                    ("PATH", path),
                     ("MOCK_CODEX_LOGIN_STDOUT", &phased("login-stdout")),
                     ("MOCK_CODEX_LOGIN_STDERR", &phased("login-stderr")),
                     ("CHECK_STDERR_CANARY", &phased("check-stderr")),
@@ -881,7 +882,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
         .args(["--ignored", "--exact", "codex_preflight_library_child"])
         .env("CODEX_CHILD_CONFIG", world.config())
         .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &failing.url)
-        .env("PATH", &path)
+        .env("PATH", path)
         .env("MOCK_CODEX_LOGIN_STDOUT", "library-login-stdout-canary")
         .env("MOCK_CODEX_LOGIN_STDERR", "library-login-stderr-canary")
         .env("CHECK_STDERR_CANARY", "library-check-stderr-canary")

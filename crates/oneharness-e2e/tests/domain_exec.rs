@@ -1,12 +1,10 @@
 //! Domain journeys for `oneharness domain exec`: a person's command run inside
 //! a domain by the real CLI, the sealed mock-harness runs it starts, and the
 //! live-history export it makes from inside the area.
-#![cfg(unix)]
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -17,7 +15,19 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The `sh` text that writes this process's environment to the file `to`,
+/// one `NAME=value` a line. On Windows that is `cmd /c set`: Git for
+/// Windows' `sh` shows `HOME`, `TMPDIR` and their like in its own `/c/…`
+/// spelling, and hands the Windows spelling only to a Windows program.
+fn record_env(to: &Path) -> String {
+    if cfg!(windows) {
+        format!("cmd /c set > '{}'", to.display())
+    } else {
+        format!("env > '{}'", to.display())
+    }
 }
 
 /// The `initialize` account a sealed `api-key` run accepts.
@@ -35,7 +45,7 @@ impl World {
         let world = World { dir };
         // The check of the `live` kind records the ids it was handed, and
         // whether it could read each one's sealed session.
-        world.script(
+        let check = world.script(
             "ids-check",
             &format!(
                 r#"input=$(cat)
@@ -91,7 +101,7 @@ LLVM_PROFILE_FILE = '{profile}'
                 shared = world.path("shared").display(),
                 root = world.root().display(),
                 key = world.path("key").display(),
-                check = world.path("ids-check").display(),
+                check = check.display(),
                 mock = binary("oneharness-mock-harness").display(),
                 // A stopped mock never flushes its coverage profile; keep it
                 // out of the target directory's merge.
@@ -123,10 +133,7 @@ LLVM_PROFILE_FILE = '{profile}'
     }
 
     fn script(&self, name: &str, body: &str) -> PathBuf {
-        let path = self.path(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        oneharness_e2e::sh_fixture(&self.path(name), body)
     }
 
     fn cli(&self) -> Command {
@@ -144,7 +151,10 @@ LLVM_PROFILE_FILE = '{profile}'
         }
         command
             .current_dir(&*self.dir)
-            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+            // Git for Windows' `sh` hands a `/`-led argument to a Windows
+            // program as written, not as a path it rewrites.
+            .env("MSYS_NO_PATHCONV", "1");
         command
     }
 
@@ -169,9 +179,9 @@ LLVM_PROFILE_FILE = '{profile}'
         self.cli()
             .args(["domain", "exec", "priv", "--config"])
             .arg(self.config())
+            .arg("--")
+            .arg(oneharness_e2e::sh())
             .args([
-                "--",
-                "sh",
                 "-c",
                 r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
                 "sh",
@@ -253,7 +263,7 @@ fn exec_runs_a_command_sealed_and_its_runs_and_export_share_its_live_area() {
         "inner",
         &format!(
             r#"set -e
-env > '{exec_env}'
+{record_env}
 cd "$_ONEHARNESS_DOMAIN_LIVE/work"
 for turn in 1 2; do
   '{oh}' run --config '{cfg}' --prompt "turn $turn" --timeout 30 --format json > /dev/null
@@ -266,7 +276,7 @@ printf '{{"content":{{"text":"fine"}},"history_ids":["input-own","%s","input-own
 exit 7"#,
             oh = oh.display(),
             cfg = world.config().display(),
-            exec_env = world.path("exec-env").display(),
+            record_env = record_env(&world.path("exec-env")),
             kept = world.path("kept").display(),
             ledger = world.path("ledger").display(),
             input = world.path("input.json").display(),
@@ -292,8 +302,11 @@ exit 7"#,
     // one live area under the root, with the scrubbed variables gone.
     let env = world.recorded_env("exec-env");
     let area = PathBuf::from(&env["_ONEHARNESS_DOMAIN_LIVE"]);
-    let root = world.root().canonicalize().unwrap();
-    assert_eq!(area.parent().unwrap(), root.join("live"));
+    // Both sides resolved, as each platform spells a resolved path its own way.
+    assert_eq!(
+        area.parent().unwrap().canonicalize().unwrap(),
+        world.root().join("live").canonicalize().unwrap()
+    );
     assert_eq!(env["ONEHARNESS_DOMAIN"], "priv");
     assert_eq!(Path::new(&env["TMPDIR"]), area.join("tmp"));
     for routed in [
@@ -352,10 +365,14 @@ fn exec_hands_its_command_the_callers_streams_and_directory() {
     std::fs::create_dir(&caller).unwrap();
     let command = world.script(
         "streams",
-        r#"read -r line
+        &format!(
+            r#"read -r line
 echo "out:$line"
 echo "err:$line" >&2
-pwd -P"#,
+{pwd}"#,
+            // Windows' `cmd` names the directory as Windows does; `sh` its own way.
+            pwd = if cfg!(windows) { "cmd /c cd" } else { "pwd -P" }
+        ),
     );
     let mut exec = world.cli();
     exec.current_dir(&caller)
@@ -375,12 +392,13 @@ pwd -P"#,
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (echoed, directory) = stdout.split_once('\n').unwrap();
+    assert_eq!(echoed, "out:stdin-marker");
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        format!(
-            "out:stdin-marker\n{}\n",
-            caller.canonicalize().unwrap().display()
-        )
+        Path::new(directory.trim_end()).canonicalize().unwrap(),
+        caller.canonicalize().unwrap(),
+        "{stdout}"
     );
     assert!(String::from_utf8(output.stderr)
         .unwrap()
@@ -414,9 +432,19 @@ fn exec_refuses_without_its_key_or_live_area_and_fails_an_area_it_cannot_close()
     std::fs::remove_file(&live).unwrap();
 
     // The command leaves a directory in its area that cannot be emptied.
+    // Unix makes the directory read-only; Windows, where the owner keeps the
+    // right to delete a file whatever its directory allows, denies everyone
+    // deleting the file itself.
+    let lock = if cfg!(windows) {
+        r#"icacls "$_ONEHARNESS_DOMAIN_LIVE/locked/file" /deny '*S-1-1-0:(DE)' > /dev/null"#
+    } else {
+        r#"chmod 500 "$_ONEHARNESS_DOMAIN_LIVE/locked""#
+    };
     let locking = world.script(
         "locking",
-        r#"mkdir "$_ONEHARNESS_DOMAIN_LIVE/locked" && touch "$_ONEHARNESS_DOMAIN_LIVE/locked/file" && chmod 500 "$_ONEHARNESS_DOMAIN_LIVE/locked""#,
+        &format!(
+            r#"mkdir "$_ONEHARNESS_DOMAIN_LIVE/locked" && touch "$_ONEHARNESS_DOMAIN_LIVE/locked/file" && {lock}"#
+        ),
     );
     let output = world.exec(&[], &[&locking], &[]);
     let areas: Vec<_> = std::fs::read_dir(&live)
@@ -424,8 +452,21 @@ fn exec_refuses_without_its_key_or_live_area_and_fails_an_area_it_cannot_close()
         .map(|entry| entry.unwrap().path())
         .collect();
     for area in &areas {
-        std::fs::set_permissions(area.join("locked"), std::fs::Permissions::from_mode(0o700))
-            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(area.join("locked"), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let unlocked = Command::new("icacls")
+                .arg(area.join("locked").join("file"))
+                .args(["/remove:d", "*S-1-1-0"])
+                .output()
+                .unwrap();
+            assert!(unlocked.status.success(), "{unlocked:?}");
+        }
     }
     assert_eq!(areas.len(), 1, "{output:?}");
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -437,8 +478,8 @@ fn exec_with_a_harness_verifies_its_billing_before_the_command_starts() {
     let claude = world.script(
         "claude",
         &format!(
-            "env > '{}'\nls -A \"$CLAUDE_CONFIG_DIR\" > '{}'",
-            world.path("claude-env").display(),
+            "{}\nls -A \"$CLAUDE_CONFIG_DIR\" > '{}'",
+            record_env(&world.path("claude-env")),
             world.path("config-entries").display()
         ),
     );
@@ -504,8 +545,8 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     let codex = world.script(
         "codex",
         &format!(
-            "env > '{}'\nls -A \"$CODEX_HOME\" > '{}'\ncat \"$CODEX_HOME/auth.json\" > '{}'",
-            world.path("codex-env").display(),
+            "{}\nls -A \"$CODEX_HOME\" > '{}'\ncat \"$CODEX_HOME/auth.json\" > '{}'",
+            record_env(&world.path("codex-env")),
             world.path("home-entries").display(),
             world.path("auth.json").display()
         ),
@@ -576,6 +617,10 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     assert_eq!(world.live_areas(), 0);
 }
 
+/// Unix alone: the stop is a `SIGTERM` sent by pid, which Windows has no
+/// counterpart of to send one process (its console control events reach a
+/// whole console process group, this test's runner among them).
+#[cfg(unix)]
 #[test]
 fn exec_stopped_by_a_signal_ends_its_command_and_closes_the_live_area() {
     let world = World::new("signal");

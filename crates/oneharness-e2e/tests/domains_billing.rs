@@ -1472,20 +1472,88 @@ fn interactive_billing_refuses_missing_http_client_and_seals_its_spawn_error() {
     );
 }
 
-#[cfg(unix)]
+/// A local stand-in for OpenAI's prompt-less key check, answering every
+/// request 200 for as long as the test process lives; returns its URL.
+fn codex_key_check() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 Reply\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
+
+/// Link `link` to the directory `target` (on Windows a directory symbolic
+/// link, which an account makes only holding the privilege, as the
+/// GitHub-hosted runners' administrator does).
+fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, link).unwrap();
+}
+
+/// Remove a link [`link_dir`] made: Windows removes a directory link as the
+/// directory it stands for, Unix as a file.
+fn unlink_dir(link: &Path) {
+    #[cfg(unix)]
+    std::fs::remove_file(link).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(link).unwrap();
+}
+
+/// Every sealed harness this platform runs: Codex everywhere, and Claude Code
+/// where it has a sandbox to seal a turn in (not native Windows).
+fn sealed_harnesses() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["codex"]
+    } else {
+        &["claude-code", "codex"]
+    }
+}
+
 #[test]
 fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
+    for harness in sealed_harnesses() {
+        inherited_live_rejects_child_home_links(harness);
+    }
+}
+
+fn inherited_live_rejects_child_home_links(harness: &str) {
     use oneharness_core::io::confidentiality::Domain;
-    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "b-links").unwrap();
-    let path = config(&scratch, "claude-code");
+    let scratch = ScratchDir::under(
+        &oneharness_e2e::short_temp_root(),
+        &format!("b-links-{harness}"),
+    )
+    .unwrap();
+    let path = config(&scratch, harness);
     let parsed =
         oneharness_core::domain::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let domain = Domain::from_config(&parsed).unwrap().unwrap();
     let live = domain.open_live("inherited").unwrap();
     let spawned = scratch.join("spawned");
+    let key_check = codex_key_check();
     let run = || {
         Command::new(bin("oneharness"))
             .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+            .env("OPENAI_API_KEY", "synthetic-key")
+            .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check)
+            .env_remove("CODEX_HOME")
             .args(["run", "--config"])
             .arg(&path)
             .args([
@@ -1509,9 +1577,13 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
             .output()
             .unwrap()
     };
-    // A sealed Claude Code run probes its release (`--version`) before any
-    // turn; that probe is no turn, so only another argv is one spawned.
-    let turn_spawned = || std::fs::read_to_string(&spawned).is_ok_and(|argv| argv != "--version");
+    // A sealed run probes its release (`--version`) before any turn, and a
+    // sealed Codex run logs its key in (`login`); neither is a turn, so only
+    // another argv is one spawned.
+    let turn_spawned = || {
+        std::fs::read_to_string(&spawned)
+            .is_ok_and(|argv| argv != "--version" && !argv.starts_with("login"))
+    };
     let outside = scratch.join("outside");
     std::fs::create_dir(&outside).unwrap();
     for name in [
@@ -1527,12 +1599,12 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
         if path.exists() {
             std::fs::remove_dir_all(&path).unwrap();
         }
-        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        link_dir(&outside, &path);
         let failed = run();
         let report: Value = serde_json::from_slice(&failed.stdout).unwrap();
         assert_eq!(
             report["results"][0]["failure_kind"], "billing",
-            "{name}: {failed:?}"
+            "{harness} {name}: {failed:?}"
         );
         assert!(!turn_spawned(), "{name}");
         let outward = format!(
@@ -1542,10 +1614,13 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
         );
         assert!(!outward.contains("canary") && !outward.contains(outside.to_str().unwrap()));
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
-        std::fs::remove_file(&path).unwrap();
+        unlink_dir(&path);
         let recovered = run();
-        assert!(recovered.status.success(), "{recovered:?}");
-        assert!(turn_spawned(), "{name}");
+        assert!(
+            recovered.status.success(),
+            "{harness} {name}: {recovered:?}"
+        );
+        assert!(turn_spawned(), "{harness} {name}");
         std::fs::remove_file(&spawned).unwrap();
     }
     // The area's own `tmp` and `work` are refused before the run plans
@@ -1554,9 +1629,13 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
     for name in ["tmp", "work"] {
         let path = live.path().join(name);
         std::fs::remove_dir_all(&path).unwrap();
-        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        link_dir(&outside, &path);
         let failed = run();
-        assert_eq!(failed.status.code(), Some(2), "{name}: {failed:?}");
+        assert_eq!(
+            failed.status.code(),
+            Some(2),
+            "{harness} {name}: {failed:?}"
+        );
         assert!(failed.stdout.is_empty(), "{name}: {failed:?}");
         assert!(!spawned.exists());
         let stderr = String::from_utf8_lossy(&failed.stderr);
@@ -1567,10 +1646,13 @@ fn inherited_live_rejects_existing_child_home_symlinks_and_recovers() {
             .unwrap()
             .live_at(live.path())
             .is_err());
-        std::fs::remove_file(&path).unwrap();
+        unlink_dir(&path);
         let recovered = run();
-        assert!(recovered.status.success(), "{recovered:?}");
-        assert!(turn_spawned(), "{name}");
+        assert!(
+            recovered.status.success(),
+            "{harness} {name}: {recovered:?}"
+        );
+        assert!(turn_spawned(), "{harness} {name}");
         std::fs::remove_file(&spawned).unwrap();
     }
     live.close().unwrap();

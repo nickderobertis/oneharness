@@ -3,10 +3,8 @@
 //! opens (`$ONEHARNESS_DOMAIN_FILES`), sealed back when the area closes —
 //! with a conflicting copy where another area changed it first — and read by
 //! the domain's export checks, whose cached pass answers for their content.
-#![cfg(unix)]
 
 use oneharness_core::io::scratch::ScratchDir;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -17,7 +15,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// Text only the shared file ever holds.
@@ -38,7 +36,7 @@ impl World {
         std::fs::create_dir_all(world.path("tmp")).unwrap();
         // The check reads the shared file where its export says it is, and
         // passes whatever it finds: every run of it is logged.
-        world.script(
+        let check = world.script(
             "check",
             &format!(
                 r#"cat > /dev/null
@@ -64,7 +62,7 @@ cacheable = true
 "#,
                 root = world.root().display(),
                 key = world.path("key").display(),
-                check = world.path("check").display(),
+                check = check.display(),
             ),
         )
         .unwrap();
@@ -91,10 +89,7 @@ cacheable = true
     }
 
     fn script(&self, name: &str, body: &str) -> PathBuf {
-        let path = self.path(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        oneharness_e2e::sh_fixture(&self.path(name), body)
     }
 
     fn cli(&self) -> Command {
@@ -107,17 +102,24 @@ cacheable = true
         }
         command
             .env("TMPDIR", self.path("tmp"))
+            // Git for Windows' `sh` hands a `/`-led argument to a Windows
+            // program as written, not as a path it rewrites.
+            .env("MSYS_NO_PATHCONV", "1")
+            // ...and its `ln -s` makes a real link, as on Unix, never a copy.
+            .env("MSYS", "winsymlinks:nativestrict")
             .current_dir(&*self.dir);
         command
     }
 
-    /// `oneharness domain exec phi -- sh -c <script>`.
+    /// `oneharness domain exec phi -- <sh> -c <script>`.
     fn exec(&self, script: &str) -> Command {
         let mut command = self.cli();
         command
             .args(["domain", "exec", "phi", "--config"])
             .arg(self.config())
-            .args(["--", "sh", "-c", script]);
+            .arg("--")
+            .arg(oneharness_e2e::sh())
+            .args(["-c", script]);
         command
     }
 
@@ -415,10 +417,23 @@ fn export_checks_read_the_shared_files_and_a_pass_answers_for_their_content() {
     // repeat runs the check and no pass is stored.
     let oh = binary("oneharness");
     let input = world.path("export.json");
+    // Unix by its mode; Windows, whose `sh` cannot take a file's reading
+    // away, by an entry denying everyone its data, removed again after.
+    let (deny, allow) = if cfg!(windows) {
+        (
+            r#"icacls "$ONEHARNESS_DOMAIN_FILES/terms.yaml" /deny '*S-1-1-0:(RD)' > /dev/null"#,
+            r#"icacls "$ONEHARNESS_DOMAIN_FILES/terms.yaml" /remove:d '*S-1-1-0' > /dev/null"#,
+        )
+    } else {
+        (
+            r#"chmod 000 "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+            r#"chmod 600 "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+        )
+    };
     let unreadable = world.run(&format!(
-        r#"chmod 000 "$ONEHARNESS_DOMAIN_FILES/terms.yaml"
+        r#"{deny}
 for i in 1 2; do '{oh}' domain export --domain phi --kind branch --input '{input}' --config '{config}' || exit 1; done
-chmod 600 "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#,
+{allow}"#,
         oh = oh.display(),
         input = input.display(),
         config = world.config().display(),

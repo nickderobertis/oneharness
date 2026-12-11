@@ -5,7 +5,6 @@
 //! The harness process is the repository's mock harness at the existing
 //! `--bin` seam, since the paid, authenticated CLIs cannot run in the
 //! deterministic gate; everything else is the built binary and real files.
-#![cfg(unix)]
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -20,7 +19,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name the mock harness as the process a run hands its rules and guard to: the paid, authenticated CLIs cannot run in the deterministic gate, so only that subprocess is replaced, at the existing `--bin` seam, and the built `oneharness` and every file are real.
@@ -709,6 +708,7 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
 
 /// The guard an unsealed Codex argv carries as a `-c hooks.PreToolUse=`
 /// override, if any: its one hook command.
+#[cfg(unix)] // item 4 lifts this: its callers are the overlay and control journeys.
 fn argv_guard(argv: &str) -> Option<String> {
     let value = argv
         .lines()
@@ -721,6 +721,7 @@ fn argv_guard(argv: &str) -> Option<String> {
 }
 
 // llmlint: ignore-block[e2e_not_mocked] Beyond `mock_bin`'s seam, the double loads Codex's hook layers and refuses `app-server`'s hook-trust flag as 0.159.2 does; real Codex is the skill-isolation real-Codex journey.
+#[cfg(unix)] // item 4 lifts this: the per-run Codex overlay is Unix's alone.
 #[test]
 fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     let world = World::new("codex");
@@ -952,6 +953,7 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
 // llmlint: ignore-end[e2e_not_mocked]
 
 /// The shell calls a mocked Codex turn logged, one JSON value each.
+#[cfg(unix)] // item 4 lifts this: its callers are the overlay and control journeys.
 fn shell_log(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -968,6 +970,7 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
 /// Each completes an ordinary operation on its own home's login, is denied
 /// every read of the domain's root, key file and protect paths and every
 /// retrieval of a domain's keyring key, and keeps its transcript at home.
+#[cfg(unix)] // item 4 lifts this: the per-run Codex overlay is Unix's alone.
 #[test]
 fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exec() {
     let world = World::new("own-home");
@@ -1213,6 +1216,10 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
 /// hook still gets the hook trust that hook asks for: `codex app-server`
 /// refuses `exec`'s flag (as codex-cli 0.159.2 does), so the trust rides the
 /// thread instead, and the mocked deny stops the call it matches.
+///
+/// Unix alone: `--control` serves its socket on Unix only, which every run
+/// shares, sealed or not, and stays so on every platform's plan.
+#[cfg(unix)]
 #[test]
 fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
     let world = World::new("mock-control");
@@ -1311,6 +1318,7 @@ fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
 
 /// A local stand-in for OpenAI's prompt-less key check, answering its one
 /// request 200; joining it returns that request, lowercased.
+#[cfg(unix)] // item 4 lifts this: its callers are the overlay journeys.
 fn key_check_answering_200() -> (String, std::thread::JoinHandle<String>) {
     use std::io::Read;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1363,13 +1371,11 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
     for sub in ["bin", "empty"] {
         std::fs::create_dir_all(world.path(sub)).unwrap();
     }
-    std::os::unix::fs::symlink(binary("oneharness"), world.path("bin/oneharness")).unwrap();
+    let linked = format!("bin/oneharness{}", std::env::consts::EXE_SUFFIX);
+    oneharness_e2e::symlink(binary("oneharness"), &world.path(&linked));
     // With the CLI on the embedder's PATH the hook names that file; with none
     // it names `oneharness`, for the harness's own shell to resolve.
-    for (path, executable) in [
-        ("bin", world.s("bin/oneharness")),
-        ("empty", "oneharness".into()),
-    ] {
+    for (path, executable) in [("bin", world.s(&linked)), ("empty", "oneharness".into())] {
         let embedder = Command::new(std::env::current_exe().unwrap())
             .args(["embedder_prints_the_settings_its_run_is_handed", "--exact"])
             .args(["--ignored", "--nocapture"])
@@ -1394,7 +1400,7 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
         );
         // The registered command is one the harness's shell can run: given a
         // call naming a declared root, it answers with the deny.
-        let mut shell = Command::new("sh");
+        let mut shell = Command::new(oneharness_e2e::sh());
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("ONEHARNESS_") {
                 shell.env_remove(key);
@@ -1406,7 +1412,11 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
             .env("HOME", world.path("home"))
             .env(
                 "PATH",
-                format!("{}:{}", world.s("bin"), std::env::var("PATH").unwrap()),
+                std::env::join_paths(
+                    std::iter::once(world.path("bin"))
+                        .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+                )
+                .unwrap(),
             );
         let answered = piped(
             &mut shell,
@@ -1420,6 +1430,7 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
 }
 
 /// The library's overlay, as an embedder building its own Codex run holds it.
+#[cfg(unix)] // item 4 lifts this: `io::run_overlay` is Unix's alone.
 #[test]
 fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     use oneharness_core::io::run_overlay::RunOverlay;
@@ -1507,7 +1518,7 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     // A root under the home directory, a root reached through a link, and a
     // root and key the environment names.
     std::fs::create_dir_all(world.path("real-store/held")).unwrap();
-    std::os::unix::fs::symlink(world.path("real-store"), world.path("linked-store")).unwrap();
+    oneharness_e2e::symlink(world.path("real-store"), &world.path("linked-store"));
     std::fs::write(
         world.path("spellings.toml"),
         format!(
@@ -1548,11 +1559,24 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert!(!asked(&[], &format!("ls {root}/live")));
     assert!(asked(&[], "cat ~/vault/key"));
     // A variable holding a path the guard cannot place leaves no call checked.
-    use std::os::unix::ffi::OsStrExt;
+    // Text that is no Unicode: a stray byte on Unix, an unpaired surrogate on
+    // Windows.
+    #[cfg(unix)]
+    let not_unicode: std::ffi::OsString = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"/a/root-\xff").to_owned()
+    };
+    #[cfg(windows)]
+    let not_unicode: std::ffi::OsString = {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = "C:/a/root-".encode_utf16().collect();
+        wide.push(0xD800);
+        std::ffi::OsString::from_wide(&wide)
+    };
     for unplaceable in [
         std::ffi::OsStr::new("relative/root"),
         std::ffi::OsStr::new("/a/root\nwith a line break"),
-        std::ffi::OsStr::from_bytes(b"/a/root-\xff"),
+        not_unicode.as_os_str(),
     ] {
         let mut guard = world.cli();
         guard

@@ -347,14 +347,19 @@ extract() {
       elif have powershell.exe && have cygpath; then
         # Git Bash on Windows ships no unzip; PowerShell's Expand-Archive is
         # always there. Paths go through the environment, not the command
-        # text, so no quote in them can reach the script.
+        # text, so no quote in them can reach the script. Each is converted in
+        # its own checked assignment so a failed cygpath stops here.
+        _win_zip="$(cygpath -w "$_archive")" && [ -n "$_win_zip" ] ||
+          err "cygpath could not convert $_archive to a Windows path; install unzip (pacman -S unzip) and re-run"
+        _win_dest="$(cygpath -w "$_dest")" && [ -n "$_win_dest" ] ||
+          err "cygpath could not convert $_dest to a Windows path; install unzip (pacman -S unzip) and re-run"
         # shellcheck disable=SC2016 # $env:… is PowerShell's, expanded there.
-        OH_ZIP="$(cygpath -w "$_archive")" OH_DEST="$(cygpath -w "$_dest")" \
+        OH_ZIP="$_win_zip" OH_DEST="$_win_dest" \
           powershell.exe -NoProfile -NonInteractive -Command \
           'Expand-Archive -LiteralPath $env:OH_ZIP -DestinationPath $env:OH_DEST -Force' ||
-          err "PowerShell Expand-Archive failed to extract $_archive"
+          err "PowerShell Expand-Archive failed to extract $_archive (its error is above); check free space and write access to $_dest, or install unzip and re-run"
       else
-        err "need 'unzip' (or PowerShell on Windows) to extract $_archive"
+        err "need 'unzip' (or PowerShell's Expand-Archive on Windows) to extract $_archive; install unzip and re-run"
       fi
       ;;
     *) err "unknown archive type: $_archive" ;;

@@ -446,7 +446,85 @@ STUB
   # llmlint: ignore-end[tests_mirror_real_usage, e2e_not_mocked]
 }
 
+# Prove install.sh's .zip extraction fails loudly, with a next action, when its
+# unzip fallback cannot run. Each case poses a Windows host and serves the
+# platform mirror's x86_64 Windows zip on a PATH with no unzip: every PATH
+# directory holding one is shadowed by a directory of links to everything else
+# in it. A Windows runner has no unzip to hide, and its smoke drives the real
+# Expand-Archive success path above, so the cases run on Linux and macOS only.
+# llmlint: ignore-block[e2e_not_mocked] Hiding a real unzip and posing a missing
+# or failing PowerShell are the only ways to reach these refusals off Windows;
+# the real Expand-Archive path is the Windows runner's install above.
+verify_zip_extraction_failures() {
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN* | Windows_NT) return 0 ;; esac
+  local shadow_path dir entry n stubs case_name rc out want
+  local -a path_dirs
+  shadow_path=""
+  n=0
+  IFS=: read -r -a path_dirs <<<"$PATH"
+  for dir in "${path_dirs[@]}"; do
+    if [ -n "$dir" ] && [ -e "$dir/unzip" ]; then
+      n=$((n + 1))
+      mkdir -p "$work/zip-shadow/$n"
+      for entry in "$dir"/*; do
+        [ "$(basename "$entry")" = unzip ] || ln -s "$entry" "$work/zip-shadow/$n/"
+      done
+      dir="$work/zip-shadow/$n"
+    fi
+    shadow_path="${shadow_path:+$shadow_path:}$dir"
+  done
+  stubs="$work/zip-stubs"
+  out="$work/zip.out"
+
+  for case_name in no-tools powershell-fails cygpath-fails; do
+    rm -rf "$stubs" "$work/zip-probe"
+    mkdir -p "$stubs"
+    case "$case_name" in
+      powershell-fails)
+        cat >"$stubs/cygpath" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$2"
+STUB
+        printf '#!/bin/sh\necho "Expand-Archive: stub refused" >&2\nexit 1\n' >"$stubs/powershell.exe"
+        ;;
+      cygpath-fails)
+        printf '#!/bin/sh\necho "cygpath: stub refused" >&2\nexit 1\n' >"$stubs/cygpath"
+        printf '#!/bin/sh\necho "powershell ran" >"%s/zip-ps-ran"\n' "$work" >"$stubs/powershell.exe"
+        ;;
+    esac
+    chmod +x "$stubs"/* 2>/dev/null || true
+    PATH="$stubs:$shadow_path" command -v unzip >/dev/null 2>&1 &&
+      fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip))"
+    set +e
+    PATH="$stubs:$shadow_path" ONEHARNESS_HOST_OS="MINGW64_NT-10.0-26100" \
+      ONEHARNESS_HOST_ARCH=x86_64 PROCESSOR_ARCHITECTURE=AMD64 \
+      PROCESSOR_IDENTIFIER="Intel64 Family 6 Model 85 Stepping 7, GenuineIntel" \
+      ONEHARNESS_RELEASE_BASE_URL="$work/platform-mirror" \
+      ONEHARNESS_CHECKSUM_BASE_URL="$work/platform-trust" \
+      sh "$repo_root/scripts/install.sh" --version "$version" --to "$work/zip-probe" \
+      >"$out" 2>&1
+    rc=$?
+    set -e
+    case "$case_name" in
+      no-tools) want="need 'unzip' (or PowerShell's Expand-Archive on Windows)" ;;
+      powershell-fails) want="PowerShell Expand-Archive failed to extract" ;;
+      cygpath-fails) want="cygpath could not convert" ;;
+    esac
+    if [ "$rc" -eq 0 ] || ! grep -qF "$want" "$out" || ! grep -qF "re-run" "$out"; then
+      cat "$out" >&2
+      fail "install.sh with no unzip ($case_name) exited $rc without the '$want … re-run' diagnostic — fix extract() in scripts/install.sh"
+    fi
+    [ ! -e "$work/zip-probe/oneharness.exe" ] ||
+      fail "install.sh installed a binary although extraction failed ($case_name)"
+    [ ! -e "$work/zip-ps-ran" ] ||
+      fail "install.sh ran PowerShell after cygpath failed ($case_name); it must stop at the failed conversion"
+  done
+  say "install-e2e: zip extraction failures verified (no tool, PowerShell failure, cygpath failure)"
+}
+# llmlint: ignore-end[e2e_not_mocked]
+
 verify_trust_root_independence
 verify_attestation_gate
 verify_platform_selection
+verify_zip_extraction_failures
 say "install-e2e: ok"

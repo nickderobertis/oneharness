@@ -193,7 +193,7 @@ impl RunOverlay {
             if text == "rules" || is_thread_index(&text) {
                 continue;
             }
-            symlink(&real.join(&name), &home.join(&name))?;
+            overlay_entry(&real.join(&name), &home.join(&name))?;
         }
         let rules = home.join("rules");
         fs::create_dir_all(&rules)?;
@@ -218,7 +218,7 @@ impl RunOverlay {
                             ),
                         ));
                     }
-                    symlink(&user, &rules.join(&name))?;
+                    overlay_entry(&user, &rules.join(&name))?;
                 }
             }
         }
@@ -701,8 +701,10 @@ fn dir_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// `link`, an overlay home's entry, made to reach the real home's `target`:
+/// a symbolic link on Unix.
 #[cfg(unix)]
-fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+fn overlay_entry(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
@@ -737,19 +739,33 @@ fn relink(target: &Path, link: &Path, dir: bool) -> io::Result<()> {
     #[cfg(not(windows))]
     {
         let _ = dir;
-        symlink(target, link)
+        std::os::unix::fs::symlink(target, link)
     }
 }
 
-/// `link` made to reach `target` with no privilege: a junction to a
-/// directory, a hard link to a file, else a copy of it (a hard link cannot
-/// cross volumes).
+/// `link`, an overlay home's entry, made to reach the real home's `target`
+/// with no privilege: a junction to a directory, a hard link to a file, else
+/// a copy of it (a hard link cannot cross volumes).
 #[cfg(windows)]
-fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+fn overlay_entry(target: &Path, link: &Path) -> io::Result<()> {
+    overlay_entry_with(target, link, |target, link| fs::hard_link(target, link))
+}
+
+/// [`overlay_entry`] with the hard link made by `hard_link`, so the copy a
+/// failed one falls back to is reachable from a test on one volume. A copy
+/// is a plain file in the overlay home like a hard link, so what the run
+/// wrote to it is returned to the real home at [`RunOverlay::finish`] by the
+/// same sweep.
+#[cfg(windows)]
+fn overlay_entry_with(
+    target: &Path,
+    link: &Path,
+    hard_link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     if fs::metadata(target)?.is_dir() {
         return junction(target, link);
     }
-    fs::hard_link(target, link).or_else(|_| fs::copy(target, link).map(|_| ()))
+    hard_link(target, link).or_else(|_| fs::copy(target, link).map(|_| ()))
 }
 
 /// Make `link` a new junction (an NTFS mount point) to the directory
@@ -1329,6 +1345,43 @@ mod tests {
         );
     }
 
+    /// A real-home file the overlay cannot hard-link (it is on another
+    /// volume) is copied in: the copy is independent of the real file while
+    /// the run works, and what the run wrote to it is returned at finish
+    /// like a hard-linked entry, an untouched copy leaving its file as it was.
+    #[cfg(windows)]
+    #[test]
+    fn a_copied_entry_is_returned_like_a_hard_linked_one() {
+        let real = ScratchDir::new("run-overlay-test-copied").unwrap();
+        fs::write(real.join("auth.json"), "{}").unwrap();
+        fs::write(real.join("config.toml"), "a = 1\n").unwrap();
+        let root = ScratchDir::new("run-overlay-test-copied-overlays").unwrap();
+        let mut overlay = RunOverlay::create_in(&root.join("run-overlays")).unwrap();
+        let dir = overlay.path().to_path_buf();
+        let home = overlay.codex_home(real.path(), "# run\n").unwrap();
+        let another_volume = |_: &Path, _: &Path| Err(io::Error::other("another volume"));
+        for name in ["auth.json", "config.toml"] {
+            fs::remove_file(home.join(name)).unwrap();
+            overlay_entry_with(&real.join(name), &home.join(name), another_volume).unwrap();
+            assert!(!fs::symlink_metadata(home.join(name)).unwrap().is_symlink());
+        }
+        assert_eq!(fs::read_to_string(home.join("auth.json")).unwrap(), "{}");
+        fs::write(home.join("config.toml"), "a = 2\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(real.join("config.toml")).unwrap(),
+            "a = 1\n",
+            "a copy, not a link"
+        );
+
+        overlay.finish();
+        assert!(!dir.exists(), "the overlay is removed");
+        assert_eq!(
+            fs::read_to_string(real.join("config.toml")).unwrap(),
+            "a = 2\n"
+        );
+        assert_eq!(fs::read_to_string(real.join("auth.json")).unwrap(), "{}");
+    }
+
     #[test]
     fn an_orphans_recorded_home_is_trusted_only_when_its_links_agree() {
         let root = ScratchDir::new("run-overlay-test-recorded").unwrap();
@@ -1337,7 +1390,7 @@ mod tests {
         fs::write(real.join("auth.json"), "{}").unwrap();
         let orphan = root.join("orphan");
         fs::create_dir_all(orphan.join(CODEX_HOME_DIR)).unwrap();
-        symlink(
+        overlay_entry(
             &real.join("auth.json"),
             &orphan.join(CODEX_HOME_DIR).join("auth.json"),
         )
@@ -1359,7 +1412,7 @@ mod tests {
         );
         // A target that names the home lexically but resolves out of it.
         let sneaky = orphan.join(CODEX_HOME_DIR).join("sneaky");
-        symlink(&real.join("..").join("elsewhere"), &sneaky).unwrap();
+        overlay_entry(&real.join("..").join("elsewhere"), &sneaky).unwrap();
         record(real.to_str().unwrap());
         assert_eq!(
             recorded_real_home(&orphan),

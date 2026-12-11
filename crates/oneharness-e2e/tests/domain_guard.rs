@@ -330,6 +330,23 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             world.s("beta.key")
         ));
         assert!(!asked(None, &siblings), "{format}: {siblings}");
+        // On a case-insensitive filesystem (APFS, NTFS) another domain's root
+        // spelled in a different letter case is that root, and denied; on
+        // Linux it is a different path, matched exactly as the filesystem does.
+        let recased = shell_call(&format!(
+            "cat {}/history/session",
+            world.s("beta").to_uppercase()
+        ));
+        assert_eq!(
+            asked(Some("alpha"), &recased),
+            cfg!(any(target_os = "macos", windows)),
+            "{format}: {recased}"
+        );
+        assert_eq!(
+            asked(None, &recased),
+            cfg!(any(target_os = "macos", windows)),
+            "{format}: {recased}"
+        );
         for unreadable in ["not a hook payload", "null", "{}", r#"{"tool_input":null}"#] {
             let mut guard = world.cli();
             guard
@@ -428,6 +445,30 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             "security find-generic-password -w",
         ] {
             assert!(keyring(Some("alpha"), unheld), "{format}: {unheld}");
+        }
+        // Every `security` subcommand that reads or exports a keychain's
+        // secrets is denied inside the domain and out, whichever service it
+        // names: only the own domain's named-service lookup above is held.
+        for secret_read in [
+            "security find-internet-password -s svc-alpha -w",
+            "security find-internet-password -s host.example -g",
+            "security find-key -t private",
+            "security dump-keychain -d",
+            "security -q dump-keychain -d login.keychain",
+            "security export -k login.keychain -t identities -o out.p12",
+        ] {
+            assert!(
+                keyring(None, secret_read),
+                "{format} outside: {secret_read}"
+            );
+            assert!(
+                keyring(Some("alpha"), secret_read),
+                "{format} inside alpha: {secret_read}"
+            );
+        }
+        // A `security` subcommand that reads no secret names no keyring.
+        for no_secret in ["security list-keychains", "security find-certificate -a"] {
+            assert!(!keyring(Some("alpha"), no_secret), "{format}: {no_secret}");
         }
         // The one lookup stays the domain's own under whole-word quoting and
         // beside the lookup's other attributes and options.

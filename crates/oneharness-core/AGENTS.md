@@ -735,12 +735,16 @@ shape. When you add one:
 - **A result's `skills_invoked` is `null` until a real transcript proves the
   harness's shape.** `HarnessSpec.skill_invocation` names it
   (`domain::skill_invocation`), and a harness with none reports `null` however
-  readable its transcript, never `[]`. Harnesses name a skill by its directory
-  and say where it lives only the first time they load it, so the declared
-  `name` is settled after the run (`io::skill_invocation`). A new shape ships
+  readable its transcript, never `[]`. Claude Code and Codex name a skill by
+  its directory and say where it lives only the first time they load it, so
+  the declared `name` is settled after the run (`io::skill_invocation`); Qwen
+  Code and OpenCode name it by its declared `name`, and Cursor's read shows
+  it. A new shape ships
   with its recording under `tests/fixtures/`, a journey in
   `crates/oneharness-e2e/tests/skills_invoked.rs`, and its skills root in
-  `oh_events_assert`, whose live turn then holds the invoked skill's name.
+  `oh_events_assert`, whose live turn then holds the invoked skill's name and
+  whose control turn holds `[]`. Write the recording from that case's
+  uploaded `<id>-skill-transcripts-<os>` artifact, not a hand-composed shape.
 - Everything else in `startup_failure_reason` follows one question — *could this
   candidate have run the task at all?* — never *what did the outcome look
   like?*; classifying by outcome is this module's recurring category error. The

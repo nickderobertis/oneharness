@@ -10,11 +10,20 @@
 //!   synthetic user message opening `Base directory for this skill: <dir>`.
 //! - **Codex** (codex-cli 0.159.2): a completed shell command naming a skill's
 //!   `<dir>/SKILL.md`, whose output shows the front matter of what it read.
+//! - **Qwen Code** (0.28.4): a call of its `skill` tool whose `input.skill` is
+//!   the `name` the skill's front matter declares, answered by a non-error
+//!   result.
+//! - **OpenCode** (1.19.6): a `completed` part of its `skill` tool whose
+//!   `input.name` is the declared `name`, its `metadata.dir` the skill's
+//!   directory.
+//! - **Cursor** (cursor-agent 2026.11.22-e9042b2): a completed `readToolCall`
+//!   of a skill's `<dir>/SKILL.md`, whose content shows that file's front
+//!   matter.
 //!
-//! Neither harness reports the `name` a `SKILL.md` declares in its front
-//! matter: both identify a skill by its directory. So an invocation carries
-//! every fact the transcript does give, and the caller settles the name
-//! (`io::skill_invocation`).
+//! Claude Code and Codex identify a skill by its directory, Qwen Code and
+//! OpenCode by its declared name, and Cursor's read shows both. So an
+//! invocation carries every fact the transcript does give, and the caller
+//! settles the name (`io::skill_invocation`).
 
 use serde_json::Value;
 
@@ -28,6 +37,15 @@ pub enum SkillInvocationShape {
     /// A shell command naming the skill's `SKILL.md` whose output shows a
     /// skill's front matter (Codex).
     SkillFileShown,
+    /// A call of the harness's own `skill` tool naming the skill by its
+    /// declared name, in content blocks (Qwen Code).
+    SkillToolCallByName,
+    /// A completed part of the harness's own `skill` tool naming the skill by
+    /// its declared name (OpenCode).
+    SkillToolPart,
+    /// A completed read of the skill's `SKILL.md` whose content shows its
+    /// front matter (Cursor).
+    SkillFileRead,
 }
 
 /// One skill invocation as a transcript shows it.
@@ -62,8 +80,11 @@ pub fn invocations(
     events: &[ActionEvent],
 ) -> Vec<SkillInvocation> {
     let seen = match shape {
-        SkillInvocationShape::SkillToolCall => skill_tool_calls(stdout),
+        SkillInvocationShape::SkillToolCall => skill_tool_calls(stdout, SkillTool::ClaudeCode),
         SkillInvocationShape::SkillFileShown => skill_files_shown(events),
+        SkillInvocationShape::SkillToolCallByName => skill_tool_calls(stdout, SkillTool::QwenCode),
+        SkillInvocationShape::SkillToolPart => skill_tool_parts(stdout),
+        SkillInvocationShape::SkillFileRead => skill_files_read(stdout),
     };
     let mut skills: Vec<SkillInvocation> = Vec::new();
     for invocation in seen {
@@ -479,11 +500,31 @@ fn front_matter_names(text: &str) -> Vec<String> {
     names
 }
 
-/// Claude Code's shape. A call counts once its tool block is seen and is
-/// dropped again if the result that answers it is an error (an unknown skill).
-/// The base directory is the one the loaded-skill message after a call's
-/// result opens with, which is where the CLI puts it.
-fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
+/// A harness whose content-block `tool_use` of its own skill tool loads a
+/// skill, each naming it its own way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkillTool {
+    /// `Skill`, naming the skill's directory, whose loaded-skill message after
+    /// the result says where that directory is.
+    ClaudeCode,
+    /// `skill`, naming the `name` the skill declares.
+    QwenCode,
+}
+
+impl SkillTool {
+    fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Skill",
+            Self::QwenCode => "skill",
+        }
+    }
+}
+
+/// Claude Code's and Qwen Code's shape. A call counts once its tool block is
+/// seen and is dropped again if the result that answers it is an error (an
+/// unknown skill). Claude Code's base directory is the one the loaded-skill
+/// message after a call's result opens with, which is where the CLI puts it.
+fn skill_tool_calls(stdout: &str, tool: SkillTool) -> Vec<SkillInvocation> {
     let mut calls: Vec<(String, SkillInvocation)> = Vec::new();
     let mut loaded: Option<String> = None;
     // A run streams thousands of token-delta lines; only a line that can hold
@@ -508,7 +549,7 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
         for block in blocks {
             let text = |key: &str| block.get(key).and_then(Value::as_str);
             match text("type") {
-                Some("tool_use") if text("name") == Some("Skill") => {
+                Some("tool_use") if text("name") == Some(tool.name()) => {
                     let skill = block
                         .get("input")
                         .and_then(|input| input.get("skill"))
@@ -519,7 +560,8 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
                             id.to_string(),
                             SkillInvocation {
                                 identified_as: skill.to_string(),
-                                declared_name: None,
+                                declared_name: (tool == SkillTool::QwenCode)
+                                    .then(|| skill.to_string()),
                                 skill_md: None,
                             },
                         ));
@@ -533,7 +575,7 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
                         loaded = id.map(str::to_string);
                     }
                 }
-                Some("text") => {
+                Some("text") if tool == SkillTool::ClaudeCode => {
                     let base = text("text")
                         .and_then(|text| text.strip_prefix(BASE_DIRECTORY_PREFIX))
                         .and_then(|rest| rest.lines().next())
@@ -551,6 +593,74 @@ fn skill_tool_calls(stdout: &str) -> Vec<SkillInvocation> {
         }
     }
     calls.into_iter().map(|(_, call)| call).collect()
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+/// OpenCode's shape: each `skill` tool part whose state is `completed`, naming
+/// the skill by the declared `name` in its input; its `metadata.dir`, when a
+/// string, is the directory holding the skill's `SKILL.md`. A part still
+/// running or ended in an error loaded nothing.
+fn skill_tool_parts(stdout: &str) -> Vec<SkillInvocation> {
+    stdout
+        .lines()
+        .filter(|line| line.contains("\"skill\""))
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .filter_map(|value| {
+            let part = value.get("part")?;
+            if text(part, "type") != Some("tool") || text(part, "tool") != Some("skill") {
+                return None;
+            }
+            let state = part.get("state")?;
+            if text(state, "status") != Some("completed") {
+                return None;
+            }
+            let name = state
+                .get("input")
+                .and_then(|input| text(input, "name"))
+                .filter(|name| !name.trim().is_empty())?;
+            let dir = state
+                .get("metadata")
+                .and_then(|metadata| text(metadata, "dir"))
+                .map(|dir| dir.trim_end_matches(['/', '\\']))
+                .filter(|dir| !dir.is_empty());
+            Some(SkillInvocation {
+                identified_as: name.to_string(),
+                declared_name: Some(name.to_string()),
+                skill_md: dir.map(|dir| format!("{dir}/{SKILL_FILE}")),
+            })
+        })
+        .collect()
+}
+
+/// Cursor's shape: each completed `readToolCall` of a `<dir>/SKILL.md` whose
+/// successful content opens with front matter declaring a `name`. A read that
+/// failed, or that started past the file's head, does not show the skill
+/// loaded and is left out.
+fn skill_files_read(stdout: &str) -> Vec<SkillInvocation> {
+    stdout
+        .lines()
+        .filter(|line| line.contains("\"readToolCall\""))
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .filter_map(|value| {
+            if text(&value, "type") != Some("tool_call")
+                || text(&value, "subtype") != Some("completed")
+            {
+                return None;
+            }
+            let read = value.get("tool_call")?.get("readToolCall")?;
+            let path = read.get("args").and_then(|args| text(args, "path"))?;
+            let content = read
+                .get("result")
+                .and_then(|result| result.get("success"))
+                .and_then(|success| text(success, "content"))?;
+            let mut skill = skill_file_at(path)?;
+            skill.declared_name = Some(declared_name(content)?);
+            Some(skill)
+        })
+        .collect()
 }
 
 /// Codex's shape: each `<dir>/SKILL.md` named by a completed command whose
@@ -601,23 +711,28 @@ fn skill_files_named(command: &str) -> Vec<SkillInvocation> {
     let is_path_end = |c: char| c.is_whitespace() || "'\"`;|&()<>=,".contains(c);
     command
         .split(is_path_end)
-        .filter_map(|word| {
-            let dir = word
-                .strip_suffix(SKILL_FILE)?
-                .strip_suffix(['/', '\\'])?
-                .rsplit(['/', '\\'])
-                .next()?;
-            let names_one_skill = !dir.is_empty()
-                && dir != "."
-                && dir != ".."
-                && !dir.contains(['*', '?', '[', ']', '{', '}', '$']);
-            names_one_skill.then(|| SkillInvocation {
-                identified_as: dir.to_string(),
-                declared_name: None,
-                skill_md: Some(word.to_string()),
-            })
-        })
+        .filter_map(skill_file_at)
         .collect()
+}
+
+/// The skill whose `SKILL.md` is at `path`, identified by the directory
+/// holding it. `None` for any other file, and for a directory that is a glob
+/// or a shell expansion, which names no one skill.
+fn skill_file_at(path: &str) -> Option<SkillInvocation> {
+    let dir = path
+        .strip_suffix(SKILL_FILE)?
+        .strip_suffix(['/', '\\'])?
+        .rsplit(['/', '\\'])
+        .next()?;
+    let names_one_skill = !dir.is_empty()
+        && dir != "."
+        && dir != ".."
+        && !dir.contains(['*', '?', '[', ']', '{', '}', '$']);
+    names_one_skill.then(|| SkillInvocation {
+        identified_as: dir.to_string(),
+        declared_name: None,
+        skill_md: Some(path.to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -628,6 +743,20 @@ mod tests {
 
     const CLAUDE: &str = include_str!("../../../../tests/fixtures/claude-skill-invocations.jsonl");
     const CODEX: &str = include_str!("../../../../tests/fixtures/codex-skill-invocations.jsonl");
+    const QWEN: [&str; 2] = [
+        include_str!("../../../../tests/fixtures/qwen-skill-invoked.jsonl"),
+        include_str!("../../../../tests/fixtures/qwen-skill-not-invoked.jsonl"),
+    ];
+    const OPENCODE: [&str; 2] = [
+        include_str!("../../../../tests/fixtures/opencode-skill-invoked.jsonl"),
+        include_str!("../../../../tests/fixtures/opencode-skill-not-invoked.jsonl"),
+    ];
+    const CURSOR: [&str; 2] = [
+        include_str!("../../../../tests/fixtures/cursor-skill-invoked.jsonl"),
+        include_str!("../../../../tests/fixtures/cursor-skill-not-invoked.jsonl"),
+    ];
+    /// Where the live skill case's project was, as the fixtures spell it.
+    const RECORDED_SKILL: &str = "/oneharness-fixture/project";
 
     fn codex(transcript: &str) -> Vec<SkillInvocation> {
         let events = extract_events(transcript, OutputFormat::Json)
@@ -780,6 +909,177 @@ mod tests {
                     skill_md: Some(".agents/skills/ledger-fmt/SKILL.md".into()),
                 },
             ]
+        );
+    }
+
+    fn recorded(shape: SkillInvocationShape, transcript: &str) -> Vec<SkillInvocation> {
+        invocations(shape, transcript, &[])
+    }
+
+    /// The live skill case's invoking turn names the skill by the `name` its
+    /// front matter declares; its control turn invokes nothing.
+    #[test]
+    fn a_qwen_code_skill_tool_call_names_the_declared_skill() {
+        let [invoked, not_invoked] = QWEN;
+        let shape = SkillInvocationShape::SkillToolCallByName;
+        assert_eq!(
+            recorded(shape, invoked),
+            [SkillInvocation {
+                identified_as: "oh-live-tide-table".into(),
+                declared_name: Some("oh-live-tide-table".into()),
+                skill_md: None,
+            }]
+        );
+        assert_eq!(recorded(shape, not_invoked), []);
+    }
+
+    /// Composed in Qwen Code's recorded shape: a call answered by an error
+    /// loaded nothing, and Claude Code's `Skill` tool is not Qwen Code's.
+    #[test]
+    fn a_qwen_code_skill_call_answered_by_an_error_or_of_another_tool_is_none() {
+        let line = |role: &str, block: serde_json::Value| {
+            serde_json::json!({"type": role, "message": {"role": role, "content": [block]}})
+                .to_string()
+        };
+        let transcript = [
+            line(
+                "assistant",
+                serde_json::json!({"type": "tool_use", "id": "call_bad", "name": "skill", "input": {"skill": "no-such-skill"}}),
+            ),
+            line(
+                "user",
+                serde_json::json!({"type": "tool_result", "tool_use_id": "call_bad", "is_error": true, "content": "Skill \"no-such-skill\" not found"}),
+            ),
+            line(
+                "assistant",
+                serde_json::json!({"type": "tool_use", "id": "call_claude", "name": "Skill", "input": {"skill": "claude-cased"}}),
+            ),
+            line(
+                "user",
+                serde_json::json!({"type": "text", "text": format!("{BASE_DIRECTORY_PREFIX}/skills/claude-cased")}),
+            ),
+        ]
+        .join("\n");
+        assert_eq!(
+            recorded(SkillInvocationShape::SkillToolCallByName, &transcript),
+            []
+        );
+    }
+
+    /// The live skill case's invoking turn loads the skill by its declared
+    /// name and says which directory it came from; its control turn invokes
+    /// nothing.
+    #[test]
+    fn an_opencode_skill_tool_part_names_the_declared_skill_and_its_directory() {
+        let [invoked, not_invoked] = OPENCODE;
+        let shape = SkillInvocationShape::SkillToolPart;
+        assert_eq!(
+            recorded(shape, invoked),
+            [SkillInvocation {
+                identified_as: "oh-live-tide-table".into(),
+                declared_name: Some("oh-live-tide-table".into()),
+                skill_md: Some(format!(
+                    "{RECORDED_SKILL}/.opencode/skills/oh-live-tide-dir/SKILL.md"
+                )),
+            }]
+        );
+        assert_eq!(recorded(shape, not_invoked), []);
+    }
+
+    /// Composed from the recorded part: one still running, one ended in an
+    /// error and one of another tool loaded nothing; one with no directory is
+    /// still the skill it names.
+    #[test]
+    fn only_a_completed_opencode_skill_part_naming_a_skill_is_an_invocation() {
+        let [invoked, _] = OPENCODE;
+        let recorded_part = invoked
+            .lines()
+            .find(|line| line.contains("\"tool\":\"skill\""))
+            .unwrap();
+        let edited = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(recorded_part).unwrap();
+            edit(&mut value);
+            value.to_string()
+        };
+        let transcript = [
+            edited(&|v| v["part"]["state"]["status"] = "running".into()),
+            edited(&|v| v["part"]["state"]["status"] = "error".into()),
+            edited(&|v| v["part"]["tool"] = "bash".into()),
+            edited(&|v| v["part"]["state"]["input"]["name"] = " ".into()),
+            edited(&|v| {
+                v["part"]["state"]["input"]["name"] = "no-dir".into();
+                v["part"]["state"]["metadata"] = serde_json::json!({});
+            }),
+        ]
+        .join("\n");
+        assert_eq!(
+            recorded(SkillInvocationShape::SkillToolPart, &transcript),
+            [SkillInvocation {
+                identified_as: "no-dir".into(),
+                declared_name: Some("no-dir".into()),
+                skill_md: None,
+            }]
+        );
+    }
+
+    /// The live skill case's invoking turn reads the skill's `SKILL.md`, whose
+    /// content shows the name it declares; its control turn invokes nothing.
+    #[test]
+    fn a_cursor_read_of_a_skill_md_names_its_directory_and_declared_skill() {
+        let [invoked, not_invoked] = CURSOR;
+        let shape = SkillInvocationShape::SkillFileRead;
+        assert_eq!(
+            recorded(shape, invoked),
+            [SkillInvocation {
+                identified_as: "oh-live-tide-dir".into(),
+                declared_name: Some("oh-live-tide-table".into()),
+                skill_md: Some(format!(
+                    "{RECORDED_SKILL}/.cursor/skills/oh-live-tide-dir/SKILL.md"
+                )),
+            }]
+        );
+        assert_eq!(recorded(shape, not_invoked), []);
+    }
+
+    /// Composed from the recorded read: its `started` record, a read that
+    /// failed, a read of another file and a read past the front matter show
+    /// no skill loaded.
+    #[test]
+    fn only_a_completed_cursor_read_showing_front_matter_is_an_invocation() {
+        let [invoked, _] = CURSOR;
+        let read = |subtype: &str| {
+            invoked
+                .lines()
+                .find(|line| {
+                    line.contains("\"readToolCall\"")
+                        && line.contains(&format!("\"subtype\":\"{subtype}\""))
+                })
+                .unwrap()
+        };
+        let edited = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(read("completed")).unwrap();
+            edit(&mut value);
+            value.to_string()
+        };
+        let transcript = [
+            read("started").to_string(),
+            edited(&|v| {
+                v["tool_call"]["readToolCall"]["result"] =
+                    serde_json::json!({"error": {"error": "File not found"}});
+            }),
+            edited(&|v| {
+                v["tool_call"]["readToolCall"]["args"]["path"] =
+                    "/oneharness-fixture/project/README.md".into();
+            }),
+            edited(&|v| {
+                v["tool_call"]["readToolCall"]["result"]["success"]["content"] =
+                    "The high tide at Marrow Cove is at 04:17.\n".into();
+            }),
+        ]
+        .join("\n");
+        assert_eq!(
+            recorded(SkillInvocationShape::SkillFileRead, &transcript),
+            []
         );
     }
 

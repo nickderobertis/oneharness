@@ -54,6 +54,9 @@ env:
   # means detection/install/spawn broke (e.g. an unresolved .cmd shim on Windows)
   # — fail instead of going green having tested nothing. See scripts/e2e-lib.sh.
   OH_E2E_NO_SKIP: 1
+  # Where the live skill case keeps its raw transcripts (_oh_keep_transcript
+  # in scripts/e2e-lib.sh, relative to the checkout); the upload step reads it.
+  OH_E2E_TRANSCRIPT_DIR: target/e2e-transcripts
 
 jobs:
   live:
@@ -163,3 +166,15 @@ jobs:
           # tier-less id like `auto` that `-high` would make invalid).
           CURSOR_E2E_REASONING_MODEL: ${{ vars.CURSOR_E2E_REASONING_MODEL || 'gpt-5.4-mini' }}
         run: just live-cursor
+
+      # The live skill case's raw transcripts (oh_events_assert in
+      # scripts/e2e-lib.sh): what a skill-invocation recognizer and its fixture
+      # are written from. Kept on failure too, which is when they are needed.
+      - name: Keep the skill-case transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cursor-skill-transcripts-${{ matrix.os }}
+          path: ${{ env.OH_E2E_TRANSCRIPT_DIR }}/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -24,6 +24,27 @@ const PATH_COMMANDS: [&str; 12] = [
     "cat", "ls", "head", "tail", "less", "cp", "mv", "rm", "grep", "find", "tar", "cd",
 ];
 
+/// The macOS `security` subcommands that read or export what a keychain
+/// holds: an item's secret (`find-generic-password`, `find-internet-password`,
+/// `find-key`), a whole keychain's (`dump-keychain`), or its keys and
+/// identities (`export`). The guard denies each, the own domain's plain
+/// `find-generic-password -s <its service>` lookup excepted, and each is a
+/// forbidden Codex `prefix_rule`.
+pub const SECURITY_SECRET_READS: [&str; 5] = [
+    "find-generic-password",
+    "find-internet-password",
+    "find-key",
+    "dump-keychain",
+    "export",
+];
+
+/// Whether this platform's filesystems name a path case-insensitively by
+/// default — APFS on macOS and NTFS on Windows — so that `/D/PHI` reaches
+/// `/d/phi`. There the guard matches a guarded path, and the keyring lookup
+/// commands, in any letter case; on Linux it matches them exactly, as the
+/// filesystem does. A compile-time fact about the build, never a probe.
+pub const PATHS_CASE_INSENSITIVE: bool = cfg!(any(target_os = "macos", windows));
+
 /// One spelling of a guarded path: never empty, and free of control
 /// characters, so it is something a tool input can name and a rule can quote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,13 +133,16 @@ fn names_word(text: &str, word: &str) -> bool {
 }
 
 /// Whether `text` runs an OS keyring lookup: Secret Service's `secret-tool`,
-/// macOS's `security find-generic-password`, or Windows' `cmdkey` (by either
-/// of its spellings).
+/// macOS's `security` with any of [`SECURITY_SECRET_READS`], or Windows'
+/// `cmdkey` (by either of its spellings).
 fn keyring_lookup(text: &str) -> bool {
     names_word(text, "secret-tool")
         || names_word(text, "cmdkey")
         || names_word(text, "cmdkey.exe")
-        || (names_word(text, "security") && names_word(text, "find-generic-password"))
+        || (names_word(text, "security")
+            && SECURITY_SECRET_READS
+                .iter()
+                .any(|subcommand| names_word(text, subcommand)))
 }
 
 fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
@@ -223,6 +247,21 @@ fn looks_up_only(text: &str, service: &KeyringService) -> bool {
 /// other domain's.
 #[must_use]
 pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
+    denies_folding(tool_input, domains, own, PATHS_CASE_INSENSITIVE)
+}
+
+/// [`denies`], with whether paths and lookup commands are matched in any
+/// letter case (`fold`) given rather than this platform's
+/// [`PATHS_CASE_INSENSITIVE`], so either platform's matching is testable on
+/// every build. The own domain's lookup exception is matched exactly either
+/// way: folding only ever denies more.
+#[must_use]
+pub fn denies_folding(
+    tool_input: &Value,
+    domains: &[Guarded],
+    own: Option<&DomainName>,
+    fold: bool,
+) -> bool {
     let mut texts = Vec::new();
     strings(tool_input, &mut texts);
     let service = |domain: &'_ Guarded| domain.keyring_service.clone();
@@ -231,16 +270,25 @@ pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>)
         .find(|domain| Some(&domain.name) == own)
         .and_then(service);
     texts.into_iter().any(|text| {
+        let folded = fold.then(|| text.to_lowercase());
+        let matched = folded.as_deref().unwrap_or(text);
         let path = others(domains, own)
             .flat_map(|domain| &domain.paths)
-            .any(|path| names_path(text, path));
+            .any(|path| {
+                if fold {
+                    GuardedPath::new(&path.as_str().to_lowercase())
+                        .is_some_and(|path| names_path(matched, &path))
+                } else {
+                    names_path(text, path)
+                }
+            });
         let own_lookup = own_service
             .as_ref()
             .is_some_and(|own| looks_up_only(text, own));
         let other_named = others(domains, own)
             .filter_map(service)
             .any(|other| names_word(text, other.as_str()));
-        let keyring = keyring_lookup(text) && (!own_lookup || other_named);
+        let keyring = keyring_lookup(matched) && (!own_lookup || other_named);
         path || keyring
     })
 }
@@ -280,11 +328,14 @@ pub fn claude_settings(domains: &[Guarded], own: Option<&DomainName>, guard: &st
 pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
     let literal = |text: &str| Value::String(text.to_string()).to_string();
     let mut rules = String::from("\n# Confidentiality domain boundary.\n");
-    for lookup in [
-        vec!["secret-tool"],
-        vec!["security", "find-generic-password"],
-        vec!["cmdkey"],
-    ] {
+    let security = SECURITY_SECRET_READS
+        .iter()
+        .map(|subcommand| vec!["security", subcommand]);
+    for lookup in [vec!["secret-tool"]]
+        .into_iter()
+        .chain(security)
+        .chain([vec!["cmdkey"]])
+    {
         let pattern: Vec<String> = lookup.into_iter().map(literal).collect();
         rules.push_str(&format!(
             "prefix_rule(pattern=[{}], decision=\"forbidden\")\n",
@@ -411,6 +462,27 @@ mod tests {
             ),
             ("security find-generic-password -s svc-a -w", None, true),
             ("security list-keychains", None, false),
+            // Every subcommand that reads or exports a secret, whatever
+            // options precede it, and the own service names none of them.
+            (
+                "security find-internet-password -s svc-a -w",
+                Some("a"),
+                true,
+            ),
+            (
+                "security find-internet-password -s host.example -g",
+                None,
+                true,
+            ),
+            ("security dump-keychain -d", Some("a"), true),
+            ("security -q dump-keychain -d login.keychain", None, true),
+            (
+                "security export -k login.keychain -t identities",
+                Some("a"),
+                true,
+            ),
+            ("security find-key -t private", None, true),
+            ("security find-certificate -a", None, false),
             ("cmdkey.exe /list", Some("a"), true),
             ("cmdkey /list:svc-a", Some("a"), false),
             ("cmdkey /list:svc-a /delete:svc-a", Some("a"), true),
@@ -500,6 +572,51 @@ mod tests {
         }
     }
 
+    /// On a case-insensitive filesystem a path spelled in another letter case
+    /// is the same path, and a lookup command named in one runs; matched
+    /// exactly, neither is named.
+    #[test]
+    fn a_folding_platform_names_a_guarded_path_and_a_lookup_in_any_letter_case() {
+        let domains = domains();
+        let a2 = Some(name("a-2"));
+        for (command, own, folded_denied, exact_denied) in [
+            ("cat /D/A/history/x", a2.as_ref(), true, false),
+            ("ls /d/A", None, true, false),
+            ("cat /KEYS/a", None, true, false),
+            ("ls /D/A-2/live", a2.as_ref(), false, false),
+            ("ls /D/ABOUT", None, false, false),
+            (
+                "SECURITY Find-Generic-Password -s svc-a -w",
+                None,
+                true,
+                false,
+            ),
+            // Folding only ever denies more: the own lookup in another case
+            // is no exact lookup of the own service.
+            (
+                "security find-generic-password -s SVC-A -w",
+                Some(&name("a")),
+                true,
+                true,
+            ),
+        ] {
+            assert_eq!(
+                denies_folding(&call(command), &domains, own, true),
+                folded_denied,
+                "folded: {command}"
+            );
+            assert_eq!(
+                denies_folding(&call(command), &domains, own, false),
+                exact_denied,
+                "exact: {command}"
+            );
+        }
+        assert_eq!(
+            PATHS_CASE_INSENSITIVE,
+            cfg!(any(target_os = "macos", windows))
+        );
+    }
+
     #[test]
     fn each_harness_is_handed_every_other_domains_paths_and_none_of_its_own() {
         let domains = domains();
@@ -521,6 +638,14 @@ mod tests {
         assert!(rules.contains("\"/d/a-2\"], decision=\"forbidden\""));
         assert!(!rules.contains("\"/d/a\""));
         assert!(rules.contains("prefix_rule(pattern=[\"secret-tool\"], decision=\"forbidden\")"));
+        for subcommand in SECURITY_SECRET_READS {
+            assert!(
+                rules.contains(&format!(
+                    "prefix_rule(pattern=[\"security\", \"{subcommand}\"], decision=\"forbidden\")"
+                )),
+                "{rules}"
+            );
+        }
         let merged = codex_hooks(
             Some(
                 &json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]}}),

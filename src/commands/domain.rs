@@ -14,6 +14,18 @@ use std::path::{Path, PathBuf};
 pub(crate) fn error() -> OneharnessError {
     OneharnessError::EnvConfigInvalid("confidentiality domain operation failed".into())
 }
+/// Why `domain`'s store could not open: the account its key file grants
+/// access beyond its owner, where that is the reason (a Windows DACL), else
+/// the generic refusal.
+fn store_error(domain: &Domain) -> OneharnessError {
+    match domain.key_file_exposure() {
+        Some(account) => OneharnessError::DomainRefused(format!(
+            "confidentiality domain key file grants access to {account}; a key file must be \
+             readable by its owner alone"
+        )),
+        None => error(),
+    }
+}
 /// Every configuration layer folded, without resolving a sealed chain:
 /// administration must work before a sealed role's chain has been provisioned.
 fn merged(files: &[PathBuf], no_config: bool) -> Result<FileConfig, OneharnessError> {
@@ -54,7 +66,7 @@ pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
         _ => serde_json::to_value(
             domain
                 .store()
-                .map_err(|_| error())?
+                .map_err(|_| store_error(&domain))?
                 .audit()
                 .map_err(|_| error())?,
         )?,
@@ -258,7 +270,7 @@ fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
                 "the run-level `allowed_tools` the harness session applies does not resolve".into(),
             ))
         }
-        Err(_) => return Err(error()),
+        Err(_) => return Err(store_error(&domain)),
     };
     // Names only: which shared files the close sealed back, and which
     // conflicting copies it stored.

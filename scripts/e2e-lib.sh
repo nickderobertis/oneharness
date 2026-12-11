@@ -2207,12 +2207,9 @@ oh_events_assert() {
     project_args=(--cwd "$project")
     # The control turn: no use for the skill, in the project that holds it.
     # Judged after the invoking turn, so both transcripts are always kept.
-    note "  skills: first a turn in the skill project with no use for the skill"
     oh_run "$id" "$prompt" "${project_args[@]}" "$@"
-    if [ "$(oh_field '.results[0].status')" = ok ]; then
-      quiet_report="$OH_REPORT"
-      _oh_keep_transcript "$id" skill-not-invoked
-    fi
+    quiet_report="$OH_REPORT"
+    _oh_keep_transcript "$id" skill-not-invoked
     prompt="$prompt Then answer this: when is high tide at Marrow Cove?"
   fi
   # Bypass so the agent may actually run the command; ask plainly for a shell
@@ -2268,10 +2265,17 @@ oh_events_assert() {
       note "  events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
       fail "$id: skills_invoked is $invoked, without $OH_LIVE_SKILL_NAME — either the model answered without invoking the skill in $skills_root/$OH_LIVE_SKILL_DIR, or how $id shows a skill invocation drifted from the shape oneharness recognizes; read the events above for how it loaded the skill, and update domain::skill_invocation from a fresh transcript if the shape changed"
     fi
-    quiet_invoked="$(printf '%s' "$quiet_report" | jq -c '.results[0].skills_invoked')"
+    OH_REPORT="$quiet_report"
+    status="$(oh_field '.results[0].status')"
+    if [ "$status" != ok ]; then
+      oh_dump
+      fail "$id: the skill case's control turn (the marker prompt alone, in the skill project) did not complete (status=$status); read its report above for the harness's error, then rerun"
+    fi
+    quiet_invoked="$(printf '%s' "$OH_REPORT" | jq -c '.results[0].skills_invoked')"
     if [ "$quiet_invoked" != "[]" ]; then
-      note "  control turn events: $(printf '%s' "$quiet_report" | jq -c '.results[0].events')"
-      fail "$id: the turn that never asked about tides reported skills_invoked=${quiet_invoked:-<no report>}, not [] — read its events above: either the model loaded the skill unasked, or domain::skill_invocation recognizes something that is no invocation"
+      oh_dump
+      note "  control turn events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
+      fail "$id: the turn that never asked about tides reported skills_invoked=$quiet_invoked, not [] — read its events above: either the model loaded the skill unasked, or domain::skill_invocation recognizes something that is no invocation"
     fi
     invoked="; skills_invoked=$invoked, control turn []"
   fi

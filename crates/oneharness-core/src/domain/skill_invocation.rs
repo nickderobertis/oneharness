@@ -80,9 +80,9 @@ pub fn invocations(
     events: &[ActionEvent],
 ) -> Vec<SkillInvocation> {
     let seen = match shape {
-        SkillInvocationShape::SkillToolCall => skill_tool_calls(stdout, SkillTool::CLAUDE_CODE),
+        SkillInvocationShape::SkillToolCall => skill_tool_calls(stdout, SkillTool::ClaudeCode),
         SkillInvocationShape::SkillFileShown => skill_files_shown(events),
-        SkillInvocationShape::SkillToolCallByName => skill_tool_calls(stdout, SkillTool::QWEN_CODE),
+        SkillInvocationShape::SkillToolCallByName => skill_tool_calls(stdout, SkillTool::QwenCode),
         SkillInvocationShape::SkillToolPart => skill_tool_parts(stdout),
         SkillInvocationShape::SkillFileRead => skill_files_read(stdout),
     };
@@ -500,28 +500,24 @@ fn front_matter_names(text: &str) -> Vec<String> {
     names
 }
 
-/// How one harness's content-block `skill` tool names what it loads.
-#[derive(Clone, Copy)]
-struct SkillTool {
-    /// The tool's name in a `tool_use` block.
-    name: &'static str,
-    /// Whether `input.skill` is the declared `name` (else the directory's).
-    names_declared: bool,
-    /// Whether a loaded-skill message after the result gives its directory.
-    states_base_directory: bool,
+/// A harness whose content-block `tool_use` of its own skill tool loads a
+/// skill, each naming it its own way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkillTool {
+    /// `Skill`, naming the skill's directory, whose loaded-skill message after
+    /// the result says where that directory is.
+    ClaudeCode,
+    /// `skill`, naming the `name` the skill declares.
+    QwenCode,
 }
 
 impl SkillTool {
-    const CLAUDE_CODE: Self = Self {
-        name: "Skill",
-        names_declared: false,
-        states_base_directory: true,
-    };
-    const QWEN_CODE: Self = Self {
-        name: "skill",
-        names_declared: true,
-        states_base_directory: false,
-    };
+    fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Skill",
+            Self::QwenCode => "skill",
+        }
+    }
 }
 
 /// Claude Code's and Qwen Code's shape. A call counts once its tool block is
@@ -553,7 +549,7 @@ fn skill_tool_calls(stdout: &str, tool: SkillTool) -> Vec<SkillInvocation> {
         for block in blocks {
             let text = |key: &str| block.get(key).and_then(Value::as_str);
             match text("type") {
-                Some("tool_use") if text("name") == Some(tool.name) => {
+                Some("tool_use") if text("name") == Some(tool.name()) => {
                     let skill = block
                         .get("input")
                         .and_then(|input| input.get("skill"))
@@ -564,7 +560,8 @@ fn skill_tool_calls(stdout: &str, tool: SkillTool) -> Vec<SkillInvocation> {
                             id.to_string(),
                             SkillInvocation {
                                 identified_as: skill.to_string(),
-                                declared_name: tool.names_declared.then(|| skill.to_string()),
+                                declared_name: (tool == SkillTool::QwenCode)
+                                    .then(|| skill.to_string()),
                                 skill_md: None,
                             },
                         ));
@@ -578,7 +575,7 @@ fn skill_tool_calls(stdout: &str, tool: SkillTool) -> Vec<SkillInvocation> {
                         loaded = id.map(str::to_string);
                     }
                 }
-                Some("text") if tool.states_base_directory => {
+                Some("text") if tool == SkillTool::ClaudeCode => {
                     let base = text("text")
                         .and_then(|text| text.strip_prefix(BASE_DIRECTORY_PREFIX))
                         .and_then(|rest| rest.lines().next())
@@ -598,7 +595,6 @@ fn skill_tool_calls(stdout: &str, tool: SkillTool) -> Vec<SkillInvocation> {
     calls.into_iter().map(|(_, call)| call).collect()
 }
 
-/// The string `value` holds under `key`, if any.
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }

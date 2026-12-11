@@ -915,6 +915,61 @@ fn qwen_opencode_and_cursor_report_the_skill_their_live_recording_invoked() {
     }
 }
 
+/// A live recording with one field of its skill load changed, so the rest of
+/// every line stays what the real CLI wrote.
+fn edited(recording: &str, from: &str, to: &str) -> String {
+    assert!(recording.contains(from), "the recording holds {from}");
+    recording.replace(from, to)
+}
+
+/// Composed from each live recording by changing only how its skill load
+/// ended: a load the harness failed, or a read of another file, loaded no
+/// skill, so the run reports `[]` though it asked what the skill answers.
+#[test]
+fn a_skill_load_that_failed_or_read_another_file_is_not_reported() {
+    let project = Project::new("live-rejected");
+    for (harness, transcript) in [
+        (
+            "qwen",
+            edited(
+                QWEN_SKILL,
+                r#""tool_use_id":"call_Pfn8YhYfglrOjpmby5ezvd1z","is_error":false"#,
+                r#""tool_use_id":"call_Pfn8YhYfglrOjpmby5ezvd1z","is_error":true"#,
+            ),
+        ),
+        (
+            "opencode",
+            edited(
+                OPENCODE_SKILL,
+                r#""tool":"skill","callID":"toolu_01Gg2FAHkPEnhPGTVLfuxnef","state":{"status":"completed""#,
+                r#""tool":"skill","callID":"toolu_01Gg2FAHkPEnhPGTVLfuxnef","state":{"status":"error""#,
+            ),
+        ),
+        (
+            "cursor",
+            edited(
+                CURSOR_SKILL,
+                r#""result":{"success":{"content""#,
+                r#""result":{"error":{"content""#,
+            ),
+        ),
+        (
+            "cursor",
+            edited(
+                CURSOR_SKILL,
+                "oh-live-tide-dir/SKILL.md",
+                "oh-live-tide-dir/NOTES.md",
+            ),
+        ),
+    ] {
+        assert_eq!(
+            project.skills_invoked(harness, &transcript),
+            serde_json::json!([]),
+            "{harness}"
+        );
+    }
+}
+
 /// A transcript oneharness read, of a turn that used tools and no skill, is
 /// an empty list, never `null`. The live recordings' control turns ran in the
 /// project holding the skill.

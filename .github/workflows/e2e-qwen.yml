@@ -110,3 +110,15 @@ jobs:
           OPENAI_MODEL: ${{ vars.QWEN_E2E_MODEL || 'gpt-4o-mini' }}
           QWEN_E2E_MODEL: ${{ vars.QWEN_E2E_MODEL || 'gpt-4o-mini' }}
         run: just live-qwen
+
+      # The live skill case's raw transcripts (oh_events_assert in
+      # scripts/e2e-lib.sh): what a skill-invocation recognizer and its fixture
+      # are written from. Kept on failure too, which is when they are needed.
+      - name: Keep the skill-case transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen-skill-transcripts-${{ matrix.os }}
+          path: target/e2e-transcripts/
+          if-no-files-found: ignore
+          retention-days: 30

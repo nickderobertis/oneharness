@@ -2123,6 +2123,18 @@ _oh_usage_report() {
 
 # --- normalized tool-call / action events ------------------------------------
 
+# Writes the harness's own stdout from the last oh_run's report to
+# $OH_E2E_TRANSCRIPT_DIR/<id>-<case>.out, for the workflow to upload.
+#   $1 harness id
+#   $2 case name
+_oh_keep_transcript() {
+  local dir="${OH_E2E_TRANSCRIPT_DIR:-$OH_REPO_ROOT/target/e2e-transcripts}"
+  if ! mkdir -p "$dir" ||
+    ! printf '%s' "$OH_REPORT" | jq -j '.results[0].stdout // ""' >"$dir/$1-$2.out"; then
+    note "  could not keep the $1 $2 transcript under $dir; check that it is writable"
+  fi
+}
+
 # Live proof that oneharness surfaces normalized tool-call events in the
 # `events` array — the drift alarm for event extraction against the REAL harness
 # output shape (the hermetic suite can only mock the JSON). Only harnesses whose
@@ -2136,13 +2148,19 @@ _oh_usage_report() {
 # expected method when given). This is the only end-to-end proof the event
 # extraction matches the live harness shape, not a mock.
 #
-# For a harness whose result reports `skills_invoked` (claude-code, codex) the
-# same turn runs in a scratch project holding one skill and also asks the
-# question that skill answers, so the agent picks it unprompted, and the skill's
-# declared name must be in `skills_invoked`. That is the drift alarm for how the
-# real CLI shows a skill invocation, which would otherwise decay to a silent
-# `[]`. The skill's directory is deliberately not its declared name, so a
-# harness naming it by directory alone fails here too.
+# For a harness whose result reports `skills_invoked` (claude-code, codex, qwen,
+# opencode, cursor) the same turn runs in a scratch project holding one skill
+# and also asks the question that skill answers, so the agent picks it
+# unprompted, and the skill's declared name must be in `skills_invoked`. That is
+# the drift alarm for how the real CLI shows a skill invocation, which would
+# otherwise decay to a silent `[]`. The skill's directory is deliberately not
+# its declared name, so a harness naming it by directory alone fails here too.
+# A turn in the same project that has no use for the skill must report `[]`,
+# the alarm for a recognizer that sees an invocation where there is none. Both
+# turns' raw harness stdout is kept under $OH_E2E_TRANSCRIPT_DIR (default
+# target/e2e-transcripts) as `<id>-skill-invoked.out` and
+# `<id>-skill-not-invoked.out`: the workflow uploads it, and it is what a
+# recognizer and its fixture are written from (tests/fixtures/AGENTS.md).
 #   $1 harness id
 #   $2 expected events_source (optional; when given, held exactly; "" to skip)
 #   $3.. extra args forwarded to `oneharness run` (e.g. --output-format
@@ -2156,11 +2174,15 @@ oh_events_assert() {
   local expected_source="${1:-}"
   [ $# -gt 0 ] && shift
   local marker status count source calls prompt skills_root="" project="" made skill invoked=""
+  local quiet_report="" quiet_invoked
   local project_args=()
 
   case "$id" in
     claude-code) skills_root=".claude/skills" ;;
     codex) skills_root=".agents/skills" ;;
+    qwen) skills_root=".qwen/skills" ;;
+    opencode) skills_root=".opencode/skills" ;;
+    cursor) skills_root=".cursor/skills" ;;
   esac
   marker="$(oh_marker)"
   note "  events: a run that must use a shell tool to print the marker"
@@ -2182,14 +2204,25 @@ oh_events_assert() {
       oh_drop_sandbox "$project"
       fail "$id: could not set up the skill project in $project (the error is above); check that git is installed and the host temp dir is writable, then rerun"
     fi
-    prompt="$prompt Then answer this: when is high tide at Marrow Cove?"
     project_args=(--cwd "$project")
+    # The control turn: no use for the skill, in the project that holds it.
+    # Judged after the invoking turn, so both transcripts are always kept.
+    note "  skills: first a turn in the skill project with no use for the skill"
+    oh_run "$id" "$prompt" "${project_args[@]}" "$@"
+    if [ "$(oh_field '.results[0].status')" = ok ]; then
+      quiet_report="$OH_REPORT"
+      _oh_keep_transcript "$id" skill-not-invoked
+    fi
+    prompt="$prompt Then answer this: when is high tide at Marrow Cove?"
   fi
   # Bypass so the agent may actually run the command; ask plainly for a shell
   # tool so a tool_call is emitted (not just an inline text answer). Any extra
   # args ($@) select the events-capable output format for this harness.
   oh_run "$id" "$prompt" "${project_args[@]+"${project_args[@]}"}" "$@"
-  [ -z "$project" ] || oh_drop_sandbox "$project"
+  [ -z "$project" ] || {
+    oh_drop_sandbox "$project"
+    _oh_keep_transcript "$id" skill-invoked
+  }
   status="$(oh_field '.results[0].status')"
   if [ "$status" = "skipped" ] || [ "$(oh_field '.results[0].available')" != "true" ]; then
     skip "$id is not installed (oneharness reported status=$status); nothing to verify"
@@ -2235,7 +2268,12 @@ oh_events_assert() {
       note "  events: $(printf '%s' "$OH_REPORT" | jq -c '.results[0].events')"
       fail "$id: skills_invoked is $invoked, without $OH_LIVE_SKILL_NAME — either the model answered without invoking the skill in $skills_root/$OH_LIVE_SKILL_DIR, or how $id shows a skill invocation drifted from the shape oneharness recognizes; read the events above for how it loaded the skill, and update domain::skill_invocation from a fresh transcript if the shape changed"
     fi
-    invoked="; skills_invoked=$invoked"
+    quiet_invoked="$(printf '%s' "$quiet_report" | jq -c '.results[0].skills_invoked')"
+    if [ "$quiet_invoked" != "[]" ]; then
+      note "  control turn events: $(printf '%s' "$quiet_report" | jq -c '.results[0].events')"
+      fail "$id: the turn that never asked about tides reported skills_invoked=${quiet_invoked:-<no report>}, not [] — read its events above: either the model loaded the skill unasked, or domain::skill_invocation recognizes something that is no invocation"
+    fi
+    invoked="; skills_invoked=$invoked, control turn []"
   fi
   # llmlint: ignore[tool_output_is_signal] This one line is the phase's verdict, the way every sibling oh_* phase in this library ends in PASS: a live run is read (and cited as proof) by that line, and here it quotes the skills_invoked value the run reported.
   note "PASS: $id surfaced $calls normalized tool_call event(s) via '$source' (marker present in event input/output$invoked)"

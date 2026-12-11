@@ -532,26 +532,25 @@ pub fn withheld_reason(id: &str) -> Option<&'static str> {
     })
 }
 
-/// The one platform where the run-level allowlist is proven, as the docs and
-/// every withheld diagnostic name it; `platform_withheld_reason`'s
-/// `target_os = "linux"` gate is this, spelled for `cfg`.
-pub const PROVEN_PLATFORM: &str = "Linux";
+/// The platforms where the run-level allowlist is proven, as the docs and
+/// every withheld diagnostic name them; `platform_withheld_reason`'s
+/// `any(target_os = "linux", target_os = "macos")` gate is this, spelled for
+/// `cfg`.
+pub const PROVEN_PLATFORM: &str = "Linux and macOS";
 
 /// The platform this build targets, as a withheld diagnostic names it.
-#[cfg(target_os = "macos")]
-const PLATFORM: &str = "macOS";
 #[cfg(windows)]
 const PLATFORM: &str = "Windows";
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 const PLATFORM: &str = std::env::consts::OS;
 
 /// Why every harness withholds the run-level allowlist on this platform, or
-/// `None` where it is proven. Only Linux is: every test that drives a
-/// harness's real CLI under a grant (`just live-run-allowlist`, the
-/// live-control suite's run-overlay phase, `spike-command-grant`) has run on
-/// Linux and on no other platform. A compile-time fact about the build, not a
-/// probe of the host.
-#[cfg(not(target_os = "linux"))]
+/// `None` where it is proven. Linux and macOS are: the real-CLI journeys that
+/// drive Claude Code and Codex under a grant (the `oneharness-e2e` project's
+/// `skill-isolation` target, run by `check (ubuntu-latest)` and `check
+/// (macos-latest)`) run on both, and on no other platform. A compile-time
+/// fact about the build, not a probe of the host.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[must_use]
 pub fn platform_withheld_reason() -> Option<String> {
     Some(format!(
@@ -562,8 +561,9 @@ pub fn platform_withheld_reason() -> Option<String> {
 }
 
 /// Why every harness withholds the run-level allowlist on this platform:
-/// never on Linux, where the tests against each granting harness's real CLI run.
-#[cfg(target_os = "linux")]
+/// never on Linux or macOS, where the tests against each granting harness's
+/// real CLI run.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[must_use]
 pub fn platform_withheld_reason() -> Option<String> {
     None
@@ -948,13 +948,15 @@ mod tests {
     fn the_readme_states_the_platform_and_harnesses_the_grant_applies_on() {
         assert_eq!(
             platform_withheld_reason().is_none(),
-            std::env::consts::OS == PROVEN_PLATFORM.to_lowercase()
+            PROVEN_PLATFORM
+                .split(" and ")
+                .any(|platform| std::env::consts::OS == platform.to_lowercase())
         );
         let readme = include_str!("../../../../README.md").replace("\r\n", "\n");
         let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
         let p = PROVEN_PLATFORM;
         for stated in [
-            format!("**It applies on {p} only; on macOS, Windows and every other platform every harness withholds it.**"),
+            format!("**It applies on {p} only; on Windows and every other platform every harness withholds it.**"),
             format!("| Harness | run-level `allowed_tools` ({p}; every harness withholds it elsewhere) |"),
             format!("`--tools` gains `Bash` ({p}; withheld elsewhere) |"),
             format!("adds one `prefix_rule` per rule ({p}; withheld elsewhere) |"),

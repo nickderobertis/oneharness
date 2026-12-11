@@ -38,9 +38,9 @@
 //! home to read each thread the run touched: finding no row, Codex locates the
 //! rollout under the real `sessions/` and writes the row with its real path.
 //!
-//! Compiled on Linux only: the grant is proven there and withheld everywhere
-//! else (`domain::grant::platform_withheld_reason`), so no other build ever
-//! opens an overlay.
+//! Compiled on Unix only: the grant is proven on Linux and macOS and withheld
+//! on Windows (`domain::grant::platform_withheld_reason`), so no Windows build
+//! ever opens an overlay.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};

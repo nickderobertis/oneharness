@@ -250,7 +250,9 @@ fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
                     .into(),
             ))
         }
-        Err(ExecError::SandboxSocket(why)) => return Err(OneharnessError::DomainRefused(why)),
+        Err(ExecError::SandboxSocket(why) | ExecError::AllowlistWithheld(why)) => {
+            return Err(OneharnessError::DomainRefused(why))
+        }
         Err(ExecError::Allowlist) => {
             return Err(OneharnessError::DomainRefused(
                 "the run-level `allowed_tools` the harness session applies does not resolve".into(),

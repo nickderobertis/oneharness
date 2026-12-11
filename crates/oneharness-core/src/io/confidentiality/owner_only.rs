@@ -182,12 +182,23 @@ fn attributes(descriptor: PSECURITY_DESCRIPTOR) -> SECURITY_ATTRIBUTES {
     }
 }
 
+/// What an owner-only descriptor is for: a directory's is inherited by what
+/// is created inside it, a file's has nothing to pass on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ObjectKind {
+    File,
+    Directory,
+}
+
 /// The SDDL of an owner-only object owned by `user`: a protected DACL (`P`)
 /// granting full file access (`FA`) to `user` and `SYSTEM`. A directory's
 /// entries are inherited by everything created inside it (`OICI`), so what a
 /// harness writes in a live area is owner-only too.
-fn sddl(user: &str, directory: bool) -> String {
-    let inherit = if directory { "OICI" } else { "" };
+fn sddl(user: &str, kind: ObjectKind) -> String {
+    let inherit = match kind {
+        ObjectKind::Directory => "OICI",
+        ObjectKind::File => "",
+    };
     format!("O:{user}D:P(A;{inherit};FA;;;{user})(A;{inherit};FA;;;SY)")
 }
 
@@ -197,8 +208,8 @@ fn owner_only() -> io::Result<&'static OwnerOnly> {
         let build = || -> io::Result<OwnerOnly> {
             let user = current_user()?;
             Ok(OwnerOnly {
-                file: attributes(descriptor(&sddl(&user, false))?),
-                directory: attributes(descriptor(&sddl(&user, true))?),
+                file: attributes(descriptor(&sddl(&user, ObjectKind::File))?),
+                directory: attributes(descriptor(&sddl(&user, ObjectKind::Directory))?),
                 user,
             })
         };
@@ -431,11 +442,11 @@ mod tests {
     #[test]
     fn the_owner_only_sddl_is_protected_and_names_only_the_user_and_system() {
         assert_eq!(
-            sddl("S-1-5-21-1", false),
+            sddl("S-1-5-21-1", ObjectKind::File),
             "O:S-1-5-21-1D:P(A;;FA;;;S-1-5-21-1)(A;;FA;;;SY)"
         );
         assert_eq!(
-            sddl("S-1-5-21-1", true),
+            sddl("S-1-5-21-1", ObjectKind::Directory),
             "O:S-1-5-21-1D:P(A;OICI;FA;;;S-1-5-21-1)(A;OICI;FA;;;SY)"
         );
     }

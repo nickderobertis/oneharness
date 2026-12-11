@@ -471,7 +471,7 @@ fn move_into(from: &Path, to: &Path) -> io::Result<()> {
         fs::remove_file(to)?;
     }
     if from_meta.is_symlink() {
-        relink(&fs::read_link(from)?, to, link_names_dir(&from_meta))?;
+        relink(&fs::read_link(from)?, to, link_kind(&from_meta))?;
     } else {
         fs::copy(from, to)?;
     }
@@ -708,37 +708,50 @@ fn overlay_entry(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Whether the link `meta` describes is a directory link: a Windows junction
-/// or directory symbolic link. A Unix link has no kind of its own.
-fn link_names_dir(meta: &fs::Metadata) -> bool {
+/// What a link names, as Windows records it on the link itself: a directory
+/// (a junction or directory symbolic link) or a file. A Unix link has no kind
+/// of its own and reads as [`LinkKind::File`], which it is recreated as alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkKind {
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "a Unix link records no kind; only Windows reads one"
+        )
+    )]
+    Directory,
+    File,
+}
+
+/// The kind of the link `meta` describes.
+fn link_kind(meta: &fs::Metadata) -> LinkKind {
     #[cfg(windows)]
     {
         use std::os::windows::fs::FileTypeExt;
-        meta.file_type().is_symlink_dir()
+        if meta.file_type().is_symlink_dir() {
+            return LinkKind::Directory;
+        }
     }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        false
-    }
+    let _ = meta;
+    LinkKind::File
 }
 
-/// `link` made as the link a moved one was (`target` as it read, `dir`
-/// whether it named a directory), never by following it: a symbolic link on
-/// Unix; on Windows a junction to a directory, else a file symbolic link
-/// (which may need a privilege the run lacks, and then is reported).
-fn relink(target: &Path, link: &Path, dir: bool) -> io::Result<()> {
+/// `link` made as the link a moved one was (`target` as it read, `kind` what
+/// it named), never by following it: a symbolic link on Unix; on Windows a
+/// junction to a directory, else a file symbolic link (which may need a
+/// privilege the run lacks, and then is reported).
+fn relink(target: &Path, link: &Path, kind: LinkKind) -> io::Result<()> {
     #[cfg(windows)]
     {
-        if dir {
-            junction(target, link)
-        } else {
-            std::os::windows::fs::symlink_file(target, link)
+        match kind {
+            LinkKind::Directory => junction(target, link),
+            LinkKind::File => std::os::windows::fs::symlink_file(target, link),
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = dir;
+        let _ = kind;
         std::os::unix::fs::symlink(target, link)
     }
 }

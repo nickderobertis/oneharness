@@ -1487,23 +1487,62 @@ fn a_domain_root_at_the_socket_budget_runs_and_one_byte_longer_is_refused() {
     );
 }
 
+/// The Seatbelt profiles the failure journeys confine oneharness in, in the
+/// order tried. Each allows everything but the Sandbox policy's own system
+/// call, which `sandbox_apply` makes, so any Seatbelt profile a harness
+/// applies beneath it cannot start — the way a turn nested in a stricter
+/// sandbox fails. An outer `(allow default)` alone does not refuse a nested
+/// `sandbox-exec` on macOS (measured on `macos-latest`), so this is what
+/// makes the failure real. The unfiltered form is the fallback should a
+/// release stop reading the policy-name filter.
+#[cfg(target_os = "macos")]
+const SEATBELT_REFUSING: [&str; 2] = [
+    r#"(version 1)(allow default)(deny system-mac-syscall (mac-policy-name "Sandbox"))"#,
+    "(version 1)(allow default)(deny system-mac-syscall)",
+];
+
+/// `sandbox-exec` under `outer`, applying a profile of its own to
+/// `/usr/bin/true`.
+#[cfg(target_os = "macos")]
+fn nested_seatbelt(outer: &str) -> std::process::Output {
+    let profile = "(version 1)(allow default)";
+    Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", outer, "/usr/bin/sandbox-exec", "-p", profile])
+        .arg("/usr/bin/true")
+        .output()
+        .unwrap()
+}
+
+/// The first of [`SEATBELT_REFUSING`] this host applies and under which a
+/// nested Seatbelt profile is refused; panics, naming each outcome, when
+/// none is.
+#[cfg(target_os = "macos")]
+fn seatbelt_refusing_profile() -> (&'static str, String) {
+    let mut seen = Vec::new();
+    for outer in SEATBELT_REFUSING {
+        let applies = Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", outer, "/usr/bin/true"])
+            .output()
+            .unwrap();
+        let nested = nested_seatbelt(outer);
+        if applies.status.success() && !nested.status.success() {
+            return (outer, String::from_utf8_lossy(&nested.stderr).into_owned());
+        }
+        seen.push(format!("{outer}: applies {applies:?}, nested {nested:?}"));
+    }
+    panic!("no profile refuses a nested Seatbelt sandbox: {seen:#?}");
+}
+
 /// The refusal oneharness reads a Seatbelt sandbox that cannot start by
 /// (`sandbox::SEATBELT_FAILED`) is what this host's own `sandbox-exec`
-/// prints when it cannot apply a profile — here inside a process already
-/// confined by one, which macOS refuses — so a macOS release that rewords it
-/// fails here.
+/// prints when it cannot apply a profile — here inside a process whose
+/// profile denies the Sandbox policy's system call — so a macOS release that
+/// rewords it fails here.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "the macOS half of the skill-isolation drift gates"]
 fn a_nested_seatbelt_refusal_opens_with_the_text_oneharness_reads() {
-    let profile = "(version 1)(allow default)";
-    let nested = Command::new("/usr/bin/sandbox-exec")
-        .args(["-p", profile, "/usr/bin/sandbox-exec", "-p", profile])
-        .arg("/usr/bin/true")
-        .output()
-        .unwrap();
-    assert!(!nested.status.success(), "{nested:?}");
-    let stderr = String::from_utf8_lossy(&nested.stderr);
+    let (_, stderr) = seatbelt_refusing_profile();
     assert!(
         stderr
             .lines()
@@ -1513,15 +1552,16 @@ fn a_nested_seatbelt_refusal_opens_with_the_text_oneharness_reads() {
 }
 
 /// A sealed turn whose Seatbelt sandbox cannot start ends `sandbox` and
-/// never runs a command unsandboxed: driven inside a Seatbelt profile already
-/// applied, each harness's own `sandbox-exec` is refused for every command
-/// (macOS confines a process to one sandbox), so the granted canary never
-/// runs and the run's result is the sandbox's failure, for Claude Code and
-/// for Codex alike.
+/// never runs a command unsandboxed: driven inside a Seatbelt profile that
+/// denies the Sandbox policy's system call ([`seatbelt_refusing_profile`]),
+/// each harness's own `sandbox-exec` is refused for every command, so the
+/// granted canary never runs and the run's result is the sandbox's failure,
+/// for Claude Code and for Codex alike.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn a_sealed_turn_whose_seatbelt_sandbox_cannot_start_ends_sandbox_and_never_unsandboxed() {
+    let (outer, _) = seatbelt_refusing_profile();
     let world = World::new("sis");
     let canary = world.path("canary").display().to_string();
     for (harness, label) in [("claude-code:api", "claude"), ("codex:api", "codex")] {
@@ -1530,7 +1570,7 @@ fn a_sealed_turn_whose_seatbelt_sandbox_cannot_start_ends_sandbox_and_never_unsa
             .script(&[format!("{canary} {label}-unsandboxed")]);
         let _ = std::fs::remove_file(world.path("report.json"));
         world.in_area(&format!(
-            r#"/usr/bin/sandbox-exec -p '(version 1)(allow default)' "$OH" run --config "$CFG" --harness {harness} --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
+            r#"/usr/bin/sandbox-exec -p '{outer}' "$OH" run --config "$CFG" --harness {harness} --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
 cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log""#
         ));
         let report: Value =
@@ -1762,7 +1802,10 @@ fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>)
 #[test]
 #[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
 fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
-    let dir = ScratchDir::new("hook-trust").unwrap();
+    // Under the short root, not `$TMPDIR`: the controlled turn's session
+    // store lives in it, and macOS's `$TMPDIR` alone overruns the control
+    // socket's 104-byte `sun_path`.
+    let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), "hook-trust").unwrap();
     let _drained = PoolDrained {
         root: dir.to_path_buf(),
     };

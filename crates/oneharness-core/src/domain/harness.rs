@@ -1237,7 +1237,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::Json,
         // Default `json` (JSONL) already carries the `tool` parts, so no upgrade.
         events_format: None,
-        skill_invocation: None,
+        skill_invocation: Some(SkillInvocationShape::SkillToolPart),
         telemetry: Some(TelemetrySpec {
             format: OutputFormat::Json,
             trace: TelemetryTrace::OpenCodeJson,
@@ -1439,7 +1439,7 @@ static REGISTRY: &[HarnessSpec] = &[
         // stream oneharness normalizes into `events` (its default text has no
         // transcript). Mapped to `--output-format stream-json` in `argv_qwen`.
         events_format: Some(OutputFormat::StreamJson),
-        skill_invocation: None,
+        skill_invocation: Some(SkillInvocationShape::SkillToolCallByName),
         telemetry: None,
         supports_resume: true,
         session_formats: &[OutputFormat::StreamJson, OutputFormat::Json],
@@ -1709,7 +1709,7 @@ static REGISTRY: &[HarnessSpec] = &[
         output_format: OutputFormat::StreamJson,
         // Default `stream-json` already carries the tool transcript, so no upgrade.
         events_format: None,
-        skill_invocation: None,
+        skill_invocation: Some(SkillInvocationShape::SkillFileRead),
         telemetry: None,
         supports_resume: true,
         session_formats: &[OutputFormat::StreamJson],

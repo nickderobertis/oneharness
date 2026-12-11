@@ -457,7 +457,7 @@ STUB
 # the real Expand-Archive path is the Windows runner's install above.
 verify_zip_extraction_failures() {
   case "$(uname -s)" in MINGW* | MSYS* | CYGWIN* | Windows_NT) return 0 ;; esac
-  local shadow_path dir entry n stubs case_name rc out want
+  local shadow_path dir entry n stubs case_name case_path cyg_mode want ps_runs rc out
   local -a path_dirs
   shadow_path=""
   n=0
@@ -475,28 +475,38 @@ verify_zip_extraction_failures() {
   done
   stubs="$work/zip-stubs"
   out="$work/zip.out"
-
-  for case_name in no-tools powershell-fails cygpath-fails; do
-    rm -rf "$stubs" "$work/zip-probe"
-    mkdir -p "$stubs"
-    case "$case_name" in
-      powershell-fails)
-        cat >"$stubs/cygpath" <<'STUB'
+  # One cygpath stand-in serves every case: CYGPATH_STUB picks which of the
+  # archive (*.zip) or destination (*unpack) conversions fails or comes back
+  # empty; any other conversion echoes its path.
+  mkdir -p "$stubs"
+  cat >"$stubs/cygpath" <<'STUB'
 #!/bin/sh
+case "${CYGPATH_STUB:-}:$2" in
+  fail-zip:*.zip | fail-dest:*unpack)
+    echo "cygpath: stub refused" >&2
+    exit 1
+    ;;
+  empty-zip:*.zip | empty-dest:*unpack) exit 0 ;;
+esac
 printf '%s\n' "$2"
 STUB
-        printf '#!/bin/sh\necho "Expand-Archive: stub refused" >&2\nexit 1\n' >"$stubs/powershell.exe"
-        ;;
-      cygpath-fails)
-        printf '#!/bin/sh\necho "cygpath: stub refused" >&2\nexit 1\n' >"$stubs/cygpath"
-        printf '#!/bin/sh\necho "powershell ran" >"%s/zip-ps-ran"\n' "$work" >"$stubs/powershell.exe"
-        ;;
-    esac
-    chmod +x "$stubs"/* 2>/dev/null || true
-    PATH="$stubs:$shadow_path" command -v unzip >/dev/null 2>&1 &&
-      fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip))"
+  cat >"$stubs/powershell.exe" <<STUB
+#!/bin/sh
+echo ran >"$work/zip-ps-ran"
+echo "Expand-Archive: stub refused" >&2
+exit 1
+STUB
+  chmod +x "$stubs/cygpath" "$stubs/powershell.exe" ||
+    fail "could not mark the cygpath/PowerShell stand-ins in $stubs executable"
+  PATH="$shadow_path" command -v unzip >/dev/null 2>&1 &&
+    fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip))"
+
+  # case | stand-ins on PATH | CYGPATH_STUB | diagnostic | PowerShell must run
+  while IFS='|' read -r case_name case_path cyg_mode want ps_runs; do
+    rm -rf "$work/zip-probe" "$work/zip-ps-ran"
     set +e
-    PATH="$stubs:$shadow_path" ONEHARNESS_HOST_OS="MINGW64_NT-10.0-26100" \
+    PATH="$case_path" CYGPATH_STUB="$cyg_mode" \
+      ONEHARNESS_HOST_OS="MINGW64_NT-10.0-26100" \
       ONEHARNESS_HOST_ARCH=x86_64 PROCESSOR_ARCHITECTURE=AMD64 \
       PROCESSOR_IDENTIFIER="Intel64 Family 6 Model 85 Stepping 7, GenuineIntel" \
       ONEHARNESS_RELEASE_BASE_URL="$work/platform-mirror" \
@@ -505,21 +515,27 @@ STUB
       >"$out" 2>&1
     rc=$?
     set -e
-    case "$case_name" in
-      no-tools) want="need 'unzip' (or PowerShell's Expand-Archive on Windows)" ;;
-      powershell-fails) want="PowerShell Expand-Archive failed to extract" ;;
-      cygpath-fails) want="cygpath could not convert" ;;
-    esac
     if [ "$rc" -eq 0 ] || ! grep -qF "$want" "$out" || ! grep -qF "re-run" "$out"; then
       cat "$out" >&2
       fail "install.sh with no unzip ($case_name) exited $rc without the '$want … re-run' diagnostic — fix extract() in scripts/install.sh"
     fi
     [ ! -e "$work/zip-probe/oneharness.exe" ] ||
       fail "install.sh installed a binary although extraction failed ($case_name)"
-    [ ! -e "$work/zip-ps-ran" ] ||
-      fail "install.sh ran PowerShell after cygpath failed ($case_name); it must stop at the failed conversion"
-  done
-  say "install-e2e: zip extraction failures verified (no tool, PowerShell failure, cygpath failure)"
+    if [ "$ps_runs" = yes ]; then
+      [ -e "$work/zip-ps-ran" ] ||
+        fail "install.sh never ran PowerShell ($case_name); its Expand-Archive fallback should have been tried"
+    else
+      [ ! -e "$work/zip-ps-ran" ] ||
+        fail "install.sh ran PowerShell after a failed cygpath conversion ($case_name); it must stop at the conversion"
+    fi
+  done <<CASES
+no-tools|$shadow_path||need 'unzip' (or PowerShell's Expand-Archive on Windows)|no
+powershell-fails|$stubs:$shadow_path|ok|PowerShell Expand-Archive failed to extract|yes
+archive-cygpath-fails|$stubs:$shadow_path|fail-zip|.zip to a Windows path|no
+archive-cygpath-empty|$stubs:$shadow_path|empty-zip|.zip to a Windows path|no
+dest-cygpath-fails|$stubs:$shadow_path|fail-dest|unpack to a Windows path|no
+dest-cygpath-empty|$stubs:$shadow_path|empty-dest|unpack to a Windows path|no
+CASES
 }
 # llmlint: ignore-end[e2e_not_mocked]
 

@@ -305,6 +305,26 @@ pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
     rules
 }
 
+/// The `-c` override that hands a Codex run the guard as a `PreToolUse` hook
+/// without touching its home: Codex's config carries hooks inline under
+/// `hooks.<Event>` (`HooksToml`), and a `-c` value is read as one more
+/// config layer (codex-cli 0.159.2 lists it with `source: sessionFlags`), so
+/// the home's own `hooks.json` and `config.toml` hooks load beside it. Like
+/// any hook nobody reviewed it runs only under the run's hook trust.
+#[must_use]
+pub fn codex_hook_override(guard: &str) -> String {
+    let rendered = hooks::render(
+        &HookSpec::command(guard),
+        HookShape::Nested {
+            event: "PreToolUse",
+            with_timeout: false,
+        },
+    );
+    let groups = toml::Value::try_from(&rendered["PreToolUse"])
+        .expect("a rendered hook group is plain strings and arrays");
+    format!("hooks.PreToolUse={groups}")
+}
+
 /// The Codex `hooks.json` document registering the guard as a `PreToolUse`
 /// hook, merged over `existing` (the home's own hooks file, when it has one).
 #[must_use]
@@ -327,6 +347,20 @@ mod tests {
 
     fn name(name: &str) -> DomainName {
         DomainName::try_from(name.to_string()).unwrap()
+    }
+
+    /// The override is one `key=value` Codex reads back as TOML: the same
+    /// command `hooks.json` would carry, its quotes and backslashes intact.
+    #[test]
+    fn the_codex_hook_override_is_the_hooks_json_group_as_inline_toml() {
+        let guard = r#"'/opt/one harness' domain guard --config '/c "x"\y.toml' --format codex"#;
+        let given = codex_hook_override(guard);
+        let value = given.strip_prefix("hooks.PreToolUse=").unwrap();
+        let parsed: toml::Table = toml::from_str(&format!("v = {value}")).unwrap();
+        let as_json = serde_json::to_value(&parsed["v"]).unwrap();
+        assert_eq!(as_json, codex_hooks(None, guard)["hooks"]["PreToolUse"]);
+        assert_eq!(as_json[0]["hooks"][0]["command"], guard);
+        assert!(!given.contains('\n'), "one argv word: {given}");
     }
 
     fn paths(spellings: &[&str]) -> Vec<GuardedPath> {

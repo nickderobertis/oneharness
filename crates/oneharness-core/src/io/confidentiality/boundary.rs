@@ -251,6 +251,16 @@ impl RunIsolation {
         crate::domain::boundary::codex_rules(&self.domains, self.own.as_ref())
     }
 
+    /// The `-c` override handing a Codex run the guard on its argv, leaving
+    /// its own `CODEX_HOME` as it is.
+    #[must_use]
+    pub fn codex_hook_args(&self) -> [String; 2] {
+        [
+            "-c".to_string(),
+            crate::domain::boundary::codex_hook_override(&format!("{} codex", self.guard)),
+        ]
+    }
+
     /// The overlay home's `hooks.json`, over the real home's own (`existing`).
     #[must_use]
     pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {

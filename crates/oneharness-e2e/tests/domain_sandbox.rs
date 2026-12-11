@@ -645,6 +645,116 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_e
     assert_eq!(world.live_areas(), 0);
 }
 
+/// The run-level grant an unsealed run beside the declared domain applies:
+/// on Linux and macOS Claude Code is started in `dontAsk` with exactly the
+/// resolved rules as `--allowedTools`, and Codex on a per-run overlay whose
+/// rules allow exactly the granted executable and whose hooks carry the
+/// domain guard, and no withheld diagnostic is printed; on Windows the run
+/// goes ahead with the grant dropped, its report naming the withheld rules.
+#[test]
+fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagnostic_elsewhere() {
+    let world = World::new("unsealed-grant");
+    let canary = if cfg!(windows) {
+        format!("C:{CANARY}")
+    } else {
+        CANARY.to_string()
+    };
+    let text: String = std::fs::read_to_string(world.config())
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            *line != "domain = \"phi\"" && !line.starts_with("allowed_tools = [\"Read\", ")
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let unsealed = world.path("unsealed-granted.toml");
+    std::fs::write(
+        &unsealed,
+        format!("allowed_tools = [\"Bash({canary}:*)\"]\n{text}"),
+    )
+    .unwrap();
+    for (harness, stdout) in [
+        ("claude-code:api-key", r#"{"type":"result","result":"ok"}"#),
+        ("codex:api-key", CODEX_TURN),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let output = world
+            .cli()
+            .args(["run", "--config"])
+            .arg(&unsealed)
+            .args([
+                "--prompt",
+                "p",
+                "--timeout",
+                "60",
+                "--format",
+                "json",
+                "--harness",
+                harness,
+            ])
+            .env("MOCK_STDOUT", stdout)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{harness}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let withheld: Vec<Value> = report(&output)["results"][0]["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|diagnostic| diagnostic["setting"] == "allowed_tools")
+            .cloned()
+            .collect();
+        let records = world.records();
+        assert_eq!(records.len(), 1, "{harness}: {records:?}");
+        let record = &records[0];
+        let argv = record["argv"].as_array().unwrap();
+        if !GRANTED {
+            assert_eq!(withheld.len(), 1, "{harness}: {withheld:?}");
+            let message = withheld[0]["message"].as_str().unwrap();
+            assert!(
+                message.contains("withheld on Windows")
+                    && message.contains(&format!("`Bash({canary}:*)`")),
+                "{harness}: {message}"
+            );
+            assert!(
+                !record.to_string().contains(&canary),
+                "{harness}: the dropped grant reached the harness: {record}"
+            );
+            continue;
+        }
+        assert!(withheld.is_empty(), "{harness}: {withheld:?}");
+        assert!(!stderr.contains("withheld"), "{harness}: {stderr}");
+        if harness.starts_with("claude-code") {
+            assert_eq!(after(argv, "--permission-mode"), ["dontAsk"], "{argv:?}");
+            assert_eq!(
+                after(argv, "--allowedTools"),
+                [format!("Bash({canary}:*)")],
+                "{argv:?}"
+            );
+            continue;
+        }
+        let config = &record["config"];
+        let rules = config["rules"]["dir"]["oneharness-run.rules"]["file"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no run rules in the overlay: {config}"));
+        let allowed: Vec<&str> = rules
+            .lines()
+            .filter(|line| line.contains("decision=\"allow\""))
+            .collect();
+        assert_eq!(allowed.len(), 1, "{rules}");
+        assert!(allowed[0].contains(&format!("[\"{canary}\"]")), "{rules}");
+        let root = world.root().display().to_string();
+        assert!(
+            rules.contains(&format!("\"{root}\"], decision=\"forbidden\")")),
+            "{rules}"
+        );
+        let hooks = config["hooks.json"]["file"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no hooks in the overlay: {config}"));
+        assert!(hooks.contains("domain guard"), "{hooks}");
+    }
+}
+
 #[test]
 fn a_sealed_codex_turn_is_handed_workspace_write_its_guard_and_no_mcp_server() {
     let world = World::new("codex");

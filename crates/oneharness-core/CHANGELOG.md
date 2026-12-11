@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.41.0...oneharness-core-v0.41.1) - 2026-12-11
+
+### Added
+
+- *(domain)* apply and prove sealed runs' sandbox, allowlist and guard on macOS ([#1733](https://github.com/nickderobertis/oneharness/pull/1733))
+
 ## [0.41.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.40.1...oneharness-core-v0.41.0) - 2026-12-11
 
 ### Added

@@ -126,7 +126,11 @@ expect_transcript() {
 $out"
   marker="$(grep -oE 'ONEHARNESS-LIVE-[0-9]+' "$kept" | head -n 1)" ||
     fail "$1: the kept transcript $kept holds no marker; it is not the turn the phase drove"
-  cmp -s <(sed -E "s/ONEHARNESS-LIVE-[0-9]+/$marker/g" "$recording" | jq -cS .) <(jq -cS . "$kept") ||
+  sed -E "s/ONEHARNESS-LIVE-[0-9]+/$marker/g" "$recording" | jq -cS . >"$tmp/expected.jsonl" ||
+    fail "$1: could not read the recording $recording as JSON lines into $tmp/expected.jsonl"
+  jq -cS . "$kept" >"$tmp/kept.jsonl" ||
+    fail "$1: the kept transcript $kept is not JSON lines; it is not the harness's stdout"
+  cmp -s "$tmp/expected.jsonl" "$tmp/kept.jsonl" ||
     fail "$1: the kept transcript $kept does not hold the harness's stdout records (expected those of $recording with marker $marker)"
 }
 

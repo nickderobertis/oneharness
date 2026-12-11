@@ -922,11 +922,12 @@ fn edited(recording: &str, from: &str, to: &str) -> String {
     recording.replace(from, to)
 }
 
-/// Composed from each live recording by changing only how its skill load
-/// ended: a load the harness failed, or a read of another file, loaded no
-/// skill, so the run reports `[]` though it asked what the skill answers.
+/// Composed from each live recording by changing only its skill load: one
+/// the harness failed or had not finished, of another tool, naming no skill,
+/// or a read of another file or of no front matter loaded no skill, so the
+/// run reports `[]` though it asked what the skill answers.
 #[test]
-fn a_skill_load_that_failed_or_read_another_file_is_not_reported() {
+fn a_skill_load_that_failed_or_shows_no_skill_is_not_reported() {
     let project = Project::new("live-rejected");
     for (harness, transcript) in [
         (
@@ -938,11 +939,35 @@ fn a_skill_load_that_failed_or_read_another_file_is_not_reported() {
             ),
         ),
         (
+            "qwen",
+            edited(
+                QWEN_SKILL,
+                r#""name":"skill","input":{"skill":"oh-live-tide-table"}"#,
+                r#""name":"Skill","input":{"skill":"oh-live-tide-table"}"#,
+            ),
+        ),
+        (
             "opencode",
             edited(
                 OPENCODE_SKILL,
                 r#""tool":"skill","callID":"toolu_01Gg2FAHkPEnhPGTVLfuxnef","state":{"status":"completed""#,
                 r#""tool":"skill","callID":"toolu_01Gg2FAHkPEnhPGTVLfuxnef","state":{"status":"error""#,
+            ),
+        ),
+        (
+            "opencode",
+            edited(
+                OPENCODE_SKILL,
+                r#""tool":"skill","callID":"toolu_01Gg2FAHkPEnhPGTVLfuxnef","state":{"status":"completed""#,
+                r#""tool":"skill","callID":"toolu_01Gg2FAHkPEnhPGTVLfuxnef","state":{"status":"running""#,
+            ),
+        ),
+        (
+            "opencode",
+            edited(
+                OPENCODE_SKILL,
+                r#""state":{"status":"completed","input":{"name":"oh-live-tide-table"}"#,
+                r#""state":{"status":"completed","input":{"name":" "}"#,
             ),
         ),
         (
@@ -961,6 +986,14 @@ fn a_skill_load_that_failed_or_read_another_file_is_not_reported() {
                 "oh-live-tide-dir/NOTES.md",
             ),
         ),
+        (
+            "cursor",
+            edited(
+                CURSOR_SKILL,
+                r#""content":"---\nname: oh-live-tide-table"#,
+                r##""content":"# no front matter\nname: oh-live-tide-table"##,
+            ),
+        ),
     ] {
         assert_eq!(
             project.skills_invoked(harness, &transcript),
@@ -968,6 +1001,21 @@ fn a_skill_load_that_failed_or_read_another_file_is_not_reported() {
             "{harness}"
         );
     }
+}
+
+/// Composed from OpenCode's live recording with the directory its skill part
+/// names removed: the skill it loaded by name is still reported.
+#[test]
+fn an_opencode_skill_part_naming_no_directory_still_reports_its_skill() {
+    let transcript = edited(
+        OPENCODE_SKILL,
+        r#""dir":"/oneharness-fixture/project/.opencode/skills/oh-live-tide-dir","#,
+        "",
+    );
+    assert_eq!(
+        Project::new("opencode-no-dir").skills_invoked("opencode", &transcript),
+        serde_json::json!([LIVE_SKILL_NAME])
+    );
 }
 
 /// A transcript oneharness read, of a turn that used tools and no skill, is

@@ -392,9 +392,216 @@ pub fn codex_hooks(existing: Option<&Value>, guard: &str) -> Value {
     }
 }
 
+/// The persisted trust Codex reads before it runs a hook nobody passed
+/// `--dangerously-bypass-hook-trust` for: one `[hooks.state."<key>"]` entry
+/// per command hook of `hooks` (a `hooks.json` document) read from `source`
+/// (that file's path, as Codex spells it), whose `trusted_hash` is the hash
+/// Codex itself computes for the hook. A person's own `codex exec` in a
+/// sealed `domain exec --harness` session has no flag of oneharness's, so
+/// this is how that session's Codex runs the guard at all.
+///
+/// The key is `<source>:<event in snake case>:<group>:<handler>` and the
+/// hash `sha256:` over the compact, key-sorted JSON of the hook's
+/// normalized identity — its event, its group's matcher and the one handler
+/// with its timeout defaulted (codex-cli 0.172.0's `hooks::hook_key` and
+/// `hook_hash` over `config::version_for_toml`). Drift-gated against the
+/// installed Codex's own `hooks/list` by the `skill-isolation` target.
+/// A handler of any other shape (an option the guard never sets) gets no
+/// entry, so Codex reports it untrusted rather than trusting a hash that
+/// does not describe it.
+#[must_use]
+pub fn codex_hook_trust(hooks: &Value, source: &str) -> toml::Table {
+    let mut state = toml::Table::new();
+    let events = hooks.get("hooks").and_then(Value::as_object);
+    for (event, groups) in events.into_iter().flatten() {
+        let snake = event.chars().fold(String::new(), |mut snake, c| {
+            if c.is_ascii_uppercase() {
+                if !snake.is_empty() {
+                    snake.push('_');
+                }
+                snake.push(c.to_ascii_lowercase());
+            } else {
+                snake.push(c);
+            }
+            snake
+        });
+        let groups = groups.as_array().into_iter().flatten().enumerate();
+        for (group_index, group) in groups {
+            let matcher = group.get("matcher");
+            if matcher.is_some_and(|matcher| !matcher.is_string()) {
+                continue;
+            }
+            let handlers = group.get("hooks").and_then(Value::as_array);
+            for (handler_index, handler) in handlers.into_iter().flatten().enumerate() {
+                let Some(hash) = codex_hook_hash(&snake, matcher, handler) else {
+                    continue;
+                };
+                let mut entry = toml::Table::new();
+                entry.insert("trusted_hash".into(), toml::Value::String(hash));
+                state.insert(
+                    format!("{source}:{snake}:{group_index}:{handler_index}"),
+                    toml::Value::Table(entry),
+                );
+            }
+        }
+    }
+    state
+}
+
+/// Codex's trust hash for one command `handler` of a group under `event`
+/// (snake case) with `matcher`, or `None` for a handler shape the hash is not
+/// known for.
+fn codex_hook_hash(event: &str, matcher: Option<&Value>, handler: &Value) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let fields = handler.as_object()?;
+    let known = ["type", "command", "timeout", "async", "statusMessage"];
+    if handler.get("type")? != "command"
+        || !handler.get("command")?.is_string()
+        || fields.keys().any(|key| !known.contains(&key.as_str()))
+    {
+        return None;
+    }
+    // SessionEnd and Interrupt default to one second, capped at three; every
+    // other event to ten minutes.
+    let short = matches!(event, "session_end" | "interrupt");
+    let timeout = match handler.get("timeout") {
+        None => {
+            if short {
+                1
+            } else {
+                600
+            }
+        }
+        Some(timeout) => {
+            let timeout = timeout.as_u64()?;
+            if short {
+                timeout.clamp(1, 3)
+            } else {
+                timeout.max(1)
+            }
+        }
+    };
+    let mut normalized = serde_json::Map::new();
+    normalized.insert(
+        "async".into(),
+        json!(handler.get("async").map_or(Some(false), Value::as_bool)?),
+    );
+    normalized.insert("command".into(), handler["command"].clone());
+    if let Some(message) = handler.get("statusMessage") {
+        normalized.insert("statusMessage".into(), json!(message.as_str()?));
+    }
+    normalized.insert("timeout".into(), json!(timeout));
+    normalized.insert("type".into(), json!("command"));
+    let mut identity = serde_json::Map::new();
+    identity.insert("event_name".into(), json!(event));
+    identity.insert("hooks".into(), json!([Value::Object(normalized)]));
+    if let Some(matcher) = matcher {
+        identity.insert("matcher".into(), matcher.clone());
+    }
+    let canonical = sorted_json(&Value::Object(identity));
+    let digest = Sha256::digest(canonical.as_bytes());
+    Some(format!(
+        "sha256:{}",
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
+}
+
+/// `value` as compact JSON with every object's keys in sorted order.
+fn sorted_json(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let mut keys: Vec<&String> = fields.keys().collect();
+            keys.sort();
+            let inner: Vec<String> = keys
+                .into_iter()
+                .map(|key| format!("{}:{}", json!(key), sorted_json(&fields[key])))
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
+        Value::Array(items) => {
+            let inner: Vec<String> = items.iter().map(sorted_json).collect();
+            format!("[{}]", inner.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The trust entry matches what codex-cli 0.172.0's `hooks/list` reported
+    /// for the same `hooks.json` (`echo guard` as its one `PreToolUse` hook,
+    /// read from `/h/hooks.json`), and the guard's own document gets one entry
+    /// per handler, keyed by its place in the file.
+    #[test]
+    fn codex_hook_trust_is_codexs_own_key_and_hash() {
+        let hooks = json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo guard"}]}]}});
+        let trust = codex_hook_trust(&hooks, "/h/hooks.json");
+        assert_eq!(
+            trust["/h/hooks.json:pre_tool_use:0:0"]["trusted_hash"].as_str(),
+            Some("sha256:55917a20251fef813d73025a4aa64b6e40aa10eafa95a52a22ead6fdbf39a5ff")
+        );
+        assert_eq!(trust.len(), 1);
+        let guard = codex_hooks(None, "oh domain guard --format codex");
+        let trust = codex_hook_trust(&guard, "/h/hooks.json");
+        assert_eq!(trust.len(), 1, "{trust}");
+        assert!(trust.contains_key("/h/hooks.json:pre_tool_use:0:0"));
+        // A handler shape the hash is not known for is left untrusted.
+        let unknown = json!({"hooks": {"PreToolUse": [{"hooks": [
+            {"type": "command", "command": "x", "additionalContextLimit": 9},
+            {"type": "prompt"},
+        ]}]}});
+        assert!(codex_hook_trust(&unknown, "/h/hooks.json").is_empty());
+        // Each option the hash does cover changes it.
+        let hash = |handler: Value, matcher: Option<&str>| {
+            let mut group = json!({"hooks": [handler]});
+            if let Some(matcher) = matcher {
+                group["matcher"] = json!(matcher);
+            }
+            codex_hook_trust(&json!({"hooks": {"SessionEnd": [group]}}), "/f")["/f:session_end:0:0"]
+                ["trusted_hash"]
+                .clone()
+        };
+        let plain = hash(json!({"type": "command", "command": "x"}), None);
+        assert_eq!(
+            plain,
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 1}),
+                None
+            )
+        );
+        assert_eq!(
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 3}),
+                None
+            ),
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 30}),
+                None
+            )
+        );
+        for changed in [
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 2}),
+                None,
+            ),
+            hash(
+                json!({"type": "command", "command": "x", "async": true}),
+                None,
+            ),
+            hash(
+                json!({"type": "command", "command": "x", "statusMessage": "m"}),
+                None,
+            ),
+            hash(json!({"type": "command", "command": "x"}), Some("Bash")),
+        ] {
+            assert_ne!(changed, plain);
+        }
+    }
 
     fn name(name: &str) -> DomainName {
         DomainName::try_from(name.to_string()).unwrap()

@@ -11,9 +11,9 @@
 //!
 //! Every journey runs on Linux, macOS and Windows alike, each asserting the
 //! outcome its platform is meant to produce. The run-level grant is applied
-//! only on Linux (`grant::PROVEN_PLATFORM`) and refused before spawn
-//! elsewhere, so the shared domain grants a command only there; the grant's
-//! own journey proves both sides.
+//! only on Linux and macOS (`grant::PROVEN_PLATFORM`) and refused before
+//! spawn on Windows, so the shared domain grants a command only there; the
+//! grant's own journey proves both sides.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -32,7 +32,7 @@ fn binary(name: &str) -> PathBuf {
 }
 
 /// Whether this platform applies the run-level grant to a sealed turn.
-const GRANTED: bool = cfg!(target_os = "linux");
+const GRANTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// The `initialize` account a sealed `api-key` Claude Code run accepts.
 const VERIFIED_ACCOUNT: &str =
@@ -504,6 +504,16 @@ fn assert_codex_sealed_home(record: &Value) {
             "{hooks}"
         );
     }
+    // The guard's trust is persisted, keyed by the hooks file Codex reads, so
+    // a Codex given no trust flag (a person's own, in a session) runs it.
+    let source = Path::new(record["env"]["CODEX_HOME"].as_str().unwrap()).join("hooks.json");
+    let expected =
+        oneharness_core::domain::boundary::codex_hook_trust(&hooks, &source.to_string_lossy());
+    assert_eq!(expected.len(), 1, "{hooks}");
+    let state = config["hooks"]["state"].as_table().unwrap();
+    for (key, trust) in &expected {
+        assert_eq!(state.get(key), Some(trust), "{key} in {state}");
+    }
     // No grant rules file: a granted `prefix_rule` would run its command
     // outside the sandbox.
     assert!(record["config"].get("rules").is_none(), "{record}");
@@ -553,12 +563,13 @@ fn a_sealed_claude_code_turn_is_handed_its_sandbox_allowlist_and_clean_configura
     assert_eq!(world.live_areas(), 0);
 }
 
-/// The run-level grant a sealed turn applies: on Linux each harness is
-/// handed exactly the resolved rules (Claude Code's `--allowedTools`, Codex's
-/// guard `--allowlist`); everywhere else the run is refused before spawn,
-/// naming the withheld grant.
+/// The run-level grant a sealed turn applies: on Linux and macOS each
+/// harness is handed exactly the resolved rules (Claude Code's
+/// `--allowedTools` under `dontAsk`, Codex's guard `--allowlist`) and no
+/// withheld diagnostic is printed; on Windows the run is refused before
+/// spawn, naming the withheld grant and the platform.
 #[test]
-fn a_sealed_turns_grant_is_applied_on_linux_and_refused_before_spawn_elsewhere() {
+fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_elsewhere() {
     let world = World::new("grant");
     world.initialize();
     let granted = world.path("granted.toml");
@@ -600,22 +611,34 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_refused_before_spawn_elsewhere()
             &accepted_turn(harness),
             &json!({}),
         );
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if !GRANTED {
             assert_eq!(output.status.code(), Some(2), "{harness}: {output:?}");
             assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("withholds the run-level allowlist"),
+                stderr.contains("withholds the run-level allowlist")
+                    && stderr.contains("withheld on Windows"),
                 "{harness}: {output:?}"
             );
             assert!(world.records().is_empty(), "{harness} spawned a harness");
             continue;
         }
         assert!(output.status.success(), "{harness}: {output:?}");
+        assert!(!stderr.contains("withheld"), "{harness}: {stderr}");
+        let diagnostics = report(&output)["results"][0]["diagnostics"].clone();
+        assert!(
+            !diagnostics
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|diagnostic| diagnostic["setting"] == "allowed_tools"),
+            "{harness}: {diagnostics}"
+        );
         let records = world.records();
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
         let record = &records[0];
         if harness.starts_with("claude-code") {
             let argv = record["argv"].as_array().unwrap();
+            assert_eq!(after(argv, "--permission-mode"), ["dontAsk"], "{argv:?}");
             assert_eq!(
                 after(argv, "--allowedTools"),
                 ["Read", &format!("Bash({canary}:*)")],
@@ -630,6 +653,116 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_refused_before_spawn_elsewhere()
         }
     }
     assert_eq!(world.live_areas(), 0);
+}
+
+/// The run-level grant an unsealed run beside the declared domain applies:
+/// on Linux and macOS Claude Code is started in `dontAsk` with exactly the
+/// resolved rules as `--allowedTools`, and Codex on a per-run overlay whose
+/// rules allow exactly the granted executable and whose hooks carry the
+/// domain guard, and no withheld diagnostic is printed; on Windows the run
+/// goes ahead with the grant dropped, its report naming the withheld rules.
+#[test]
+fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagnostic_elsewhere() {
+    let world = World::new("unsealed-grant");
+    let canary = if cfg!(windows) {
+        format!("C:{CANARY}")
+    } else {
+        CANARY.to_string()
+    };
+    let text: String = std::fs::read_to_string(world.config())
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            *line != "domain = \"phi\"" && !line.starts_with("allowed_tools = [\"Read\", ")
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let unsealed = world.path("unsealed-granted.toml");
+    std::fs::write(
+        &unsealed,
+        format!("allowed_tools = [\"Bash({canary}:*)\"]\n{text}"),
+    )
+    .unwrap();
+    for (harness, stdout) in [
+        ("claude-code:api-key", r#"{"type":"result","result":"ok"}"#),
+        ("codex:api-key", CODEX_TURN),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let output = world
+            .cli()
+            .args(["run", "--config"])
+            .arg(&unsealed)
+            .args([
+                "--prompt",
+                "p",
+                "--timeout",
+                "60",
+                "--format",
+                "json",
+                "--harness",
+                harness,
+            ])
+            .env("MOCK_STDOUT", stdout)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{harness}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let withheld: Vec<Value> = report(&output)["results"][0]["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|diagnostic| diagnostic["setting"] == "allowed_tools")
+            .cloned()
+            .collect();
+        let records = world.records();
+        assert_eq!(records.len(), 1, "{harness}: {records:?}");
+        let record = &records[0];
+        let argv = record["argv"].as_array().unwrap();
+        if !GRANTED {
+            assert_eq!(withheld.len(), 1, "{harness}: {withheld:?}");
+            let message = withheld[0]["message"].as_str().unwrap();
+            assert!(
+                message.contains("withheld on Windows")
+                    && message.contains(&format!("`Bash({canary}:*)`")),
+                "{harness}: {message}"
+            );
+            assert!(
+                !record.to_string().contains(&canary),
+                "{harness}: the dropped grant reached the harness: {record}"
+            );
+            continue;
+        }
+        assert!(withheld.is_empty(), "{harness}: {withheld:?}");
+        assert!(!stderr.contains("withheld"), "{harness}: {stderr}");
+        if harness.starts_with("claude-code") {
+            assert_eq!(after(argv, "--permission-mode"), ["dontAsk"], "{argv:?}");
+            assert_eq!(
+                after(argv, "--allowedTools"),
+                [format!("Bash({canary}:*)")],
+                "{argv:?}"
+            );
+            continue;
+        }
+        let config = &record["config"];
+        let rules = config["rules"]["dir"]["oneharness-run.rules"]["file"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no run rules in the overlay: {config}"));
+        let allowed: Vec<&str> = rules
+            .lines()
+            .filter(|line| line.contains("decision=\"allow\""))
+            .collect();
+        assert_eq!(allowed.len(), 1, "{rules}");
+        assert!(allowed[0].contains(&format!("[\"{canary}\"]")), "{rules}");
+        let root = world.root().display().to_string();
+        assert!(
+            rules.contains(&format!("\"{root}\"], decision=\"forbidden\")")),
+            "{rules}"
+        );
+        let hooks = config["hooks.json"]["file"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no hooks in the overlay: {config}"));
+        assert!(hooks.contains("domain guard"), "{hooks}");
+    }
 }
 
 #[test]
@@ -1011,11 +1144,14 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         world.records().is_empty(),
         "a Claude Code of unknown version was spawned"
     );
-    // Codex failing to prepare its Linux sandbox, by each of its own
-    // diagnostics.
-    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE {
+    // Codex failing to prepare its Linux or its macOS Seatbelt sandbox, by
+    // each of its own diagnostics.
+    for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE
+        .iter()
+        .chain(&oneharness_core::domain::sandbox::CODEX_SEATBELT_UNAVAILABLE)
+    {
         let _ = std::fs::remove_file(world.record());
-        let stderr = format!("Error: {marker}: bwrap: setting up uid map\n");
+        let stderr = format!("Error: {marker}: setting up the sandbox\n");
         let codex = world.sealed_run(
             &["codex:api-key", "codex:later"],
             &[],
@@ -1045,6 +1181,32 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
             "codex command output",
             format!(
                 r#"{{"type":"item.completed","item":{{"type":"command_execution","aggregated_output":"{marker}: bwrap","exit_code":1}}}}"#
+            ),
+            "0",
+        ),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let codex = world.sealed_run(
+            &["codex:api-key", "codex:later"],
+            &[],
+            &[("MOCK_STDOUT", &stdout), ("MOCK_EXIT", exit)],
+        );
+        ended_sandbox(&codex, label);
+    }
+    // Codex's macOS Seatbelt preparation failure, in a failed turn's event or
+    // a command's output with the turn going on to exit 0: the sandbox's
+    // failure either way, and nothing later runs unsandboxed.
+    let seatbelt = oneharness_core::domain::sandbox::CODEX_SEATBELT_UNAVAILABLE[0];
+    for (label, stdout, exit) in [
+        (
+            "codex seatbelt turn.failed event",
+            format!(r#"{{"type":"turn.failed","error":{{"message":"{seatbelt}: profile"}}}}"#),
+            "1",
+        ),
+        (
+            "codex seatbelt command output",
+            format!(
+                r#"{{"type":"item.completed","item":{{"type":"command_execution","aggregated_output":"{seatbelt}: profile","exit_code":1}}}}"#
             ),
             "0",
         ),

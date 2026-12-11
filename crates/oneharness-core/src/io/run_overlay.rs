@@ -38,9 +38,9 @@
 //! home to read each thread the run touched: finding no row, Codex locates the
 //! rollout under the real `sessions/` and writes the row with its real path.
 //!
-//! Compiled on Linux only: the grant is proven there and withheld everywhere
-//! else (`domain::grant::platform_withheld_reason`), so no other build ever
-//! opens an overlay.
+//! Compiled on Unix only: the grant is proven on Linux and macOS and withheld
+//! on Windows (`domain::grant::platform_withheld_reason`), so no Windows build
+//! ever opens an overlay.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -833,6 +833,9 @@ mod tests {
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     }
 
+    // Linux only: it needs `/dev/full`, which macOS has no device for. The
+    // cleanup it drives is the same code on every Unix.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_thread_index_copy_that_fails_after_opening_its_destination_removes_it() {
         // The `-wal` destination is a link to `/dev/full`: `fs::copy` opens it

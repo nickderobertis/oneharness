@@ -17,11 +17,11 @@
 //! scripted model endpoint and asserts what each CLI's own permission check,
 //! sandbox and execution did.
 //!
-//! Linux only: these are the journeys of a grant that applies, and on every
-//! other platform every harness withholds it (`grant::platform_withheld_reason`),
-//! which `run_allowlist_platform.rs` proves on every leg, macOS and
-//! windows-latest included.
-#![cfg(target_os = "linux")]
+//! Linux and macOS only: these are the journeys of a grant that applies, and
+//! on every other platform every harness withholds it
+//! (`grant::platform_withheld_reason`), which `run_allowlist_platform.rs`
+//! proves on every leg, windows-latest included.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -102,6 +102,13 @@ impl World {
 
     fn tool(&self) -> String {
         self.dir.join("bin").join(TOOL).display().to_string()
+    }
+
+    /// A session store for a `--control` turn. Under `/tmp` with a short tag,
+    /// not in the world: the store's control socket is an address, and
+    /// macOS's `$TMPDIR` overruns its 104-byte `sun_path` before a name.
+    fn session_store(tag: &str) -> ScratchDir {
+        ScratchDir::under(Path::new("/tmp"), tag).unwrap()
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -1079,6 +1086,7 @@ fn a_granted_controlled_codex_turn_runs_its_own_app_server_and_records_its_threa
     let log = world.path("app-server.log");
     let env_file = world.path("env.json");
     let snapshot = world.path("snapshot.jsonl");
+    let store = World::session_store("rac");
     let output = world.oh(
         &[
             "run",
@@ -1092,7 +1100,7 @@ fn a_granted_controlled_codex_turn_runs_its_own_app_server_and_records_its_threa
             "--session",
             "granted",
             "--session-dir",
-            &world.s("sessions"),
+            &store.join("s").display().to_string(),
         ],
         &config,
         &[
@@ -1929,10 +1937,8 @@ fn a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole() 
         ("no-result", "answered with no result object"),
         ("silent", "no reply to `thread/list`"),
     ] {
-        // Short names: the control socket lives under the session dir, and
-        // the platform caps a unix-socket path at 108 bytes, which a long
-        // scratch root (the suite's symlinked tmp) already spends most of.
         let world = World::new(&format!("h-{reply}"));
+        let store = World::session_store("rah");
         index_the_home(&world);
         let tool = world.tool();
         let config = world.config(&format!("allowed_tools = [\"Bash({tool})\"]\n"));
@@ -1950,7 +1956,7 @@ fn a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole() 
                 "--session",
                 "granted",
                 "--session-dir",
-                &world.s("s"),
+                &store.join("s").display().to_string(),
             ],
             &config,
             &[

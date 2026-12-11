@@ -130,8 +130,13 @@ interrupt` dials it, through a private alias under `/tmp` (a `0700` directory
 holding one symlink) that is removed at once. Routing does not by itself
 contain an agent's arbitrary tool writes: each harness's own sandbox does
 (*Sealed sandbox, skills and files* below), with the boundary guard and
-safety instructions beside it. **macOS sealed
-writes were not measured.** Concurrent adversarial symlink swaps by
+safety instructions beside it. That containment is proven against the
+pinned real CLIs on Linux (bubblewrap) and on macOS (Seatbelt) by the
+`skill-isolation` journeys, which `check (ubuntu-latest)` and `check
+(macos-latest)` run: a sealed turn's write outside its live area fails and
+leaves nothing, a connection to any host fails, and a sandbox that cannot
+start ends the turn `sandbox` rather than running a command without it.
+Windows is not yet proven. Concurrent adversarial symlink swaps by
 another process running as the same user are out of scope: guard rules,
 instructions and encryption address this local model, rather than a hard OS
 boundary.
@@ -276,9 +281,18 @@ through to a later chain entry: Claude Code's `failIfUnavailable` refusal
 socat missing on Linux, or native Windows) or a command result saying "Sandbox
 is required but failed to initialize" or carrying its seccomp helper's
 `apply-seccomp: ` failure; Codex's "failed to verify Linux sandbox
-capabilities", "failed to prepare process sandbox" or "failed to start fs
-sandbox helper runtime" on its stderr, in an error event or in a command's
-output. Only the harness's own reports count: the model's text quoting one of
+capabilities", "failed to prepare process sandbox", "failed to start fs
+sandbox helper runtime" or (macOS) "failed to prepare Seatbelt sandbox" on its
+stderr, in an error event or in a command's output; and, on macOS, a command
+result of either harness with a line opening `sandbox-exec: ` (Seatbelt's own
+refusal, e.g. `sandbox-exec: sandbox_apply: Operation not permitted` inside a
+process already sandboxed). Codex tells only the model when Seatbelt refused
+a command — no event or stderr line carries it — so before a sealed Codex turn
+on macOS oneharness applies a no-op profile with `/usr/bin/sandbox-exec`
+itself, and a refusal there ends the turn `sandbox` before Codex is spawned.
+Each is drift-gated against the pinned release
+(and macOS's own `sandbox-exec`) by the `skill-isolation` target on its
+platform. Only the harness's own reports count: the model's text quoting one of
 these markers does not end the turn.
 
 A sandbox that starts but cannot confine a command is the sandbox's failure
@@ -307,9 +321,13 @@ Both are `join(os.tmpdir(), name)` in Claude Code 2.1.331 and 2.1.337: the
 mux socket is bound on every platform but Windows (whose proxy is TCP), and
 the bridge only on Linux, where it is the longer one (its `claude-socks-`
 twin is bound only beside an external proxy, which a sealed turn never has).
-The Linux figure is measured (a 74-byte `TMPDIR` binds it, a 75-byte one
-fails "Failed to create bridge sockets"); the macOS one is read from the
-bundle and was not measured on a macOS host. A sealed Claude Code run, or
+Both figures are measured against the pinned Claude Code on its own
+platform by the `skill-isolation` journey
+`a_domain_root_at_the_socket_budget_runs_and_one_byte_longer_is_refused`
+(`check (ubuntu-latest)` and `check (macos-latest)`): a sealed turn under a
+root of exactly the longest length binds its socket and runs a sandboxed
+command, and one byte longer is refused (on Linux a 75-byte `TMPDIR` fails
+"Failed to create bridge sockets"). A sealed Claude Code run, or
 `domain exec --harness claude-code:…`, whose socket path would pass its
 platform's budget is refused with exit 2 before anything spawns, naming the
 path (live-area id and random parts masked as `X`, length kept), its length
@@ -356,7 +374,7 @@ or key.
   literal script as its first argument (`sh -c '…'`, or a bare `sh` reading
   its standard input), an assignment or a variable in command position, and
   an unclosed quote.
-- **Limits:** a sealed run whose grant `grant::plan` withholds (off Linux, or a
+- **Limits:** a sealed run whose grant `grant::plan` withholds (on Windows, or a
   harness other than Claude Code and Codex) exits 2 naming the reason. Not
   command-gated: Claude Code's file tools (held by
   `blockWritesOutsideWorkingDirectories`) and Codex's `apply_patch` (held by its
@@ -379,7 +397,12 @@ child also gets `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
 `GIT_COMMITTER_EMAIL`, each from the environment when it already names one,
 else from the host's `git config` `user.name` / `user.email`, read before
 `HOME` is replaced. `domain exec --harness` does the same for Claude Code and
-Codex alike.
+Codex alike. The `skill-isolation` journeys prove it against the real CLIs on
+Linux and macOS: with canary skills, a Claude Code `settings.json` declaring
+hooks and an environment variable, a `CLAUDE.md`, and a Codex `config.toml`
+declaring an MCP server and a `notify` command and an `AGENTS.md` in the real
+home, no canary hook, server or notify command runs, no granted executable
+sees the variable, and no canary text reaches the model.
 
 ### Shared domain files
 
@@ -563,7 +586,7 @@ own, plus the guard hook:
   identity's login, sessions and transcripts stay its own, and two identities
   with different homes stay apart in one run. The guard rides its argv as a
   `-c hooks.PreToolUse=[…]` config override, which Codex loads beside the
-  home's own `hooks.json` and `config.toml` hooks (Linux). A run that also
+  home's own `hooks.json` and `config.toml` hooks (Linux and macOS). A run that also
   carries a run-level grant needs a per-run overlay home for its rules anyway,
   so there the overlay's rules file also forbids each keyring lookup command
   and common file commands taking a guarded path as their first argument (an
@@ -572,14 +595,20 @@ own, plus the guard hook:
   the guard beside the real home's own hooks, never reaching the real home; a
   hooks file of the home's own that cannot be read as a hooks document stops
   that run before the turn starts. A sealed turn's guard is in its sealed
-  home. Off Linux the guard is withheld with a warning on stderr.
+  home. On Windows the guard is withheld with a warning on stderr.
 - **Codex hook trust.** A hook nobody reviewed runs only under trust:
   `codex exec` takes `-c features.hooks=true --dangerously-bypass-hook-trust`
   on its argv. `codex app-server` (every `--control` turn) refuses that flag
   (codex-cli 0.159.2 exits 2 on it), so it gets `-c features.hooks=true` alone
   and each thread it opens carries `bypass_hook_trust: true` in its
   `thread/start` / `thread/resume` `config` map, the one route the server
-  reads it from.
+  reads it from. A person's own `codex` in a sealed `domain exec --harness
+  codex:…` session passes neither, so the sealed home persists the guard's
+  trust instead: its `config.toml` carries `[hooks.state."<hooks.json
+  path>:pre_tool_use:0:0"] trusted_hash`, the hash Codex itself computes for
+  the guard (drift-gated against the installed Codex's own `hooks/list`).
+  Without it that session's Codex skipped the guard, and with it the run's
+  allowlist.
 
 The guard reloads exactly the configuration files the run loaded (they ride
 its command line), because a sealed child's relocated home discovers none of

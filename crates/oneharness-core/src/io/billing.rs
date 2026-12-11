@@ -244,11 +244,33 @@ pub(crate) fn seal_codex_home(
             );
         }
     }
+    // Codex runs a hook only once it is trusted, and a person's own `codex
+    // exec` passes no trust flag: the guard's trust is persisted here, keyed
+    // by the hooks file's path as given and as Codex may resolve it.
+    let hooks = crate::domain::boundary::codex_hooks(None, guard);
+    let hooks_file = home.join("hooks.json");
+    let mut spellings = vec![hooks_file.clone()];
+    if let Ok(resolved) = std::fs::canonicalize(home) {
+        spellings.push(resolved.join("hooks.json"));
+    }
+    let table = config
+        .entry("hooks")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let toml::Value::Table(table) = table {
+        let state = table
+            .entry("state")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let toml::Value::Table(state) = state {
+            for spelling in spellings {
+                state.extend(crate::domain::boundary::codex_hook_trust(
+                    &hooks,
+                    &spelling.to_string_lossy(),
+                ));
+            }
+        }
+    }
     std::fs::write(&path, config.to_string())?;
-    std::fs::write(
-        home.join("hooks.json"),
-        crate::domain::boundary::codex_hooks(None, guard).to_string(),
-    )
+    std::fs::write(hooks_file, hooks.to_string())
 }
 
 /// Give a sealed Claude Code configuration directory the user settings a

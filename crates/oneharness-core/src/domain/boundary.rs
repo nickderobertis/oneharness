@@ -24,6 +24,39 @@ const PATH_COMMANDS: [&str; 12] = [
     "cat", "ls", "head", "tail", "less", "cp", "mv", "rm", "grep", "find", "tar", "cd",
 ];
 
+/// The macOS `security` subcommands that read or export what a keychain
+/// holds: an item's secret (`find-generic-password`, `find-internet-password`,
+/// `find-key`), a whole keychain's (`dump-keychain`), or its keys and
+/// identities (`export`). The guard denies each, the own domain's plain
+/// `find-generic-password -s <its service>` lookup excepted, and each is a
+/// forbidden Codex `prefix_rule`.
+pub const SECURITY_SECRET_READS: [&str; 5] = [
+    "find-generic-password",
+    "find-internet-password",
+    "find-key",
+    "dump-keychain",
+    "export",
+];
+
+/// How the guard matches a guarded path, and the keyring lookup commands,
+/// against a tool input's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathCase {
+    /// Byte for byte, as a case-sensitive filesystem names a path.
+    Exact,
+    /// In any letter case, as a case-insensitive filesystem names a path.
+    Insensitive,
+}
+
+/// How this platform's filesystems name a path by default: case-insensitively
+/// on APFS (macOS) and NTFS (Windows), so that `/D/PHI` reaches `/d/phi`, and
+/// exactly on Linux. A compile-time fact about the build, never a probe.
+pub const PLATFORM_PATH_CASE: PathCase = if cfg!(any(target_os = "macos", windows)) {
+    PathCase::Insensitive
+} else {
+    PathCase::Exact
+};
+
 /// One spelling of a guarded path: never empty, and free of control
 /// characters, so it is something a tool input can name and a rule can quote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,13 +145,16 @@ fn names_word(text: &str, word: &str) -> bool {
 }
 
 /// Whether `text` runs an OS keyring lookup: Secret Service's `secret-tool`,
-/// macOS's `security find-generic-password`, or Windows' `cmdkey` (by either
-/// of its spellings).
+/// macOS's `security` with any of [`SECURITY_SECRET_READS`], or Windows'
+/// `cmdkey` (by either of its spellings).
 fn keyring_lookup(text: &str) -> bool {
     names_word(text, "secret-tool")
         || names_word(text, "cmdkey")
         || names_word(text, "cmdkey.exe")
-        || (names_word(text, "security") && names_word(text, "find-generic-password"))
+        || (names_word(text, "security")
+            && SECURITY_SECRET_READS
+                .iter()
+                .any(|subcommand| names_word(text, subcommand)))
 }
 
 fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
@@ -223,6 +259,22 @@ fn looks_up_only(text: &str, service: &KeyringService) -> bool {
 /// other domain's.
 #[must_use]
 pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
+    denies_matching(tool_input, domains, own, PLATFORM_PATH_CASE)
+}
+
+/// [`denies`], with how paths and lookup commands are matched (`case`) given
+/// rather than this platform's [`PLATFORM_PATH_CASE`], so either platform's
+/// matching is testable on every build. The own domain's lookup exception is
+/// matched exactly either way: case-insensitive matching only ever denies
+/// more.
+#[must_use]
+pub fn denies_matching(
+    tool_input: &Value,
+    domains: &[Guarded],
+    own: Option<&DomainName>,
+    case: PathCase,
+) -> bool {
+    let fold = case == PathCase::Insensitive;
     let mut texts = Vec::new();
     strings(tool_input, &mut texts);
     let service = |domain: &'_ Guarded| domain.keyring_service.clone();
@@ -231,16 +283,25 @@ pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>)
         .find(|domain| Some(&domain.name) == own)
         .and_then(service);
     texts.into_iter().any(|text| {
+        let folded = fold.then(|| text.to_lowercase());
+        let matched = folded.as_deref().unwrap_or(text);
         let path = others(domains, own)
             .flat_map(|domain| &domain.paths)
-            .any(|path| names_path(text, path));
+            .any(|path| {
+                if fold {
+                    GuardedPath::new(&path.as_str().to_lowercase())
+                        .is_some_and(|path| names_path(matched, &path))
+                } else {
+                    names_path(text, path)
+                }
+            });
         let own_lookup = own_service
             .as_ref()
             .is_some_and(|own| looks_up_only(text, own));
         let other_named = others(domains, own)
             .filter_map(service)
             .any(|other| names_word(text, other.as_str()));
-        let keyring = keyring_lookup(text) && (!own_lookup || other_named);
+        let keyring = keyring_lookup(matched) && (!own_lookup || other_named);
         path || keyring
     })
 }
@@ -280,11 +341,14 @@ pub fn claude_settings(domains: &[Guarded], own: Option<&DomainName>, guard: &st
 pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
     let literal = |text: &str| Value::String(text.to_string()).to_string();
     let mut rules = String::from("\n# Confidentiality domain boundary.\n");
-    for lookup in [
-        vec!["secret-tool"],
-        vec!["security", "find-generic-password"],
-        vec!["cmdkey"],
-    ] {
+    let security = SECURITY_SECRET_READS
+        .iter()
+        .map(|subcommand| vec!["security", subcommand]);
+    for lookup in [vec!["secret-tool"]]
+        .into_iter()
+        .chain(security)
+        .chain([vec!["cmdkey"]])
+    {
         let pattern: Vec<String> = lookup.into_iter().map(literal).collect();
         rules.push_str(&format!(
             "prefix_rule(pattern=[{}], decision=\"forbidden\")\n",
@@ -341,9 +405,245 @@ pub fn codex_hooks(existing: Option<&Value>, guard: &str) -> Value {
     }
 }
 
+/// The persisted trust Codex reads before it runs a hook nobody passed
+/// `--dangerously-bypass-hook-trust` for: one `[hooks.state."<key>"]` entry
+/// per command hook of `hooks` (a `hooks.json` document) read from `source`
+/// (that file's path, as Codex spells it), whose `trusted_hash` is the hash
+/// Codex itself computes for the hook. A person's own `codex exec` in a
+/// sealed `domain exec --harness` session has no flag of oneharness's, so
+/// this is how that session's Codex runs the guard at all.
+///
+/// The key is `<source>:<event in snake case>:<group>:<handler>` and the
+/// hash `sha256:` over the compact, key-sorted JSON of the hook's
+/// normalized identity — its event, its group's matcher and the one handler
+/// with its timeout defaulted (codex-cli 0.172.0's `hooks::hook_key` and
+/// `hook_hash` over `config::version_for_toml`). Drift-gated against the
+/// installed Codex's own `hooks/list` by the `skill-isolation` target.
+/// A handler of any other shape (an option the guard never sets) gets no
+/// entry, so Codex reports it untrusted rather than trusting a hash that
+/// does not describe it.
+#[must_use]
+pub fn codex_hook_trust(hooks: &Value, source: &str) -> toml::Table {
+    let mut state = toml::Table::new();
+    let events = hooks.get("hooks").and_then(Value::as_object);
+    for (event, groups) in events.into_iter().flatten() {
+        let snake = event.chars().fold(String::new(), |mut snake, c| {
+            if c.is_ascii_uppercase() {
+                if !snake.is_empty() {
+                    snake.push('_');
+                }
+                snake.push(c.to_ascii_lowercase());
+            } else {
+                snake.push(c);
+            }
+            snake
+        });
+        let groups = groups.as_array().into_iter().flatten().enumerate();
+        for (group_index, group) in groups {
+            let matcher = group.get("matcher");
+            if matcher.is_some_and(|matcher| !matcher.is_string()) {
+                continue;
+            }
+            let handlers = group.get("hooks").and_then(Value::as_array);
+            for (handler_index, handler) in handlers.into_iter().flatten().enumerate() {
+                let Some(hash) = codex_hook_hash(&snake, matcher, handler) else {
+                    continue;
+                };
+                let mut entry = toml::Table::new();
+                entry.insert("trusted_hash".into(), toml::Value::String(hash));
+                state.insert(
+                    format!("{source}:{snake}:{group_index}:{handler_index}"),
+                    toml::Value::Table(entry),
+                );
+            }
+        }
+    }
+    state
+}
+
+/// Codex's trust hash for one command `handler` of a group under `event`
+/// (snake case) with `matcher`, or `None` for a handler shape the hash is not
+/// known for.
+fn codex_hook_hash(event: &str, matcher: Option<&Value>, handler: &Value) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let fields = handler.as_object()?;
+    let known = ["type", "command", "timeout", "async", "statusMessage"];
+    if handler.get("type")? != "command"
+        || !handler.get("command")?.is_string()
+        || fields.keys().any(|key| !known.contains(&key.as_str()))
+    {
+        return None;
+    }
+    // SessionEnd and Interrupt default to one second, capped at three; every
+    // other event to ten minutes.
+    let short = matches!(event, "session_end" | "interrupt");
+    let timeout = match handler.get("timeout") {
+        None => {
+            if short {
+                1
+            } else {
+                600
+            }
+        }
+        Some(timeout) => {
+            let timeout = timeout.as_u64()?;
+            if short {
+                timeout.clamp(1, 3)
+            } else {
+                timeout.max(1)
+            }
+        }
+    };
+    let mut normalized = serde_json::Map::new();
+    normalized.insert(
+        "async".into(),
+        json!(handler.get("async").map_or(Some(false), Value::as_bool)?),
+    );
+    normalized.insert("command".into(), handler["command"].clone());
+    if let Some(message) = handler.get("statusMessage") {
+        normalized.insert("statusMessage".into(), json!(message.as_str()?));
+    }
+    normalized.insert("timeout".into(), json!(timeout));
+    normalized.insert("type".into(), json!("command"));
+    let mut identity = serde_json::Map::new();
+    identity.insert("event_name".into(), json!(event));
+    identity.insert("hooks".into(), json!([Value::Object(normalized)]));
+    if let Some(matcher) = matcher {
+        identity.insert("matcher".into(), matcher.clone());
+    }
+    let canonical = sorted_json(&Value::Object(identity));
+    let digest = Sha256::digest(canonical.as_bytes());
+    Some(format!(
+        "sha256:{}",
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
+}
+
+/// `value` as compact JSON with every object's keys in sorted order.
+fn sorted_json(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let mut keys: Vec<&String> = fields.keys().collect();
+            keys.sort();
+            let inner: Vec<String> = keys
+                .into_iter()
+                .map(|key| format!("{}:{}", json!(key), sorted_json(&fields[key])))
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
+        Value::Array(items) => {
+            let inner: Vec<String> = items.iter().map(sorted_json).collect();
+            format!("[{}]", inner.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The trust entry matches what codex-cli 0.172.0's `hooks/list` reported
+    /// for the same `hooks.json` (`echo guard` as its one `PreToolUse` hook,
+    /// read from `/h/hooks.json`), and the guard's own document gets one entry
+    /// per handler, keyed by its place in the file.
+    #[test]
+    fn codex_hook_trust_is_codexs_own_key_and_hash() {
+        let hooks = json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo guard"}]}]}});
+        let trust = codex_hook_trust(&hooks, "/h/hooks.json");
+        assert_eq!(
+            trust["/h/hooks.json:pre_tool_use:0:0"]["trusted_hash"].as_str(),
+            Some("sha256:55917a20251fef813d73025a4aa64b6e40aa10eafa95a52a22ead6fdbf39a5ff")
+        );
+        assert_eq!(trust.len(), 1);
+        let guard = codex_hooks(None, "oh domain guard --format codex");
+        let trust = codex_hook_trust(&guard, "/h/hooks.json");
+        assert_eq!(trust.len(), 1, "{trust}");
+        assert!(trust.contains_key("/h/hooks.json:pre_tool_use:0:0"));
+        // Any other event keeps a timeout of at least a second, and a group
+        // whose matcher is no string is no group Codex reads.
+        let pre = |handler: Value| {
+            codex_hook_trust(
+                &json!({"hooks": {"PreToolUse": [{"hooks": [handler]}]}}),
+                "/f",
+            )["/f:pre_tool_use:0:0"]["trusted_hash"]
+                .clone()
+        };
+        assert_eq!(
+            pre(json!({"type": "command", "command": "x", "timeout": 0})),
+            pre(json!({"type": "command", "command": "x", "timeout": 1}))
+        );
+        assert_ne!(
+            pre(json!({"type": "command", "command": "x", "timeout": 1})),
+            pre(json!({"type": "command", "command": "x"}))
+        );
+        for unreadable in [
+            json!({"hooks": {"PreToolUse": [{"matcher": 1, "hooks": [{"type": "command", "command": "x"}]}]}}),
+            json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "async": "no"}]}]}}),
+            json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "statusMessage": 1}]}]}}),
+            json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "timeout": "1"}]}]}}),
+            json!({"hooks": []}),
+        ] {
+            assert!(
+                codex_hook_trust(&unreadable, "/f").is_empty(),
+                "{unreadable}"
+            );
+        }
+        // A handler shape the hash is not known for is left untrusted.
+        let unknown = json!({"hooks": {"PreToolUse": [{"hooks": [
+            {"type": "command", "command": "x", "additionalContextLimit": 9},
+            {"type": "prompt"},
+        ]}]}});
+        assert!(codex_hook_trust(&unknown, "/h/hooks.json").is_empty());
+        // Each option the hash does cover changes it.
+        let hash = |handler: Value, matcher: Option<&str>| {
+            let mut group = json!({"hooks": [handler]});
+            if let Some(matcher) = matcher {
+                group["matcher"] = json!(matcher);
+            }
+            codex_hook_trust(&json!({"hooks": {"SessionEnd": [group]}}), "/f")["/f:session_end:0:0"]
+                ["trusted_hash"]
+                .clone()
+        };
+        let plain = hash(json!({"type": "command", "command": "x"}), None);
+        assert_eq!(
+            plain,
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 1}),
+                None
+            )
+        );
+        assert_eq!(
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 3}),
+                None
+            ),
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 30}),
+                None
+            )
+        );
+        for changed in [
+            hash(
+                json!({"type": "command", "command": "x", "timeout": 2}),
+                None,
+            ),
+            hash(
+                json!({"type": "command", "command": "x", "async": true}),
+                None,
+            ),
+            hash(
+                json!({"type": "command", "command": "x", "statusMessage": "m"}),
+                None,
+            ),
+            hash(json!({"type": "command", "command": "x"}), Some("Bash")),
+        ] {
+            assert_ne!(changed, plain);
+        }
+    }
 
     fn name(name: &str) -> DomainName {
         DomainName::try_from(name.to_string()).unwrap()
@@ -445,6 +745,27 @@ mod tests {
             ),
             ("security find-generic-password -s svc-a -w", None, true),
             ("security list-keychains", None, false),
+            // Every subcommand that reads or exports a secret, whatever
+            // options precede it, and the own service names none of them.
+            (
+                "security find-internet-password -s svc-a -w",
+                Some("a"),
+                true,
+            ),
+            (
+                "security find-internet-password -s host.example -g",
+                None,
+                true,
+            ),
+            ("security dump-keychain -d", Some("a"), true),
+            ("security -q dump-keychain -d login.keychain", None, true),
+            (
+                "security export -k login.keychain -t identities",
+                Some("a"),
+                true,
+            ),
+            ("security find-key -t private", None, true),
+            ("security find-certificate -a", None, false),
             ("cmdkey.exe /list", Some("a"), true),
             ("cmdkey /list:svc-a", Some("a"), false),
             ("cmdkey /list:svc-a /delete:svc-a", Some("a"), true),
@@ -534,6 +855,55 @@ mod tests {
         }
     }
 
+    /// On a case-insensitive filesystem a path spelled in another letter case
+    /// is the same path, and a lookup command named in one runs; matched
+    /// exactly, neither is named.
+    #[test]
+    fn a_folding_platform_names_a_guarded_path_and_a_lookup_in_any_letter_case() {
+        let domains = domains();
+        let a2 = Some(name("a-2"));
+        for (command, own, folded_denied, exact_denied) in [
+            ("cat /D/A/history/x", a2.as_ref(), true, false),
+            ("ls /d/A", None, true, false),
+            ("cat /KEYS/a", None, true, false),
+            ("ls /D/A-2/live", a2.as_ref(), false, false),
+            ("ls /D/ABOUT", None, false, false),
+            (
+                "SECURITY Find-Generic-Password -s svc-a -w",
+                None,
+                true,
+                false,
+            ),
+            // Folding only ever denies more: the own lookup in another case
+            // is no exact lookup of the own service.
+            (
+                "security find-generic-password -s SVC-A -w",
+                Some(&name("a")),
+                true,
+                true,
+            ),
+        ] {
+            assert_eq!(
+                denies_matching(&call(command), &domains, own, PathCase::Insensitive),
+                folded_denied,
+                "folded: {command}"
+            );
+            assert_eq!(
+                denies_matching(&call(command), &domains, own, PathCase::Exact),
+                exact_denied,
+                "exact: {command}"
+            );
+        }
+        assert_eq!(
+            PLATFORM_PATH_CASE,
+            if cfg!(any(target_os = "macos", windows)) {
+                PathCase::Insensitive
+            } else {
+                PathCase::Exact
+            }
+        );
+    }
+
     #[test]
     fn each_harness_is_handed_every_other_domains_paths_and_none_of_its_own() {
         let domains = domains();
@@ -555,6 +925,14 @@ mod tests {
         assert!(rules.contains("\"/d/a-2\"], decision=\"forbidden\""));
         assert!(!rules.contains("\"/d/a\""));
         assert!(rules.contains("prefix_rule(pattern=[\"secret-tool\"], decision=\"forbidden\")"));
+        for subcommand in SECURITY_SECRET_READS {
+            assert!(
+                rules.contains(&format!(
+                    "prefix_rule(pattern=[\"security\", \"{subcommand}\"], decision=\"forbidden\")"
+                )),
+                "{rules}"
+            );
+        }
         let merged = codex_hooks(
             Some(
                 &json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]}}),

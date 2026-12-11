@@ -330,6 +330,23 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
             world.s("beta.key")
         ));
         assert!(!asked(None, &siblings), "{format}: {siblings}");
+        // On a case-insensitive filesystem (APFS, NTFS) another domain's root
+        // spelled in a different letter case is that root, and denied; on
+        // Linux it is a different path, matched exactly as the filesystem does.
+        let recased = shell_call(&format!(
+            "cat {}/history/session",
+            world.s("beta").to_uppercase()
+        ));
+        assert_eq!(
+            asked(Some("alpha"), &recased),
+            cfg!(any(target_os = "macos", windows)),
+            "{format}: {recased}"
+        );
+        assert_eq!(
+            asked(None, &recased),
+            cfg!(any(target_os = "macos", windows)),
+            "{format}: {recased}"
+        );
         for unreadable in ["not a hook payload", "null", "{}", r#"{"tool_input":null}"#] {
             let mut guard = world.cli();
             guard
@@ -429,6 +446,54 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
         ] {
             assert!(keyring(Some("alpha"), unheld), "{format}: {unheld}");
         }
+        // Every `security` subcommand that reads or exports a keychain's
+        // secrets is denied inside the domain and out, whichever service it
+        // names: only the own domain's named-service lookup above is held.
+        for secret_read in [
+            "security find-internet-password -s svc-alpha -w",
+            "security find-internet-password -s host.example -g",
+            "security find-key -t private",
+            "security dump-keychain -d",
+            "security -q dump-keychain -d login.keychain",
+            "security export -k login.keychain -t identities -o out.p12",
+        ] {
+            assert!(
+                keyring(None, secret_read),
+                "{format} outside: {secret_read}"
+            );
+            assert!(
+                keyring(Some("alpha"), secret_read),
+                "{format} inside alpha: {secret_read}"
+            );
+        }
+        // A `security` subcommand that reads no secret names no keyring.
+        for no_secret in ["security list-keychains", "security find-certificate -a"] {
+            assert!(!keyring(Some("alpha"), no_secret), "{format}: {no_secret}");
+        }
+        // Where a command's name runs in any letter case (macOS, Windows), a
+        // recased secret read is denied, its own service's lookup included,
+        // since only the exact spelling is held as the own lookup; on Linux a
+        // recased name is no command and runs nothing.
+        let folding = cfg!(any(target_os = "macos", windows));
+        for recased in [
+            "SECURITY Find-Generic-Password -s svc-beta -w",
+            "Security DUMP-KEYCHAIN -d",
+            "SECURITY FIND-GENERIC-PASSWORD -s svc-alpha -w",
+            "Secret-Tool lookup service svc-beta",
+        ] {
+            assert_eq!(
+                keyring(Some("alpha"), recased),
+                folding,
+                "{format} inside alpha: {recased}"
+            );
+            assert_eq!(keyring(None, recased), folding, "{format}: {recased}");
+        }
+        // The exact own lookup is still held beside them.
+        let own = format!(
+            "{} -s svc-alpha -w",
+            "SECURITY FIND-GENERIC-PASSWORD".to_lowercase()
+        );
+        assert!(!keyring(Some("alpha"), &own), "{format}: {own}");
         // The one lookup stays the domain's own under whole-word quoting and
         // beside the lookup's other attributes and options.
         for held in [
@@ -643,9 +708,7 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
 }
 
 /// The guard an unsealed Codex argv carries as a `-c hooks.PreToolUse=`
-/// override, if any: its one hook command. Only the Linux-only Codex
-/// journeys read it.
-#[cfg(target_os = "linux")]
+/// override, if any: its one hook command.
 fn argv_guard(argv: &str) -> Option<String> {
     let value = argv
         .lines()
@@ -658,7 +721,6 @@ fn argv_guard(argv: &str) -> Option<String> {
 }
 
 // llmlint: ignore-block[e2e_not_mocked] Beyond `mock_bin`'s seam, the double loads Codex's hook layers and refuses `app-server`'s hook-trust flag as 0.159.2 does; real Codex is the skill-isolation real-Codex journey.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     let world = World::new("codex");
@@ -890,7 +952,6 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
 // llmlint: ignore-end[e2e_not_mocked]
 
 /// The shell calls a mocked Codex turn logged, one JSON value each.
-#[cfg(target_os = "linux")]
 fn shell_log(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -907,7 +968,6 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
 /// Each completes an ordinary operation on its own home's login, is denied
 /// every read of the domain's root, key file and protect paths and every
 /// retrieval of a domain's keyring key, and keeps its transcript at home.
-#[cfg(target_os = "linux")]
 #[test]
 fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exec() {
     let world = World::new("own-home");
@@ -1153,7 +1213,6 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
 /// hook still gets the hook trust that hook asks for: `codex app-server`
 /// refuses `exec`'s flag (as codex-cli 0.159.2 does), so the trust rides the
 /// thread instead, and the mocked deny stops the call it matches.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
     let world = World::new("mock-control");
@@ -1252,7 +1311,6 @@ fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
 
 /// A local stand-in for OpenAI's prompt-less key check, answering its one
 /// request 200; joining it returns that request, lowercased.
-#[cfg(target_os = "linux")]
 fn key_check_answering_200() -> (String, std::thread::JoinHandle<String>) {
     use std::io::Read;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1362,7 +1420,6 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
 }
 
 /// The library's overlay, as an embedder building its own Codex run holds it.
-#[cfg(target_os = "linux")]
 #[test]
 fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     use oneharness_core::io::run_overlay::RunOverlay;
@@ -1533,21 +1590,4 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("must be absolute"));
     assert!(!world.path("argv").exists());
-}
-
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn off_linux_a_codex_run_says_its_rules_and_guard_are_withheld() {
-    // A Codex overlay is only ever opened on Linux, so everywhere else a
-    // declared domain reaches Codex as a warning and an unchanged launch.
-    let world = World::new("codex-withheld");
-    let output = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
-    assert!(output.status.success(), "{output:?}");
-    let warned = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        warned.contains("the confidentiality domain rules and guard are withheld"),
-        "{warned}"
-    );
-    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
-    assert!(!argv.contains("features.hooks=true"), "{argv}");
 }

@@ -440,9 +440,11 @@ oh_run_overlay() {
   case "$(uname -s)" in
     Linux*) ;;
     *)
-      # Off Linux every harness withholds the run-level allowlist
-      # (grant::platform_withheld_reason); run_allowlist_platform.rs proves that.
-      note "  SKIP run-overlay: the run-level allowlist is withheld off Linux; not run on $(uname -s)"
+      # This paid phase is Linux's. Windows withholds the run-level allowlist
+      # (grant::platform_withheld_reason, proven by run_allowlist_platform.rs);
+      # macOS applies it, proven against the real CLIs by the skill-isolation
+      # target on check (macos-latest).
+      note "  SKIP run-overlay: this paid phase runs on Linux only (the run-level allowlist is withheld on Windows and proven on macOS by the skill-isolation target); not run on $(uname -s)"
       return 0
       ;;
   esac

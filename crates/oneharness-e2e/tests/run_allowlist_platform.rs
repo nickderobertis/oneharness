@@ -1,7 +1,7 @@
 //! The run-level allowlist where it is withheld, on every platform: each
-//! harness that withholds it on this host — every harness off Linux (macOS,
-//! Windows), where no test against a real CLI proves the grant; the six with no
-//! proven mechanism on Linux — runs exactly as it does with no run-level
+//! harness that withholds it on this host — every harness off Linux and macOS
+//! (Windows), where no test against a real CLI proves the grant; the six with
+//! no proven mechanism on Linux and macOS — runs exactly as it does with no run-level
 //! allowlist, writes nothing, and says so in its report; `oneharness list`
 //! reports the same.
 //!
@@ -47,17 +47,18 @@ const HARNESSES: [&str; 8] = [
 fn withholding() -> Vec<&'static str> {
     HARNESSES
         .into_iter()
-        .filter(|id| !cfg!(target_os = "linux") || !matches!(*id, "claude-code" | "codex"))
+        .filter(|id| {
+            !cfg!(any(target_os = "linux", target_os = "macos"))
+                || !matches!(*id, "claude-code" | "codex")
+        })
         .collect()
 }
 
 /// The platform a diagnostic names where every harness withholds, or `None`
-/// on Linux, the one platform where the grant is proven.
+/// on Linux and macOS, the platforms where the grant is proven.
 fn withheld_platform() -> Option<&'static str> {
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
         None
-    } else if cfg!(target_os = "macos") {
-        Some("macOS")
     } else if cfg!(windows) {
         Some("Windows")
     } else {
@@ -273,7 +274,10 @@ fn a_withheld_run_level_allowlist_changes_nothing_a_run_spawns_or_writes_and_say
         );
         if let Some(platform) = withheld_platform() {
             assert!(message.contains(&format!("on {platform}")), "{message}");
-            assert!(message.contains("proven on Linux only"), "{message}");
+            assert!(
+                message.contains("proven on Linux and macOS only"),
+                "{message}"
+            );
         }
     }
 }
@@ -300,7 +304,7 @@ fn list_reports_the_run_level_allowlist_as_this_platform_applies_it() {
             .unwrap_or_else(|| panic!("{id} missing from list"));
         let withheld = withholding().contains(&id);
         // Codex also withholds where its overlay's links cannot be made,
-        // which a Linux host always can.
+        // which a Linux or macOS host always can.
         assert_eq!(h["supports_run_allowed_tools"], !withheld, "{id}");
     }
 }

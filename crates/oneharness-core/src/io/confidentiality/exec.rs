@@ -39,6 +39,13 @@ pub enum ExecError {
     /// resolved (a `$NAME` it names is unset, for one).
     #[error("the harness session's allowlist cannot be resolved")]
     Allowlist,
+    /// The harness session would carry a run-level allowlist that `run`
+    /// withholds for the same harness on this platform (every harness on
+    /// Windows, and a harness with no proven per-run mechanism everywhere),
+    /// so nothing was started: the message names the harness, the withheld
+    /// rules and the reason.
+    #[error("{0}")]
+    AllowlistWithheld(String),
     #[error(transparent)]
     Domain(#[from] DomainError),
 }
@@ -194,6 +201,7 @@ impl Domain {
         &self,
         harness: &HarnessIdentity,
     ) -> Result<Vec<crate::domain::grant::ResolvedRule>, ExecError> {
+        let base = harness.base();
         let harness = harness.as_str();
         let rules = self.environment().allowed_tools_for(harness);
         if rules.is_empty() {
@@ -216,9 +224,24 @@ impl Domain {
                 .map(|(_, value)| value.clone())
                 .or_else(|| std::env::var(name).ok())
         };
-        crate::domain::grant::resolve(rules, crate::domain::mode::PermissionMode::Default, &lookup)
-            .map(|resolved| resolved.rules().to_vec())
-            .map_err(|_| ExecError::Allowlist)
+        let resolved = crate::domain::grant::resolve(
+            rules,
+            crate::domain::mode::PermissionMode::Default,
+            &lookup,
+        )
+        .map_err(|_| ExecError::Allowlist)?;
+        // The session applies the allowlist exactly where `run` would for
+        // the same harness, and, being sealed, refuses where `run` refuses.
+        let platform = crate::domain::grant::platform_withheld_reason();
+        if let crate::domain::grant::GrantPlan::Withheld(diagnostic) =
+            crate::domain::grant::plan(base, &resolved, platform.as_deref())
+        {
+            return Err(ExecError::AllowlistWithheld(format!(
+                "`{harness}` withholds the run-level allowlist: {}",
+                diagnostic.message
+            )));
+        }
+        Ok(resolved.rules().to_vec())
     }
 
     /// Put a harness session's sandbox and allowlist into the fresh

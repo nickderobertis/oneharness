@@ -6838,8 +6838,7 @@ fn the_control_suite_s_run_overlay_phase_fails_naming_the_step_that_failed() {
     }
 }
 
-/// Off Linux, where every harness withholds the grant, the phase says it
-/// skipped and launches nothing.
+/// Off Linux the paid phase says it skipped, and why, and launches nothing.
 #[test]
 fn the_control_suite_s_run_overlay_phase_skips_off_linux_and_launches_nothing() {
     let (out, launches, ..) =
@@ -6847,7 +6846,7 @@ fn the_control_suite_s_run_overlay_phase_skips_off_linux_and_launches_nothing() 
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}");
     assert!(
-        said.contains("SKIP run-overlay: the run-level allowlist is withheld off Linux"),
+        said.contains("SKIP run-overlay: this paid phase runs on Linux only"),
         "{said}"
     );
     assert!(launches.is_empty(), "{launches:#?}");

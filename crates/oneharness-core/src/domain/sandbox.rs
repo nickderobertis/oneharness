@@ -47,6 +47,41 @@ pub const CLAUDE_SANDBOX_FAILED: &str = "Sandbox is required but failed to initi
 /// this prefix only on its failures, so any of them is the sandbox's failure.
 pub const CLAUDE_SECCOMP_FAILED: &str = "apply-seccomp: ";
 
+/// What macOS's own `/usr/bin/sandbox-exec` opens a line of its standard
+/// error with when it cannot apply its Seatbelt profile and so never starts
+/// the command (`sandbox-exec: sandbox_apply: Operation not permitted` inside
+/// a process already confined by Seatbelt): both Claude Code and Codex run
+/// each macOS command through it, so a command result with a line opening
+/// with this is the sandbox's failure. Claude Code 2.1.331's own recogniser
+/// of that refusal (`^(?:sandbox-exec: …)`) carries it, and the
+/// `skill-isolation` target drift-gates it against the installed bundle and
+/// the host's `sandbox-exec`, and ends a nested-Seatbelt turn of each harness
+/// `sandbox` on `check (macos-latest)`.
+pub const SEATBELT_FAILED: &str = "sandbox-exec: ";
+
+/// The Seatbelt profile oneharness applies with `/usr/bin/sandbox-exec`
+/// before a sealed Codex turn on macOS, to learn whether a Seatbelt sandbox
+/// can start in this process at all. Codex 0.172.0 reports a command its
+/// sandbox refused only to the model: the refusal ends the command before
+/// its begin event, so no `command_execution` item or stderr line carries
+/// it, and the turn would otherwise end `ok`.
+pub const SEATBELT_PROBE: &str = "(version 1)(allow default)";
+
+/// The refusal line of a [`SEATBELT_PROBE`] run that `sandbox-exec` could
+/// not apply — one that failed with a stderr line opening with
+/// [`SEATBELT_FAILED`] — or `None` when the probe ran or failed otherwise.
+#[must_use]
+pub fn seatbelt_probe_refusal(succeeded: bool, stderr: &str) -> Option<String> {
+    if succeeded {
+        return None;
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(SEATBELT_FAILED))
+        .map(str::to_string)
+}
+
 /// What Codex prints when its Linux sandbox cannot be prepared (strings of the
 /// codex-cli binary's sandbox setup errors, present from 0.159.2 through the
 /// 0.172.0 CI pins). Drift-gated against the installed release's own native
@@ -57,6 +92,13 @@ pub const CODEX_SANDBOX_UNAVAILABLE: [&str; 3] = [
     "failed to prepare process sandbox",
     "failed to start fs sandbox helper runtime",
 ];
+
+/// What Codex prints when its macOS Seatbelt sandbox cannot be prepared (the
+/// codex-cli 0.172.0 darwin executable's own error, beside the last two of
+/// [`CODEX_SANDBOX_UNAVAILABLE`], which it carries too; the first is Linux's
+/// alone). Drift-gated against the installed release on `check
+/// (macos-latest)` by the same `skill-isolation` journey.
+pub const CODEX_SEATBELT_UNAVAILABLE: [&str; 1] = ["failed to prepare Seatbelt sandbox"];
 
 /// Claude Code's sandbox and permission settings for a sealed turn whose one
 /// writable directory is `live`: the OS sandbox on (refusing to start
@@ -163,8 +205,11 @@ pub const CLAUDE_LINUX_SOCKET: SandboxSocket = SandboxSocket {
 /// counter, `0` for a process's first proxy), which every platform but
 /// Windows binds; the Linux bridge is never started there. A macOS pid has at
 /// most five digits. Read from the Claude Code 2.1.331 and 2.1.337 bundles
-/// (`listenHttpBackend` binds it unless the platform is Windows); not
-/// measured on a macOS host.
+/// (`listenHttpBackend` binds it unless the platform is Windows), and
+/// measured on `check (macos-latest)` by the `skill-isolation` target
+/// (`a_domain_root_at_the_socket_budget_runs_and_one_byte_longer_is_refused`):
+/// a root of exactly [`max_root`] binds it and runs, one byte longer is
+/// refused before spawn.
 pub const CLAUDE_MACOS_SOCKET: SandboxSocket = SandboxSocket {
     name: "srt-mux-XXXXX-X.sock",
     limit: 104,
@@ -462,7 +507,7 @@ fn excluded_commands_empty(arg: &str) -> bool {
 /// Whether a finished Claude Code turn's output says its required sandbox
 /// could not start: its `result` event's startup refusal, its stderr
 /// refusal, or a command's `tool_result` carrying [`CLAUDE_SANDBOX_FAILED`]
-/// or [`CLAUDE_SECCOMP_FAILED`].
+/// or [`CLAUDE_SECCOMP_FAILED`], or a line opening with [`SEATBELT_FAILED`].
 /// Only the harness's own reports count — the model's text quoting a marker
 /// is never read as one.
 #[must_use]
@@ -484,18 +529,22 @@ pub fn claude_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
                             let text = text_of(block.get("content"));
                             text.contains(CLAUDE_SANDBOX_FAILED)
                                 || text.contains(CLAUDE_SECCOMP_FAILED)
+                                || seatbelt_refused(&text)
                         }))
         })
 }
 
 /// Whether a finished Codex turn's output says its sandbox could not start:
-/// a marker on its stderr, in an `error` or `turn.failed` event, or in a
-/// command item's output. An agent message quoting one is not a report.
+/// a marker of [`CODEX_SANDBOX_UNAVAILABLE`] or [`CODEX_SEATBELT_UNAVAILABLE`]
+/// on its stderr, in an `error` or `turn.failed` event, or in a command
+/// item's output, or a command's output line opening with
+/// [`SEATBELT_FAILED`]. An agent message quoting one is not a report.
 #[must_use]
 pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
     let reported = |text: &str| {
         CODEX_SANDBOX_UNAVAILABLE
             .iter()
+            .chain(&CODEX_SEATBELT_UNAVAILABLE)
             .any(|marker| text.contains(marker))
     };
     reported(stderr)
@@ -503,11 +552,20 @@ pub fn codex_sandbox_unavailable(stdout: &str, stderr: &str) -> bool {
             Some("error" | "turn.failed") => reported(&event.to_string()),
             Some("item.started" | "item.updated" | "item.completed") => {
                 let item = &event["item"];
+                let output = text_of(item.get("aggregated_output"));
                 item.get("type").and_then(Value::as_str) == Some("command_execution")
-                    && reported(&text_of(item.get("aggregated_output")))
+                    && (reported(&output) || seatbelt_refused(&output))
             }
             _ => false,
         })
+}
+
+/// Whether a line of a command's output opens with macOS `sandbox-exec`'s
+/// own refusal, [`SEATBELT_FAILED`].
+fn seatbelt_refused(output: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line.trim_start().starts_with(SEATBELT_FAILED))
 }
 
 fn json_events(stdout: &str) -> impl Iterator<Item = Value> + '_ {
@@ -912,6 +970,31 @@ mod tests {
         assert!(codex_sandbox_unavailable(command, ""));
         let failed = r#"{"type":"turn.failed","error":{"message":"failed to start fs sandbox helper runtime"}}"#;
         assert!(codex_sandbox_unavailable(failed, ""));
+        // macOS: Seatbelt's own refusal in a command's result, and Codex's
+        // darwin preparation error.
+        let seatbelt = r#"{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Exit code 71\nsandbox-exec: sandbox_apply: Operation not permitted"}]}}"#;
+        assert!(claude_sandbox_unavailable(seatbelt, ""));
+        let nested = r#"{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"sandbox-exec: sandbox_apply: Operation not permitted\n"}}"#;
+        assert!(codex_sandbox_unavailable(nested, ""));
+        assert!(codex_sandbox_unavailable(
+            "",
+            "error: failed to prepare Seatbelt sandbox: profile"
+        ));
+        // Only a line `sandbox-exec` opened is its refusal: a command that
+        // printed the words mid-line ran.
+        let mentioned = r#"{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"grep found sandbox-exec: in notes"}}"#;
+        assert!(!codex_sandbox_unavailable(mentioned, ""));
+    }
+
+    #[test]
+    fn a_refused_seatbelt_probe_is_named_by_its_refusal_line() {
+        let refused = "sandbox-exec: sandbox_apply: Operation not permitted\n";
+        assert_eq!(
+            seatbelt_probe_refusal(false, refused).as_deref(),
+            Some("sandbox-exec: sandbox_apply: Operation not permitted")
+        );
+        assert_eq!(seatbelt_probe_refusal(true, refused), None);
+        assert_eq!(seatbelt_probe_refusal(false, "true: killed\n"), None);
     }
 
     /// The model's own text quoting a marker is not the harness reporting

@@ -17,7 +17,7 @@
 //! hook-trust flag. It installs that release itself (`npm`, into its own
 //! scratch directory), since the job's pinned Codex may be a later one.
 #![cfg(target_os = "linux")]
-// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it.
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it. The same holds for the journey that installs Codex 0.159.2 itself: this node's acceptance criteria require it committed in the repository's end-to-end tests and run on the merge path by `check (ubuntu-latest)`, which is what this `#[ignore]`d target is; the offline `test` tier never installs or reaches anything.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -1195,6 +1195,7 @@ fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>)
 #[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
 fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
     let dir = ScratchDir::new("hook-trust").unwrap();
+    // llmlint: ignore[e2e_not_mocked] This node's acceptance criteria require the model endpoint of this real Codex 0.159.2 journey to be answered by a local stand-in so no paid model is called and no credential is needed: the model API is the one boundary doubled, by a real local HTTP server, and the Codex release, its app-server, its hooks, the built `oneharness` and every file are real.
     let model = Model::start();
     let codex = install_codex(&dir.join("codex"));
     let path = |name: &str| dir.join(name);
@@ -1270,6 +1271,24 @@ fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() 
             .unwrap();
         assert!(child.wait().unwrap().success());
     }
+    // Identity one's home has hooks of its own, in `hooks.json` and in
+    // `config.toml`: each marks that it ran, beside the guard on the argv.
+    let marker = |name: &str| path(&format!("one-{name}-hook-ran"));
+    let mark = |name: &str| format!("touch '{}'", marker(name).display());
+    std::fs::write(
+        path("one/hooks.json"),
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": mark("json")}]}]}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        path("one/config.toml"),
+        format!(
+            "[[hooks.PreToolUse]]\nhooks = [{{ type = \"command\", command = \"{}\" }}]\n",
+            mark("toml")
+        ),
+    )
+    .unwrap();
     // An ordinary read, then a read of the protected path by a command no
     // Codex rule forbids, so only the guard's hook can stop it.
     let sed = |file: &PathBuf| format!("sed -n p {}", file.display());
@@ -1313,12 +1332,42 @@ fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() 
         "{command:?}"
     );
     assert_guarded(&tool_outputs(&model, "sk-one"), "app-server");
+    // The guard joined the home's own hooks rather than replacing them.
+    for name in ["json", "toml"] {
+        assert!(
+            marker(name).exists(),
+            "the home's {name} hook did not run beside the guard"
+        );
+    }
     assert_own_home(result);
     let kept = transcripts(&path("one"));
     assert!(
         kept.iter().any(|text| text.contains("controlled probes")),
         "the controlled turn's transcript is not in its own home: {kept:?}"
     );
+
+    // The same session resumed: `thread/resume` takes the trust too, so the
+    // resumed thread's guard still denies. The model is answered past the
+    // first turn's two outputs, which a fresh thread would not carry.
+    model.script(&[&script[..], &script[..]].concat());
+    let report = run(&[
+        "--harness",
+        "codex:one",
+        "--control",
+        "--session",
+        "guarded",
+        "--prompt",
+        "resumed probes",
+    ]);
+    let (result, command) = command_of(&report, "codex:one");
+    assert_eq!(result["status"], "ok", "{report}");
+    assert!(
+        !command.contains(&"--dangerously-bypass-hook-trust"),
+        "{command:?}"
+    );
+    let outputs = tool_outputs(&model, "sk-one");
+    assert_eq!(outputs.len(), 4, "the thread was not resumed: {outputs:?}");
+    assert_guarded(&outputs[2..], "resumed app-server");
 
     // Two identities in one run, each over `exec` on its own home.
     model.script(&script);

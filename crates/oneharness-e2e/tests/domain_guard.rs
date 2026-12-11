@@ -655,6 +655,7 @@ fn argv_guard(argv: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name a Codex stand-in that refuses `--dangerously-bypass-hook-trust` on `app-server` exactly as codex-cli 0.159.2 does, run on the merge path by `check (ubuntu-latest)`, which cannot run the paid, authenticated Codex: only that subprocess is the repository's double, at the existing `--bin` seam, loading hooks from each layer Codex reads and running its scripted shell calls through them. The built `oneharness`, its guard, the hooks it runs and every file are real; real Codex 0.159.2 running the same guard is the skill-isolation target's real-Codex journey.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
@@ -884,6 +885,8 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     assert!(argv_guard(&argv).is_none(), "{argv}");
 }
 
+// llmlint: ignore-end[e2e_not_mocked]
+
 /// The shell calls a mocked Codex turn logged, one JSON value each.
 fn shell_log(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path)
@@ -893,6 +896,7 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name a Codex stand-in that refuses `--dangerously-bypass-hook-trust` on `app-server` exactly as codex-cli 0.159.2 does, run on the merge path by `check (ubuntu-latest)`, which cannot run the paid, authenticated Codex: only that subprocess is the repository's double, at the existing `--bin` seam, loading hooks from each layer Codex reads and running its scripted shell calls through them. The built `oneharness`, its guard, the hooks it runs and every file are real; real Codex 0.159.2 running the same guard is the skill-isolation target's real-Codex journey.
 /// Under a declared domain, an unsealed Codex turn runs the domain guard's
 /// hook on the identity's own `CODEX_HOME`: over `codex app-server` — which
 /// refuses `exec`'s hook-trust flag, as codex-cli 0.159.2 does, and is given
@@ -912,6 +916,33 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
         )
         .unwrap();
     }
+    // Identity one's home has hooks of its own, in `hooks.json` and in
+    // `config.toml`: each marks that it ran, beside the guard on the argv.
+    let marker = |name: &str| world.path(&format!("one-{name}-hook-ran"));
+    let mark = |name: &str| format!("touch '{}'", marker(name).display());
+    std::fs::write(
+        world.path("one/hooks.json"),
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": mark("json")}]}]}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        world.path("one/config.toml"),
+        format!(
+            "[[hooks.PreToolUse]]\nhooks = [{{ type = \"command\", command = \"{}\" }}]\n",
+            mark("toml")
+        ),
+    )
+    .unwrap();
+    let assert_home_hooks_ran = |label: &str| {
+        for name in ["json", "toml"] {
+            assert!(
+                marker(name).exists(),
+                "{label}: the home's {name} hook did not run beside the guard"
+            );
+            std::fs::remove_file(marker(name)).unwrap();
+        }
+    };
     std::fs::create_dir_all(world.path("alpha-protected")).unwrap();
     std::fs::write(world.path("alpha-protected/notes"), "protected-content\n").unwrap();
     let declared = std::fs::read_to_string(world.config()).unwrap();
@@ -1016,7 +1047,44 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
         "{opened}"
     );
     assert_turn(&shell_log(&log), "one");
+    assert_home_hooks_ran("app-server");
     assert_transcript(result, "one");
+
+    // The same session resumed: `thread/resume` takes the trust too, so the
+    // resumed thread's guard still denies every protected read.
+    let thread = result["session_id"].clone();
+    let log = world.path("resumed-calls.jsonl");
+    std::fs::remove_file(&frames).unwrap();
+    let output = world.run(
+        "codex:one",
+        &[
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_CODEX_ROLLOUT_CALLS", "1"),
+            ("MOCK_CODEX_SHELL_CALLS", &calls),
+            ("MOCK_CODEX_SHELL_LOG", log.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &["--control", "--session", "guarded"],
+    );
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    assert_eq!(report["results"][0]["status"], "ok", "{report} {output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(!argv.contains("--dangerously-bypass-hook-trust"), "{argv}");
+    let resumed: Value = std::fs::read_to_string(&frames)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["method"] == "thread/resume")
+        .unwrap_or_else(|| panic!("the thread was not resumed: {report}"));
+    assert_eq!(resumed["params"]["threadId"], thread, "{resumed}");
+    assert_eq!(
+        resumed["params"]["config"]["bypass_hook_trust"], true,
+        "{resumed}"
+    );
+    assert_turn(&shell_log(&log), "one");
+    assert_home_hooks_ran("resumed app-server");
 
     // Over `codex exec`: two identities in one run, each on its own home.
     let log = world.path("exec-calls.jsonl");
@@ -1056,6 +1124,9 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
             "{command}"
         );
         assert_turn(&log, name);
+        if name == "one" {
+            assert_home_hooks_ran("exec");
+        }
         // Both turns wrote their rollout; each is under its own home only.
         let sessions: Vec<_> = std::fs::read_dir(world.path(&format!("{name}/sessions")))
             .unwrap()
@@ -1074,6 +1145,108 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
         );
     }
 }
+
+/// With no domain declared, a controlled Codex turn handed a `--mock-rules`
+/// hook still gets the hook trust that hook asks for: `codex app-server`
+/// refuses `exec`'s flag (as codex-cli 0.159.2 does), so the trust rides the
+/// thread instead, and the mocked deny stops the call it matches.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
+    let world = World::new("mock-control");
+    std::fs::write(
+        world.path("plain.toml"),
+        "[harness.codex]\napp_server = \"per-dispatch\"\n",
+    )
+    .unwrap();
+    std::fs::write(world.path("project/allowed.txt"), "allowed-content\n").unwrap();
+    std::fs::write(world.path("project/blocked.txt"), "blocked-content\n").unwrap();
+    std::fs::write(
+        world.path("rules.json"),
+        r#"{"rules":[{"match":{"tool":"Bash","event_contains":"blocked.txt"},"action":{"deny":{"message":"mocked deny"}}}]}"#,
+    )
+    .unwrap();
+    let calls = [
+        format!("cat {}", world.s("project/allowed.txt")),
+        format!("cat {}", world.s("project/blocked.txt")),
+    ];
+    let frames = world.path("frames.log");
+    let log = world.path("calls.jsonl");
+    let output = world
+        .cli()
+        .args([
+            "run",
+            "--harness",
+            "codex",
+            "--prompt",
+            "work",
+            "--format",
+            "json",
+        ])
+        .args([
+            "--timeout",
+            "30",
+            "--control",
+            "--session",
+            "mocked",
+            "--config",
+        ])
+        .arg(world.path("plain.toml"))
+        .arg("--mock-rules")
+        .arg(world.path("rules.json"))
+        .arg("--spy-file")
+        .arg(world.path("spy.jsonl"))
+        .arg("--bin")
+        .arg(mock_bin("codex"))
+        .envs([
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_CODEX_SHELL_CALLS", &calls.join("\n")),
+            ("MOCK_CODEX_SHELL_LOG", log.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ])
+        .output()
+        .unwrap();
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    assert_eq!(report["results"][0]["status"], "ok", "{report} {output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(argv.lines().any(|arg| arg == "app-server"), "{argv}");
+    assert!(
+        argv.lines().any(|arg| arg == "features.hooks=true"),
+        "{argv}"
+    );
+    assert!(!argv.contains("--dangerously-bypass-hook-trust"), "{argv}");
+    assert!(argv_guard(&argv).is_none(), "no domain, no guard: {argv}");
+    let opened: Value = std::fs::read_to_string(&frames)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["method"] == "thread/start")
+        .expect("the thread was opened");
+    assert_eq!(
+        opened["params"]["config"]["bypass_hook_trust"], true,
+        "{opened}"
+    );
+    let log = shell_log(&log);
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0]["denied"], false, "{log:?}");
+    assert!(log[0]["output"]
+        .as_str()
+        .unwrap()
+        .contains("allowed-content"));
+    assert_eq!(log[1]["denied"], true, "{log:?}");
+    assert_eq!(log[1]["output"], "", "{log:?}");
+    let spy = std::fs::read_to_string(world.path("spy.jsonl")).unwrap();
+    assert!(
+        spy.contains("allowed.txt") && spy.contains("blocked.txt"),
+        "{spy}"
+    );
+    // The mocked hook is gone from the project once the run ends.
+    assert!(!world.path("project/.codex/hooks.json").exists());
+}
+
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// A local stand-in for OpenAI's prompt-less key check, answering its one
 /// request 200; joining it returns that request, lowercased.

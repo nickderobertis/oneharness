@@ -370,8 +370,10 @@
 //!                              `turn/start`) runs as tool calls, each first
 //!                              through its `PreToolUse` command hooks as Codex
 //!                              loads them: only with `features.hooks=true`,
-//!                              from `$CODEX_HOME/hooks.json` and any `-c
-//!                              hooks.PreToolUse=<toml>`, and only when trusted
+//!                              from `$CODEX_HOME/hooks.json`, its
+//!                              `config.toml`, the cwd's `.codex/hooks.json`
+//!                              and any `-c hooks.PreToolUse=<toml>`, and
+//!                              only when trusted
 //!                              (`exec --dangerously-bypass-hook-trust`, or a
 //!                              thread whose `config.bypass_hook_trust` is
 //!                              true). A deny (`permissionDecision: deny`, or
@@ -3427,8 +3429,11 @@ fn fire_hook(command: &str) {
 const HOOK_TRUST_FLAG: &str = "--dangerously-bypass-hook-trust";
 
 /// The `PreToolUse` command hooks a Codex invocation of `argv` loads, as
-/// Codex loads them: none unless `features.hooks=true`; else those of
-/// `$CODEX_HOME/hooks.json`, then those of each `-c hooks.PreToolUse=<toml>`.
+/// Codex loads them, each layer beside the others: none unless
+/// `features.hooks=true`; else those of `$CODEX_HOME/hooks.json`, of
+/// `$CODEX_HOME/config.toml`'s `[[hooks.PreToolUse]]`, of the project's
+/// `.codex/hooks.json` (where `--mock-rules` delivers), then those of each
+/// `-c hooks.PreToolUse=<toml>`.
 fn codex_pre_tool_use_hooks(argv: &[String]) -> Vec<String> {
     let overrides: Vec<&str> = argv
         .windows(2)
@@ -3440,12 +3445,27 @@ fn codex_pre_tool_use_hooks(argv: &[String]) -> Vec<String> {
     }
     let mut groups = Vec::new();
     let home = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap_or_default());
-    if let Some(file) = std::fs::read_to_string(home.join("hooks.json"))
+    let project = std::env::current_dir().unwrap_or_default().join(".codex");
+    for file in [home.join("hooks.json"), project.join("hooks.json")] {
+        if let Some(file) = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        {
+            groups.extend(
+                file["hooks"]["PreToolUse"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    if let Some(config) = std::fs::read_to_string(home.join("config.toml"))
         .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
     {
+        let json = serde_json::to_value(&config).unwrap_or_default();
         groups.extend(
-            file["hooks"]["PreToolUse"]
+            json["hooks"]["PreToolUse"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default(),

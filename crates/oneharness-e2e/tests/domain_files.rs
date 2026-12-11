@@ -672,3 +672,343 @@ fn a_deletion_that_loses_a_race_leaves_the_newer_version_stored() {
     assert_eq!(world.read_shared(), "newer\n");
     assert_eq!(world.live_areas(), 0);
 }
+
+/// Owner-only domain files on Windows: every directory and file a domain
+/// creates — its root, its store, its live areas and the shared files
+/// decrypted into them, and the key `domain init` writes — carries a
+/// protected DACL owned by the user that grants no account but that user and
+/// `SYSTEM`, read here from the OS independently of the engine; and a key
+/// file whose DACL grants another account is refused, naming it.
+#[cfg(windows)]
+mod windows_acl {
+    use oneharness_core::io::scratch::ScratchDir;
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetAce, GetSecurityDescriptorControl, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+    };
+
+    /// The probe's environment: where it reports, and whether it writes the
+    /// shared file.
+    const PROBE: &str = "OH_ACL_PROBE_REPORT";
+    const PROBE_WRITES: &str = "OH_ACL_PROBE_WRITES";
+    const CANARY: &str = "WINDOWS-ACL-SHARED-CANARY";
+    /// `BUILTIN\Users`, granted to the key to loosen it.
+    const USERS: &str = "S-1-5-32-545";
+    const SYSTEM: &str = "S-1-5-18";
+
+    fn binary(name: &str) -> PathBuf {
+        std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(name)
+    }
+
+    /// The user this process runs as, by SID (`whoami`'s CSV, which no
+    /// locale changes).
+    fn current_user() -> String {
+        let output = Command::new("whoami")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        let sid = text.trim().rsplit(',').next().unwrap().trim_matches('"');
+        assert!(sid.starts_with("S-1-"), "{text}");
+        sid.to_string()
+    }
+
+    /// What a path's security descriptor says: its owner, whether its DACL
+    /// is protected from inheritance, and the SID each ACE grants.
+    #[derive(Debug)]
+    struct Acl {
+        owner: String,
+        protected: bool,
+        /// `None` for a path with no DACL at all, which grants everyone.
+        granted: Option<Vec<String>>,
+    }
+
+    fn sid_string(sid: PSID) -> String {
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `sid` is a valid SID inside a live descriptor; `text` is a
+        // valid out pointer.
+        assert_ne!(unsafe { ConvertSidToStringSidW(sid, &mut text) }, 0);
+        let mut len = 0;
+        // SAFETY: on success `text` is a NUL-terminated string.
+        while unsafe { *text.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: the `len` units before the NUL are initialized.
+        let string = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+        // SAFETY: the string was LocalAlloc'ed for this caller to free.
+        unsafe { LocalFree(text.cast()) };
+        string
+    }
+
+    fn acl(path: &Path) -> Acl {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let (mut owner, mut dacl, mut descriptor): (PSID, *mut ACL, PSECURITY_DESCRIPTOR) = (
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        // SAFETY: the path is NUL-terminated; every out pointer is valid.
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(status, 0, "reading {}'s security", path.display());
+        let (mut control, mut revision) = (0u16, 0u32);
+        // SAFETY: `descriptor` is the live descriptor just returned.
+        assert_ne!(
+            unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) },
+            0
+        );
+        let granted = (!dacl.is_null()).then(|| {
+            // SAFETY: a non-null DACL points into the live descriptor.
+            let count = unsafe { (*dacl).AceCount };
+            (0..u32::from(count))
+                .filter_map(|index| {
+                    let mut ace: *mut c_void = std::ptr::null_mut();
+                    // SAFETY: `index` is below the DACL's own ACE count.
+                    assert_ne!(unsafe { GetAce(dacl, index, &mut ace) }, 0);
+                    // SAFETY: every ACE begins with its header.
+                    match unsafe { (*ace.cast::<ACE_HEADER>()).AceType } {
+                        // A denying ACE grants nothing.
+                        1 | 6 | 10 | 12 => None,
+                        // An allowing ACE's SID follows its header and mask.
+                        // SAFETY: the SID lies inside the ACE.
+                        0 | 9 => Some(sid_string(unsafe { ace.cast::<u8>().add(8) }.cast())),
+                        other => Some(format!("an ACE of type {other}")),
+                    }
+                })
+                .collect()
+        });
+        let acl = Acl {
+            owner: sid_string(owner),
+            protected: control & SE_DACL_PROTECTED != 0,
+            granted,
+        };
+        // SAFETY: the descriptor was LocalAlloc'ed for this caller to free,
+        // and nothing read from it is used past here.
+        unsafe { LocalFree(descriptor) };
+        acl
+    }
+
+    /// Why `path` is not owner-only for `user`, or `None` where it is. A
+    /// path `oneharness` created must also be protected and owned by `user`;
+    /// one written inside a live area by its command (`created == false`)
+    /// need only grant nothing wider.
+    fn violation(path: &Path, user: &str, created: bool) -> Option<String> {
+        let acl = acl(path);
+        let wider = match &acl.granted {
+            None => Some("no DACL".to_string()),
+            Some(granted) => granted
+                .iter()
+                .find(|sid| *sid != user && *sid != SYSTEM)
+                .map(|sid| format!("grants {sid}")),
+        };
+        let unprotected = (created && !acl.protected).then(|| "an inherited DACL".to_string());
+        let owned = (created && acl.owner != user).then(|| format!("owner {}", acl.owner));
+        let found: Vec<String> = [wider, unprotected, owned].into_iter().flatten().collect();
+        (!found.is_empty()).then(|| format!("{}: {acl:?} ({})", path.display(), found.join(", ")))
+    }
+
+    /// Every path under `dir`, `dir` included.
+    fn tree(dir: &Path) -> Vec<PathBuf> {
+        let mut paths = vec![dir.to_path_buf()];
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                paths.extend(tree(&entry.unwrap().path()));
+            }
+        }
+        paths
+    }
+
+    /// Run inside a live area by `domain exec` (this same test binary, named
+    /// by this test's path): report each path of the area that is not
+    /// owner-only, and write the shared file when asked. Does nothing as an
+    /// ordinary test.
+    #[test]
+    fn probe() {
+        let Some(report) = std::env::var_os(PROBE) else {
+            return;
+        };
+        let user = current_user();
+        let writes = std::env::var_os(PROBE_WRITES).is_some();
+        let live = PathBuf::from(std::env::var_os("_ONEHARNESS_DOMAIN_LIVE").unwrap());
+        let files = PathBuf::from(std::env::var_os("ONEHARNESS_DOMAIN_FILES").unwrap());
+        let mut found: Vec<String> = tree(&live)
+            .iter()
+            .filter_map(|path| violation(path, &user, true))
+            .collect();
+        if writes {
+            // The command's own write inherits the area's owner-only entries.
+            let written = files.join("terms.yaml");
+            std::fs::write(&written, CANARY).unwrap();
+            found.extend(violation(&written, &user, false));
+        } else if !files.join("terms.yaml").is_file() {
+            found.push("the shared file was not materialized".into());
+        }
+        std::fs::write(
+            report,
+            format!("checked {}\n{}", live.display(), found.join("\n")),
+        )
+        .unwrap();
+    }
+
+    struct World {
+        dir: ScratchDir,
+    }
+
+    impl World {
+        fn path(&self, name: &str) -> PathBuf {
+            self.dir.join(name)
+        }
+
+        fn cli(&self) -> Command {
+            let mut command = Command::new(binary("oneharness"));
+            for (key, _) in std::env::vars_os() {
+                let key = key.to_string_lossy();
+                if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") {
+                    command.env_remove(&*key);
+                }
+            }
+            command.current_dir(&*self.dir);
+            command
+        }
+
+        fn domain(&self, verb: &str) -> std::process::Output {
+            self.cli()
+                .args(["domain", verb, "phi", "--json", "--config"])
+                .arg(self.path("oneharness.toml"))
+                .output()
+                .unwrap()
+        }
+
+        fn exec(&self) -> Command {
+            let mut command = self.cli();
+            command
+                .args(["domain", "exec", "phi", "--config"])
+                .arg(self.path("oneharness.toml"))
+                .arg("--");
+            command
+        }
+
+        /// Open a live area and run [`probe`] in it; its report's findings.
+        fn probe(&self, writes: bool) -> String {
+            let report = self.path("probe-report");
+            let _ = std::fs::remove_file(&report);
+            let mut command = self.exec();
+            command
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "windows_acl::probe", "--test-threads", "1"])
+                .env(PROBE, &report);
+            if writes {
+                command.env(PROBE_WRITES, "1");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let text = std::fs::read_to_string(&report)
+                .unwrap_or_else(|error| panic!("the probe did not run ({error}): {output:?}"));
+            let (checked, found) = text.split_once('\n').unwrap();
+            assert!(checked.starts_with("checked "), "{text}");
+            found.trim().to_string()
+        }
+    }
+
+    #[test]
+    fn every_domain_file_is_owner_only_and_a_shared_key_is_refused_naming_its_grantee() {
+        let world = World {
+            dir: ScratchDir::new("domain-files-windows-acl").unwrap(),
+        };
+        let root = world.path("root");
+        let key = world.path("key");
+        std::fs::write(
+            world.path("oneharness.toml"),
+            format!(
+                "[domains.phi]\nroot = '{}'\nkey = {{ file = '{}' }}\nfiles = [\"terms.yaml\"]\n",
+                root.display(),
+                key.display()
+            ),
+        )
+        .unwrap();
+        let initialized = world.domain("init");
+        assert!(initialized.status.success(), "{initialized:?}");
+        let user = current_user();
+        assert_eq!(violation(&root, &user, true), None);
+        assert_eq!(violation(&key, &user, true), None);
+
+        // An area is owner-only, and what its command writes inherits that;
+        // the area it writes the shared file in seals it into the store.
+        assert_eq!(world.probe(true), "");
+        // The next area decrypts the stored file into itself, owner-only.
+        assert_eq!(world.probe(false), "");
+        let audited = world.domain("audit");
+        assert!(audited.status.success(), "{audited:?}");
+
+        // Everything the domain left in its root — the store's encrypted
+        // shared file, its records and ledgers — is owner-only and protected.
+        let paths = tree(&root);
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.file_name().is_some_and(|name| name == "terms.yaml")),
+            "the shared file was stored: {paths:?}"
+        );
+        let found: Vec<String> = paths
+            .iter()
+            .filter_map(|path| violation(path, &user, true))
+            .collect();
+        assert!(found.is_empty(), "{found:#?}");
+
+        // A key file that grants another account is refused, naming it, by
+        // every verb that opens the domain's store.
+        let granted = Command::new("icacls")
+            .arg(&key)
+            .args(["/grant", &format!("*{USERS}:R")])
+            .output()
+            .unwrap();
+        assert!(granted.status.success(), "{granted:?}");
+        assert!(violation(&key, &user, true).is_some());
+        let refused = world.domain("audit");
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains(USERS), "{stderr}");
+        assert!(stderr.contains("readable by its owner alone"), "{stderr}");
+        let exec = world.exec().arg("whoami").output().unwrap();
+        assert_eq!(exec.status.code(), Some(2), "{exec:?}");
+        assert!(
+            String::from_utf8_lossy(&exec.stderr).contains(USERS),
+            "{exec:?}"
+        );
+
+        // Restricted to its owner again, the same key opens the domain.
+        oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
+        assert_eq!(violation(&key, &user, true), None);
+        let reopened = world.domain("audit");
+        assert!(reopened.status.success(), "{reopened:?}");
+    }
+}

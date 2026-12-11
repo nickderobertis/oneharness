@@ -63,10 +63,8 @@ const CURSOR_SKILL: &str = include_str!("../../../tests/fixtures/cursor-skill-in
 const CURSOR_NO_SKILL: &str =
     include_str!("../../../tests/fixtures/cursor-skill-not-invoked.jsonl");
 
-/// The live skill case's fixture skill: the `name` it declares.
 const LIVE_SKILL_NAME: &str = "oh-live-tide-table";
 
-/// Each harness recorded by the live skill case, with its two turns.
 const LIVE_SKILL_CASES: [(&str, &str, &str); 3] = [
     ("qwen", QWEN_SKILL, QWEN_NO_SKILL),
     ("opencode", OPENCODE_SKILL, OPENCODE_NO_SKILL),

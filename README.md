@@ -1705,10 +1705,10 @@ invalidating earlier ones):
   transcript oneharness reads (`events_source` is `null`), or when oneharness
   recognizes no skill-invocation shape for that harness, so a non-null value
   needs the transcript asked for the way `events` does (`--events` or
-  `--stream`). `claude-code`, `codex`, `qwen`, `opencode` and `cursor`
-  report it (the last column of the table above), each held to its real CLI
-  by the same live e2e (`oh_events_assert`); every other harness reports
-  `null`, never a misleading `[]`.
+  `--stream`). The last column of the table above marks the harnesses that
+  report it, each held to its real CLI by the same live e2e
+  (`oh_events_assert`); every other harness reports `null`, never a
+  misleading `[]`.
 
   Claude Code and Codex identify a skill by its directory, so the declared
   name is taken from the front matter the transcript itself shows, else from the `SKILL.md`

@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 # Hermetic check for the live skill case of oh_events_assert
-# (scripts/e2e-lib.sh), the phase that holds Qwen Code, OpenCode and Cursor to
-# the skill-invocation shape oneharness recognizes. The phase drives this
-# checkout's built oneharness, through an ONEHARNESS_BIN wrapper that points
-# the harness at the mock harness and has it replay that harness's live
-# recordings (tests/fixtures/<id>-skill-{invoked,not-invoked}.jsonl) with the
-# marker the phase planted in place of the recorded one: the recording that
-# invoked the skill for the turn that asks about tides, the control recording
-# for the turn that does not. It holds the phase to passing on them, keeping
-# each turn's raw stdout as the transcript the workflow uploads, failing with
-# the cause when a turn shows the wrong thing or ends in an error, and still
-# passing, with a note, when the transcript cannot be kept.
+# (scripts/e2e-lib.sh). An ONEHARNESS_BIN wrapper points each harness at the
+# mock harness, which replays that harness's live recording
+# (tests/fixtures/<id>-skill-{invoked,not-invoked}.jsonl) with the marker the
+# phase planted swapped in for the recorded one.
 # llmlint: ignore-file[e2e_not_mocked] This drives the live suite's own phase and the real built oneharness CLI; only the harness process is the mock, replaying the real CLIs' recorded transcripts at the existing --bin seam, because no installed harness can be made to fail a skill load or invoke a skill unasked on demand. scripts/e2e-qwen.sh, e2e-opencode.sh and e2e-cursor.sh run the same phase against the real harnesses.
 set -euo pipefail
 
@@ -203,4 +196,16 @@ $out"
 expect_output "an unwritable transcript" "could not keep the cursor skill-invoked transcript under $tmp/blocked"
 expect_output "an unwritable transcript" "PASS: cursor surfaced"
 expect_transcript cursor "$tmp/blocked/cursor-skill-not-invoked.out" not-invoked
+# With no transcript directory named, the phase keeps nothing and still passes.
+: >"$tmp/before-unset" || fail "could not write $tmp/before-unset"
+run_phase qwen not-invoked invoked ""
+[ "$rc" -eq 0 ] || fail "a phase with no transcript directory must pass (exit 0), got exit $rc. Its output:
+$out"
+case "$out" in
+  *"could not keep"*) fail "a phase with no transcript directory must not try to keep one; it printed:
+$out" ;;
+esac
+kept="$(find "$tmp" "$root/target" -maxdepth 3 -name 'qwen-skill-*.out' -newer "$tmp/before-unset")" ||
+  fail "could not search $tmp and $root/target for a kept transcript"
+[ -z "$kept" ] || fail "a phase with no transcript directory kept one anyway: $kept"
 assert_no_leftovers "the failing turns"

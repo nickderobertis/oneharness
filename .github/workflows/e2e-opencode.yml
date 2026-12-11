@@ -54,6 +54,9 @@ env:
   # means detection/install/spawn broke (e.g. an unresolved .cmd shim on Windows)
   # — fail instead of going green having tested nothing. See scripts/e2e-lib.sh.
   OH_E2E_NO_SKIP: 1
+  # Where the live skill case keeps its raw transcripts (_oh_keep_transcript
+  # in scripts/e2e-lib.sh, relative to the checkout); the upload step reads it.
+  OH_E2E_TRANSCRIPT_DIR: target/e2e-transcripts
 
 jobs:
   live:
@@ -113,7 +116,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: opencode-skill-transcripts-${{ matrix.os }}
-          path: target/e2e-transcripts/
+          path: ${{ env.OH_E2E_TRANSCRIPT_DIR }}/
           if-no-files-found: ignore
           retention-days: 30
 

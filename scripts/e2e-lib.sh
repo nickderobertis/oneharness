@@ -2124,11 +2124,18 @@ _oh_usage_report() {
 # --- normalized tool-call / action events ------------------------------------
 
 # Writes the harness's own stdout from the last oh_run's report to
-# $OH_E2E_TRANSCRIPT_DIR/<id>-<case>.out, for the workflow to upload.
+# $OH_E2E_TRANSCRIPT_DIR/<id>-<case>.out (relative to the repository root),
+# for the workflow to upload. The workflow that uploads it is the one place
+# that names the directory; unset, nothing is kept.
 #   $1 harness id
 #   $2 case name
 _oh_keep_transcript() {
-  local dir="${OH_E2E_TRANSCRIPT_DIR:-$OH_REPO_ROOT/target/e2e-transcripts}"
+  local dir="${OH_E2E_TRANSCRIPT_DIR:-}"
+  [ -n "$dir" ] || return 0
+  case "$dir" in
+    /* | [A-Za-z]:*) ;;
+    *) dir="$OH_REPO_ROOT/$dir" ;;
+  esac
   if ! mkdir -p "$dir" ||
     ! printf '%s' "$OH_REPORT" | jq -j '.results[0].stdout // ""' >"$dir/$1-$2.out"; then
     note "  could not keep the $1 $2 transcript under $dir; check that it is writable"
@@ -2157,9 +2164,9 @@ _oh_keep_transcript() {
 # its declared name, so a harness naming it by directory alone fails here too.
 # A turn in the same project that has no use for the skill must report `[]`,
 # the alarm for a recognizer that sees an invocation where there is none. Both
-# turns' raw harness stdout is kept under $OH_E2E_TRANSCRIPT_DIR (default
-# target/e2e-transcripts) as `<id>-skill-invoked.out` and
-# `<id>-skill-not-invoked.out`: the workflow uploads it, and it is what a
+# turns' raw harness stdout is kept under $OH_E2E_TRANSCRIPT_DIR, when set, as
+# `<id>-skill-invoked.out` and `<id>-skill-not-invoked.out`: the workflow
+# uploads it, and it is what a
 # recognizer and its fixture are written from (tests/fixtures/AGENTS.md).
 #   $1 harness id
 #   $2 expected events_source (optional; when given, held exactly; "" to skip)

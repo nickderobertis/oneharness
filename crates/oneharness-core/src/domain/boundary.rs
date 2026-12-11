@@ -550,6 +550,35 @@ mod tests {
         let trust = codex_hook_trust(&guard, "/h/hooks.json");
         assert_eq!(trust.len(), 1, "{trust}");
         assert!(trust.contains_key("/h/hooks.json:pre_tool_use:0:0"));
+        // Any other event keeps a timeout of at least a second, and a group
+        // whose matcher is no string is no group Codex reads.
+        let pre = |handler: Value| {
+            codex_hook_trust(
+                &json!({"hooks": {"PreToolUse": [{"hooks": [handler]}]}}),
+                "/f",
+            )["/f:pre_tool_use:0:0"]["trusted_hash"]
+                .clone()
+        };
+        assert_eq!(
+            pre(json!({"type": "command", "command": "x", "timeout": 0})),
+            pre(json!({"type": "command", "command": "x", "timeout": 1}))
+        );
+        assert_ne!(
+            pre(json!({"type": "command", "command": "x", "timeout": 1})),
+            pre(json!({"type": "command", "command": "x"}))
+        );
+        for unreadable in [
+            json!({"hooks": {"PreToolUse": [{"matcher": 1, "hooks": [{"type": "command", "command": "x"}]}]}}),
+            json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "async": "no"}]}]}}),
+            json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "statusMessage": 1}]}]}}),
+            json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "timeout": "1"}]}]}}),
+            json!({"hooks": []}),
+        ] {
+            assert!(
+                codex_hook_trust(&unreadable, "/f").is_empty(),
+                "{unreadable}"
+            );
+        }
         // A handler shape the hash is not known for is left untrusted.
         let unknown = json!({"hooks": {"PreToolUse": [{"hooks": [
             {"type": "command", "command": "x", "additionalContextLimit": 9},

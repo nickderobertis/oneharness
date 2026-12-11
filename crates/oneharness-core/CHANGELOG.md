@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.40.1...oneharness-core-v0.41.0) - 2026-12-11
+
+### Added
+
+- *(skills)* [**breaking**] recognize skill invocations in Qwen Code, OpenCode and Cursor transcripts ([#1734](https://github.com/nickderobertis/oneharness/pull/1734))
+
 ## [0.40.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.40.0...oneharness-core-v0.40.1) - 2026-12-11
 
 ### Fixed

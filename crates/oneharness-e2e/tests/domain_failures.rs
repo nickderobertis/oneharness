@@ -5,6 +5,76 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Whether this build runs on native Windows, where a sealed Claude Code turn
+/// is refused before spawn (Claude Code has no sandbox there), so the
+/// journey drives sealed Codex instead. The one platform switch in this file,
+/// so the Windows path can be simulated on another host.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The sealed harness the journey drives: Claude Code, or Codex on native
+/// Windows. Its subject is what crosses the domain boundary, which is the
+/// same whichever harness carries the turn.
+const VEHICLE: &str = if NATIVE_WINDOWS {
+    "codex"
+} else {
+    "claude-code"
+};
+
+/// A local stand-in for a provider's prompt-less key check: every request
+/// answers 200. It lives as long as the test process.
+fn key_check() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
+
+/// One Codex `exec --json` turn whose final message is `text`.
+fn codex_turn(text: &str) -> String {
+    [
+        json!({"type": "thread.started", "thread_id": "0198f0d0-7b31-7000-8000-00000000fa11"}),
+        json!({"type": "turn.started"}),
+        json!({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": text}}),
+        json!({"type": "turn.completed", "usage": {"input_tokens": 1, "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0}}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// One Codex `exec --json` turn that failed with `message`.
+fn codex_failed_turn(message: &str) -> String {
+    [
+        json!({"type": "thread.started", "thread_id": "0198f0d0-7b31-7000-8000-00000000fa12"}),
+        json!({"type": "turn.started"}),
+        json!({"type": "error", "message": message}),
+        json!({"type": "turn.failed", "error": {"message": message}}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
         .unwrap()
@@ -39,8 +109,14 @@ fn files(path: &Path) -> BTreeSet<PathBuf> {
     found
 }
 fn env_table(stdout: &str, stderr: &str, exit: i32) -> String {
+    // A sealed Codex turn logs its own key into the run's home.
+    let key = if VEHICLE == "codex" {
+        "OPENAI_API_KEY = 'synthetic-key', "
+    } else {
+        ""
+    };
     format!(
-        "{{ MOCK_STDOUT = {}, MOCK_STDERR = {}, MOCK_EXIT = '{}' }}",
+        "{{ {key}MOCK_STDOUT = {}, MOCK_STDERR = {}, MOCK_EXIT = '{}' }}",
         serde_json::to_string(stdout).unwrap(),
         serde_json::to_string(stderr).unwrap(),
         exit
@@ -49,6 +125,7 @@ fn env_table(stdout: &str, stderr: &str, exit: i32) -> String {
 
 #[test]
 fn sealed_failures_schema_errors_and_fallback_are_shape_only() {
+    let checked = key_check();
     for scenario in ["failure", "schema", "fallback"] {
         let views = if scenario == "schema" {
             vec!["json", "text"]
@@ -74,17 +151,21 @@ fn sealed_failures_schema_errors_and_fallback_are_shape_only() {
                 std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
             }
             std::fs::write(&schema, r#"{"type":"object","required":["schema-error-canary"],"properties":{"schema-error-canary":{"type":"string"}}}"#).unwrap();
-            let first_stdout = if scenario == "schema" {
-                json!({"type":"result","result":"schema-reply-canary","structured_output":{"schema-output-canary":true}}).to_string()
-            } else {
-                json!({"type":"result","is_error":true,"result":"Not logged in · Please run /login failure-stdout-canary"}).to_string()
+            let first_stdout = match (VEHICLE, scenario == "schema") {
+                ("codex", true) => codex_turn("schema-reply-canary {\"schema-output-canary\":true}"),
+                ("codex", false) => codex_failed_turn("exceeded retry limit, last status: 429 Too Many Requests: rate limit reached failure-stdout-canary"),
+                (_, true) => json!({"type":"result","result":"schema-reply-canary","structured_output":{"schema-output-canary":true}}).to_string(),
+                (_, false) => json!({"type":"result","is_error":true,"result":"Not logged in · Please run /login failure-stdout-canary"}).to_string(),
             };
-            let second_stdout =
-                json!({"type":"result","result":"fallback-reply-canary"}).to_string();
-            let chain = if scenario == "fallback" {
-                "[\"claude-code:first\",\"claude-code:second\"]"
+            let second_stdout = if VEHICLE == "codex" {
+                codex_turn("fallback-reply-canary")
             } else {
-                "[\"claude-code:first\"]"
+                json!({"type":"result","result":"fallback-reply-canary"}).to_string()
+            };
+            let chain = if scenario == "fallback" {
+                format!("[\"{VEHICLE}:first\",\"{VEHICLE}:second\"]")
+            } else {
+                format!("[\"{VEHICLE}:first\"]")
             };
             std::fs::write(
                 &config,
@@ -98,12 +179,12 @@ history_pointer_file = '{}'
 root = '{}'
 key = {{file = '{}'}}
 billing = "api-key"
-[harness.claude-code.variant.first]
+[harness.{VEHICLE}.variant.first]
 bin = '{}'
 billing = "api-key"
 cleared_domains = ["hidden"]
 env = {}
-[harness.claude-code.variant.second]
+[harness.{VEHICLE}.variant.second]
 bin = '{}'
 billing = "api-key"
 cleared_domains = ["hidden"]
@@ -138,13 +219,27 @@ env = {}
             ];
             // The run starts inside the live area `domain exec` opens for it.
             let mut command = cli();
-            command.args(["domain", "exec", "hidden", "--config"]).arg(&config)
-                .args(["--", "sh", "-c", r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#, "sh"])
+            command
+                .args(["domain", "exec", "hidden", "--config"])
+                .arg(&config)
+                .args([
+                    "--",
+                    "sh",
+                    "-c",
+                    r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+                    "sh",
+                ])
                 .arg(binary("oneharness"))
-                .args(["run", "--config"]).arg(&config)
-                .args(["--prompt", "failure-prompt-canary", "--timeout", "5"])
-                .env("ANTHROPIC_API_KEY", "synthetic-key")
-                .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#);
+                .args(["run", "--config"])
+                .arg(&config)
+                .args(["--prompt", "failure-prompt-canary", "--timeout", "5"]);
+            if VEHICLE == "codex" {
+                command.env("ONEHARNESS_CODEX_KEY_CHECK_URL", &checked);
+            } else {
+                command
+                    .env("ANTHROPIC_API_KEY", "synthetic-key")
+                    .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#);
+            }
             if view == "stream" {
                 command.args(["--stream", "--format", "json"]);
             } else {
@@ -160,8 +255,9 @@ env = {}
             assert_eq!(
                 output.status.code(),
                 Some(if scenario == "fallback" { 0 } else { 1 }),
-                "{scenario}/{view}: {}",
-                String::from_utf8_lossy(&output.stderr)
+                "{scenario}/{view}: {}\n{}",
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
             );
             let stdout = String::from_utf8(output.stdout).unwrap();
             let stderr = String::from_utf8(output.stderr).unwrap();
@@ -179,16 +275,23 @@ env = {}
                     serde_json::from_str(&stdout).unwrap()
                 };
                 if scenario == "schema" {
-                    assert_eq!(report["results"][0]["schema_valid"], false);
-                    assert!(report["results"][0]["schema_error"].is_null());
+                    assert_eq!(report["results"][0]["schema_valid"], false, "{report}");
+                    assert!(report["results"][0]["schema_error"].is_null(), "{report}");
                 } else {
-                    assert_eq!(report["results"][0]["exit_code"], 7);
-                    assert_eq!(report["results"][0]["failure_kind"], "auth");
+                    // A refused login on Claude Code; a rate limit on Codex.
+                    let kind = if VEHICLE == "codex" {
+                        "rate_limit"
+                    } else {
+                        "auth"
+                    };
+                    assert_eq!(report["results"][0]["exit_code"], 7, "{report}");
+                    assert_eq!(report["results"][0]["failure_kind"], kind, "{report}");
                 }
                 if scenario == "fallback" {
-                    assert_eq!(report["fallback"]["ran"], "claude-code:second");
+                    let second = format!("{VEHICLE}:second");
+                    assert_eq!(report["fallback"]["ran"], second.as_str(), "{report}");
                     assert_eq!(report["results"].as_array().unwrap().len(), 2);
-                    assert_eq!(report["results"][1]["harness_id"], "claude-code:second");
+                    assert_eq!(report["results"][1]["harness_id"], second.as_str());
                     assert_eq!(report["results"][1]["status"], "ok");
                 }
             }

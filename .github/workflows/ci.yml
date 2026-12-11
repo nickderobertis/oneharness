@@ -202,7 +202,7 @@ jobs:
       # and its allowlist. Claude Code's Linux sandbox needs bubblewrap and
       # socat; the namespaces were permitted above. On the Mac leg both CLIs
       # sandbox with Seatbelt, which ships with macOS, so only they install.
-      # llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] No external service is reached: both CLIs run against a scripted model on 127.0.0.1 with synthetic keys, so the journeys are deterministic and belong on the required Linux and macOS checks; only npm installs reach the network (this step's, and the hook-trust journey's own install of the Codex release it is about), as the pinned-CLI verification above does.
+      # llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] No external service is reached: the CLIs run against a scripted model on 127.0.0.1 with synthetic keys, so the journeys are deterministic and belong on the required Linux, macOS and Windows checks; only npm installs reach the network (these steps', and the hook-trust journey's own install of the Codex release it is about), as the pinned-CLI verification above does.
       - name: Install the pinned Claude Code and Codex, bubblewrap and socat
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -229,8 +229,17 @@ jobs:
       - name: Install the pinned Claude Code and Codex (Seatbelt ships with macOS)
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true'
         run: npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.172.0
+      # On Windows a sealed turn is Codex's alone (sealed Claude Code is
+      # refused there before it spawns), in Codex's `elevated` sandbox. No
+      # separate `codex sandbox setup --elevated` step: Codex keeps that
+      # setup's state under each CODEX_HOME and runs it itself, unprompted,
+      # from an elevated process, which every step on this runner is, so each
+      # sealed turn's own home is set up by the turn that uses it.
+      - name: Install the pinned Codex (Windows sandbox)
+        if: matrix.os == 'windows-latest'
+        run: npm install -g @openai/codex@0.172.0
       - name: Skill isolation (just skill-isolation)
-        if: matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true')
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || (matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true')
         run: just skill-isolation
       # llmlint: ignore-end[external_service_suite_stays_out_of_the_affected_tier]
       # `just check` names no budget target, so the offline workflow budgets

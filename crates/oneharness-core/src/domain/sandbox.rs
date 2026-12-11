@@ -182,8 +182,11 @@ pub const CLAUDE_LINUX_SOCKET: SandboxSocket = SandboxSocket {
 /// counter, `0` for a process's first proxy), which every platform but
 /// Windows binds; the Linux bridge is never started there. A macOS pid has at
 /// most five digits. Read from the Claude Code 2.1.331 and 2.1.337 bundles
-/// (`listenHttpBackend` binds it unless the platform is Windows); not
-/// measured on a macOS host.
+/// (`listenHttpBackend` binds it unless the platform is Windows), and
+/// measured on `check (macos-latest)` by the `skill-isolation` target
+/// (`a_domain_root_at_the_socket_budget_runs_and_one_byte_longer_is_refused`):
+/// a root of exactly [`max_root`] binds it and runs, one byte longer is
+/// refused before spawn.
 pub const CLAUDE_MACOS_SOCKET: SandboxSocket = SandboxSocket {
     name: "srt-mux-XXXXX-X.sock",
     limit: 104,

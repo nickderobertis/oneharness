@@ -642,7 +642,6 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         .contains("domain guard"));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_own() {
     let world = World::new("codex");
@@ -878,7 +877,6 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
 
 /// A local stand-in for OpenAI's prompt-less key check, answering its one
 /// request 200; joining it returns that request, lowercased.
-#[cfg(target_os = "linux")]
 fn key_check_answering_200() -> (String, std::thread::JoinHandle<String>) {
     use std::io::Read;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -988,7 +986,6 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
 }
 
 /// The library's overlay, as an embedder building its own Codex run holds it.
-#[cfg(target_os = "linux")]
 #[test]
 fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     use oneharness_core::io::run_overlay::RunOverlay;

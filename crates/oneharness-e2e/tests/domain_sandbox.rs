@@ -11,9 +11,9 @@
 //!
 //! Every journey runs on Linux, macOS and Windows alike, each asserting the
 //! outcome its platform is meant to produce. The run-level grant is applied
-//! only on Linux (`grant::PROVEN_PLATFORM`) and refused before spawn
-//! elsewhere, so the shared domain grants a command only there; the grant's
-//! own journey proves both sides.
+//! only on Linux and macOS (`grant::PROVEN_PLATFORM`) and refused before
+//! spawn on Windows, so the shared domain grants a command only there; the
+//! grant's own journey proves both sides.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -32,7 +32,7 @@ fn binary(name: &str) -> PathBuf {
 }
 
 /// Whether this platform applies the run-level grant to a sealed turn.
-const GRANTED: bool = cfg!(target_os = "linux");
+const GRANTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// The `initialize` account a sealed `api-key` Claude Code run accepts.
 const VERIFIED_ACCOUNT: &str =
@@ -553,12 +553,13 @@ fn a_sealed_claude_code_turn_is_handed_its_sandbox_allowlist_and_clean_configura
     assert_eq!(world.live_areas(), 0);
 }
 
-/// The run-level grant a sealed turn applies: on Linux each harness is
-/// handed exactly the resolved rules (Claude Code's `--allowedTools`, Codex's
-/// guard `--allowlist`); everywhere else the run is refused before spawn,
-/// naming the withheld grant.
+/// The run-level grant a sealed turn applies: on Linux and macOS each
+/// harness is handed exactly the resolved rules (Claude Code's
+/// `--allowedTools` under `dontAsk`, Codex's guard `--allowlist`) and no
+/// withheld diagnostic is printed; on Windows the run is refused before
+/// spawn, naming the withheld grant and the platform.
 #[test]
-fn a_sealed_turns_grant_is_applied_on_linux_and_refused_before_spawn_elsewhere() {
+fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_elsewhere() {
     let world = World::new("grant");
     world.initialize();
     let granted = world.path("granted.toml");
@@ -600,22 +601,34 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_refused_before_spawn_elsewhere()
             &accepted_turn(harness),
             &json!({}),
         );
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if !GRANTED {
             assert_eq!(output.status.code(), Some(2), "{harness}: {output:?}");
             assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("withholds the run-level allowlist"),
+                stderr.contains("withholds the run-level allowlist")
+                    && stderr.contains("withheld on Windows"),
                 "{harness}: {output:?}"
             );
             assert!(world.records().is_empty(), "{harness} spawned a harness");
             continue;
         }
         assert!(output.status.success(), "{harness}: {output:?}");
+        assert!(!stderr.contains("withheld"), "{harness}: {stderr}");
+        let diagnostics = report(&output)["results"][0]["diagnostics"].clone();
+        assert!(
+            !diagnostics
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|diagnostic| diagnostic["setting"] == "allowed_tools"),
+            "{harness}: {diagnostics}"
+        );
         let records = world.records();
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
         let record = &records[0];
         if harness.starts_with("claude-code") {
             let argv = record["argv"].as_array().unwrap();
+            assert_eq!(after(argv, "--permission-mode"), ["dontAsk"], "{argv:?}");
             assert_eq!(
                 after(argv, "--allowedTools"),
                 ["Read", &format!("Bash({canary}:*)")],

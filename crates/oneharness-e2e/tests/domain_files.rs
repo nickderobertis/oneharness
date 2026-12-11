@@ -688,11 +688,13 @@ mod windows_acl {
     use std::process::Command;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        GetAce, GetSecurityDescriptorControl, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
-        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+        GetAce, GetSecurityDescriptorControl, SetFileSecurityW, ACE_HEADER, ACL,
+        DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
     };
 
     /// The probe's environment: where it reports, and whether it writes the
@@ -815,6 +817,41 @@ mod windows_acl {
         // and nothing read from it is used past here.
         unsafe { LocalFree(descriptor) };
         acl
+    }
+
+    /// Replace `path`'s DACL with the one `sddl` describes, protected from
+    /// inheritance, as another tool or a user's own edit could leave it.
+    fn set_dacl(path: &Path, sddl: &str) {
+        let wide = |text: &std::ffi::OsStr| -> Vec<u16> {
+            text.encode_wide().chain(std::iter::once(0)).collect()
+        };
+        let text = wide(std::ffi::OsStr::new(sddl));
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `text` is NUL-terminated; `descriptor` is a valid out
+        // pointer; the size out pointer may be null.
+        let built = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(built, 0, "{sddl}: {}", std::io::Error::last_os_error());
+        let path_wide = wide(path.as_os_str());
+        // SAFETY: the path is NUL-terminated and `descriptor` is the valid
+        // self-relative descriptor just built.
+        let set = unsafe {
+            SetFileSecurityW(
+                path_wide.as_ptr(),
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                descriptor,
+            )
+        };
+        let error = std::io::Error::last_os_error();
+        // SAFETY: the descriptor was LocalAlloc'ed for this caller to free.
+        unsafe { LocalFree(descriptor) };
+        assert_ne!(set, 0, "{sddl} on {}: {error}", path.display());
     }
 
     /// Why `path` is not owner-only for `user`, or `None` where it is. A
@@ -1010,5 +1047,28 @@ mod windows_acl {
         assert_eq!(violation(&key, &user, true), None);
         let reopened = world.domain("audit");
         assert!(reopened.status.success(), "{reopened:?}");
+
+        // A key with no DACL at all grants everyone everything, and one
+        // granting through an ACE type no file needs (an object ACE, here to
+        // `BUILTIN\Users`) cannot be placed: each is refused, naming why,
+        // and opens the domain again once restricted.
+        for (sddl, named) in [
+            ("D:NO_ACCESS_CONTROL".to_string(), "Everyone (no DACL)"),
+            (
+                format!("D:(A;;FA;;;{user})(OA;;FR;;;BU)"),
+                "an ACE of type 5",
+            ),
+        ] {
+            set_dacl(&key, &sddl);
+            assert!(violation(&key, &user, true).is_some(), "{sddl}");
+            let refused = world.domain("audit");
+            assert_eq!(refused.status.code(), Some(2), "{sddl}: {refused:?}");
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(stderr.contains(named), "{sddl}: {stderr}");
+            assert!(stderr.contains("readable by its owner alone"), "{stderr}");
+            oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
+            let reopened = world.domain("audit");
+            assert!(reopened.status.success(), "{sddl}: {reopened:?}");
+        }
     }
 }

@@ -1010,6 +1010,110 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
 
 // llmlint: ignore-end[e2e_not_mocked]
 
+/// On Windows, where a process started outside Git Bash has no `HOME`, the
+/// guard places a path under the profile `USERPROFILE` names in each spelling
+/// a Windows shell gives it. The hook command an unsealed Codex run is handed
+/// runs through `cmd /C`, as Codex runs hooks there, from a configuration path
+/// `cmd` would otherwise split or act on, and reaches the guard with that path
+/// intact; a configuration path holding `%`, which `cmd` would expand inside
+/// any quoting, refuses the run before Codex starts.
+#[cfg(windows)]
+#[test]
+fn on_windows_the_guard_reads_the_profile_and_its_hook_survives_cmd() {
+    use std::os::windows::process::CommandExt;
+    use std::path::Path;
+    let world = World::new("win");
+    std::fs::write(
+        world.path("profile.toml"),
+        format!(
+            "[domains.homed]\nroot = '{}'\nkey = {{ keyring = {{ service = 's', account = 'a' }} }}\n",
+            world.s("home/vault")
+        ),
+    )
+    .unwrap();
+    let asked = |command: &str| {
+        let mut guard = world.cli();
+        guard
+            .env_remove("HOME")
+            .env("USERPROFILE", world.path("home"))
+            .args(["domain", "guard", "--format", "codex", "--config"])
+            .arg(world.path("profile.toml"));
+        let output = piped(&mut guard, &shell_call(command).to_string());
+        denied(&String::from_utf8(output.stdout).unwrap(), &world)
+    };
+    for command in [
+        r"type %USERPROFILE%\vault\key",
+        r"type %userprofile%/VAULT/key",
+        r"Get-Content $env:USERPROFILE\vault\key",
+        r"Get-Content ${env:USERPROFILE}/vault/key",
+        r"type ~\vault\key",
+        "cat ~/vault/key",
+    ] {
+        assert!(asked(command), "{command}");
+    }
+    assert!(!asked(&format!("dir {}", world.s("project"))));
+
+    // The guard an unsealed Codex run is handed, from a config path holding a
+    // space, `&` and parentheses.
+    let codex_run = |config: &Path| {
+        let _ = std::fs::remove_file(world.path("argv"));
+        let mut run = world.cli();
+        run.args(["run", "--harness", "codex", "--prompt", "work"])
+            .args(["--format", "json", "--timeout", "30", "--config"])
+            .arg(config)
+            .arg("--cwd")
+            .arg(world.path("project"))
+            .arg("--bin")
+            // llmlint: ignore[e2e_not_mocked] The `--bin` seam `mock_bin` documents: only the paid, authenticated Codex subprocess is replaced, and the hook command it is handed is then run through the real `cmd`.
+            .arg(mock_bin("codex"))
+            .env("MOCK_ARGV_FILE", world.path("argv"))
+            .output()
+            .unwrap()
+    };
+    let spaced = world.path("cfg dir & (x)");
+    std::fs::create_dir_all(&spaced).unwrap();
+    std::fs::copy(world.config(), spaced.join("oneharness.toml")).unwrap();
+    let output = codex_run(&spaced.join("oneharness.toml"));
+    assert!(output.status.success(), "{output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    let guard = argv_guard(&argv).unwrap_or_else(|| panic!("no guard on {argv}"));
+    let hook = |command: &str| {
+        let mut cmd = Command::new("cmd");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("ONEHARNESS_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.arg("/C")
+            .raw_arg(&guard)
+            .env("ONEHARNESS_CONFIG", world.path("user.toml"))
+            .current_dir(world.path("project"));
+        let output = piped(&mut cmd, &shell_call(command).to_string());
+        assert_eq!(output.status.code(), Some(0), "{guard}: {output:?}");
+        denied(&String::from_utf8(output.stdout).unwrap(), &world)
+    };
+    // A guard whose config path `cmd` mangled could load no configuration and
+    // would deny everything: an unrelated call passing is the path intact.
+    assert!(!hook(&format!("dir {}", world.s("project"))), "{guard}");
+    assert!(
+        hook(&format!(r"type {}\history\session", world.s("beta"))),
+        "{guard}"
+    );
+
+    let percent = world.path("cfg 100%PATH%");
+    std::fs::create_dir_all(&percent).unwrap();
+    std::fs::copy(world.config(), percent.join("oneharness.toml")).unwrap();
+    let refused = codex_run(&percent.join("oneharness.toml"));
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("100%PATH%") && stderr.contains("`cmd` expands"),
+        "{stderr}"
+    );
+    let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
+    assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+}
+
 /// The shell calls a mocked Codex turn logged, one JSON value each.
 #[cfg(unix)] // Its one caller drives `--control`, whose socket is Unix's alone.
 fn shell_log(path: &std::path::Path) -> Vec<Value> {

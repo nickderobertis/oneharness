@@ -1226,7 +1226,9 @@ merge** (existing hooks and unrelated keys preserved), with every touched file
 snapshotted before and restored byte-identically after the run — files the
 install created are deleted, directories it created are pruned. Codex's
 hook-engine opt-in flags (`-c features.hooks=true
---dangerously-bypass-hook-trust`) are appended to its argv automatically.
+--dangerously-bypass-hook-trust`) are appended to its argv automatically; a
+`--control` turn's `codex app-server` takes no hook-trust flag, so it gets
+`-c features.hooks=true` and its thread carries `bypass_hook_trust` instead.
 `--spy-file` alone (no ruleset) installs a pure observer. A selected harness
 whose hooks can't fire this way is refused loudly before anything is touched:
 qwen (user-scope-only hooks — use the `sync --global` + redirected-HOME

@@ -559,18 +559,27 @@ own, plus the guard hook:
   deny for each path and everything beneath it, and the guard under
   `hooks.PreToolUse`. A mocked run's own hook rides the same file. The file is
   removed when the run ends; a sealed run's is inside its live area.
-- **Codex** gets them through its per-run overlay home (Linux, as the overlay
-  is): the run's rules file forbids each keyring lookup command and forbids
-  common file commands from taking a guarded path as their first argument, and
-  the overlay's `hooks.json` registers the guard beside the real home's own
-  hooks. An exec-policy rule matches whole leading words only, so the rules
-  stop the plain spelling and the guard is what matches a path anywhere in a
-  call. The overlay's hooks file never reaches the real home. Where a Codex
-  run cannot be given an overlay (off Linux, no state directory, a login in
-  the OS keyring), the rules and guard are withheld with a warning on stderr.
-  A hooks file of the home's own that cannot be read as a hooks document
-  stops the run before the turn starts, since the overlay would otherwise
-  drop it.
+- **Codex** outside every domain keeps its own `CODEX_HOME` — the
+  identity's login, sessions and transcripts stay its own, and two identities
+  with different homes stay apart in one run. The guard rides its argv as a
+  `-c hooks.PreToolUse=[…]` config override, which Codex loads beside the
+  home's own `hooks.json` and `config.toml` hooks (Linux). A run that also
+  carries a run-level grant needs a per-run overlay home for its rules anyway,
+  so there the overlay's rules file also forbids each keyring lookup command
+  and common file commands taking a guarded path as their first argument (an
+  exec-policy rule matches whole leading words only, so the guard is what
+  matches a path anywhere in a call), and the overlay's `hooks.json` registers
+  the guard beside the real home's own hooks, never reaching the real home; a
+  hooks file of the home's own that cannot be read as a hooks document stops
+  that run before the turn starts. A sealed turn's guard is in its sealed
+  home. Off Linux the guard is withheld with a warning on stderr.
+- **Codex hook trust.** A hook nobody reviewed runs only under trust:
+  `codex exec` takes `-c features.hooks=true --dangerously-bypass-hook-trust`
+  on its argv. `codex app-server` (every `--control` turn) refuses that flag
+  (codex-cli 0.159.2 exits 2 on it), so it gets `-c features.hooks=true` alone
+  and each thread it opens carries `bypass_hook_trust: true` in its
+  `thread/start` / `thread/resume` `config` map, the one route the server
+  reads it from.
 
 The guard reloads exactly the configuration files the run loaded (they ride
 its command line), because a sealed child's relocated home discovers none of

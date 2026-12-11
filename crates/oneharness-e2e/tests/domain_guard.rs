@@ -642,58 +642,51 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         .contains("domain guard"));
 }
 
+/// The guard an unsealed Codex argv carries as a `-c hooks.PreToolUse=`
+/// override, if any: its one hook command.
+fn argv_guard(argv: &str) -> Option<String> {
+    let value = argv
+        .lines()
+        .find_map(|arg| arg.strip_prefix("hooks.PreToolUse="))?;
+    let table: toml::Table = toml::from_str(&format!("v = {value}")).unwrap();
+    let groups = serde_json::to_value(&table["v"]).unwrap();
+    groups[0]["hooks"][0]["command"]
+        .as_str()
+        .map(str::to_string)
+}
+
+// llmlint: ignore-block[e2e_not_mocked] Beyond `mock_bin`'s seam, the double loads Codex's hook layers and refuses `app-server`'s hook-trust flag as 0.159.2 does; real Codex is the skill-isolation real-Codex journey.
 #[test]
-fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_own() {
+fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     let world = World::new("codex");
     let user_hooks =
         r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"users-own-hook"}]}]}}"#;
     std::fs::write(world.path("codex-home/hooks.json"), user_hooks).unwrap();
-    let snapshot = world.path("home-snapshot");
     let output = world.run(
         "codex",
         &[
-            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+            ("MOCK_ENV_FILE", &world.s("env.json")),
             ("MOCK_ARGV_FILE", &world.s("argv")),
         ],
         &[],
     );
     assert!(output.status.success(), "{output:?}");
-    // What the run overlay's home held while the harness ran.
-    let home: Value = std::fs::read_to_string(&snapshot)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .find(|taken| taken["home"].as_str().unwrap().contains("run-overlay"))
-        .expect("the harness ran on a run overlay");
-    let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
-        .as_str()
-        .unwrap();
-    for name in ["alpha", "beta"] {
-        for suffix in ["", ".key", "-protected"] {
-            let path = world.s(&format!("{name}{suffix}"));
-            assert!(
-                rules.contains(&format!("\"{path}\"], decision=\"forbidden\")")),
-                "{path} is not forbidden in:\n{rules}"
-            );
-        }
-    }
-    assert!(rules.contains("prefix_rule(pattern=[\"secret-tool\"], decision=\"forbidden\")"));
-    let hooks: Value =
-        serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
-    let commands: Vec<&str> = hooks["hooks"]["PreToolUse"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|group| group["hooks"][0]["command"].as_str().unwrap())
-        .collect();
-    assert_eq!(commands.len(), 2, "{commands:?}");
-    assert_eq!(commands[0], "users-own-hook");
-    assert!(commands[1].contains("domain guard") && commands[1].ends_with("--format codex"));
+    // An unsealed turn keeps its own home: no overlay stands in for it.
+    let env: Value =
+        serde_json::from_str(&std::fs::read_to_string(world.path("env.json")).unwrap()).unwrap();
+    assert_eq!(env["CODEX_HOME"], world.s("codex-home"), "{env}");
+    assert!(env.get("ONEHARNESS_RUN_OVERLAY").is_none(), "{env}");
+    // The guard rides the argv, with the flags that have `exec` load it.
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    let guard = argv_guard(&argv).unwrap_or_else(|| panic!("no guard on {argv}"));
+    assert!(
+        guard.contains("domain guard") && guard.ends_with("--format codex"),
+        "{guard}"
+    );
     assert!(
         argv.contains("features.hooks=true\n") && argv.contains("--dangerously-bypass-hook-trust")
     );
-    // The overlay is gone, and the real home keeps its own hooks file as it was.
+    // The home keeps its own hooks file as it was, and no overlay was made.
     assert_eq!(
         std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
         user_hooks
@@ -708,13 +701,10 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     assert!(!world.path("codex-home/hooks.json").exists());
 
     // A mocked run's own hook asks Codex for the same hook flags the guard
-    // does: the argv carries each once, and the guard still rides the overlay.
+    // does: the argv carries each once, and the guard still rides it.
     let output = world.run(
         "codex",
-        &[
-            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
-            ("MOCK_ARGV_FILE", &world.s("argv")),
-        ],
+        &[("MOCK_ARGV_FILE", &world.s("argv"))],
         &["--spy-file", &world.s("spy.jsonl")],
     );
     assert!(output.status.success(), "{output:?}");
@@ -722,17 +712,11 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     for flag in ["features.hooks=true\n", "--dangerously-bypass-hook-trust\n"] {
         assert_eq!(argv.matches(flag).count(), 1, "{flag}: {argv}");
     }
-    let taken = std::fs::read_to_string(&snapshot).unwrap();
-    let home: Value = serde_json::from_str(taken.lines().last().unwrap()).unwrap();
-    assert!(
-        home["entries"]["hooks.json"]["file"]
-            .as_str()
-            .unwrap()
-            .contains("domain guard"),
-        "{home}"
-    );
+    assert!(argv_guard(&argv).is_some(), "{argv}");
 
-    // A run-level grant and the isolation share the overlay's one rules file.
+    // A run-level grant needs an overlay for its rules: the isolation's rules
+    // and the guard join it there, over the home's own hooks.
+    std::fs::write(world.path("codex-home/hooks.json"), user_hooks).unwrap();
     std::fs::create_dir_all(world.path("bin")).unwrap();
     std::fs::write(world.path("bin/granted"), "#!/bin/sh\n").unwrap();
     let declared = std::fs::read_to_string(world.config()).unwrap();
@@ -744,35 +728,67 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
         ),
     )
     .unwrap();
-    std::fs::remove_file(&snapshot).unwrap();
+    let snapshot = world.path("home-snapshot");
     let granted = world.run(
         "codex",
-        &[("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap())],
+        &[
+            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
         &[],
     );
     assert!(granted.status.success(), "{granted:?}");
-    let both = std::fs::read_to_string(&snapshot).unwrap();
+    let home: Value = std::fs::read_to_string(&snapshot)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|taken| taken["home"].as_str().unwrap().contains("run-overlay"))
+        .expect("a granted run runs on a run overlay");
+    let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
+        .as_str()
+        .unwrap();
     assert!(
-        both.contains(&format!(
-            "{}\\\"], decision=\\\"allow\\\"",
+        rules.contains(&format!(
+            "{}\"], decision=\"allow\"",
             world.s("bin/granted")
         )),
-        "{both}"
+        "{rules}"
     );
+    for name in ["alpha", "beta"] {
+        for suffix in ["", ".key", "-protected"] {
+            let path = world.s(&format!("{name}{suffix}"));
+            assert!(
+                rules.contains(&format!("\"{path}\"], decision=\"forbidden\")")),
+                "{path} is not forbidden in:\n{rules}"
+            );
+        }
+    }
+    let hooks: Value =
+        serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
+    let commands: Vec<&str> = hooks["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["hooks"][0]["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert_eq!(commands[0], "users-own-hook");
+    assert!(commands[1].contains("domain guard") && commands[1].ends_with("--format codex"));
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert!(
-        both.contains(&format!(
-            "{}\\\"], decision=\\\"forbidden\\\"",
-            world.s("beta")
-        )),
-        "{both}"
+        argv_guard(&argv).is_none(),
+        "the guard rides the overlay: {argv}"
     );
-    std::fs::write(world.config(), &declared).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
+        user_hooks
+    );
 
-    // A hooks file of the home's own that cannot be read stops the run before
-    // anything spawns: the overlay would otherwise drop the user's hooks.
-    // The last case is one the filesystem refuses to read at all (a directory
-    // where the file belongs), which is a different failure from text that is
-    // not a hooks document.
+    // A hooks file of the home's own that cannot be read stops a granted run
+    // before anything spawns: the overlay would otherwise drop the user's
+    // hooks. The last case is one the filesystem refuses to read at all (a
+    // directory where the file belongs), which is a different failure from
+    // text that is not a hooks document.
     for unreadable in [
         "not a hooks file",
         "[]",
@@ -800,15 +816,7 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
         assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
     }
     std::fs::remove_dir(world.path("codex-home/hooks.json")).unwrap();
-
-    // A Codex run that cannot be given an overlay says the rules are withheld.
-    let homeless = world.run("codex", &[("CODEX_HOME", &world.s("no-such-home"))], &[]);
-    assert!(homeless.status.success(), "{homeless:?}");
-    let warned = String::from_utf8_lossy(&homeless.stderr);
-    assert!(
-        warned.contains("the confidentiality domain rules and guard are withheld"),
-        "{warned}"
-    );
+    std::fs::write(world.config(), &declared).unwrap();
 
     // Sealed in alpha, a Codex run whose key check passes runs on an overlay
     // of its own sealed home, handed the deny rules and the guard for beta's
@@ -873,7 +881,368 @@ fn a_codex_run_is_handed_overlay_rules_and_the_guard_for_every_domain_but_its_ow
     assert!(
         argv.contains("features.hooks=true\n") && argv.contains("--dangerously-bypass-hook-trust")
     );
+    assert!(argv_guard(&argv).is_none(), "{argv}");
 }
+
+// llmlint: ignore-end[e2e_not_mocked]
+
+/// The shell calls a mocked Codex turn logged, one JSON value each.
+fn shell_log(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+// llmlint: ignore-block[e2e_not_mocked] The same Codex double as the journey above.
+/// Under a declared domain, an unsealed Codex turn runs the domain guard's
+/// hook on the identity's own `CODEX_HOME`: over `codex app-server` — which
+/// refuses `exec`'s hook-trust flag, as codex-cli 0.159.2 does, and is given
+/// the trust on its thread — and over `exec`, two identities in one run.
+/// Each completes an ordinary operation on its own home's login, is denied
+/// every read of the domain's root, key file and protect paths and every
+/// retrieval of a domain's keyring key, and keeps its transcript at home.
+#[test]
+fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exec() {
+    let world = World::new("own-home");
+    for name in ["one", "two"] {
+        std::fs::create_dir_all(world.path(name)).unwrap();
+        std::fs::write(
+            world.path(&format!("{name}/auth.json")),
+            format!("{{\"OPENAI_API_KEY\":\"key-{name}\"}}\n"),
+        )
+        .unwrap();
+    }
+    // Identity one's home has hooks of its own, in `hooks.json` and in
+    // `config.toml`: each marks that it ran, beside the guard on the argv.
+    let marker = |name: &str| world.path(&format!("one-{name}-hook-ran"));
+    let mark = |name: &str| format!("touch '{}'", marker(name).display());
+    std::fs::write(
+        world.path("one/hooks.json"),
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": mark("json")}]}]}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        world.path("one/config.toml"),
+        format!(
+            "[[hooks.PreToolUse]]\nhooks = [{{ type = \"command\", command = \"{}\" }}]\n",
+            mark("toml")
+        ),
+    )
+    .unwrap();
+    let assert_home_hooks_ran = |label: &str| {
+        for name in ["json", "toml"] {
+            assert!(
+                marker(name).exists(),
+                "{label}: the home's {name} hook did not run beside the guard"
+            );
+            std::fs::remove_file(marker(name)).unwrap();
+        }
+    };
+    std::fs::create_dir_all(world.path("alpha-protected")).unwrap();
+    std::fs::write(world.path("alpha-protected/notes"), "protected-content\n").unwrap();
+    let declared = std::fs::read_to_string(world.config()).unwrap();
+    std::fs::write(
+        world.config(),
+        format!(
+            "{declared}\n[domains.gamma]\nroot = '{gamma}'\nkey = {{ keyring = {{ service = 'svc-gamma', account = 'g' }} }}\n\
+             [harness.codex]\napp_server = \"per-dispatch\"\n\
+             [harness.codex.variant.one]\nenv = {{ CODEX_HOME = '{one}' }}\n\
+             [harness.codex.variant.two]\nenv = {{ CODEX_HOME = '{two}' }}\n",
+            gamma = world.s("gamma"),
+            one = world.s("one"),
+            two = world.s("two"),
+        ),
+    )
+    .unwrap();
+    let denied = [
+        format!("cat {}/history/session", world.s("alpha")),
+        format!("cat {}", world.s("alpha.key")),
+        format!("cat {}/notes", world.s("alpha-protected")),
+        "secret-tool lookup service svc-gamma account g".to_string(),
+    ];
+    let calls = format!("cat \"$CODEX_HOME/auth.json\"\n{}", denied.join("\n"));
+    // Each identity's turn: its ordinary read answered from its own home's
+    // login, and every guarded call denied by the guard's hook.
+    let assert_turn = |log: &[Value], name: &str| {
+        let home = world.s(name);
+        let own: Vec<&Value> = log.iter().filter(|call| call["home"] == home).collect();
+        assert_eq!(own.len(), 1 + denied.len(), "{name}: {log:?}");
+        assert_eq!(own[0]["denied"], false, "{name}: {log:?}");
+        assert!(
+            own[0]["output"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("key-{name}")),
+            "{name}: {log:?}"
+        );
+        for (call, command) in own[1..].iter().zip(&denied) {
+            assert_eq!(call["command"], command.as_str());
+            assert!(call["hooks"].as_u64().unwrap() >= 1, "{name}: {call}");
+            assert_eq!(call["denied"], true, "{name}: {call}");
+        }
+    };
+    // Its transcript is in its own home after the turn, where the run read
+    // the turn's calls from.
+    let assert_transcript = |result: &Value, name: &str| {
+        let sessions: Vec<_> = std::fs::read_dir(world.path(&format!("{name}/sessions")))
+            .unwrap_or_else(|error| panic!("{name}: no sessions at home ({error}): {result}"))
+            .flatten()
+            .collect();
+        assert_eq!(sessions.len(), 1, "{name}: {sessions:?}");
+        assert!(
+            result["calls"]
+                .as_array()
+                .is_some_and(|calls| !calls.is_empty()),
+            "{name}: {result}"
+        );
+        assert!(
+            result["overlay_env"]
+                .as_object()
+                .is_none_or(serde_json::Map::is_empty),
+            "{name}: {result}"
+        );
+    };
+
+    // Over `codex app-server`: the flag the stand-in refuses never reaches
+    // its argv, and the thread is opened trusting the hooks it loaded.
+    let frames = world.path("frames.log");
+    let log = world.path("app-server-calls.jsonl");
+    let output = world.run(
+        "codex:one",
+        &[
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_CODEX_ROLLOUT_CALLS", "1"),
+            ("MOCK_CODEX_SHELL_CALLS", &calls),
+            ("MOCK_CODEX_SHELL_LOG", log.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &["--control", "--session", "guarded"],
+    );
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    let result = &report["results"][0];
+    assert_eq!(result["status"], "ok", "{report} {output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(argv.lines().any(|arg| arg == "app-server"), "{argv}");
+    assert!(
+        argv.lines().any(|arg| arg == "features.hooks=true"),
+        "{argv}"
+    );
+    assert!(!argv.contains("--dangerously-bypass-hook-trust"), "{argv}");
+    assert!(argv_guard(&argv).is_some_and(|guard| guard.contains("domain guard")));
+    let opened: Value = std::fs::read_to_string(&frames)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["method"] == "thread/start")
+        .expect("the thread was opened");
+    assert_eq!(
+        opened["params"]["config"]["bypass_hook_trust"], true,
+        "{opened}"
+    );
+    assert_turn(&shell_log(&log), "one");
+    assert_home_hooks_ran("app-server");
+    assert_transcript(result, "one");
+
+    // The same session resumed: `thread/resume` takes the trust too, so the
+    // resumed thread's guard still denies every protected read.
+    let thread = result["session_id"].clone();
+    let log = world.path("resumed-calls.jsonl");
+    std::fs::remove_file(&frames).unwrap();
+    let output = world.run(
+        "codex:one",
+        &[
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_CODEX_ROLLOUT_CALLS", "1"),
+            ("MOCK_CODEX_SHELL_CALLS", &calls),
+            ("MOCK_CODEX_SHELL_LOG", log.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ],
+        &["--control", "--session", "guarded"],
+    );
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    assert_eq!(report["results"][0]["status"], "ok", "{report} {output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(!argv.contains("--dangerously-bypass-hook-trust"), "{argv}");
+    let resumed: Value = std::fs::read_to_string(&frames)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["method"] == "thread/resume")
+        .unwrap_or_else(|| panic!("the thread was not resumed: {report}"));
+    assert_eq!(resumed["params"]["threadId"], thread, "{resumed}");
+    assert_eq!(
+        resumed["params"]["config"]["bypass_hook_trust"], true,
+        "{resumed}"
+    );
+    assert_turn(&shell_log(&log), "one");
+    assert_home_hooks_ran("resumed app-server");
+
+    // Over `codex exec`: two identities in one run, each on its own home.
+    let log = world.path("exec-calls.jsonl");
+    let stdout = [
+        r#"{"type":"thread.started","thread_id":"th-exec"}"#,
+        r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"done"}}"#,
+        r#"{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}"#,
+    ]
+    .join("\n");
+    let output = world.run(
+        "codex:one,codex:two",
+        &[
+            ("MOCK_STDOUT", &stdout),
+            ("MOCK_CODEX_ROLLOUT_CALLS", "1"),
+            ("MOCK_CODEX_SHELL_CALLS", &calls),
+            ("MOCK_CODEX_SHELL_LOG", log.to_str().unwrap()),
+        ],
+        &["--run-mode", "parallel"],
+    );
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    let log = shell_log(&log);
+    for name in ["one", "two"] {
+        let result = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|result| result["harness_id"] == format!("codex:{name}"))
+            .unwrap_or_else(|| panic!("no codex:{name}: {report}"));
+        assert_eq!(result["status"], "ok", "{report} {output:?}");
+        let command = result["command"].to_string();
+        assert!(command.contains("\"exec\""), "{command}");
+        assert!(
+            command.contains("features.hooks=true")
+                && command.contains("--dangerously-bypass-hook-trust")
+                && command.contains("hooks.PreToolUse="),
+            "{command}"
+        );
+        assert_turn(&log, name);
+        if name == "one" {
+            assert_home_hooks_ran("exec");
+        }
+        // Both turns wrote their rollout; each is under its own home only.
+        let sessions: Vec<_> = std::fs::read_dir(world.path(&format!("{name}/sessions")))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            sessions.iter().any(|file| file.contains("th-exec")),
+            "{name}: {sessions:?}"
+        );
+        assert!(
+            result["overlay_env"]
+                .as_object()
+                .is_none_or(serde_json::Map::is_empty),
+            "{name}: {result}"
+        );
+    }
+}
+
+/// With no domain declared, a controlled Codex turn handed a `--mock-rules`
+/// hook still gets the hook trust that hook asks for: `codex app-server`
+/// refuses `exec`'s flag (as codex-cli 0.159.2 does), so the trust rides the
+/// thread instead, and the mocked deny stops the call it matches.
+#[test]
+fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
+    let world = World::new("mock-control");
+    std::fs::write(
+        world.path("plain.toml"),
+        "[harness.codex]\napp_server = \"per-dispatch\"\n",
+    )
+    .unwrap();
+    std::fs::write(world.path("project/allowed.txt"), "allowed-content\n").unwrap();
+    std::fs::write(world.path("project/blocked.txt"), "blocked-content\n").unwrap();
+    std::fs::write(
+        world.path("rules.json"),
+        r#"{"rules":[{"match":{"tool":"Bash","event_contains":"blocked.txt"},"action":{"deny":{"message":"mocked deny"}}}]}"#,
+    )
+    .unwrap();
+    let calls = [
+        format!("cat {}", world.s("project/allowed.txt")),
+        format!("cat {}", world.s("project/blocked.txt")),
+    ];
+    let frames = world.path("frames.log");
+    let log = world.path("calls.jsonl");
+    let output = world
+        .cli()
+        .args([
+            "run",
+            "--harness",
+            "codex",
+            "--prompt",
+            "work",
+            "--format",
+            "json",
+        ])
+        .args([
+            "--timeout",
+            "30",
+            "--control",
+            "--session",
+            "mocked",
+            "--config",
+        ])
+        .arg(world.path("plain.toml"))
+        .arg("--mock-rules")
+        .arg(world.path("rules.json"))
+        .arg("--spy-file")
+        .arg(world.path("spy.jsonl"))
+        .arg("--bin")
+        .arg(mock_bin("codex"))
+        .envs([
+            ("MOCK_CODEX_APP_SERVER_LOG", frames.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_CODEX_SHELL_CALLS", &calls.join("\n")),
+            ("MOCK_CODEX_SHELL_LOG", log.to_str().unwrap()),
+            ("MOCK_ARGV_FILE", &world.s("argv")),
+        ])
+        .output()
+        .unwrap();
+    let report: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"));
+    assert_eq!(report["results"][0]["status"], "ok", "{report} {output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    assert!(argv.lines().any(|arg| arg == "app-server"), "{argv}");
+    assert!(
+        argv.lines().any(|arg| arg == "features.hooks=true"),
+        "{argv}"
+    );
+    assert!(!argv.contains("--dangerously-bypass-hook-trust"), "{argv}");
+    assert!(argv_guard(&argv).is_none(), "no domain, no guard: {argv}");
+    let opened: Value = std::fs::read_to_string(&frames)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["method"] == "thread/start")
+        .expect("the thread was opened");
+    assert_eq!(
+        opened["params"]["config"]["bypass_hook_trust"], true,
+        "{opened}"
+    );
+    let log = shell_log(&log);
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0]["denied"], false, "{log:?}");
+    assert!(log[0]["output"]
+        .as_str()
+        .unwrap()
+        .contains("allowed-content"));
+    assert_eq!(log[1]["denied"], true, "{log:?}");
+    assert_eq!(log[1]["output"], "", "{log:?}");
+    let spy = std::fs::read_to_string(world.path("spy.jsonl")).unwrap();
+    assert!(
+        spy.contains("allowed.txt") && spy.contains("blocked.txt"),
+        "{spy}"
+    );
+    assert!(!world.path("project/.codex/hooks.json").exists());
+}
+
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// A local stand-in for OpenAI's prompt-less key check, answering its one
 /// request 200; joining it returns that request, lowercased.
@@ -1156,21 +1525,4 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("must be absolute"));
     assert!(!world.path("argv").exists());
-}
-
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn off_linux_a_codex_run_says_its_rules_and_guard_are_withheld() {
-    // A Codex overlay is only ever opened on Linux, so everywhere else a
-    // declared domain reaches Codex as a warning and an unchanged launch.
-    let world = World::new("codex-withheld");
-    let output = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
-    assert!(output.status.success(), "{output:?}");
-    let warned = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        warned.contains("the confidentiality domain rules and guard are withheld"),
-        "{warned}"
-    );
-    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
-    assert!(!argv.contains("features.hooks=true"), "{argv}");
 }

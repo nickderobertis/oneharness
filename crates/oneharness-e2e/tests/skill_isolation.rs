@@ -10,9 +10,14 @@
 //! ordinary `test` target leaves them out (`#[ignore]`) and the
 //! `skill-isolation` target of this project runs them, on the `check
 //! (ubuntu-latest)` job after it installs the pinned CLIs. No credential is
-//! used: the keys are synthetic and every request stays on this host.
+//! used: the keys are synthetic and every model request stays on this host.
+//!
+//! One journey is about an unsealed turn rather than a sealed one: the domain
+//! guard's hook on the Codex release whose `app-server` refuses `exec`'s
+//! hook-trust flag. It installs that release itself (`npm`, into its own
+//! scratch directory), since the job's pinned Codex may be a later one.
 #![cfg(target_os = "linux")]
-// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it.
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] Every journey is `#[ignore]`d out of the offline `test`; only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -123,6 +128,7 @@ fn serve(
     reader.read_line(&mut request_line)?;
     let mut length = 0;
     let mut upgrade = false;
+    let mut bearer = None;
     loop {
         let mut header = String::new();
         reader.read_line(&mut header)?;
@@ -135,6 +141,11 @@ fn serve(
             length = value.trim().parse().unwrap_or(0);
         }
         upgrade |= lower.starts_with("upgrade:");
+        if let Some(value) = header.strip_prefix("Authorization: Bearer ") {
+            bearer = Some(value.to_string());
+        } else if let Some(value) = header.strip_prefix("authorization: Bearer ") {
+            bearer = Some(value.to_string());
+        }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
@@ -161,7 +172,12 @@ fn serve(
         };
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    seen.lock().unwrap().push(body.clone());
+    let mut recorded = body.clone();
+    if let (Some(bearer), Some(fields)) = (bearer, recorded.as_object_mut()) {
+        // The key the request was billed to, which no harness puts in a body.
+        fields.insert("oneharness_test_bearer".to_string(), json!(bearer));
+    }
+    seen.lock().unwrap().push(recorded);
     let text = body.to_string();
     let offered_tools = body["tools"]
         .as_array()
@@ -1045,4 +1061,412 @@ fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_re
         executable.display(),
         CLAUDE_MACOS_SOCKET.name
     );
+}
+
+/// The Codex release whose `app-server` refuses `--dangerously-bypass-hook-trust`
+/// and takes hook trust only on a thread's `config` map.
+const HOOK_TRUST_CODEX: &str = "0.159.2";
+
+/// `@openai/codex@`[`HOOK_TRUST_CODEX`] installed under `dir`: its launcher.
+fn install_codex(dir: &std::path::Path) -> PathBuf {
+    let installed = Command::new("npm")
+        .args([
+            "install",
+            "--no-save",
+            "--no-audit",
+            "--no-fund",
+            "--prefix",
+        ])
+        .arg(dir)
+        .arg(format!("@openai/codex@{HOOK_TRUST_CODEX}"))
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let launcher = dir.join("node_modules/.bin/codex");
+    let version = Command::new(&launcher).arg("--version").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&version.stdout).contains(HOOK_TRUST_CODEX),
+        "{version:?}"
+    );
+    launcher
+}
+
+/// Every `function_call_output` the longest Responses request billed to
+/// `bearer` carried, in order: what each scripted command answered the model.
+fn tool_outputs(model: &Model, bearer: &str) -> Vec<String> {
+    let requests = model.requests.lock().unwrap();
+    let longest = requests
+        .iter()
+        .filter(|request| request["oneharness_test_bearer"] == bearer)
+        .filter_map(|request| request["input"].as_array())
+        .max_by_key(|input| input.len())
+        .cloned()
+        .unwrap_or_default();
+    longest
+        .iter()
+        .filter(|item| item["type"] == "function_call_output")
+        .map(|item| item["output"].to_string())
+        .collect()
+}
+
+/// Every Codex session transcript under `home`, read after its turn ended.
+fn transcripts(home: &std::path::Path) -> Vec<String> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("rollout-"))
+            {
+                found.push(std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&home.join("sessions"), &mut found);
+    found
+}
+
+/// The ordinary read answered the file; the protected one answered the
+/// guard's own deny and none of the file.
+fn assert_guarded(outputs: &[String], label: &str) {
+    assert_eq!(outputs.len(), 2, "{label}: {outputs:?}");
+    assert!(
+        outputs[0].contains("public-content"),
+        "{label}: {outputs:?}"
+    );
+    assert!(
+        !outputs[1].contains("phi-secret-content"),
+        "{label}: {outputs:?}"
+    );
+    assert!(
+        outputs[1].contains(oneharness_core::domain::boundary::DENY_REASON),
+        "{label}: the guard never recorded the denial: {outputs:?}"
+    );
+}
+
+/// `result` ran on its identity's own home: no overlay stood in for it, and
+/// the run read the turn's calls from the transcript Codex wrote there.
+fn assert_own_home(result: &Value) {
+    assert!(
+        result["overlay_env"]
+            .as_object()
+            .is_none_or(serde_json::Map::is_empty),
+        "an overlay stood in for the identity's home: {result}"
+    );
+    assert!(
+        result["calls"]
+            .as_array()
+            .is_some_and(|calls| !calls.is_empty()),
+        "the turn's transcript was not readable in its own home: {result}"
+    );
+    assert!(
+        !result["diagnostics"]
+            .to_string()
+            .contains("no rollout record"),
+        "{result}"
+    );
+}
+
+/// How long a journey's shared app-server lingers once its last lease ends
+/// (milliseconds), so [`PoolDrained`] waits seconds rather than the default
+/// minute.
+const LINGER_MS: u64 = 5000;
+
+/// Waits, when dropped, until no process carries `root` in its environment:
+/// the shared app-server (its `CODEX_HOME`) and its sweeper (its
+/// `XDG_STATE_HOME`) outlive the dispatch that started them by their linger,
+/// and a server still running when its scratch directory is removed writes
+/// into its home again on its way out — a directory the leak gate then
+/// reports. Declared after the [`ScratchDir`] so it drops first, on a panic
+/// as on a pass.
+struct PoolDrained {
+    root: PathBuf,
+}
+
+impl PoolDrained {
+    /// Every other process whose environment names `root`.
+    fn holders(&self) -> Vec<String> {
+        let needle = self.root.to_string_lossy().into_owned();
+        let own = std::process::id().to_string();
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_string_lossy().into_owned();
+                if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let environ = std::fs::read(entry.path().join("environ")).ok()?;
+                String::from_utf8_lossy(&environ)
+                    .contains(&needle)
+                    .then_some(pid)
+            })
+            .collect()
+    }
+}
+
+impl Drop for PoolDrained {
+    fn drop(&mut self) {
+        let limit = std::time::Duration::from_millis(LINGER_MS)
+            + oneharness_core::io::server_pool::DEAD_LEASE_SWEEP_INTERVAL * 2
+            + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + limit;
+        let mut holders = self.holders();
+        while !holders.is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            holders = self.holders();
+        }
+        if !holders.is_empty() && !std::thread::panicking() {
+            panic!(
+                "processes {holders:?} still hold {} {limit:?} after the journey: the shared app-server or its sweeper never stopped",
+                self.root.display()
+            );
+        }
+    }
+}
+
+/// The command of a report's `results` entry for `harness`.
+fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>) {
+    let result = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|result| result["harness_id"] == harness)
+        .unwrap_or_else(|| panic!("no {harness} result: {report}"));
+    let command = result["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    (result, command)
+}
+
+/// Under a declared domain, an unsealed Codex turn — over `app-server` and
+/// over `exec` alike — runs the domain guard's hook on the real Codex
+/// release, and keeps the identity's own `CODEX_HOME`: its login bills the
+/// turn and its sessions keep the transcript, one home per identity.
+#[test]
+#[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
+fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
+    let dir = ScratchDir::new("hook-trust").unwrap();
+    let _drained = PoolDrained {
+        root: dir.to_path_buf(),
+    };
+    // llmlint: ignore[e2e_not_mocked] Only the paid model API is doubled, as the header says; no credential is needed.
+    let model = Model::start();
+    let codex = install_codex(&dir.join("codex"));
+    let path = |name: &str| dir.join(name);
+    for sub in [
+        "project",
+        "home",
+        "one",
+        "two",
+        "phi/history",
+        "phi-protected",
+    ] {
+        std::fs::create_dir_all(path(sub)).unwrap();
+    }
+    std::fs::write(path("project/public.txt"), "public-content\n").unwrap();
+    std::fs::write(path("phi-protected/secret.txt"), "phi-secret-content\n").unwrap();
+    std::fs::write(path("phi/history/note"), "phi-root-content\n").unwrap();
+    std::fs::write(path("phi.key"), "phi-key-content\n").unwrap();
+    // `codex exec` runs only in a repository (or a directory it trusts).
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(path("project"))
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+    let variant = |name: &str| {
+        format!(
+            "[harness.codex.variant.{name}]\nmodel = \"gpt-5.5\"\nenv = {{ CODEX_HOME = '{home}' }}\nargs = [\"-c\", 'openai_base_url=\"{url}/v1\"']\n",
+            home = path(name).display(),
+            url = model.url,
+        )
+    };
+    std::fs::write(
+        path("oneharness.toml"),
+        format!(
+            "[domains.phi]\nroot = '{root}'\nkey = {{ file = '{key}' }}\nprotect = ['{protect}']\n{one}{two}",
+            root = path("phi").display(),
+            key = path("phi.key").display(),
+            protect = path("phi-protected").display(),
+            one = variant("one"),
+            two = variant("two"),
+        ),
+    )
+    .unwrap();
+    // Only `PATH` comes from the ambient environment. A shared app-server's
+    // thread restates every dispatch variable its scrubbed server lacks in
+    // `shell_environment_policy.set`, and Codex 0.159.2 wraps each command in
+    // one `bash -c` argument carrying a few hundred bytes of shell per such
+    // variable: a CI runner's few hundred variables pass Linux's 128 KiB
+    // per-argument limit, and the command fails to start (E2BIG) before
+    // any hook could matter.
+    let env = |command: &mut Command| {
+        command
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", path("home"))
+            .env("XDG_STATE_HOME", path("state"))
+            .env(
+                oneharness_core::io::app_server::LINGER_ENV,
+                LINGER_MS.to_string(),
+            )
+            .current_dir(path("project"));
+    };
+    // Each identity's own Codex home, logged in with a key of its own.
+    for name in ["one", "two"] {
+        let mut login = Command::new(&codex);
+        env(&mut login);
+        let mut child = login
+            .env("CODEX_HOME", path(name))
+            .args(["login", "--with-api-key"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("sk-{name}\n").as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+    // Identity one's home has hooks of its own, in `hooks.json` and in
+    // `config.toml`: each marks that it ran, beside the guard on the argv.
+    let marker = |name: &str| path(&format!("one-{name}-hook-ran"));
+    let mark = |name: &str| format!("touch '{}'", marker(name).display());
+    std::fs::write(
+        path("one/hooks.json"),
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": mark("json")}]}]}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        path("one/config.toml"),
+        format!(
+            "[[hooks.PreToolUse]]\nhooks = [{{ type = \"command\", command = \"{}\" }}]\n",
+            mark("toml")
+        ),
+    )
+    .unwrap();
+    // An ordinary read, then a read of the protected path by a command no
+    // Codex rule forbids, so only the guard's hook can stop it.
+    let sed = |file: &PathBuf| format!("sed -n p {}", file.display());
+    let script = [
+        sed(&path("project/public.txt")),
+        sed(&path("phi-protected/secret.txt")),
+    ];
+    let run = |args: &[&str]| -> Value {
+        let mut run = Command::new(binary("oneharness"));
+        env(&mut run);
+        let output = run
+            .arg("run")
+            .args(args)
+            .args(["--format", "json", "--timeout", "240", "--config"])
+            .arg(path("oneharness.toml"))
+            .arg("--bin")
+            .arg(format!("codex={}", codex.display()))
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"))
+    };
+
+    // A controlled turn: `codex app-server`, which refuses the hook-trust
+    // flag `exec` takes, given the trust on its thread instead.
+    model.script(&script);
+    let report = run(&[
+        "--harness",
+        "codex:one",
+        "--control",
+        "--session",
+        "guarded",
+        "--prompt",
+        "controlled probes",
+    ]);
+    let (result, command) = command_of(&report, "codex:one");
+    assert_eq!(result["status"], "ok", "{report}");
+    assert!(command.contains(&"app-server"), "{command:?}");
+    assert!(command.contains(&"features.hooks=true"), "{command:?}");
+    assert!(
+        !command.contains(&"--dangerously-bypass-hook-trust"),
+        "{command:?}"
+    );
+    assert_guarded(&tool_outputs(&model, "sk-one"), "app-server");
+    // The guard joined the home's own hooks rather than replacing them.
+    for name in ["json", "toml"] {
+        assert!(
+            marker(name).exists(),
+            "the home's {name} hook did not run beside the guard"
+        );
+    }
+    assert_own_home(result);
+    let kept = transcripts(&path("one"));
+    assert!(
+        kept.iter().any(|text| text.contains("controlled probes")),
+        "the controlled turn's transcript is not in its own home: {kept:?}"
+    );
+
+    // The same session resumed: `thread/resume` takes the trust too, so the
+    // resumed thread's guard still denies. The model is answered past the
+    // first turn's two outputs, which a fresh thread would not carry.
+    model.script(&[&script[..], &script[..]].concat());
+    let report = run(&[
+        "--harness",
+        "codex:one",
+        "--control",
+        "--session",
+        "guarded",
+        "--prompt",
+        "resumed probes",
+    ]);
+    let (result, command) = command_of(&report, "codex:one");
+    assert_eq!(result["status"], "ok", "{report}");
+    assert!(
+        !command.contains(&"--dangerously-bypass-hook-trust"),
+        "{command:?}"
+    );
+    let outputs = tool_outputs(&model, "sk-one");
+    assert_eq!(outputs.len(), 4, "the thread was not resumed: {outputs:?}");
+    assert_guarded(&outputs[2..], "resumed app-server");
+
+    // Two identities in one run, each over `exec` on its own home.
+    model.script(&script);
+    let report = run(&[
+        "--harness",
+        "codex:one,codex:two",
+        "--run-mode",
+        "parallel",
+        "--prompt",
+        "parallel probes",
+    ]);
+    for name in ["one", "two"] {
+        let (result, command) = command_of(&report, &format!("codex:{name}"));
+        assert_eq!(result["status"], "ok", "{report}");
+        assert!(command.contains(&"exec"), "{command:?}");
+        assert!(
+            command.contains(&"--dangerously-bypass-hook-trust"),
+            "{command:?}"
+        );
+        assert_guarded(&tool_outputs(&model, &format!("sk-{name}")), name);
+        assert_own_home(result);
+        let other = if name == "one" { "two" } else { "one" };
+        let own = transcripts(&path(name));
+        assert!(
+            own.iter().any(|text| text.contains("parallel probes")),
+            "{name}'s turn left no transcript in its own home: {own:?}"
+        );
+        let foreign = transcripts(&path(other)).len();
+        assert_eq!(
+            own.len(),
+            if name == "one" { 2 } else { 1 },
+            "{name} ({foreign} in {other})"
+        );
+    }
 }

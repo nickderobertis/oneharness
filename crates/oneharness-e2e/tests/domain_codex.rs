@@ -706,6 +706,8 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
     let world = World::new("control");
     let passing = KeyCheck::answering(200, "{}");
     let frames = world.path("frames.log");
+    let calls = world.path("calls.jsonl");
+    // llmlint: ignore-block[e2e_not_mocked] Only Codex is doubled: it refuses `app-server`'s hook-trust flag as 0.159.2 does, which the gate cannot run for real; real Codex is the skill-isolation real-Codex journey.
     let output = world.run(
         &passing,
         &[
@@ -713,14 +715,40 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
             ("MOCK_CODEX_COMPLETE_TURN", "1"),
             ("MOCK_ARGV_FILE", world.path("argv").to_str().unwrap()),
             ("MOCK_ENV_FILE", world.path("env.json").to_str().unwrap()),
+            // A shell command the run grants nothing for: the sealed guard's
+            // allowlist denies it, once its hook loads and is trusted.
+            ("MOCK_CODEX_SHELL_CALLS", "ls"),
+            ("MOCK_CODEX_SHELL_LOG", calls.to_str().unwrap()),
         ],
         &["--format", "json", "--control", "--session", "sealed-turn"],
     );
+    // llmlint: ignore-end[e2e_not_mocked]
     let ran = result(&output);
     assert_eq!(ran["status"], "ok", "{output:?}");
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert!(argv.lines().any(|arg| arg == "app-server"), "{argv}");
     assert!(!argv.contains("--listen"), "{argv}");
+    // `codex app-server` refuses `exec`'s hook-trust flag (the stand-in, as
+    // codex-cli 0.159.2, exits 2 on it): the hooks are enabled on the argv
+    // and trusted on the thread instead.
+    assert!(
+        argv.lines().any(|arg| arg == "features.hooks=true"),
+        "{argv}"
+    );
+    assert!(!argv.contains("--dangerously-bypass-hook-trust"), "{argv}");
+    let opened: Value = std::fs::read_to_string(&frames)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["method"] == "thread/start")
+        .expect("the thread was opened");
+    assert_eq!(
+        opened["params"]["config"]["bypass_hook_trust"], true,
+        "{opened}"
+    );
+    let call: Value =
+        serde_json::from_str(std::fs::read_to_string(&calls).unwrap().trim()).unwrap();
+    assert_eq!(call["denied"], true, "the sealed guard never ran: {call}");
     let env: Value =
         serde_json::from_str(&std::fs::read_to_string(world.path("env.json")).unwrap()).unwrap();
     let live = world.root().canonicalize().unwrap().join("live");

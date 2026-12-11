@@ -465,9 +465,12 @@ verify_zip_extraction_failures() {
   for dir in "${path_dirs[@]}"; do
     if [ -n "$dir" ] && [ -e "$dir/unzip" ]; then
       n=$((n + 1))
-      mkdir -p "$work/zip-shadow/$n"
+      mkdir -p "$work/zip-shadow/$n" ||
+        fail "could not create the PATH shadow $work/zip-shadow/$n; check that the temp dir is writable"
       for entry in "$dir"/*; do
-        [ "$(basename "$entry")" = unzip ] || ln -s "$entry" "$work/zip-shadow/$n/"
+        [ "$(basename "$entry")" != unzip ] || continue
+        ln -s "$entry" "$work/zip-shadow/$n/" ||
+          fail "could not link $entry into the PATH shadow; check that the temp dir is writable and supports symlinks"
       done
       dir="$work/zip-shadow/$n"
     fi
@@ -478,7 +481,8 @@ verify_zip_extraction_failures() {
   # One cygpath stand-in serves every case: CYGPATH_STUB picks which of the
   # archive (*.zip) or destination (*unpack) conversions fails or comes back
   # empty; any other conversion echoes its path.
-  mkdir -p "$stubs"
+  mkdir -p "$stubs" ||
+    fail "could not create the stand-in directory $stubs; check that the temp dir is writable"
   cat >"$stubs/cygpath" <<'STUB'
 #!/bin/sh
 case "${CYGPATH_STUB:-}:$2" in
@@ -490,20 +494,24 @@ case "${CYGPATH_STUB:-}:$2" in
 esac
 printf '%s\n' "$2"
 STUB
+  [ -s "$stubs/cygpath" ] || fail "could not write the cygpath stand-in $stubs/cygpath; check that the temp dir is writable"
   cat >"$stubs/powershell.exe" <<STUB
 #!/bin/sh
 echo ran >"$work/zip-ps-ran"
 echo "Expand-Archive: stub refused" >&2
 exit 1
 STUB
+  [ -s "$stubs/powershell.exe" ] ||
+    fail "could not write the PowerShell stand-in $stubs/powershell.exe; check that the temp dir is writable"
   chmod +x "$stubs/cygpath" "$stubs/powershell.exe" ||
-    fail "could not mark the cygpath/PowerShell stand-ins in $stubs executable"
+    fail "could not mark the cygpath/PowerShell stand-ins in $stubs executable; check that the temp dir is not mounted noexec"
   PATH="$shadow_path" command -v unzip >/dev/null 2>&1 &&
-    fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip))"
+    fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip)); fix the PATH shadowing in verify_zip_extraction_failures"
 
   # case | stand-ins on PATH | CYGPATH_STUB | diagnostic | PowerShell must run
   while IFS='|' read -r case_name case_path cyg_mode want ps_runs; do
-    rm -rf "$work/zip-probe" "$work/zip-ps-ran"
+    rm -rf "$work/zip-probe" "$work/zip-ps-ran" ||
+      fail "could not clear the previous case's output under $work; check its permissions"
     set +e
     PATH="$case_path" CYGPATH_STUB="$cyg_mode" \
       ONEHARNESS_HOST_OS="MINGW64_NT-10.0-26100" \
@@ -520,7 +528,7 @@ STUB
       fail "install.sh with no unzip ($case_name) exited $rc without the '$want … re-run' diagnostic — fix extract() in scripts/install.sh"
     fi
     [ ! -e "$work/zip-probe/oneharness.exe" ] ||
-      fail "install.sh installed a binary although extraction failed ($case_name)"
+      fail "install.sh installed a binary although extraction failed ($case_name); make extract() in scripts/install.sh abort on that failure"
     if [ "$ps_runs" = yes ]; then
       [ -e "$work/zip-ps-ran" ] ||
         fail "install.sh never ran PowerShell ($case_name); its Expand-Archive fallback should have been tried"

@@ -156,7 +156,7 @@ impl Domain {
         // holds each one's finding for the person reading it.
         for check in checks {
             let capture = run_job(&Job {
-                argv: check.command.clone(),
+                argv: spawned_argv(&self.root, &check.command),
                 cwd: Some(self.root.clone()),
                 env: vec![
                     ("ONEHARNESS_DOMAIN".into(), self.name.to_string()),
@@ -291,6 +291,30 @@ impl Domain {
         }
         which::which_in(command, std::env::var_os("PATH"), &self.root).ok()
     }
+}
+
+/// A check's `command` as it is spawned from the domain root. Unix reads a
+/// relative program path with a directory part (`./check`) against the
+/// root, the child's working directory; Windows' `CreateProcess` reads it
+/// against this process's, so there it is joined to the root first — the
+/// file `Domain::executable` keys a pass on, wherever it runs.
+#[cfg(windows)]
+fn spawned_argv(root: &Path, command: &[String]) -> Vec<String> {
+    let mut argv = command.to_vec();
+    if let Some(program) = argv.first_mut() {
+        let path = Path::new(program.as_str());
+        if path.components().count() > 1 && !path.is_absolute() {
+            *program = root.join(path).to_string_lossy().into_owned();
+        }
+    }
+    argv
+}
+
+/// A check's `command` as it is spawned: unchanged off Windows, which reads a
+/// relative program path against the child's working directory, the root.
+#[cfg(not(windows))]
+fn spawned_argv(_root: &Path, command: &[String]) -> Vec<String> {
+    command.to_vec()
 }
 
 fn record(

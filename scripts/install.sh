@@ -343,7 +343,8 @@ extract() {
     *.tar.gz) tar -xzf "$_archive" -C "$_dest" ;;
     *.zip)
       if have unzip; then
-        unzip -q "$_archive" -d "$_dest"
+        unzip -q "$_archive" -d "$_dest" ||
+          err "unzip failed to extract $_archive (its error is above); check free space and write access to $_dest, then re-run"
       elif have powershell.exe && have cygpath; then
         # Git Bash on Windows ships no unzip; PowerShell's Expand-Archive is
         # always there. Paths go through the environment, not the command

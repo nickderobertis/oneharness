@@ -1245,7 +1245,6 @@ fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
         spy.contains("allowed.txt") && spy.contains("blocked.txt"),
         "{spy}"
     );
-    // The mocked hook is gone from the project once the run ends.
     assert!(!world.path("project/.codex/hooks.json").exists());
 }
 

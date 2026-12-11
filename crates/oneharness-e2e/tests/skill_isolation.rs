@@ -17,7 +17,7 @@
 //! hook-trust flag. It installs that release itself (`npm`, into its own
 //! scratch directory), since the job's pinned Codex may be a later one.
 #![cfg(target_os = "linux")]
-// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] The task's acceptance criteria name this suite "the skill-isolation test target of the oneharness-e2e project", so it is a target of this project rather than a project of its own. Every journey here is `#[ignore]`, so the project's offline `test` never runs one; the `skill-isolation` target depends only on `oneharness:build`, is uncached, is in no gate tier, and only ci.yml's `check (ubuntu-latest)` runs it by name after installing the pinned CLIs — no unrelated edit pays for it. So is the journey that installs Codex 0.159.2 itself.
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] Every journey is `#[ignore]`d out of the offline `test`; only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};

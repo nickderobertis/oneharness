@@ -446,8 +446,8 @@ STUB
   # llmlint: ignore-end[tests_mirror_real_usage, e2e_not_mocked]
 }
 
-# Prove install.sh's .zip extraction fails loudly, with a next action, when its
-# unzip fallback cannot run. Each case poses a Windows host and serves the
+# Prove install.sh's .zip extraction fails loudly, with a next action, when
+# unzip fails or its fallback cannot run. Each case poses a Windows host and serves the
 # platform mirror's x86_64 Windows zip on a PATH with no unzip: every PATH
 # directory holding one is shadowed by a directory of links to everything else
 # in it. A Windows runner has no unzip to hide, and its smoke drives the real
@@ -500,8 +500,15 @@ echo ran >"$work/zip-ps-ran"
 echo "Expand-Archive: stub refused" >&2
 exit 1
 STUB
-  chmod +x "$stubs/cygpath" "$stubs/powershell.exe" ||
-    fail "could not mark the cygpath/PowerShell stand-ins in $stubs executable; check that the temp dir is not mounted noexec"
+  mkdir -p "$work/zip-bad-unzip" ||
+    fail "could not create the stand-in directory $work/zip-bad-unzip; check that the temp dir is writable"
+  cat >"$work/zip-bad-unzip/unzip" <<'STUB' || fail "could not write the unzip stand-in $work/zip-bad-unzip/unzip; check that the temp dir is writable"
+#!/bin/sh
+echo "unzip: stub refused" >&2
+exit 1
+STUB
+  chmod +x "$stubs/cygpath" "$stubs/powershell.exe" "$work/zip-bad-unzip/unzip" ||
+    fail "could not mark the cygpath/PowerShell/unzip stand-ins executable; check that the temp dir is not mounted noexec"
   PATH="$shadow_path" command -v unzip >/dev/null 2>&1 &&
     fail "could not hide unzip from install.sh (still at $(PATH="$shadow_path" command -v unzip)); fix the PATH shadowing in verify_zip_extraction_failures"
 
@@ -524,7 +531,7 @@ STUB
     set -e
     if [ "$rc" -eq 0 ] || ! grep -qF "$want" "$out" || ! grep -qF "re-run" "$out"; then
       cat "$out" >&2
-      fail "install.sh with no unzip ($case_name) exited $rc without the '$want … re-run' diagnostic — fix extract() in scripts/install.sh"
+      fail "install.sh zip extraction case $case_name exited $rc without the '$want … re-run' diagnostic — fix extract() in scripts/install.sh"
     fi
     [ ! -e "$work/zip-probe/oneharness.exe" ] ||
       fail "install.sh installed a binary although extraction failed ($case_name); make extract() in scripts/install.sh abort on that failure"
@@ -537,6 +544,7 @@ STUB
     fi
   done <<CASES
 no-tools|$shadow_path||need 'unzip' (or PowerShell|no
+unzip-fails|$work/zip-bad-unzip:$stubs:$shadow_path|ok|unzip failed to extract|no
 powershell-fails|$stubs:$shadow_path|ok|PowerShell Expand-Archive failed to extract|yes
 archive-cygpath-fails|$stubs:$shadow_path|fail-zip|.zip to a Windows path|no
 archive-cygpath-empty|$stubs:$shadow_path|empty-zip|.zip to a Windows path|no

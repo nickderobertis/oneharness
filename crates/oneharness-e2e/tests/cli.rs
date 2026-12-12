@@ -45307,7 +45307,13 @@ fn a_harness_is_handed_its_own_runs_session_and_history_id_not_the_callers() {
     // harness records: they name this run, replacing whatever the caller
     // inherited from a run around it — on the buffered path and on the
     // streamed one, whose driver begins each candidate's id itself.
-    for (tag, extra) in [("buffered", None), ("streamed", Some("--stream"))] {
+    let mut variants = vec![("buffered", vec![]), ("streamed", vec!["--stream"])];
+    // `--control` under the parallel opt-in binds one controlled candidate
+    // outside any chain, and attributes it itself.
+    if cfg!(unix) {
+        variants.push(("controlled", vec!["--control", "--run-mode", "parallel"]));
+    }
+    for (tag, extra) in variants {
         let dir = hist_dir(&format!("attribution-{tag}"));
         let ds = dir.display().to_string();
         let store = session_store_dir(&format!("attribution-{tag}"));
@@ -45339,7 +45345,7 @@ fn a_harness_is_handed_its_own_runs_session_and_history_id_not_the_callers() {
             &[
                 (
                     "MOCK_STDOUT",
-                    r#"{"type":"result","result":"hi","session_id":"sess-1"}"#,
+                    r#"{"type":"result","subtype":"success","result":"hi","session_id":"sess-1"}"#,
                 ),
                 ("MOCK_ENV_FILE", &env_arg),
                 ("ONEHARNESS_RUN_ID", OUTER_RUN_ID),
@@ -45415,61 +45421,73 @@ fn a_run_without_history_or_a_session_removes_the_inherited_attribution() {
 }
 
 #[test]
-fn each_parallel_harness_is_handed_its_own_history_id() {
-    // A parallel run begins one history record per harness: each harness is
-    // handed its own record's id, never a sibling's or the caller's.
-    let dir = hist_dir("parallel-attribution");
-    let ds = dir.display().to_string();
-    let captures = session_store_dir("parallel-attribution");
+fn each_parallel_or_fallback_candidate_is_handed_its_own_history_id() {
+    // A parallel run begins one history record per harness, and a fallback
+    // chain one per candidate as it reaches it: each harness is handed its own
+    // record's id, never a sibling's or the caller's. The chain's first
+    // candidate fails on its quota, so the chain falls through to the second.
     let mock_bin = mock_bin();
     let mock = mock_bin.display();
     let harnesses = ["codex", "opencode"];
-    let mut project = String::from("harnesses = [\"codex\", \"opencode\"]\n");
-    for harness in harnesses {
-        let env_file = captures.join(format!("{harness}.json"));
-        project.push_str(&format!(
-            "[harness.{harness}]\nbin = '{mock}'\n[harness.{harness}.env]\n\
-             MOCK_STDOUT = {:?}\nMOCK_ENV_FILE = '{}'\n",
-            HISTORY_BOTH_TRACES,
-            env_file.display()
-        ));
-    }
-    let fx = ConfigFixture::new("parallel-attribution", &project, "");
-    let output = run_with_config(
-        &[
-            "run",
-            "--run-mode",
-            "parallel",
-            "--prompt",
-            "hi",
-            "--cwd",
-            &fx.cwd(),
-            "--history",
-            "--history-dir",
-            &ds,
-            "--bypass",
-            "--compact",
-        ],
-        &[("ONEHARNESS_RUN_ID", OUTER_RUN_ID)],
-        &fx.user_config(),
-    );
-    assert!(output.status.success(), "{output:?}");
-    let report = json_stdout(&output);
-    let records = materialized_history(Path::new(report["history_file"].as_str().unwrap()));
-    let mut handed = Vec::new();
-    for harness in harnesses {
-        let record = records
-            .iter()
-            .find(|record| record["harness"] == harness)
-            .unwrap_or_else(|| panic!("no record for {harness}"));
-        let env = attribution(&captures.join(format!("{harness}.json")));
-        assert_eq!(
-            env.get("ONEHARNESS_RUN_ID"),
-            Some(&record["history_id"]),
-            "{harness}: {env:?}"
+    for mode in ["parallel", "fallback"] {
+        let dir = hist_dir(&format!("{mode}-attribution"));
+        let ds = dir.display().to_string();
+        let captures = session_store_dir(&format!("{mode}-attribution"));
+        let mut project = String::from("harnesses = [\"codex\", \"opencode\"]\n");
+        for harness in harnesses {
+            let env_file = captures.join(format!("{harness}.json"));
+            let fails = mode == "fallback" && harness == "codex";
+            project.push_str(&format!(
+                "[harness.{harness}]\nbin = '{mock}'\n[harness.{harness}.env]\n\
+                 MOCK_STDOUT = {:?}\nMOCK_STDERR = '{}'\nMOCK_EXIT = '{}'\n\
+                 MOCK_ENV_FILE = '{}'\n",
+                if fails { "" } else { HISTORY_BOTH_TRACES },
+                if fails {
+                    "Error: insufficient_quota"
+                } else {
+                    ""
+                },
+                if fails { 1 } else { 0 },
+                env_file.display()
+            ));
+        }
+        let fx = ConfigFixture::new(&format!("{mode}-attribution"), &project, "");
+        let output = run_with_config(
+            &[
+                "run",
+                "--run-mode",
+                mode,
+                "--prompt",
+                "hi",
+                "--cwd",
+                &fx.cwd(),
+                "--history",
+                "--history-dir",
+                &ds,
+                "--bypass",
+                "--compact",
+            ],
+            &[("ONEHARNESS_RUN_ID", OUTER_RUN_ID)],
+            &fx.user_config(),
         );
-        handed.push(record["history_id"].clone());
+        let report = json_stdout(&output);
+        let records = materialized_history(Path::new(report["history_file"].as_str().unwrap()));
+        assert_eq!(report["results"].as_array().unwrap().len(), 2, "{mode}");
+        let mut handed = Vec::new();
+        for harness in harnesses {
+            let record = records
+                .iter()
+                .find(|record| record["harness"] == harness)
+                .unwrap_or_else(|| panic!("{mode}: no record for {harness}"));
+            let env = attribution(&captures.join(format!("{harness}.json")));
+            assert_eq!(
+                env.get("ONEHARNESS_RUN_ID"),
+                Some(&record["history_id"]),
+                "{mode} {harness}: {env:?}"
+            );
+            handed.push(record["history_id"].clone());
+        }
+        assert_ne!(handed[0], handed[1], "{mode}");
+        assert!(!handed.iter().any(|id| id == OUTER_RUN_ID), "{mode}");
     }
-    assert_ne!(handed[0], handed[1]);
-    assert!(!handed.iter().any(|id| id == OUTER_RUN_ID));
 }

@@ -146,6 +146,8 @@ fn malformed_attribution_is_recorded_as_none_and_never_grants_membership() {
     // the audit entry omits it, and a malformed membership is inside no
     // domain — not even the one it nearly names.
     let (_scratch, root, config) = initialized_domain("domain-cli-attribution");
+    let longest = "s".repeat(128);
+    let too_long = "s".repeat(129);
     let refused = read_as(
         &config,
         &[
@@ -154,6 +156,23 @@ fn malformed_attribution_is_recorded_as_none_and_never_grants_membership() {
             ("ONEHARNESS_RUN_ID", "run-1"),
         ],
     );
+    // A session name is kept up to 128 characters and omitted past them.
+    let kept = read_as(
+        &config,
+        &[
+            ("ONEHARNESS_DOMAIN", "hidden"),
+            ("ONEHARNESS_SESSION", &longest),
+        ],
+    );
+    assert!(kept.status.success(), "{kept:?}");
+    let dropped = read_as(
+        &config,
+        &[
+            ("ONEHARNESS_DOMAIN", "hidden"),
+            ("ONEHARNESS_SESSION", &too_long),
+        ],
+    );
+    assert!(dropped.status.success(), "{dropped:?}");
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(refused.stdout.is_empty());
     let permitted = read_as(
@@ -186,7 +205,9 @@ fn malformed_attribution_is_recorded_as_none_and_never_grants_membership() {
     };
     let mut inside = entry("permitted");
     inside["membership"] = "hidden".into();
-    assert_eq!(entries, [entry("refused"), inside]);
+    let mut named = inside.clone();
+    named["session"] = longest.into();
+    assert_eq!(entries, [entry("refused"), named, inside.clone(), inside]);
 }
 #[test]
 fn a_refusal_that_cannot_be_audited_is_still_refused_and_says_so() {

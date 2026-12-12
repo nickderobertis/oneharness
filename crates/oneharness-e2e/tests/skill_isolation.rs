@@ -993,19 +993,25 @@ fn a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else() 
     // the same harness variant in one live area, turn about: each later turn
     // resumes its own side's session by name. The worker's third turn finds
     // its second only if the longest copy of its transcript is the one carried
-    // (the supervisor's runs and the worker's first hold shorter ones).
+    // (the supervisor's runs and the worker's first hold shorter ones). Two
+    // earlier runs planted before it whose stores collide (a file in one, a
+    // directory of that name in the other) cannot both be carried: what
+    // cannot be copied is left behind, and the turn is not refused for it.
     world.in_area(
         r#"turn() { "$OH" run --config "$CFG" --harness claude-code:api --session "$1" --prompt "$2" --format json --timeout 240 > "$OUT/$2.json" || :; }
 turn worker worker-turn-one
 turn supervisor supervisor-turn-one
 turn worker worker-turn-two
 turn supervisor supervisor-turn-two
+h="$_ONEHARNESS_DOMAIN_LIVE/harness"
+mkdir -p "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000008/projects/-p" "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000009/projects/-p/collide-canary.jsonl"
+echo '{}' > "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000008/projects/-p/collide-canary.jsonl"
+echo '{}' > "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000009/projects/-p/collide-canary.jsonl/inner-canary.jsonl"
 turn worker worker-turn-three
+(cd "$h" && find . -type f -name '*-canary.jsonl' ! -path './claude-code-api-0199a1b2-*' > "$OUT/collided")
 for transcript in "$_ONEHARNESS_DOMAIN_LIVE"/harness/*/projects/*/*.jsonl; do
   if grep -q worker-turn-one "$transcript"; then basename "$transcript" .jsonl > "$OUT/worker-session"; fi
-done
-first=$(ls -d "$_ONEHARNESS_DOMAIN_LIVE"/harness/claude-code-api-* | head -n 1)
-cp -R "$first" "$OUT/carried-run""#,
+done"#,
     );
     let report = |prompt: &str| -> Value {
         serde_json::from_str(
@@ -1040,6 +1046,14 @@ cp -R "$first" "$OUT/carried-run""#,
             && !latest.contains("supervisor-turn-"),
         "the worker's third turn did not resume its latest transcript: {latest}"
     );
+    let collided = std::fs::read_to_string(world.path("collided")).unwrap();
+    assert!(
+        collided.lines().count() == 1
+            && collided
+                .trim_end()
+                .ends_with("/projects/-p/collide-canary.jsonl"),
+        "the third turn's run did not carry the one side of the collision it could: {collided}"
+    );
     world.assert_no_user_setup(&world.model.seen(), "", "resumed turns");
 
     // Another live area of the same domain holds none of it: resuming the
@@ -1066,10 +1080,11 @@ cp -R "$first" "$OUT/carried-run""#,
 
     // What a fresh run carries is only an earlier run of its own variant's
     // store: of what an area's agent can plant beside its runs, another
-    // variant's (`api-x`), a directory with no run id, a link to a run and a
-    // run whose store is a link, nothing reaches the new run's directory, and
-    // a run of this variant does. (The links themselves fail the turn's
-    // billing audit afterwards; what was carried is settled before spawn.)
+    // variant's (`api-x`), a directory with no run id, a link to a run, a
+    // run whose store is a link, and a link to a directory or a file inside a
+    // run's store, nothing reaches the new run's directory, and a run of this
+    // variant does. (The links themselves fail the turn's billing audit
+    // afterwards; what was carried is settled before spawn.)
     let linked = world.path("linked-run");
     std::fs::create_dir_all(linked.join("projects/-p")).unwrap();
     std::fs::write(linked.join("projects/-p/linked-canary.jsonl"), "{}\n").unwrap();
@@ -1077,6 +1092,8 @@ cp -R "$first" "$OUT/carried-run""#,
         r#"h="$_ONEHARNESS_DOMAIN_LIVE/harness"
 plant() {{ mkdir -p "$h/$1/projects/-p" && echo '{{}}' > "$h/$1/projects/-p/$2.jsonl"; }}
 plant claude-code-api-0199a1b2-0000-7000-8000-000000000001 own-canary
+ln -s '{linked}/projects/-p' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000001/projects/nested"
+ln -s '{linked}/projects/-p/linked-canary.jsonl' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000001/projects/-p/file-link-canary.jsonl"
 plant claude-code-api-x-0199a1b2-0000-7000-8000-000000000002 variant-canary
 plant claude-code-api-stray stray-canary
 ln -s '{linked}' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000003"

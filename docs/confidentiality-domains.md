@@ -446,8 +446,9 @@ turn finds the session an earlier turn started. No setting, hook or login
 comes along, and no link is followed. Transcripts are append-only, so of each
 file the longest earlier copy is taken: both sides of one conversation can run
 the same variant in one area, each resuming its own session, and a side's
-latest turn is never lost to a stale copy the other side carried. A Codex run
-inherits nothing. A run in another live area, of the same domain or another,
+latest turn is never lost to a stale copy the other side carried. Carrying
+is best-effort: a file that cannot be read or copied is left behind and the
+run goes on. A Codex run inherits nothing. A run in another live area, of the same domain or another,
 sees none of it; resuming a session it does not hold ends
 `session_not_found`, never `billing` (the harness refuses before it answers
 the billing gate, so no prompt was sent). The

@@ -209,40 +209,45 @@ pub(crate) fn copy_skills(
 /// in one area, and a side's own latest turn is never lost to a stale copy the
 /// other side carried. A link, in a run's directory or beneath its store, is
 /// skipped rather than followed.
-fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) -> std::io::Result<()> {
+///
+/// Inheriting is best-effort: what cannot be read or copied is left behind,
+/// so a resume of that session ends `session_not_found`, which is what it is,
+/// and the run itself is never refused for it.
+fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     const STORE: &str = "projects";
-    fn longest(
-        dir: &Path,
-        at: &Path,
-        found: &mut BTreeMap<PathBuf, (u64, PathBuf)>,
-    ) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
+    fn longest(dir: &Path, at: &Path, found: &mut BTreeMap<PathBuf, (u64, PathBuf)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let relative = at.join(entry.file_name());
             if kind.is_dir() {
-                longest(&entry.path(), &relative, found)?;
-            } else if kind.is_file() {
-                let length = entry.metadata()?.len();
+                longest(&entry.path(), &relative, found);
+            } else if let (true, Ok(meta)) = (kind.is_file(), entry.metadata()) {
+                let length = meta.len();
                 if found.get(&relative).is_none_or(|(held, _)| length > *held) {
                     found.insert(relative, (length, entry.path()));
                 }
             }
         }
-        Ok(())
     }
     if harness != "claude-code" {
-        return Ok(());
+        return;
     }
     let (Some(parent), Some(own)) = (config.parent(), config.file_name()) else {
-        return Ok(());
+        return;
+    };
+    let Ok(siblings) = std::fs::read_dir(parent) else {
+        return;
     };
     let prefix = format!("{harness}-{name}-");
     let mut found = BTreeMap::new();
-    for entry in std::fs::read_dir(parent)? {
-        let entry = entry?;
+    for entry in siblings.flatten() {
         let file_name = entry.file_name();
         let sibling = file_name
             .to_str()
@@ -251,21 +256,22 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) -> std:
         let store = entry.path().join(STORE);
         if sibling
             && file_name != own
-            && entry.file_type()?.is_dir()
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
             && std::fs::symlink_metadata(&store).is_ok_and(|meta| meta.is_dir())
         {
-            longest(&store, Path::new(""), &mut found)?;
+            longest(&store, Path::new(""), &mut found);
         }
     }
     let into = config.join(STORE);
     for (relative, (_, from)) in found {
         let to = into.join(relative);
-        if let Some(dir) = to.parent() {
-            std::fs::create_dir_all(dir)?;
+        let made = to
+            .parent()
+            .is_none_or(|dir| std::fs::create_dir_all(dir).is_ok());
+        if made && std::fs::copy(from, &to).is_err() {
+            let _ = std::fs::remove_file(&to);
         }
-        std::fs::copy(from, to)?;
     }
-    Ok(())
 }
 
 /// The first declared skill that is not a directory this process can read, so
@@ -426,7 +432,7 @@ pub(crate) fn prepare_in(
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
     copy_skills(domain, &config).map_err(|_| BillingFailure)?;
-    inherit_sessions(&config, harness, name).map_err(|_| BillingFailure)?;
+    inherit_sessions(&config, harness, name);
     let mut env = sealed_environment(live).map_err(|_| BillingFailure)?;
     if harness == "claude-code" {
         env.push((
@@ -848,7 +854,7 @@ mod tests {
 
         let fresh = harness.join(format!("claude-code-api-{}", id()));
         fs::create_dir_all(&fresh).unwrap();
-        inherit_sessions(&fresh, "claude-code", "api").unwrap();
+        inherit_sessions(&fresh, "claude-code", "api");
 
         let store = fresh.join("projects/-work");
         assert_eq!(
@@ -883,7 +889,7 @@ mod tests {
         fs::write(earlier.join("sessions/rollout.jsonl"), "{}\n").unwrap();
         let plain = harness.join(format!("codex-api-{}", id()));
         fs::create_dir_all(&plain).unwrap();
-        inherit_sessions(&plain, "codex", "api").unwrap();
+        inherit_sessions(&plain, "codex", "api");
         assert_eq!(fs::read_dir(&plain).unwrap().count(), 0);
     }
 }

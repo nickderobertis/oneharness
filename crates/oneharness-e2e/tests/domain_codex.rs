@@ -183,8 +183,13 @@ LLVM_PROFILE_FILE = '{profile}'
     /// A sealed run works only from inside a live area of its domain, so it
     /// runs in the `work` directory of the area `domain exec` opens (and
     /// removes once the run exits). Its own environment is set after exec's,
-    /// through `env`, so what exec scrubs or relocates (`OPENAI_BASE_URL`,
-    /// `TMPDIR`, ...) still reaches the run exactly as the journey names it.
+    /// by sourcing a file of assignments, so what exec scrubs or relocates
+    /// (`OPENAI_BASE_URL`, `TMPDIR`, ...) still reaches the run exactly as the
+    /// journey names it. The values travel in that file rather than on `sh`'s
+    /// command line because on Windows Git Bash re-parses its command line
+    /// itself, braces and quotes included: there the JSON values of
+    /// `a_login_with_emptied_tokens_still_bills_its_key` left `env` with no
+    /// command, so it printed the environment and no run started.
     fn run(&self, check: &KeyCheck, envs: &[(&str, &str)], extra: &[&str]) -> Output {
         let tmp = format!("TMPDIR={}", self.path("tmp").display());
         let execs = format!("MOCK_CODEX_EXEC_COUNT={}", self.path("execs").display());
@@ -196,6 +201,17 @@ LLVM_PROFILE_FILE = '{profile}'
         let turn = format!("MOCK_STDOUT={TURN}");
         let mut assignments = vec![tmp, url, execs, logins, turn];
         assignments.extend(envs.iter().map(|(key, value)| format!("{key}={value}")));
+        let sourced: String = assignments
+            .iter()
+            .map(|assignment| {
+                let (key, value) = assignment.split_once('=').unwrap();
+                format!("{key}='{}'\n", value.replace('\'', r"'\''"))
+            })
+            .collect();
+        // Its own scratch, outside the world a journey watches for changes.
+        let scratch = ScratchDir::new("domain-codex-run-env").unwrap();
+        let file = scratch.join("run.env");
+        std::fs::write(&file, sourced).unwrap();
         self.cli()
             .args(["domain", "exec", "sealed", "--config"])
             .arg(self.config())
@@ -203,11 +219,12 @@ LLVM_PROFILE_FILE = '{profile}'
                 "--",
                 "sh",
                 "-c",
-                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && set -a && . "$1" && set +a && shift && exec "$@""#,
                 "sh",
-                "env",
             ])
-            .args(&assignments)
+            // `.` searches PATH for a name without a `/`, which a Windows
+            // path spelled with `\` is.
+            .arg(file.to_string_lossy().replace('\\', "/"))
             .arg(binary("oneharness"))
             .args(["run", "--config"])
             .arg(self.config())

@@ -64,8 +64,18 @@ unsafe impl Send for OwnerOnly {}
 // SAFETY: as for `Send`: nothing behind the pointers is ever mutated.
 unsafe impl Sync for OwnerOnly {}
 
-fn wide(text: &OsStr) -> Vec<u16> {
-    text.encode_wide().chain(std::iter::once(0)).collect()
+/// `text` NUL-terminated for a Windows API, which would read a NUL inside it
+/// as its end and act on the prefix: refused instead.
+fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
+    let mut units: Vec<u16> = text.encode_wide().collect();
+    if units.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a path holds a NUL character",
+        ));
+    }
+    units.push(0);
+    Ok(units)
 }
 
 /// Frees a `LocalAlloc`ed block (an SDDL conversion's or a security query's
@@ -156,7 +166,7 @@ fn current_user() -> io::Result<String> {
 /// A self-relative security descriptor built from `sddl`, leaked for the
 /// process's lifetime.
 fn descriptor(sddl: &str) -> io::Result<PSECURITY_DESCRIPTOR> {
-    let text = wide(OsStr::new(sddl));
+    let text = wide(OsStr::new(sddl))?;
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: `text` is NUL-terminated; `descriptor` is a valid out pointer;
     // the size out pointer may be null.
@@ -224,7 +234,7 @@ fn owner_only() -> io::Result<&'static OwnerOnly> {
 /// `AlreadyExists` error where something is already there.
 pub(super) fn create_file(path: &Path) -> io::Result<()> {
     let attributes = &owner_only()?.file;
-    let path = wide(path.as_os_str());
+    let path = wide(path.as_os_str())?;
     // SAFETY: `path` is NUL-terminated and `attributes` points at a valid
     // SECURITY_ATTRIBUTES whose descriptor lives for the process; the access
     // asked for (attributes only) suffices to create the file.
@@ -250,7 +260,7 @@ pub(super) fn create_file(path: &Path) -> io::Result<()> {
 /// Create the directory `path`, owner-only from the moment it exists.
 pub(super) fn create_dir(path: &Path) -> io::Result<()> {
     let attributes = &owner_only()?.directory;
-    let path = wide(path.as_os_str());
+    let path = wide(path.as_os_str())?;
     // SAFETY: `path` is NUL-terminated and `attributes` points at a valid
     // SECURITY_ATTRIBUTES whose descriptor lives for the process.
     if unsafe { CreateDirectoryW(path.as_ptr(), attributes) } == 0 {
@@ -269,7 +279,7 @@ pub(super) fn restrict(path: &Path) -> io::Result<()> {
     } else {
         &owner_only.file
     };
-    let path = wide(path.as_os_str());
+    let path = wide(path.as_os_str())?;
     // SAFETY: `path` is NUL-terminated and the descriptor is a valid
     // self-relative descriptor that lives for the process.
     if unsafe {
@@ -331,7 +341,7 @@ pub(super) fn foreign_grantee(path: &Path) -> io::Result<Option<String>> {
     let owner_only = owner_only()?;
     let mut allowed: Vec<Local> = Vec::new();
     for sid in [owner_only.user.as_str(), SYSTEM_SID] {
-        let text = wide(OsStr::new(sid));
+        let text = wide(OsStr::new(sid))?;
         let mut parsed: PSID = std::ptr::null_mut();
         // SAFETY: `text` is NUL-terminated; `parsed` is a valid out pointer.
         if unsafe { ConvertStringSidToSidW(text.as_ptr(), &mut parsed) } == 0 {
@@ -339,7 +349,7 @@ pub(super) fn foreign_grantee(path: &Path) -> io::Result<Option<String>> {
         }
         allowed.push(Local(parsed));
     }
-    let wide_path = wide(path.as_os_str());
+    let wide_path = wide(path.as_os_str())?;
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: the path is NUL-terminated; only the DACL is asked for, and
@@ -418,6 +428,22 @@ mod tests {
         let inherited = dir.join("inherited");
         std::fs::write(&inherited, "x").unwrap();
         assert_eq!(foreign_grantee(&inherited).unwrap(), None);
+    }
+
+    #[test]
+    fn a_path_holding_a_nul_is_refused_and_its_prefix_left_uncreated() {
+        let scratch = crate::io::scratch::ScratchDir::new("owner-only-nul").unwrap();
+        let prefix = scratch.join("prefix");
+        let held = std::path::PathBuf::from(format!("{}\0suffix", prefix.display()));
+        assert_eq!(
+            create_dir(&held).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            create_file(&held).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(!prefix.exists());
     }
 
     #[test]

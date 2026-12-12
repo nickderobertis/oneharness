@@ -994,6 +994,42 @@ mod tests {
         .unwrap();
         Domain::new("private".into(), declaration).unwrap()
     }
+    /// A refusal is the audit log's alone: it needs no key, records who was
+    /// refused, and is never written for another domain's reference.
+    #[test]
+    fn a_refused_read_is_audited_without_a_key() {
+        let scratch = ScratchDir::new("domain-refusal").unwrap();
+        let domain = domain(&scratch);
+        fs::create_dir(scratch.join("sealed")).unwrap();
+        let reader = AuditReader::new("reader-verb", |name| match name {
+            MEMBERSHIP_ENV => Some("other".into()),
+            SESSION_ENV => Some("\u{7}".into()),
+            RUN_ID_ENV => Some("0198f0d0-7b31-7000-8000-000000000001".into()),
+            _ => None,
+        });
+        assert!(!reader.inside(&domain));
+        let foreign: SealedRef = "other:history/id".parse().unwrap();
+        assert!(matches!(
+            domain.refuse_read(&foreign, &reader),
+            Err(DomainError::Invalid)
+        ));
+        let reference: SealedRef = "private:history/id".parse().unwrap();
+        domain.refuse_read(&reference, &reader).unwrap();
+        assert!(!scratch.join("key").exists());
+        let entry: serde_json::Value = serde_json::from_str(
+            fs::read_to_string(scratch.join("sealed/audit.jsonl"))
+                .unwrap()
+                .trim(),
+        )
+        .unwrap();
+        assert_eq!(entry["outcome"], "refused");
+        assert_eq!(entry["membership"], "other");
+        assert_eq!(entry["reader"], "reader-verb");
+        assert_eq!(entry["run_id"], "0198f0d0-7b31-7000-8000-000000000001");
+        // A session that is no session name attributes nothing.
+        assert!(entry.get("session").is_none(), "{entry}");
+    }
+
     #[test]
     fn public_domain_boundaries_reject_malformed_identity_and_references() {
         let scratch = ScratchDir::new("domain-validation").unwrap();

@@ -508,6 +508,102 @@ fn guard_denies_a_call_naming_another_domain_and_allows_the_domains_own() {
 }
 
 /// The `Read` and `Edit` denies Claude Code's settings carry for `path`.
+/// The tool calls that step into `domain` without naming any of its paths:
+/// setting its membership variable (as a command prefix, through `env`, and
+/// through `export`), entering it with `domain exec`, and decrypting it with
+/// `history show --domain`.
+fn stepping_into(domain: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("prefix", format!("ONEHARNESS_DOMAIN={domain} ls")),
+        ("env", format!("env ONEHARNESS_DOMAIN={domain} ls")),
+        ("export", format!("export ONEHARNESS_DOMAIN={domain} && ls")),
+        (
+            "domain exec",
+            format!("oneharness domain exec {domain} -- ls"),
+        ),
+        (
+            "history show",
+            format!("oneharness history show --domain {domain} {RECORD}"),
+        ),
+    ]
+}
+
+/// A history id a decrypting read names.
+const RECORD: &str = "0198f0d0-7b31-7000-8000-000000000001";
+
+#[test]
+fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
+    let world = World::new("enter");
+    for format in ["claude-code", "codex"] {
+        let asked = |own: Option<&str>, command: &str| {
+            denied(
+                &world.guard("oneharness.toml", format, own, &shell_call(command)),
+                &world,
+            )
+        };
+        // From outside every domain, each way into either domain is denied;
+        // from inside alpha, alpha's are allowed and beta's still denied.
+        for (how, command) in stepping_into("alpha") {
+            assert!(asked(None, &command), "{format} outside, {how}: {command}");
+            assert!(
+                !asked(Some("alpha"), &command),
+                "{format} inside alpha, {how}: {command}"
+            );
+            assert!(
+                asked(Some("beta"), &command),
+                "{format} inside beta, {how}: {command}"
+            );
+        }
+        for (how, command) in stepping_into("beta") {
+            assert!(asked(None, &command), "{format} outside, {how}: {command}");
+            assert!(
+                asked(Some("alpha"), &command),
+                "{format} inside alpha, {how}: {command}"
+            );
+            assert!(
+                !asked(Some("beta"), &command),
+                "{format} inside beta, {how}: {command}"
+            );
+        }
+        // Spelled otherwise: quoted, as one `--domain=` word, through a path
+        // to the executable and past an option, or substituted, it is the
+        // same step. A value the guard cannot know without running the shell
+        // could be any domain, so it is denied too.
+        for command in [
+            "ONEHARNESS_DOMAIN='beta' ls",
+            "FOO=1 ONEHARNESS_DOMAIN=\"beta\" ls",
+            "declare -x ONEHARNESS_DOMAIN=beta; ls",
+            ": ${ONEHARNESS_DOMAIN:=beta}; ls",
+            "/usr/local/bin/oneharness domain exec --config ./o.toml beta -- ls",
+            "echo $(oneharness history show --domain=beta 1)",
+            "cd /tmp && oneharness history show 1 --domain \"beta\" | head",
+            "ONEHARNESS_DOMAIN=$TARGET ls",
+            "oneharness domain exec \"$TARGET\" -- ls",
+        ] {
+            assert!(asked(Some("alpha"), command), "{format}: {command}");
+        }
+        // A call naming no domain is left as it was: other variables, verbs
+        // that enter nothing, a domain-free history read, leaving every
+        // domain, and a value naming no declared domain.
+        for command in [
+            "env FOO=1 ls",
+            "export PATH=/usr/bin:$PATH",
+            "ONEHARNESS_DOMAIN_FILES=x ls",
+            &format!("oneharness history show {RECORD}"),
+            "oneharness domain show beta",
+            "oneharness domain exec --help",
+            "ONEHARNESS_DOMAIN= ls",
+            "ONEHARNESS_DOMAIN=gamma ls",
+        ] {
+            assert!(!asked(None, command), "{format} outside: {command}");
+            assert!(
+                !asked(Some("alpha"), command),
+                "{format} in alpha: {command}"
+            );
+        }
+    }
+}
+
 fn claude_denies(path: &str) -> Vec<String> {
     let rooted = format!("//{}", path.trim_start_matches('/'));
     ["Read", "Edit"]

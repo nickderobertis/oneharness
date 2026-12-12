@@ -853,11 +853,37 @@ mod tests {
             .unwrap();
             let linked_run = harness.join(format!("claude-code-api-{}", id()));
             std::os::unix::fs::symlink(&first, linked_run).unwrap();
+            // A file and a directory of an earlier run's store this process
+            // cannot read are left behind, and the rest is still carried.
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(second.join("projects/-work/locked.jsonl"), "{}\n").unwrap();
+            fs::create_dir_all(second.join("projects/locked-dir")).unwrap();
+            fs::write(second.join("projects/locked-dir/inner.jsonl"), "{}\n").unwrap();
+            for locked in ["projects/-work/locked.jsonl", "projects/locked-dir"] {
+                fs::set_permissions(second.join(locked), fs::Permissions::from_mode(0o000))
+                    .unwrap();
+            }
         }
 
         let fresh = harness.join(format!("claude-code-api-{}", id()));
         fs::create_dir_all(&fresh).unwrap();
         inherit_sessions(&fresh, "claude-code", "api");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // A privileged runner reads through any mode, so the skip is not
+            // what keeps the locked entries out there; drop what it carried.
+            let privileged = fs::read(second.join("projects/-work/locked.jsonl")).is_ok();
+            fs::set_permissions(
+                second.join("projects/locked-dir"),
+                fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+            if privileged {
+                fs::remove_file(fresh.join("projects/-work/locked.jsonl")).unwrap();
+                fs::remove_dir_all(fresh.join("projects/locked-dir")).unwrap();
+            }
+        }
 
         let store = fresh.join("projects/-work");
         assert_eq!(

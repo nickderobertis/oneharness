@@ -119,7 +119,6 @@ impl Child<'_> {
     }
 }
 
-/// The one candidate in `settings` for `harness`.
 fn candidate<'v>(settings: &'v Value, harness: &str) -> &'v Value {
     let found: Vec<&Value> = settings["candidates"]
         .as_array()
@@ -211,7 +210,7 @@ fn routing_changes_leave_answer_settings_unchanged() {
         );
     }
 
-    // A renamed identity: every table and the chain say `team` for `work`.
+    // Identity names are routing, so the projection must not see them.
     let renamed = Child::default()
         .toml()
         .replace("codex:work", "codex:team")
@@ -641,7 +640,7 @@ fn answer_settings_reports_each_candidate_s_effective_values_in_canonical_order(
         [harness.codex.variant.home]
         env = { HOME_ONLY = "1" }
     "#;
-    let settings = |args: Value, reasoning: Value, plugins: bool| {
+    let settings = |args: Value, reasoning: Value, is_codex: bool| {
         let mut settings = json!({
             "allowed_tools": [],
             "args": args,
@@ -663,7 +662,7 @@ fn answer_settings_reports_each_candidate_s_effective_values_in_canonical_order(
             "system": "inherited system",
             "tool_set": null,
         });
-        if plugins {
+        if is_codex {
             settings["apps"] = json!(false);
             settings["plugins"] = json!(false);
         }

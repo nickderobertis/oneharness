@@ -437,19 +437,20 @@ and Codex, before spawn, and nothing else (a link inside a skill is refused).
 A declared skill that is not a readable directory exits 2 before spawn.
 
 Sessions are the one thing a run inherits, and only within its live area.
-Before spawn, oneharness copies into the fresh directory the session store
-(Claude Code's `projects/`, Codex's `sessions/`) of every earlier run of the
-same harness variant in the same live area — the sibling
-`<live>/harness/<harness>-<variant>-<run id>` directories — so a `--resume` or
-`--session` turn finds the session an earlier turn started. No setting, hook
-or login comes along, and no link is followed. Transcripts are append-only, so
-of each file the longest earlier copy is taken, a `.jsonl` one cut after its
-last complete line: both sides of one conversation can run the same variant in
-one area, each resuming its own session, and a side still writing its own
-transcript loses nothing to the other's copy. A run in another live area, of
-the same domain or another, sees none of it; resuming a session it does not
-hold ends `session_not_found`, never `billing` (the harness refuses before it
-answers the billing gate, so no prompt was sent). The
+Before spawn, oneharness copies into a sealed Claude Code run's fresh
+directory the session store (`projects/`) of every earlier run of the same
+harness variant in the same live area — the sibling
+`<live>/harness/<harness>-<variant>-<run id>` directories, never another
+variant's or a directory without a run id — so a `--resume` or `--session`
+turn finds the session an earlier turn started. No setting, hook or login
+comes along, and no link is followed. Transcripts are append-only, so of each
+file the longest earlier copy is taken: both sides of one conversation can run
+the same variant in one area, each resuming its own session, and a side's
+latest turn is never lost to a stale copy the other side carried. A Codex run
+inherits nothing. A run in another live area, of the same domain or another,
+sees none of it; resuming a session it does not hold ends
+`session_not_found`, never `billing` (the harness refuses before it answers
+the billing gate, so no prompt was sent). The
 `a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else`
 `skill-isolation` journey proves it against the real Claude Code. The
 child also gets `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and

@@ -991,16 +991,21 @@ fn a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else() 
     world.model.script(&[]);
     // Both sides of one sealed conversation, a worker and a supervisor, run
     // the same harness variant in one live area, turn about: each later turn
-    // resumes its own side's session by name.
+    // resumes its own side's session by name. The worker's third turn finds
+    // its second only if the longest copy of its transcript is the one carried
+    // (the supervisor's runs and the worker's first hold shorter ones).
     world.in_area(
         r#"turn() { "$OH" run --config "$CFG" --harness claude-code:api --session "$1" --prompt "$2" --format json --timeout 240 > "$OUT/$2.json" || :; }
 turn worker worker-turn-one
 turn supervisor supervisor-turn-one
 turn worker worker-turn-two
 turn supervisor supervisor-turn-two
+turn worker worker-turn-three
 for transcript in "$_ONEHARNESS_DOMAIN_LIVE"/harness/*/projects/*/*.jsonl; do
   if grep -q worker-turn-one "$transcript"; then basename "$transcript" .jsonl > "$OUT/worker-session"; fi
-done"#,
+done
+first=$(ls -d "$_ONEHARNESS_DOMAIN_LIVE"/harness/claude-code-api-* | head -n 1)
+cp -R "$first" "$OUT/carried-run""#,
     );
     let report = |prompt: &str| -> Value {
         serde_json::from_str(
@@ -1013,6 +1018,7 @@ done"#,
         "supervisor-turn-one",
         "worker-turn-two",
         "supervisor-turn-two",
+        "worker-turn-three",
     ] {
         let report = report(prompt);
         assert_eq!(report["results"][0]["status"], "ok", "{prompt}: {report}");
@@ -1026,6 +1032,13 @@ done"#,
     assert!(
         supervisor.contains("supervisor-turn-one") && !supervisor.contains("worker-turn-"),
         "the supervisor's second turn did not resume its own session: {supervisor}"
+    );
+    let latest = request_of(&world.model, "worker-turn-three");
+    assert!(
+        latest.contains("worker-turn-one")
+            && latest.contains("worker-turn-two")
+            && !latest.contains("supervisor-turn-"),
+        "the worker's third turn did not resume its latest transcript: {latest}"
     );
     world.assert_no_user_setup(&world.model.seen(), "", "resumed turns");
 
@@ -1042,11 +1055,52 @@ done"#,
     let result = &other["results"][0];
     assert_eq!(result["status"], "nonzero", "{other}");
     assert_eq!(result["failure_kind"], "session_not_found", "{other}");
+    // The outward shape of a sealed report: the kind, never the text.
+    assert_eq!(result["stderr"], "", "{other}");
+    assert!(result["error"].is_null(), "{other}");
     assert!(
         !world.model.seen().contains("other-area-turn"),
         "another live area resumed the worker's session"
     );
     world.assert_no_user_setup(&world.model.seen(), "", "another area");
+
+    // What a fresh run carries is only an earlier run of its own variant's
+    // store: of what an area's agent can plant beside its runs, another
+    // variant's (`api-x`), a directory with no run id, a link to a run and a
+    // run whose store is a link, nothing reaches the new run's directory, and
+    // a run of this variant does. (The links themselves fail the turn's
+    // billing audit afterwards; what was carried is settled before spawn.)
+    let linked = world.path("linked-run");
+    std::fs::create_dir_all(linked.join("projects/-p")).unwrap();
+    std::fs::write(linked.join("projects/-p/linked-canary.jsonl"), "{}\n").unwrap();
+    world.in_area(&format!(
+        r#"h="$_ONEHARNESS_DOMAIN_LIVE/harness"
+plant() {{ mkdir -p "$h/$1/projects/-p" && echo '{{}}' > "$h/$1/projects/-p/$2.jsonl"; }}
+plant claude-code-api-0199a1b2-0000-7000-8000-000000000001 own-canary
+plant claude-code-api-x-0199a1b2-0000-7000-8000-000000000002 variant-canary
+plant claude-code-api-stray stray-canary
+ln -s '{linked}' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000003"
+mkdir -p "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000004"
+ln -s '{linked}/projects' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000004/projects"
+"$OH" run --config "$CFG" --harness claude-code:api --prompt planted-area-turn --format json --timeout 240 > /dev/null || :
+cd "$h" && find . -name '*-canary.jsonl' | sort > "$OUT/canaries""#,
+        linked = linked.display(),
+    ));
+    let canaries = std::fs::read_to_string(world.path("canaries")).unwrap();
+    // Every canary outside the planted directories is one the fresh run's
+    // own directory received.
+    let carried: Vec<&str> = canaries
+        .lines()
+        .filter(|path| {
+            !path.starts_with("./claude-code-api-0199a1b2-")
+                && !path.starts_with("./claude-code-api-x-")
+                && !path.starts_with("./claude-code-api-stray/")
+        })
+        .collect();
+    assert!(
+        carried.len() == 1 && carried[0].ends_with("/projects/-p/own-canary.jsonl"),
+        "a fresh run carried other than its own variant's earlier store: {canaries}"
+    );
 }
 
 #[test]

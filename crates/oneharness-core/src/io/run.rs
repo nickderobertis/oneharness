@@ -7982,6 +7982,56 @@ mod tests {
         assert!(r.error.as_deref().unwrap().contains("`Read`"));
     }
 
+    /// A resume target the harness does not hold is a missing session, sealed
+    /// or not: a sealed Claude Code that refuses it exits before it answers
+    /// the billing gate's `initialize`, and that is no billing failure. A
+    /// harness that ends with the gate unanswered without saying so, or
+    /// refuses the resume only after the gate passed, still is one.
+    #[test]
+    fn executed_result_reads_a_missing_resume_target_as_a_missing_session_never_billing() {
+        let spec = harness::by_id("claude-code").unwrap();
+        let refusal = "No conversation found with session ID: 0199a1b2-0000-7000-8000-000000000000";
+        let answered = format!(
+            "{}\n",
+            serde_json::json!({"type": "control_response", "response": {
+                "request_id": crate::domain::billing::CLAUDE_BILLING_REQUEST_ID,
+                "subtype": "success"}})
+        );
+        let classify = |stderr: &str, stdout: &str, gate: Option<&str>| {
+            let mut cap = capture(Status::Nonzero, stdout);
+            cap.exit_code = Some(1);
+            cap.stderr = stderr.into();
+            cap.error = gate.map(Into::into);
+            let r = executed_result(
+                spec,
+                "claude".into(),
+                vec!["claude".into()],
+                OutputFormat::Json,
+                &cap,
+                None,
+                1,
+                None,
+                None,
+            );
+            (r.status, r.failure_kind, r.error)
+        };
+        // Sealed: the gate never answered because the session was missing.
+        let (status, kind, error) = classify(refusal, "", Some("billing"));
+        assert_eq!(status, Status::Nonzero);
+        assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
+        assert_ne!(error.as_deref(), Some("billing"));
+        // Unsealed: no gate at all, the same refusal reads the same way.
+        let (_, kind, _) = classify(refusal, "", None);
+        assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
+        // The gate unanswered with no refusal is still billing.
+        let (_, kind, error) = classify("the harness ended", "", Some("billing"));
+        assert_eq!(kind, Some(signals::FailureKind::Billing));
+        assert_eq!(error.as_deref(), Some("billing"));
+        // A gate that answered and then failed is billing, refusal or not.
+        let (_, kind, _) = classify(refusal, &answered, Some("billing"));
+        assert_eq!(kind, Some(signals::FailureKind::Billing));
+    }
+
     #[test]
     fn executed_result_normalizes_a_partial_timeout_transcript() {
         // A timeout is still a timeout, but every complete JSONL record captured

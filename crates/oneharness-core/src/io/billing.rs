@@ -197,31 +197,22 @@ pub(crate) fn copy_skills(
     Ok(())
 }
 
-/// The directory under a harness's configuration directory that holds the
-/// sessions it can resume: Claude Code's `projects/` transcripts, Codex's
-/// `sessions/` rollouts. `None` for a harness no sealed run starts.
-fn session_store(harness: &str) -> Option<&'static str> {
-    match harness {
-        "claude-code" => Some("projects"),
-        CODEX_API_KEY_HARNESS => Some("sessions"),
-        _ => None,
-    }
-}
-
 /// Seed `config`, the fresh configuration directory of a sealed run of
 /// `harness` variant `name`, with the sessions the earlier runs of that same
 /// variant left in the same live area (`<live>/harness/<harness>-<name>-<id>`,
-/// its siblings), so a resume finds the session an earlier run started.
+/// its siblings), so a resume finds the session an earlier run started. Only
+/// Claude Code's session store, `projects/`, is carried, never a setting, hook
+/// or login; every other harness inherits nothing.
 ///
-/// Only the [`session_store`] is carried, never a setting, hook or login. A
-/// transcript is append-only, so of each file the longest copy any earlier run
-/// holds is taken, a `.jsonl` one cut after its last complete line: a run still writing its
-/// own session (the other side of a conversation) can lose nothing to a later
-/// run's copy, and never hands it a torn record. A link, in a run's directory
-/// or beneath its store, is skipped rather than followed.
+/// A transcript is append-only, so of each file the longest copy any earlier
+/// run holds is taken: both sides of one conversation can run the same variant
+/// in one area, and a side's own latest turn is never lost to a stale copy the
+/// other side carried. A link, in a run's directory or beneath its store, is
+/// skipped rather than followed.
 fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) -> std::io::Result<()> {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+    const STORE: &str = "projects";
     fn longest(
         dir: &Path,
         at: &Path,
@@ -242,14 +233,14 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) -> std:
         }
         Ok(())
     }
-    let Some(store) = session_store(harness) else {
+    if harness != "claude-code" {
         return Ok(());
-    };
+    }
     let (Some(parent), Some(own)) = (config.parent(), config.file_name()) else {
         return Ok(());
     };
     let prefix = format!("{harness}-{name}-");
-    let mut earlier: Vec<PathBuf> = Vec::new();
+    let mut found = BTreeMap::new();
     for entry in std::fs::read_dir(parent)? {
         let entry = entry?;
         let file_name = entry.file_name();
@@ -257,35 +248,22 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) -> std:
             .to_str()
             .and_then(|sibling| sibling.strip_prefix(&prefix))
             .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok());
-        if sibling && file_name != own && entry.file_type()?.is_dir() {
-            earlier.push(entry.path().join(store));
-        }
-    }
-    let mut found = BTreeMap::new();
-    for dir in earlier {
-        if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
-            longest(&dir, Path::new(""), &mut found)?;
-        }
-    }
-    let into = config.join(store);
-    for (relative, (_, from)) in found {
-        let mut bytes = std::fs::read(&from)?;
-        if from
-            .extension()
-            .is_some_and(|extension| extension == "jsonl")
+        let store = entry.path().join(STORE);
+        if sibling
+            && file_name != own
+            && entry.file_type()?.is_dir()
+            && std::fs::symlink_metadata(&store).is_ok_and(|meta| meta.is_dir())
         {
-            bytes.truncate(
-                bytes
-                    .iter()
-                    .rposition(|byte| *byte == b'\n')
-                    .map_or(0, |at| at + 1),
-            );
+            longest(&store, Path::new(""), &mut found)?;
         }
+    }
+    let into = config.join(STORE);
+    for (relative, (_, from)) in found {
         let to = into.join(relative);
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(to, bytes)?;
+        std::fs::copy(from, to)?;
     }
     Ok(())
 }
@@ -816,9 +794,9 @@ mod tests {
     }
 
     /// A fresh sealed configuration directory starts with the longest copy of
-    /// each transcript the earlier runs of its own variant hold, cut after its
-    /// last complete line, and nothing of another variant's, a non-run
-    /// directory's, or anything a link points at.
+    /// each transcript the earlier runs of its own variant hold, and nothing
+    /// of another variant's, a non-run directory's, or anything a link points
+    /// at.
     #[test]
     fn a_fresh_run_inherits_its_variants_sessions_and_nothing_else() {
         use std::fs;
@@ -830,8 +808,8 @@ mod tests {
             dir
         };
         let id = || uuid::Uuid::now_v7().to_string();
-        // The worker's first turn, and the supervisor's run that copied the
-        // worker's transcript while it was still being written.
+        // The worker's later turn, and the supervisor's run that carried the
+        // worker's transcript as its first turn left it.
         let first = run(&format!("claude-code-api-{}", id()));
         fs::write(
             first.join("projects/-work/worker.jsonl"),
@@ -844,7 +822,7 @@ mod tests {
         fs::write(second.join("projects/-work/worker.jsonl"), "{\"a\":1}\n").unwrap();
         fs::write(
             second.join("projects/-work/supervisor.jsonl"),
-            "{\"s\":1}\n{\"torn",
+            "{\"s\":1}\n",
         )
         .unwrap();
         // Another variant whose name extends this one's, and a directory
@@ -898,10 +876,14 @@ mod tests {
         );
         assert!(!fresh.join("settings.json").exists());
 
-        // A harness no sealed run starts has no store to carry.
-        let plain = harness.join(format!("goose-api-{}", id()));
+        // Only Claude Code's store is carried: another harness inherits
+        // nothing, even beside its own earlier runs.
+        let earlier = run(&format!("codex-api-{}", id()));
+        fs::create_dir_all(earlier.join("sessions")).unwrap();
+        fs::write(earlier.join("sessions/rollout.jsonl"), "{}\n").unwrap();
+        let plain = harness.join(format!("codex-api-{}", id()));
         fs::create_dir_all(&plain).unwrap();
-        inherit_sessions(&plain, "goose", "api").unwrap();
+        inherit_sessions(&plain, "codex", "api").unwrap();
         assert_eq!(fs::read_dir(&plain).unwrap().count(), 0);
     }
 }

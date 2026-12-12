@@ -89,6 +89,34 @@ impl World {
         )
     }
 
+    /// A fixture check that counts its run, then ends without answering: by
+    /// `SIGKILL` on Unix, and on Windows (which has no signals, and where
+    /// Cygwin's emulated one reaches a native parent as an ordinary exit
+    /// code) by ending its process with `STATUS_CONTROL_C_EXIT`, the status
+    /// Windows gives a console process an interrupt ends.
+    fn killed_check(&self, name: &str) -> PathBuf {
+        if cfg!(windows) {
+            self.cmd_check(name, -1_073_741_510)
+        } else {
+            self.check(name, "kill -KILL $$")
+        }
+    }
+
+    /// A native Windows fixture check: it counts its run, then ends its
+    /// process with `status`, which no shell in between can narrow.
+    fn cmd_check(&self, name: &str, status: i32) -> PathBuf {
+        let path = self.path(&format!("{name}.cmd"));
+        std::fs::write(
+            &path,
+            format!(
+                "@ECHO off\r\nECHO run>> \"{}\"\r\nEXIT {status}\r\n",
+                self.path(&format!("{name}.count")).display()
+            ),
+        )
+        .unwrap();
+        path
+    }
+
     /// How many times the fixture check `name` has run.
     fn runs(&self, name: &str) -> usize {
         std::fs::read_to_string(self.path(&format!("{name}.count")))
@@ -502,7 +530,7 @@ fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
 
     // Only a pass is cached: an identical export a cacheable check failed, or
     // gave no answer to, runs that check again and leaves the store no entry.
-    let killed = world.check("killed", "kill -KILL $$");
+    let killed = world.killed_check("killed");
     world.declare(&format!(
         "{}{}",
         table("note", "failing", &failing, "cacheable = true"),
@@ -521,6 +549,19 @@ fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
         }
     }
     assert_eq!(world.cached(), cached);
+
+    // Only Windows' system error statuses are no answer there: a check that
+    // ends with an ordinary `exit(-1)`, `0xFFFFFFFF`, answered and failed.
+    if cfg!(windows) {
+        let minus_one = world.cmd_check("minus-one", -1);
+        world.declare(&table("minus-one", "minus-one", &minus_one, ""));
+        let (code, verdict) = world.export("minus-one", &content, &[]);
+        assert_eq!(
+            (code, &verdict["checks"][0]["verdict"]),
+            (1, &json!("fail"))
+        );
+        assert_eq!(world.runs("minus-one"), 1);
+    }
 }
 
 /// A directory entry or link target that is not Unicode has no exact text to

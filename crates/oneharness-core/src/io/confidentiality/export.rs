@@ -45,7 +45,8 @@ pub enum ExportOutcome {
 pub enum CheckOutcome {
     Pass,
     Fail,
-    /// The check gave no answer: it timed out or could not be started.
+    /// The check gave no answer: it timed out, could not be started, or
+    /// ended abnormally (a signal on Unix, an NTSTATUS error on Windows).
     Error,
 }
 
@@ -177,6 +178,7 @@ impl Domain {
             let outcome = match (capture.status, capture.exit_code) {
                 (Status::Timeout, _) => CheckOutcome::Error,
                 (_, Some(0)) => CheckOutcome::Pass,
+                (_, Some(code)) if ended_abnormally(code) => CheckOutcome::Error,
                 (_, Some(_)) => CheckOutcome::Fail,
                 (_, None) => CheckOutcome::Error,
             };
@@ -291,6 +293,16 @@ impl Domain {
         }
         which::which_in(command, std::env::var_os("PATH"), &self.root).ok()
     }
+}
+
+/// Whether a check's exit code says it ended without answering. Unix reports
+/// a signal as no code at all; Windows has no signals, and a process that
+/// crashed, was interrupted or was terminated with a status reports that
+/// NTSTATUS error (`0xC0000005`, `0xC000013A`, ...) as its code. Only the
+/// system-defined error range counts, so an ordinary `exit(-1)`
+/// (`0xFFFFFFFF`) is still a failing answer.
+fn ended_abnormally(code: i32) -> bool {
+    cfg!(windows) && u32::from_ne_bytes(code.to_ne_bytes()) & 0xF000_0000 == 0xC000_0000
 }
 
 /// A check's `command` as it is spawned from the domain root. Unix reads a

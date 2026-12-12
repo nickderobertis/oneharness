@@ -582,7 +582,13 @@ Each check of the kind runs in the domain root with `ONEHARNESS_DOMAIN`,
 `ONEHARNESS_DOMAIN_ROOT` and `ONEHARNESS_EXPORT_KIND` set, and reads the
 request `{"schema_version": 1, "kind", "content", "history_ids"}` on stdin.
 Exit 0 passes and any other exit fails. A check that gives no answer, by
-passing its `timeout_secs` or by not starting at all, is an `error`.
+passing its `timeout_secs`, by not starting at all, or by ending abnormally,
+is an `error`. Ending abnormally is a signal on Unix; Windows has no signals,
+so there it is an exit status in the system NTSTATUS error range
+(`0xC0000000`–`0xCFFFFFFF`, such as a crash's `0xC0000005` or an interrupt's
+`0xC000013A`), while an ordinary `exit(-1)` still fails. A Cygwin or Git Bash
+check killed by a signal reaches oneharness as an ordinary exit code, so it
+fails.
 
 **The verdict fails closed.** A kind the domain does not declare, or declares
 with no check, fails with no check run. Any `fail` or `error` makes the verdict

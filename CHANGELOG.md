@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.38.2](https://github.com/nickderobertis/oneharness/compare/v0.38.1...v0.38.2) - 2026-12-12
+
+### Added
+
+- *(config)* report the settings that can change a run's answer, per reachable candidate ([#1741](https://github.com/nickderobertis/oneharness/pull/1741))
+
 ## [0.38.1](https://github.com/nickderobertis/oneharness/compare/v0.38.0...v0.38.1) - 2026-12-11
 
 ### Added

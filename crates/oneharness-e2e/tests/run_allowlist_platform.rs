@@ -277,10 +277,14 @@ fn a_withheld_run_level_allowlist_changes_nothing_a_run_spawns_or_writes_and_say
         );
         if let Some(platform) = withheld_platform() {
             assert!(message.contains(&format!("on {platform}")), "{message}");
-            assert!(
-                message.contains("proven on Linux and macOS only"),
-                "{message}"
-            );
+            // Where the grant is proven, as `grant::platform_withheld_reason`
+            // names it: on Windows, Codex's grant is the one exception.
+            let proven = if cfg!(windows) {
+                "proven on Linux and macOS, and for Codex on Windows"
+            } else {
+                "proven on Linux and macOS only"
+            };
+            assert!(message.contains(proven), "{message}");
         }
     }
 }

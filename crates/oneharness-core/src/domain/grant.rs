@@ -645,8 +645,18 @@ pub fn plan(id: &str, resolved: &ResolvedRules, withhold: Option<&str>) -> Grant
     let mut unmapped: Vec<&str> = Vec::new();
     let mut granted: Vec<&ExecutablePath> = Vec::new();
     for rule in rules {
+        // A granted executable becomes its one validated path token, never a
+        // re-split of the rule's text: `exec_policy_pattern` reads POSIX
+        // shell words, where a Windows path's `\` is an escape and vanishes.
         let tokens = match (rule.kind(), read_only) {
-            (RuleKind::Executable { path, .. }, true) => Ok(ExecPolicyPattern::executable(path)),
+            (RuleKind::Executable { path, .. }, true)
+            | (
+                RuleKind::Executable {
+                    path,
+                    arguments: Arguments::Any,
+                },
+                false,
+            ) => Ok(ExecPolicyPattern::executable(path)),
             _ => exec_policy_pattern(&rule.resolved()),
         };
         match tokens {
@@ -913,6 +923,30 @@ mod tests {
         assert!(diagnostics[0].message.contains("`Bash($TOOL)`, `Edit`"));
         assert!(diagnostics[0].message.contains("the rest were"));
         assert_eq!(p.statement(), None);
+    }
+
+    #[test]
+    fn codex_allow_rule_keeps_the_granted_path_whole_in_every_mode() {
+        // On Windows the path carries `\` separators, which a POSIX re-split
+        // of the rule would drop; the rule must name the path as granted.
+        let path = if cfg!(windows) {
+            r"C:\Users\RUNNER~1\bin/granted"
+        } else {
+            "/opt/bin/granted"
+        };
+        let escaped = path.replace('\\', "\\\\");
+        let rule = format!("Bash({path}:*)");
+        for mode in [PermissionMode::ReadOnly, PermissionMode::Default] {
+            let p = plan(CODEX, &rules(&[&rule], mode), None);
+            let text = p.codex().unwrap().rules();
+            assert!(
+                text.contains(&format!(
+                    "prefix_rule(pattern=[\"{escaped}\"], decision=\"allow\")"
+                )),
+                "{mode:?}: {text}"
+            );
+            assert!(p.statement().unwrap().contains(&format!("`{path}`")));
+        }
     }
 
     #[test]

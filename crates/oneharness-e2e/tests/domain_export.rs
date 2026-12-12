@@ -246,7 +246,7 @@ done
 [ "$(pwd -P)" = "$(cd '{root}' && pwd -P)" ] || exit 5"#,
             // The root as the domain resolves it, which a temp directory
             // reached through a link (macOS's `/var`) is not spelled as.
-            root = world.root().canonicalize().unwrap().display()
+            root = oneharness_e2e::resolved(&world.root()).display()
         ),
     );
     let declared = std::fs::read_to_string(world.config()).unwrap();

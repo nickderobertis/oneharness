@@ -159,6 +159,11 @@ LLVM_PROFILE_FILE = '{profile}'
         self.path("root")
     }
 
+    /// The live areas' parent, spelled as a run names it.
+    fn live(&self) -> PathBuf {
+        oneharness_e2e::resolved(&self.root()).join("live")
+    }
+
     /// The built CLI with no ambient oneharness, mock, OpenAI key or Codex
     /// home: every key a journey bills is one it names.
     fn cli(&self) -> Command {
@@ -291,8 +296,7 @@ fn a_sealed_codex_turn_runs_only_on_a_logged_in_and_checked_api_key() {
     )
     .unwrap();
     let home = taken["home"].as_str().unwrap();
-    let live = world.root().canonicalize().unwrap().join("live");
-    assert!(home.starts_with(live.to_str().unwrap()), "{home}");
+    assert!(home.starts_with(world.live().to_str().unwrap()), "{home}");
     let auth: Value =
         serde_json::from_str(taken["entries"]["auth.json"]["file"].as_str().unwrap()).unwrap();
     assert_eq!(auth["auth_mode"], "apikey");
@@ -788,12 +792,11 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
     assert_eq!(call["denied"], true, "the sealed guard never ran: {call}");
     let env: Value =
         serde_json::from_str(&std::fs::read_to_string(world.path("env.json")).unwrap()).unwrap();
-    let live = world.root().canonicalize().unwrap().join("live");
     assert!(
         env["CODEX_HOME"]
             .as_str()
             .unwrap()
-            .starts_with(live.to_str().unwrap()),
+            .starts_with(world.live().to_str().unwrap()),
         "{env}"
     );
     assert!(std::fs::read_to_string(&frames)

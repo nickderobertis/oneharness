@@ -950,7 +950,7 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     assert!(argv.lines().any(|arg| arg == "exec"), "{argv}");
     let taken = std::fs::read_to_string(&snapshot).unwrap();
     let home: Value = serde_json::from_str(taken.lines().last().unwrap()).unwrap();
-    let alpha_root = world.path("alpha").canonicalize().unwrap();
+    let alpha_root = oneharness_e2e::resolved(&world.path("alpha"));
     let overlay = home["home"].as_str().unwrap();
     assert!(
         overlay.starts_with(alpha_root.to_str().unwrap()) && overlay.contains("run-overlay"),

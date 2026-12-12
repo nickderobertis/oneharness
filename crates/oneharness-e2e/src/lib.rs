@@ -145,3 +145,23 @@ pub fn symlink(target: impl AsRef<std::path::Path>, link: &std::path::Path) {
         }
     }
 }
+
+/// `path` spelled the way a domain spells its root and everything under it:
+/// canonicalized (macOS's `/var` and `/tmp` resolved through their links) and,
+/// on a Windows drive path, without the `\\?\` prefix `canonicalize` adds,
+/// which a child's environment and a harness's rules never carry.
+///
+/// # Panics
+///
+/// When `path` does not exist.
+#[must_use]
+pub fn resolved(path: &std::path::Path) -> std::path::PathBuf {
+    let canonical = path.canonicalize().unwrap();
+    match canonical
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+    {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
+        _ => canonical,
+    }
+}

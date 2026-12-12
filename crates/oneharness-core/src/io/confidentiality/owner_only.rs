@@ -11,9 +11,10 @@
 //! protects nothing from a process that already holds it. No other account,
 //! the `Administrators` group included, is granted anything.
 //!
-//! A domain key file is held to the same bar: one whose DACL grants any other
-//! account, or that has no DACL at all (which grants everyone), is refused,
-//! naming that account.
+//! A domain key file is held to the same bar: one owned by another account,
+//! whose DACL inherits its folder's entries, grants any other account, or is
+//! absent (which grants everyone) is refused, naming why — what a Unix key's
+//! own 0600 mode, readable only by its owner, states there.
 
 use std::ffi::{c_void, OsStr};
 use std::io;
@@ -28,10 +29,10 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetAce, GetTokenInformation, LookupAccountSidW, SetFileSecurityW, TokenUser,
-    ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
+    EqualSid, GetAce, GetSecurityDescriptorControl, GetTokenInformation, LookupAccountSidW,
+    SetFileSecurityW, TokenUser, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES,
@@ -333,6 +334,65 @@ unsafe fn account(sid: PSID) -> io::Result<String> {
     })
 }
 
+/// Why the key file `path` is not the current user's alone, as the refusal
+/// names it: an owner other than that user (who can rewrite its DACL), the
+/// first other account it grants ([`foreign_grantee`]), or a DACL that is not
+/// protected (it takes whatever its folder grants). `None` for a key only the
+/// current user and `SYSTEM` can reach.
+pub(super) fn key_exposure(path: &Path) -> io::Result<Option<String>> {
+    let owner_only = owner_only()?;
+    let user = wide(OsStr::new(&owner_only.user))?;
+    let mut user_sid: PSID = std::ptr::null_mut();
+    // SAFETY: `user` is NUL-terminated; `user_sid` is a valid out pointer.
+    if unsafe { ConvertStringSidToSidW(user.as_ptr(), &mut user_sid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let user_sid = Local(user_sid);
+    let wide_path = wide(path.as_os_str())?;
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: the path is NUL-terminated; the owner and DACL are asked for,
+    // and `owner` and `descriptor` are valid out pointers.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide_path.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let _free = Local(descriptor);
+    // SAFETY: both SIDs are valid: the owner points into `descriptor`, alive
+    // until `_free`, and the user's was parsed above.
+    if owner.is_null() || unsafe { EqualSid(owner, user_sid.0) } == 0 {
+        let named = if owner.is_null() {
+            "no account".to_string()
+        } else {
+            // SAFETY: a non-null owner is a valid SID inside `descriptor`.
+            unsafe { account(owner) }?
+        };
+        return Ok(Some(format!("its owner {named}, who can rewrite its DACL")));
+    }
+    if let Some(granted) = foreign_grantee(path)? {
+        return Ok(Some(granted));
+    }
+    let (mut control, mut revision) = (0u16, 0u32);
+    // SAFETY: `descriptor` is the valid descriptor just returned; both out
+    // pointers are valid.
+    if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((control & SE_DACL_PROTECTED == 0)
+        .then(|| "whatever its folder grants (its DACL is inherited, not protected)".into()))
+}
+
 /// The first account other than the current user and `SYSTEM` that `path`'s
 /// DACL grants anything to, named as [`account`] names it; `Everyone` for a
 /// file with no DACL, which grants everyone everything. `None` for an
@@ -463,6 +523,47 @@ mod tests {
         assert!(named.contains("S-1-5-32-545"), "{named}");
         restrict(&file).unwrap();
         assert_eq!(foreign_grantee(&file).unwrap(), None);
+    }
+
+    #[test]
+    fn a_key_inheriting_its_folders_entries_or_owned_by_another_account_is_named() {
+        let scratch = crate::io::scratch::ScratchDir::new("owner-only-key").unwrap();
+        let key = scratch.join("key");
+        std::fs::write(&key, "x").unwrap();
+        restrict(&key).unwrap();
+        assert_eq!(key_exposure(&key).unwrap(), None);
+        let icacls = |args: &[&str]| {
+            std::process::Command::new("icacls")
+                .arg(&key)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        // Inheritance back on: still no foreign entry of its own, but no
+        // longer the file's alone to decide.
+        let inherited = icacls(&["/inheritance:e"]);
+        assert!(inherited.status.success(), "{inherited:?}");
+        let named = key_exposure(&key).unwrap().expect("an inherited DACL");
+        assert!(named.contains("inherited, not protected"), "{named}");
+        restrict(&key).unwrap();
+        assert_eq!(key_exposure(&key).unwrap(), None);
+        // Handing the key to `Administrators` takes an elevated token, which
+        // the hosted runner has; elsewhere that half cannot be set up.
+        let handed = icacls(&["/setowner", "*S-1-5-32-544"]);
+        if !handed.status.success() {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "the hosted runner could not hand the key over: {handed:?}"
+            );
+            return;
+        }
+        let named = key_exposure(&key).unwrap().expect("a foreign owner");
+        assert!(
+            named.contains("its owner") && named.contains("S-1-5-32-544"),
+            "{named}"
+        );
+        restrict(&key).unwrap();
+        assert_eq!(key_exposure(&key).unwrap(), None);
     }
 
     #[test]

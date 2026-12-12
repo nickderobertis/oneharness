@@ -406,9 +406,12 @@ typographic quote, and the string runners `cmd`, `powershell`, `pwsh`,
 each live area, the store, shared files, a created key file and a run
 overlay's root — Windows sets a protected DACL (not inherited from the
 parent) granting only the current user, and SYSTEM, the OS itself, which a
-Unix mode never excludes either. A key file whose DACL grants any other
-account is refused, naming the account. Make a hand-written key file
-owner-only with `icacls <key> /inheritance:r /grant:r "%USERNAME%:F"`.
+Unix mode never excludes either. A key file is refused, naming why, when
+another account owns it, its DACL inherits its folder's entries, or it
+grants any other account — what a Unix key's own 0600 mode, readable only by
+its owner, states. Make a hand-written key file owner-only with
+`icacls <key> /setowner "%USERNAME%"` then
+`icacls <key> /inheritance:r /grant:r "%USERNAME%:F"`.
 
 **Guard spellings.** On Windows a protected path matches in any letter case,
 with `\` or `/` and any run of them, and spelled from the home as `~`,

@@ -554,12 +554,12 @@ impl Domain {
         }
         visit(&self.store()?, live.path(), live.path(), reference)
     }
-    /// The account other than its owner that this domain's key file grants
-    /// access to, named (`DOMAIN\name (S-…)`) — the reason [`Domain::store`]
-    /// refuses a key file on Windows whose DACL is not owner-only. `None` for
-    /// a keyring key, a key file that grants no other account, one that
-    /// cannot be read, and on every other platform, where the refusal is the
-    /// file's mode.
+    /// Why this domain's key file is not its reader's alone on Windows — the
+    /// account other than the current user that owns it or that its DACL
+    /// grants, named (`DOMAIN\name (S-…)`), or an inherited DACL — the reason
+    /// [`Domain::store`] refuses it. `None` for a keyring key, a key file only
+    /// its owner can reach, one that cannot be read, and on every other
+    /// platform, where the refusal is the file's mode.
     #[must_use]
     pub fn key_file_exposure(&self) -> Option<String> {
         #[cfg(windows)]
@@ -567,7 +567,7 @@ impl Domain {
             if matches!(self.declaration.key, DomainKeyDeclaration::Keyring { .. }) {
                 return None;
             }
-            owner_only::foreign_grantee(&self.key_path().ok()?)
+            owner_only::key_exposure(&self.key_path().ok()?)
                 .ok()
                 .flatten()
         }
@@ -599,7 +599,7 @@ impl Domain {
                     }
                 }
                 #[cfg(windows)]
-                if !matches!(owner_only::foreign_grantee(&path), Ok(None)) {
+                if !matches!(owner_only::key_exposure(&path), Ok(None)) {
                     return Err(DomainError::Key);
                 }
                 // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.

@@ -35,13 +35,23 @@ impl World {
         };
         std::fs::create_dir_all(world.path("tmp")).unwrap();
         // The check reads the shared file where its export says it is, and
-        // passes whatever it finds: every run of it is logged.
+        // passes whatever it finds: every run of it is logged. On Windows it
+        // reads through `cmd`'s `type`, which honours the file's DACL: MSYS
+        // `cat` opens with backup intent, which an administrator's token (a
+        // hosted runner's) lets past an entry denying it the file's data.
+        // Path conversion is off for that one call, so `cmd` gets `/c` as
+        // written whether or not the check inherits `MSYS_NO_PATHCONV`.
+        let read = if cfg!(windows) {
+            r#"MSYS_NO_PATHCONV=1 cmd /d /c type "$(cygpath -w "$ONEHARNESS_DOMAIN_FILES/terms.yaml")""#
+        } else {
+            r#"cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#
+        };
         let check = world.script(
             "check",
             &format!(
                 r#"cat > /dev/null
 printf 'run ' >> '{runs}'
-{{ cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml" 2>/dev/null || printf 'unreadable'; }} | tr -d '\n' >> '{runs}'
+{{ {read} 2>/dev/null || printf 'unreadable'; }} | tr -d '\r\n' >> '{runs}'
 echo >> '{runs}'
 exit 0"#,
                 runs = world.path("runs").display(),
@@ -702,6 +712,9 @@ mod windows_acl {
     const PROBE: &str = "OH_ACL_PROBE_REPORT";
     const PROBE_WRITES: &str = "OH_ACL_PROBE_WRITES";
     const CANARY: &str = "WINDOWS-ACL-SHARED-CANARY";
+    /// An object type GUID for the object ACE the key is loosened with (the
+    /// directory schema's `user` class; a file's DACL gives it no meaning).
+    const OBJECT_TYPE: &str = "bf967aba-0de6-11d0-a285-00aa003049e2";
     /// `BUILTIN\Users`, granted to the key to loosen it.
     const USERS: &str = "S-1-5-32-545";
     /// `BUILTIN\Administrators`, an account an elevated token can hand a file to.
@@ -1053,11 +1066,13 @@ mod windows_acl {
         // A key with no DACL at all grants everyone everything, and one
         // granting through an ACE type no file needs (an object ACE, here to
         // `BUILTIN\Users`) cannot be placed: each is refused, naming why,
-        // and opens the domain again once restricted.
+        // and opens the domain again once restricted. The object ACE names
+        // an object type GUID: written without one, SDDL's `OA` builds a
+        // plain allowing ACE, which is refused as a grant instead.
         for (sddl, named) in [
             ("D:NO_ACCESS_CONTROL".to_string(), "Everyone (no DACL)"),
             (
-                format!("D:(A;;FA;;;{user})(OA;;FR;;;BU)"),
+                format!("D:(A;;FA;;;{user})(OA;;FR;{OBJECT_TYPE};;BU)"),
                 "an ACE of type 5",
             ),
         ] {

@@ -601,6 +601,7 @@ fn each_batched_turn_of_one_identity_seals_its_own_preflight() {
                 .arg(pointer["history_id"].as_str().unwrap())
                 .arg("--config")
                 .arg(world.config())
+                .env("ONEHARNESS_DOMAIN", "sealed")
                 .output()
                 .unwrap();
             assert!(shown.status.success(), "{shown:?}");
@@ -925,6 +926,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
             .arg(pointer["history_id"].as_str().unwrap())
             .arg("--config")
             .arg(world.config())
+            .env("ONEHARNESS_DOMAIN", "sealed")
             .output()
             .unwrap();
         assert!(shown.status.success(), "{shown:?}");

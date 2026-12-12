@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- *(domain)* [**breaking**] `oneharness history show --domain NAME` now refuses a caller outside domain NAME: it checks membership (`ONEHARNESS_DOMAIN`) before opening the key, exits 2 with nothing decrypted, and audits the refusal. Callers must read from inside the domain, through a run sealed in it or `oneharness domain exec NAME -- ...`. Audit entries now also record each reader's `outcome`, `membership`, `session` and `run_id`.
+
 ## [0.38.2](https://github.com/nickderobertis/oneharness/compare/v0.38.1...v0.38.2) - 2026-12-12
 
 ### Added

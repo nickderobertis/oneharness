@@ -1593,6 +1593,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_guard_skips_the_value_of_every_domain_exec_option_that_takes_one() {
+        // The guard reads the domain `domain exec` enters past the options
+        // that take a value; its list must be exactly clap's, or an option's
+        // value would be taken for the domain (or the domain for a value).
+        use clap::CommandFactory;
+        let cli = Cli::command();
+        let exec = cli
+            .find_subcommand("domain")
+            .and_then(|domain| domain.find_subcommand("exec"))
+            .expect("the domain exec verb");
+        let mut declared: Vec<String> = exec
+            .get_arguments()
+            .filter(|arg| arg.get_action().takes_values() && !arg.is_positional())
+            .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
+            .collect();
+        declared.sort();
+        let mut guarded: Vec<&str> =
+            oneharness_core::domain::boundary::DOMAIN_EXEC_VALUE_OPTIONS.to_vec();
+        guarded.sort_unstable();
+        assert_eq!(declared, guarded);
+    }
+
+    #[test]
     fn the_readme_history_synopsis_names_only_real_flags_and_values() {
         // README.md's `history` synopsis is read against the clap definition
         // it documents: every `--flag` it shows is that verb's, and every

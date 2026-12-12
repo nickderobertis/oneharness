@@ -1100,7 +1100,7 @@ fn sealed_archive(config: &Path, id: &str) -> String {
         .args(["history", "show", "--domain", "synthetic", id, "--config"])
         .arg(config)
         .env_remove("ONEHARNESS_NO_CONFIG")
-        .env_remove("ONEHARNESS_DOMAIN")
+        .env("ONEHARNESS_DOMAIN", "synthetic")
         .output()
         .unwrap();
     assert!(shown.status.success(), "{shown:?}");

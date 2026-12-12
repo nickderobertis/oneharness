@@ -223,6 +223,7 @@ env = {}
                         "--config",
                     ])
                     .arg(&config)
+                    .env("ONEHARNESS_DOMAIN", "hidden")
                     .output()
                     .unwrap();
                 assert!(

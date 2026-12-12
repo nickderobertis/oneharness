@@ -164,8 +164,34 @@ Keychain, Windows Credential Manager, or Linux Secret Service when available.
 `Domain::store` opens the configured backend; `DomainKey::from_bytes` and
 `store_with` support a caller-held key. `put(kind,name,bytes)` returns the safe
 opaque reference `<domain>:<kind>/<id>`. Each `get(reference,reader)` appends
-an audit record with time, reader label, pid and reference, including supplied-key
-history reads. A wrong key cannot decrypt.
+an audit record before it decrypts, including supplied-key history reads. A
+wrong key cannot decrypt.
+
+**Every audit record names its reader.** Beside `at` (time), `pid` and `ref`
+(the reference), a record carries:
+
+- `reader`: the verb that read (`oneharness history show`, `oneharness
+  history record`, `oneharness domain export`, or a library caller's label);
+- `outcome`: `permitted` for a reader inside the domain, or `refused` for one
+  outside it (below). The entry is written before the store is opened, so
+  `permitted` records that the read was let through, not that it then
+  decrypted: a missing key or a wrong one still follows it;
+- `membership`: the domain the reading process was inside, from its
+  `ONEHARNESS_DOMAIN`. Absent on a record that carries `outcome`, the reader
+  was outside every domain; a record without `outcome` predates attribution;
+- `session` and `run_id`: the `oneharness run --session` name and the run's
+  history id the reader ran under, from its `ONEHARNESS_SESSION` and
+  `ONEHARNESS_RUN_ID`, each absent when the caller has none. `oneharness run`
+  sets both on every harness it spawns (`ONEHARNESS_RUN_ID` is the history id
+  the run's pointer line and record carry), and removes either one the run
+  lacks, so a nested run is never attributed to the run around it.
+
+A value that does not parse (a domain name outside the grammar, a session
+name that is empty, longer than 128 characters or holds a control
+character, a run id that is no history id) attributes nothing. No record
+holds store content or key material: `domain audit` lists them as they are
+(`DomainStore::get_as` and `AuditReader` give a library caller the same
+record with a reader of its own).
 
 Before spawn, each run appends its sealed history id to the live area's ledger.
 `LiveArea::history_ids` returns these ids, once each. Sessions append encrypted
@@ -183,6 +209,21 @@ declaration without key material; `domain audit NAME` lists unseal entries.
 `history show --domain NAME ID` decrypts and audits a session; under
 `--no-config` no domain is declared, so it is refused without a read. Domain verbs
 support JSON output.
+
+**A decrypting read is made only from inside its domain.** `history show
+--domain NAME` checks membership before it opens the key: the calling process
+must be inside NAME by the rule the guard applies, its `ONEHARNESS_DOMAIN`
+being NAME, which a run sealed in NAME and `oneharness domain exec NAME` give
+their processes. Any other caller, outside every domain or inside another, is
+refused: the key is not opened (a removed or unreadable key gives the same
+refusal, never a key error), nothing is decrypted, nothing from the store and
+no path under the root is printed, the command exits 2, and a `refused` audit
+record is appended. Inside the domain the read is unchanged. To read from
+outside, step in deliberately: `oneharness domain exec NAME -- oneharness
+history show --domain NAME ID`. It is the one verb that hands decrypted store
+content to its caller: `domain export` answers only a verdict and stays open
+to callers outside the domain, `history record` decrypts only under its own
+`ONEHARNESS_DOMAIN`, and `domain audit` decrypts nothing.
 
 ## Sealed sandbox, skills and files
 
@@ -564,6 +605,32 @@ input names:
   command line that chains, pipes, substitutes or redirects is denied inside
   the domain too.
 
+- a step into a declared domain other than the caller's own, so that no
+  tool call simply walks past the read check above. It is denied when any
+  string of the call:
+  - **assigns the membership variable** `ONEHARNESS_DOMAIN` to that
+    domain's name: as a command prefix (`ONEHARNESS_DOMAIN=b cmd`), through
+    `env`, through `export` (or `declare -x`, a bare assignment, or a
+    `${ONEHARNESS_DOMAIN:=b}` default), the value read with its quotes
+    removed, whether the quotes wrap the whole word
+    (`env "ONEHARNESS_DOMAIN=b" cmd`) or split the name
+    (`env ONEHARNESS_"DOMAIN"=b cmd`). A value the guard cannot know without
+    running the shell (an expansion, a command substitution, an escape, an
+    append) could be any domain and is denied too;
+    an empty value (leaving every domain) or one naming no declared domain is
+    not;
+  - **runs `oneharness domain exec <name>`** into it: the words `domain
+    exec` and the first operand after them (past `--harness`/`--config`
+    values, before `--`), wherever they stand in a command, so a path to the
+    executable or a wrapper does not hide them;
+  - **runs a decrypting verb naming `--domain <name>`**: `history show` with
+    a `--domain` value (`--domain b` or `--domain=b`) naming it.
+
+  The same calls for the caller's own domain are allowed, and a call naming
+  no domain is unchanged. Commands are split at shell operators (an operator
+  inside quotes splits too, which only ever finds more), so a substitution
+  `$(...)` or a chained command is read as its own command.
+
 A payload that is not a hook payload carrying a tool's input object, a
 configuration it cannot load, or a declared root, key or `protect` path that is
 not absolute, is not Unicode or holds a control character is denied (and a
@@ -614,6 +681,16 @@ The guard reloads exactly the configuration files the run loaded (they ride
 its command line), because a sealed child's relocated home discovers none of
 them. This is a boundary of blocked patterns, not an OS wall: a command that
 never names a guarded path in its arguments is not stopped by it.
+
+**Membership is a guard against an agent's ordinary commands, not an OS
+boundary.** It is one environment variable, decided the same way by the guard
+and by every decrypting read. On one machine under one account, a process
+that sets it by a route the guard does not read (a script file it wrote and
+then runs, another language's environment API) or reads the key file and
+decrypts by itself is not stopped: the check, the guard and the audit keep an
+agent's ordinary commands out of a domain and make every read through
+oneharness attributable, while separate OS accounts or machines are what
+hold a determined same-user process out.
 
 ### Exec
 

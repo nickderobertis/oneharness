@@ -570,7 +570,7 @@ caller rather than being dropped.
 | --- | --- | --- | --- | --- | --- |
 | `domain_init_report` | `domain`, `initialized` | 2 | yes | yes | yes |
 | `domain_declaration` | `billing`, `export`, `files`, `key`, `protect`, `root`, `root_from`, `skills` | 19 | yes | yes | yes |
-| `domain_audit` | `at`, `pid`, `reader`, `ref` | 4 | yes | yes | yes |
+| `domain_audit` | `at`, `membership`, `outcome`, `pid`, `reader`, `ref`, `run_id`, `session` | 8 | yes | yes | yes |
 | `export_verdict` | `checks`, `verdict` | 3 | yes | yes | yes |
 | `run_report` | `batch`, `bypass_permissions`, `config_files`, `control`, `dry_run`, `fallback`, `fork`, `history_file`, `mock_rules`, `model`, `models`, `oneharness_version`, `permission_mode`, `prompt`, `results`, `resume`, `schema`, `schema_max_retries`, `schema_version`, `session`, `spy_file` | 106 | yes | yes | yes |
 | `run_stream_envelope` | `domain`, `event`, `harness_id`, `history_dir`, `history_id`, `history_project`, `history_session`, `report`, `type` | 113 | yes | yes | yes |

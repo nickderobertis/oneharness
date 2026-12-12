@@ -1768,6 +1768,21 @@
   },
   "domain_audit": {
     "$defs": {
+      "AuditOutcome": {
+        "description": "What became of an audited read.",
+        "oneOf": [
+          {
+            "const": "permitted",
+            "description": "The reader was inside the domain, so the read was let through. The\nentry is written before the store is opened (an unaudited read is\nnever made), so it records the permission, not that decryption then\nsucceeded: a missing key or a failed authentication follows it.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "The reader was outside the domain: no key was opened and nothing\nwas decrypted.",
+            "type": "string"
+          }
+        ]
+      },
       "AuditRecord": {
         "additionalProperties": false,
         "description": "An authenticated-read attempt recorded under the domain root.",
@@ -1777,17 +1792,59 @@
             "minimum": 0,
             "type": "integer"
           },
+          "membership": {
+            "description": "The domain the reading process was inside (`ONEHARNESS_DOMAIN`).\nAbsent on an attributed entry, the reader was outside every domain.",
+            "pattern": "^[a-z0-9-]+(?![\\s\\S])",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AuditOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the read was made or refused. Every entry written since\nreaders were attributed carries it; an entry without it predates that."
+          },
           "pid": {
             "format": "uint32",
             "minimum": 1,
             "type": "integer"
           },
           "reader": {
+            "description": "The verb that read (`oneharness history show`, `oneharness domain\nexport`, or a library caller's own label).",
             "type": "string"
           },
           "ref": {
             "pattern": "^[a-z0-9-]+:[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(?![\\s\\S])",
             "type": "string"
+          },
+          "run_id": {
+            "description": "The history id of the `oneharness run` the reader ran under\n(`ONEHARNESS_RUN_ID`), when it had one.",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session": {
+            "description": "The `oneharness run --session` name the reader ran under\n(`ONEHARNESS_SESSION`), when it had one.",
+            "maxLength": 128,
+            "minLength": 1,
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+            },
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

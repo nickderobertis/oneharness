@@ -348,8 +348,10 @@ def types_module(bundle: dict[str, Any]) -> str:
         ("ExportVerdict", "export_verdict"),
     ]:
         lines.extend(("", "", *output_types(name, bundle[root])))
+    # The record's own fields refer to the root's other definitions (its outcome).
+    audit = bundle["domain_audit"]["$defs"]
     lines.extend(
-        ("", "", *output_types("DomainAuditRecord", bundle["domain_audit"]["$defs"]["AuditRecord"]))
+        ("", "", *output_types("DomainAuditRecord", {**audit["AuditRecord"], "$defs": audit}))
     )
     lines.extend(("", ""))
     lines.extend(f"{alias} = dict[str, Any]" for alias in OUTPUT_ALIASES)

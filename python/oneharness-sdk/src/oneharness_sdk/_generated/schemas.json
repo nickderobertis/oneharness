@@ -231,6 +231,45 @@
   },
   "config_report": {
     "$defs": {
+      "AnswerCandidate": {
+        "description": "One candidate a run can reach: a harness, the model it is asked with, and\nevery other setting that can change its answer. `model` stands beside\n`settings` so a consumer can choose whether a model change counts by\ndropping one field.",
+        "properties": {
+          "harness": {
+            "description": "The registry id (`codex`, `claude-code`), never a variant's name: an\nidentity's label is routing. Always a [`harness::HarnessSpec::id`].",
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settings": {
+            "$ref": "#/$defs/CandidateSettings"
+          }
+        },
+        "required": [
+          "harness",
+          "model",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "AnswerSettings": {
+        "description": "`answer_settings`: one entry per distinct candidate the configuration can\nrun, in canonical order.\n\n[`project`] is the only constructor, and nothing it returns can be changed\nin place: that is what guarantees each candidate names a registry harness\nand carries Codex's opt-ins exactly when that harness is `codex`.",
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/$defs/AnswerCandidate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidates"
+        ],
+        "type": "object"
+      },
       "AppServerMode": {
         "description": "Where a controlled (`--control`) Codex dispatch's turn runs: the\n`app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.\n\nResolved variant, then harness, then [`AppServerMode::Shared`] on every\nplatform, apart from `args` exactly as `plugins` is\n([`FileConfig::app_server_for`]). Accepted only for `codex`.",
         "oneOf": [
@@ -272,6 +311,105 @@
             "type": "object"
           }
         ]
+      },
+      "CandidateSettings": {
+        "description": "The effective value of each answer-affecting setting for one candidate,\nwith no source.",
+        "properties": {
+          "allowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "apps": {
+            "type": "boolean"
+          },
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "auto_compact_tokens": {
+            "format": "uint64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "load_mcp": {
+            "type": "boolean"
+          },
+          "load_skills": {
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/$defs/PermissionMode"
+          },
+          "output_format": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OutputFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plugins": {
+            "type": "boolean"
+          },
+          "reasoning": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replace_system": {
+            "type": "boolean"
+          },
+          "schema_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync": {
+            "$ref": "#/$defs/SyncAnswerSettings"
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool_set": {
+            "items": {
+              "$ref": "#/$defs/ToolClass"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allowed_tools",
+          "args",
+          "auto_compact_tokens",
+          "load_mcp",
+          "load_skills",
+          "mode",
+          "output_format",
+          "reasoning",
+          "replace_system",
+          "schema_file",
+          "sync",
+          "system",
+          "tool_set"
+        ],
+        "type": "object"
       },
       "DomainDeclaration": {
         "additionalProperties": false,
@@ -1055,6 +1193,54 @@
           }
         ]
       },
+      "SyncAnswerSettings": {
+        "description": "The `[sync]` policy `oneharness sync` writes for this candidate's harness,\nwhich then governs every run of it in the project.",
+        "properties": {
+          "allowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "denied_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "harness_hooks": {
+            "additionalProperties": true,
+            "description": "The verbatim `[sync.harness.<id>].hooks` table, if any.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "hooks": {
+            "description": "The `[[sync.hooks]]` entries that reach this harness, in config order,\neach without its `harnesses` filter (which only routes it here).",
+            "items": {
+              "$ref": "#/$defs/HookEntry"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "The verbatim `[sync.harness.<id>].settings` table, if any.",
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allowed_tools",
+          "denied_tools",
+          "harness_hooks",
+          "hooks",
+          "settings"
+        ],
+        "type": "object"
+      },
       "SyncHarnessPolicyReport": {
         "description": "One harness's `[sync.harness.<id>]` policy, with provenance.",
         "properties": {
@@ -1293,13 +1479,17 @@
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "The `oneharness config` report: the fully layered configuration with the\nprovenance of every value, so a consumer can see exactly which file (or\ndefault) shaped each setting of a run.",
+    "description": "The `oneharness config` report as printed: the fully layered configuration\nwith the provenance of every value, and beside it `answer_settings`, the\nsettings that can change each reachable candidate's answer.",
     "properties": {
       "all": {
         "$ref": "#/$defs/Field2"
       },
       "allowed_tools": {
         "$ref": "#/$defs/Field3"
+      },
+      "answer_settings": {
+        "$ref": "#/$defs/AnswerSettings",
+        "description": "The effective settings that can change each reachable candidate's\nanswer, with no provenance ([`crate::domain::answer_settings`])."
       },
       "auto_compact_tokens": {
         "$ref": "#/$defs/Field5"
@@ -1468,7 +1658,8 @@
       "allowed_tools",
       "sync",
       "env",
-      "harness"
+      "harness",
+      "answer_settings"
     ],
     "title": "ConfigReport",
     "type": "object"

@@ -1467,6 +1467,13 @@ $ oneharness config --cwd ~/proj | jq '{config_files, model, timeout}'
 }
 ```
 
+Its JSON also carries `answer_settings`: for each candidate the selection can
+reach, the harness, its effective model and every setting that can change its
+answer, without provenance and in canonical order, so a tool that fingerprints
+a judge can ignore changes that only route a run. Its shape and the
+classification of every setting are in [docs/contract.md](docs/contract.md#answer-settings);
+the text view omits it.
+
 Which settings can reach which harness is the support table above: `model`,
 `system`, bypass, and output format are per-harness capabilities; `timeout`,
 `env`, `bin`, and `args` are enforced by oneharness and work everywhere.

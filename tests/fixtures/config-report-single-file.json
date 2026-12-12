@@ -293,5 +293,34 @@
         }
       }
     }
+  },
+  "answer_settings": {
+    "candidates": [
+      {
+        "harness": "claude-code",
+        "model": "hm",
+        "settings": {
+          "allowed_tools": [],
+          "args": [],
+          "auto_compact_tokens": null,
+          "load_mcp": true,
+          "load_skills": true,
+          "mode": "read-only",
+          "output_format": null,
+          "reasoning": null,
+          "replace_system": false,
+          "schema_file": null,
+          "sync": {
+            "allowed_tools": [],
+            "denied_tools": [],
+            "harness_hooks": null,
+            "hooks": [],
+            "settings": null
+          },
+          "system": null,
+          "tool_set": null
+        }
+      }
+    ]
   }
 }

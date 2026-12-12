@@ -255,3 +255,95 @@ env = {}
         }
     }
 }
+
+/// A resume target the harness does not hold is a missing session, sealed or
+/// not: a sealed Claude Code that refuses it exits before it answers the
+/// billing gate's `initialize`, and that is no billing failure. A harness that
+/// ends unanswered without saying so still is one.
+#[test]
+fn a_missing_resume_target_is_a_missing_session_and_never_billing() {
+    const MISSING: &str = "0199a1b2-0000-7000-8000-000000000000";
+    let refusal = format!("No conversation found with session ID: {MISSING}");
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "resm").unwrap();
+    let root = scratch.join("r");
+    let key = scratch.join("key");
+    std::fs::write(&key, [13u8; 32]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    for (stderr, kind) in [
+        (refusal.as_str(), "session_not_found"),
+        ("the harness ended", "billing"),
+    ] {
+        let config = scratch.join("oneharness.toml");
+        std::fs::write(
+            &config,
+            format!(
+                r#"
+domain = "hidden"
+harnesses = ["claude-code:first"]
+[domains.hidden]
+root = '{}'
+key = {{file = '{}'}}
+billing = "api-key"
+[harness.claude-code.variant.first]
+bin = '{}'
+billing = "api-key"
+cleared_domains = ["hidden"]
+env = {}
+"#,
+                root.display(),
+                key.display(),
+                binary("oneharness-mock-harness").display(),
+                env_table("", stderr, 1),
+            ),
+        )
+        .unwrap();
+        let output = cli()
+            .args(["domain", "exec", "hidden", "--config"])
+            .arg(&config)
+            .args([
+                "--",
+                "sh",
+                "-c",
+                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+                "sh",
+            ])
+            .arg(binary("oneharness"))
+            .args(["run", "--config"])
+            .arg(&config)
+            .args(["--resume", MISSING, "--prompt", "again", "--format", "json"])
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{kind}: {output:?}"));
+        let result = &report["results"][0];
+        assert_eq!(result["status"], "nonzero", "{kind}: {report}");
+        assert_eq!(result["failure_kind"], kind, "{kind}: {report}");
+        // The outward shape of a sealed report: the kind, never the text.
+        assert_eq!(result["stderr"], "", "{kind}: {report}");
+        assert!(result["error"].is_null(), "{kind}: {report}");
+    }
+
+    // Unsealed, the same refusal reads the same way.
+    let output = cli()
+        .args(["run", "--harness", "claude-code", "--bin"])
+        .arg(format!(
+            "claude-code={}",
+            binary("oneharness-mock-harness").display()
+        ))
+        .args(["--resume", MISSING, "--prompt", "again", "--format", "json"])
+        .env("ONEHARNESS_NO_CONFIG", "1")
+        .env("MOCK_STDERR", &refusal)
+        .env("MOCK_EXIT", "1")
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["results"][0]["failure_kind"], "session_not_found",
+        "{report}"
+    );
+}

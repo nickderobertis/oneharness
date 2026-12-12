@@ -6181,7 +6181,20 @@ fn executed_result(
         ),
         (None, None, _) => None,
     };
-    let failure = if capture.error.as_deref() == Some("billing") {
+    // A harness that refused a resume target it does not hold before it
+    // answered the billing gate sent no prompt and verified no credential
+    // either way: the session is what is missing, not the billing.
+    let missing_session = capture.error.as_deref() == Some("billing")
+        && failure
+            .as_ref()
+            .is_some_and(|f| f.kind == signals::FailureKind::SessionNotFound)
+        && !crate::domain::billing::claude_billing_answered(&capture.stdout);
+    let billing_error = if missing_session {
+        None
+    } else {
+        capture.error.clone()
+    };
+    let failure = if billing_error.as_deref() == Some("billing") {
         Some(signals::FailureReading {
             kind: signals::FailureKind::Billing,
             source: "billing".to_string(),
@@ -6210,7 +6223,7 @@ fn executed_result(
         None => failure_detail
             .as_ref()
             .map(|detail| refusal_error(spec.id, detail))
-            .or_else(|| capture.error.clone()),
+            .or(billing_error),
     };
     RunResult {
         domain: None,

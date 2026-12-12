@@ -124,6 +124,23 @@ pub(crate) fn codex_overlay_is_api_key_only(config: &toml::Table) -> bool {
         && !routes(config)
 }
 
+/// The `request_id` of the prompt-less `initialize` request a sealed Claude
+/// Code run's billing gate sends before any prompt.
+pub(crate) const CLAUDE_BILLING_REQUEST_ID: &str = "oneharness-billing";
+
+/// Whether a sealed Claude Code run's `stdout` holds the answer to its
+/// billing gate's `initialize` request: absent, the harness ended before the
+/// gate could pass, so no prompt was ever sent.
+#[must_use]
+pub(crate) fn claude_billing_answered(stdout: &str) -> bool {
+    stdout.lines().any(|line| {
+        serde_json::from_str::<Value>(line).is_ok_and(|event| {
+            event["type"] == "control_response"
+                && event["response"]["request_id"] == CLAUDE_BILLING_REQUEST_ID
+        })
+    })
+}
+
 /// Whether one line of a Codex turn's stream says the provider refused its
 /// key: an `error` or `turn.failed` event (or the app-server's `error`
 /// notification) naming `401` or `invalid_api_key`. A key revoked after the
@@ -144,6 +161,15 @@ pub(crate) fn codex_event_rejects_key(event: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_the_gates_own_control_response_answers_it() {
+        let answer = json!({"type": "control_response", "response": {"request_id": CLAUDE_BILLING_REQUEST_ID, "subtype": "success"}});
+        assert!(claude_billing_answered(&format!("noise\n{answer}\n")));
+        let other = json!({"type": "control_response", "response": {"request_id": "other"}});
+        assert!(!claude_billing_answered(&other.to_string()));
+        assert!(!claude_billing_answered(""));
+    }
 
     #[test]
     fn a_stored_login_is_an_api_key_only_with_a_key_and_no_tokens() {

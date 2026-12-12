@@ -968,6 +968,87 @@ fn assert_exec_allowlist_held(log: &str, label: &str, exchange: &str) {
     assert_sealed_home(log, label);
 }
 
+/// The one model request of a sealed turn whose prompt was `prompt` (each
+/// prompt here is unique), as a string: what the harness resumed into it.
+fn request_of(model: &Model, prompt: &str) -> String {
+    let requests = model.requests.lock().unwrap();
+    let mut matching = requests
+        .iter()
+        .filter(|request| request["messages"].to_string().contains(prompt));
+    let request = matching.next().unwrap_or_else(|| {
+        panic!(
+            "no model request asked {prompt}: {}",
+            Value::Array(requests.clone())
+        )
+    });
+    request.to_string()
+}
+
+#[test]
+#[ignore = "drives the real Claude Code CLI; run by the skill-isolation target"]
+fn a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else() {
+    let world = World::new("sir");
+    world.model.script(&[]);
+    // Both sides of one sealed conversation, a worker and a supervisor, run
+    // the same harness variant in one live area, turn about: each later turn
+    // resumes its own side's session by name.
+    world.in_area(
+        r#"turn() { "$OH" run --config "$CFG" --harness claude-code:api --session "$1" --prompt "$2" --format json --timeout 240 > "$OUT/$2.json" || :; }
+turn worker worker-turn-one
+turn supervisor supervisor-turn-one
+turn worker worker-turn-two
+turn supervisor supervisor-turn-two
+for transcript in "$_ONEHARNESS_DOMAIN_LIVE"/harness/*/projects/*/*.jsonl; do
+  if grep -q worker-turn-one "$transcript"; then basename "$transcript" .jsonl > "$OUT/worker-session"; fi
+done"#,
+    );
+    let report = |prompt: &str| -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(world.path(&format!("{prompt}.json"))).unwrap(),
+        )
+        .unwrap()
+    };
+    for prompt in [
+        "worker-turn-one",
+        "supervisor-turn-one",
+        "worker-turn-two",
+        "supervisor-turn-two",
+    ] {
+        let report = report(prompt);
+        assert_eq!(report["results"][0]["status"], "ok", "{prompt}: {report}");
+    }
+    let worker = request_of(&world.model, "worker-turn-two");
+    assert!(
+        worker.contains("worker-turn-one") && !worker.contains("supervisor-turn-one"),
+        "the worker's second turn did not resume its own session: {worker}"
+    );
+    let supervisor = request_of(&world.model, "supervisor-turn-two");
+    assert!(
+        supervisor.contains("supervisor-turn-one") && !supervisor.contains("worker-turn-"),
+        "the supervisor's second turn did not resume its own session: {supervisor}"
+    );
+    world.assert_no_user_setup(&world.model.seen(), "", "resumed turns");
+
+    // Another live area of the same domain holds none of it: resuming the
+    // worker's session there finds no such session, which is reported as
+    // that and never as a billing failure, and the model is never asked.
+    let session = std::fs::read_to_string(world.path("worker-session")).unwrap();
+    let session = session.trim();
+    assert!(!session.is_empty(), "no transcript named the worker's turn");
+    world.in_area(&format!(
+        r#""$OH" run --config "$CFG" --harness claude-code:api --resume {session} --prompt other-area-turn --format json --timeout 240 > "$OUT/other-area.json" || :"#
+    ));
+    let other = report("other-area");
+    let result = &other["results"][0];
+    assert_eq!(result["status"], "nonzero", "{other}");
+    assert_eq!(result["failure_kind"], "session_not_found", "{other}");
+    assert!(
+        !world.model.seen().contains("other-area-turn"),
+        "another live area resumed the worker's session"
+    );
+    world.assert_no_user_setup(&world.model.seen(), "", "another area");
+}
+
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell() {

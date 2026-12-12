@@ -197,6 +197,99 @@ pub(crate) fn copy_skills(
     Ok(())
 }
 
+/// The directory under a harness's configuration directory that holds the
+/// sessions it can resume: Claude Code's `projects/` transcripts, Codex's
+/// `sessions/` rollouts. `None` for a harness no sealed run starts.
+fn session_store(harness: &str) -> Option<&'static str> {
+    match harness {
+        "claude-code" => Some("projects"),
+        CODEX_API_KEY_HARNESS => Some("sessions"),
+        _ => None,
+    }
+}
+
+/// Seed `config`, the fresh configuration directory of a sealed run of
+/// `harness` variant `name`, with the sessions the earlier runs of that same
+/// variant left in the same live area (`<live>/harness/<harness>-<name>-<id>`,
+/// its siblings), so a resume finds the session an earlier run started.
+///
+/// Only the [`session_store`] is carried, never a setting, hook or login. A
+/// transcript is append-only, so of each file the longest copy any earlier run
+/// holds is taken, a `.jsonl` one cut after its last complete line: a run still writing its
+/// own session (the other side of a conversation) can lose nothing to a later
+/// run's copy, and never hands it a torn record. A link, in a run's directory
+/// or beneath its store, is skipped rather than followed.
+fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) -> std::io::Result<()> {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    fn longest(
+        dir: &Path,
+        at: &Path,
+        found: &mut BTreeMap<PathBuf, (u64, PathBuf)>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let relative = at.join(entry.file_name());
+            if kind.is_dir() {
+                longest(&entry.path(), &relative, found)?;
+            } else if kind.is_file() {
+                let length = entry.metadata()?.len();
+                if found.get(&relative).is_none_or(|(held, _)| length > *held) {
+                    found.insert(relative, (length, entry.path()));
+                }
+            }
+        }
+        Ok(())
+    }
+    let Some(store) = session_store(harness) else {
+        return Ok(());
+    };
+    let (Some(parent), Some(own)) = (config.parent(), config.file_name()) else {
+        return Ok(());
+    };
+    let prefix = format!("{harness}-{name}-");
+    let mut earlier: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(parent)? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let sibling = file_name
+            .to_str()
+            .and_then(|sibling| sibling.strip_prefix(&prefix))
+            .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok());
+        if sibling && file_name != own && entry.file_type()?.is_dir() {
+            earlier.push(entry.path().join(store));
+        }
+    }
+    let mut found = BTreeMap::new();
+    for dir in earlier {
+        if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+            longest(&dir, Path::new(""), &mut found)?;
+        }
+    }
+    let into = config.join(store);
+    for (relative, (_, from)) in found {
+        let mut bytes = std::fs::read(&from)?;
+        if from
+            .extension()
+            .is_some_and(|extension| extension == "jsonl")
+        {
+            bytes.truncate(
+                bytes
+                    .iter()
+                    .rposition(|byte| *byte == b'\n')
+                    .map_or(0, |at| at + 1),
+            );
+        }
+        let to = into.join(relative);
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(to, bytes)?;
+    }
+    Ok(())
+}
+
 /// The first declared skill that is not a directory this process can read, so
 /// a sealed start can refuse it before anything is created.
 #[must_use]
@@ -355,6 +448,7 @@ pub(crate) fn prepare_in(
         .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
         .map_err(|_| BillingFailure)?;
     copy_skills(domain, &config).map_err(|_| BillingFailure)?;
+    inherit_sessions(&config, harness, name).map_err(|_| BillingFailure)?;
     let mut env = sealed_environment(live).map_err(|_| BillingFailure)?;
     if harness == "claude-code" {
         env.push((
@@ -719,5 +813,95 @@ mod tests {
         assert!(crate::domain::billing::codex_overlay_is_api_key_only(
             &CODEX_API_KEY_OVERLAY.parse().unwrap()
         ));
+    }
+
+    /// A fresh sealed configuration directory starts with the longest copy of
+    /// each transcript the earlier runs of its own variant hold, cut after its
+    /// last complete line, and nothing of another variant's, a non-run
+    /// directory's, or anything a link points at.
+    #[test]
+    fn a_fresh_run_inherits_its_variants_sessions_and_nothing_else() {
+        use std::fs;
+        let scratch = crate::io::scratch::ScratchDir::new("inherit-sessions").unwrap();
+        let harness = scratch.join("harness");
+        let run = |name: &str| {
+            let dir = harness.join(name);
+            fs::create_dir_all(dir.join("projects/-work")).unwrap();
+            dir
+        };
+        let id = || uuid::Uuid::now_v7().to_string();
+        // The worker's first turn, and the supervisor's run that copied the
+        // worker's transcript while it was still being written.
+        let first = run(&format!("claude-code-api-{}", id()));
+        fs::write(
+            first.join("projects/-work/worker.jsonl"),
+            "{\"a\":1}\n{\"b\":2}\n",
+        )
+        .unwrap();
+        fs::write(first.join("projects/-work/notes.txt"), "no newline").unwrap();
+        fs::write(first.join("settings.json"), "{}").unwrap();
+        let second = run(&format!("claude-code-api-{}", id()));
+        fs::write(second.join("projects/-work/worker.jsonl"), "{\"a\":1}\n").unwrap();
+        fs::write(
+            second.join("projects/-work/supervisor.jsonl"),
+            "{\"s\":1}\n{\"torn",
+        )
+        .unwrap();
+        // Another variant whose name extends this one's, and a directory
+        // that is no run's.
+        let other = run(&format!("claude-code-api-x-{}", id()));
+        fs::write(other.join("projects/-work/other.jsonl"), "{}\n").unwrap();
+        let stray = run("claude-code-api-stray");
+        fs::write(stray.join("projects/-work/stray.jsonl"), "{}\n").unwrap();
+        #[cfg(unix)]
+        {
+            let outside = scratch.join("outside");
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("linked.jsonl"), "{}\n").unwrap();
+            std::os::unix::fs::symlink(&outside, first.join("projects/linked")).unwrap();
+            std::os::unix::fs::symlink(
+                outside.join("linked.jsonl"),
+                first.join("projects/-work/file-link.jsonl"),
+            )
+            .unwrap();
+            let linked_run = harness.join(format!("claude-code-api-{}", id()));
+            std::os::unix::fs::symlink(&first, linked_run).unwrap();
+        }
+
+        let fresh = harness.join(format!("claude-code-api-{}", id()));
+        fs::create_dir_all(&fresh).unwrap();
+        inherit_sessions(&fresh, "claude-code", "api").unwrap();
+
+        let store = fresh.join("projects/-work");
+        assert_eq!(
+            fs::read_to_string(store.join("worker.jsonl")).unwrap(),
+            "{\"a\":1}\n{\"b\":2}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(store.join("supervisor.jsonl")).unwrap(),
+            "{\"s\":1}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(store.join("notes.txt")).unwrap(),
+            "no newline"
+        );
+        let mut names: Vec<_> = fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["notes.txt", "supervisor.jsonl", "worker.jsonl"]);
+        assert_eq!(
+            fs::read_dir(fresh.join("projects")).unwrap().count(),
+            1,
+            "a linked directory was followed"
+        );
+        assert!(!fresh.join("settings.json").exists());
+
+        // A harness no sealed run starts has no store to carry.
+        let plain = harness.join(format!("goose-api-{}", id()));
+        fs::create_dir_all(&plain).unwrap();
+        inherit_sessions(&plain, "goose", "api").unwrap();
+        assert_eq!(fs::read_dir(&plain).unwrap().count(), 0);
     }
 }

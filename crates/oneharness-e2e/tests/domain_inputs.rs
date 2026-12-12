@@ -199,6 +199,39 @@ impl Sealed {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    /// Assert a sealed run succeeded. Its outward report withholds the
+    /// harness's stdout and stderr, so a failure also names what the domain
+    /// record holds for every run so far — a harness's panic among it.
+    fn assert_ran(&self, output: &std::process::Output, outward: &str) {
+        if output.status.success() {
+            return;
+        }
+        let records: Vec<String> = std::fs::read_to_string(&self.pointer)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|pointer| {
+                let output = cli()
+                    .args(["history", "show", "--domain", "hidden"])
+                    .arg(pointer["history_id"].as_str()?)
+                    .arg("--config")
+                    .arg(&self.config)
+                    .env("ONEHARNESS_DOMAIN", "hidden")
+                    .output()
+                    .ok()?;
+                Some(format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ))
+            })
+            .collect();
+        panic!(
+            "sealed run failed: {outward}\nits domain records:\n{}",
+            records.join("\n")
+        );
+    }
+
     /// No shared file, and nothing left in plaintext under the root, holds a canary.
     fn assert_nothing_shared_holds(&self, dir: &Path, canaries: &[&str], except: &[&Path]) {
         for path in files(dir) {
@@ -248,7 +281,7 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output.status.success(), "{outward}");
+    sealed.assert_ran(&output, &outward);
     let canaries = ["system-file-canary", "prompt-canary", "reply-canary"];
     for canary in canaries.iter().chain(&["root-path-canary"]) {
         assert!(!outward.contains(canary), "CLI leaked {canary}: {outward}");
@@ -333,7 +366,7 @@ fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() 
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(output.status.success(), "{outward}");
+        sealed.assert_ran(&output, &outward);
         let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
         (report, outward)
     };
@@ -510,7 +543,7 @@ fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
     let answer: Value = serde_json::from_slice(&delivered.stdout).unwrap();
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["mechanism"], "claude-control-request");
-    assert!(output.status.success(), "{outward}");
+    sealed.assert_ran(&output, &outward);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["results"][0]["domain"], "hidden", "{report}");
     assert_eq!(refused.status.code(), Some(1), "{outward}");

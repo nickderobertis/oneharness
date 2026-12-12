@@ -3129,30 +3129,31 @@ fn run_controlled_turn(log_path: &str) -> ! {
     std::process::exit(0);
 }
 
+/// The native system file a harness was handed and the flag that named it:
+/// Claude Code's flag and file, or Codex's `-c model_instructions_file=`
+/// override, whose value is a TOML string — a literal `'…'` for every Windows
+/// path, as Codex itself reads it.
+fn system_file_arg(argv: &[String]) -> Option<(String, String)> {
+    argv.windows(2).find_map(|w| {
+        if w[0] == "--append-system-prompt-file" || w[0] == "--system-prompt-file" {
+            return Some((w[0].clone(), w[1].clone()));
+        }
+        let value = w[1]
+            .strip_prefix("model_instructions_file=")
+            .filter(|_| w[0] == "-c")?;
+        Some((
+            "model_instructions_file".to_string(),
+            toml_string_or_raw(value),
+        ))
+    })
+}
+
 /// MOCK_SYSTEM_FILE_RECORD: what the native system file held while the harness ran.
 fn record_system_file(argv: &[String]) {
     if let Ok(record) = std::env::var("MOCK_SYSTEM_FILE_RECORD") {
-        // Claude Code's flag and file, or Codex's `-c model_instructions_file=`
-        // override, whose value is a TOML basic string.
-        let (flag, path) = argv
-            .windows(2)
-            .find_map(|w| {
-                if w[0] == "--append-system-prompt-file" || w[0] == "--system-prompt-file" {
-                    return Some((w[0].clone(), w[1].clone()));
-                }
-                let value = w[1]
-                    .strip_prefix("model_instructions_file=")
-                    .filter(|_| w[0] == "-c")?;
-                let path = value
-                    .strip_prefix('"')
-                    .and_then(|value| value.strip_suffix('"'))
-                    .unwrap_or(value)
-                    .replace("\\\\", "\\")
-                    .replace("\\\"", "\"");
-                Some(("model_instructions_file".to_string(), path))
-            })
-            .expect("native system file flag");
-        let contents = std::fs::read_to_string(&path).expect("native system file contents");
+        let (flag, path) = system_file_arg(argv).expect("native system file flag");
+        let contents = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("native system file contents at {path}: {err}"));
         std::fs::write(
             record,
             serde_json::json!({"flag": flag, "path": path, "contents": contents}).to_string(),
@@ -6605,7 +6606,7 @@ fn dial_target(path: &std::path::Path) -> std::path::PathBuf {
 mod tests {
     use super::{
         add_tokens, codex_feature_enabled, codex_model_catalog_arg, codex_plugins_enabled,
-        mocked_turn_tokens, token_usage_frame,
+        mocked_turn_tokens, system_file_arg, token_usage_frame,
     };
 
     /// The usage notification the mock app-servers send is Codex's own: its
@@ -6637,6 +6638,36 @@ mod tests {
 
     fn argv(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| (*arg).to_string()).collect()
+    }
+
+    #[test]
+    fn a_replacing_system_file_decodes_back_from_the_toml_oneharness_writes_it_as() {
+        // Spelled as `domain::lean::replace_system_args` spells it: a Windows
+        // path, holding backslashes, is a TOML literal string `'…'`.
+        for path in [
+            r"C:\Users\RUNNER~1\live\0f\tmp\system.md",
+            "/live/0f/tmp/system.md",
+        ] {
+            let args = argv(&[
+                "exec",
+                "-c",
+                &oneharness_core::domain::lean::replace_system_args("codex", path)[1],
+                "-",
+            ]);
+            assert_eq!(
+                system_file_arg(&args),
+                Some(("model_instructions_file".to_string(), path.to_string()))
+            );
+        }
+        let args = argv(&["-p", "--append-system-prompt-file", "/s.md"]);
+        assert_eq!(
+            system_file_arg(&args),
+            Some((
+                "--append-system-prompt-file".to_string(),
+                "/s.md".to_string()
+            ))
+        );
+        assert_eq!(system_file_arg(&argv(&["exec", "-"])), None);
     }
 
     #[test]

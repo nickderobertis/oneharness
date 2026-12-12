@@ -447,8 +447,8 @@ fn move_into(from: &Path, to: &Path) -> io::Result<()> {
     let from_meta = fs::symlink_metadata(from)?;
     let from_dir = from_meta.is_dir();
     let mut to_meta = fs::symlink_metadata(to).ok();
-    if to_meta.as_ref().is_some_and(fs::Metadata::is_symlink) {
-        fs::remove_file(to)?;
+    if let Some(meta) = to_meta.as_ref().filter(|meta| meta.is_symlink()) {
+        remove_link(to, link_kind(meta))?;
         to_meta = None;
     }
     let to_dir = to_meta.as_ref().is_some_and(fs::Metadata::is_dir);
@@ -734,6 +734,16 @@ fn link_kind(meta: &fs::Metadata) -> LinkKind {
     }
     let _ = meta;
     LinkKind::File
+}
+
+/// Remove the link at `path` itself, never its target: on Windows a link to
+/// a directory (a junction or directory symbolic link) is removed as the
+/// directory entry it is, which `remove_file` refuses with access denied.
+fn remove_link(path: &Path, kind: LinkKind) -> io::Result<()> {
+    match kind {
+        LinkKind::Directory => fs::remove_dir(path),
+        LinkKind::File => fs::remove_file(path),
+    }
 }
 
 /// `link` made as the link a moved one was (`target` as it read, `kind` what

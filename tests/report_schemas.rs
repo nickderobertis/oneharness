@@ -36,7 +36,7 @@ fn every_report_schema_is_the_one_the_node_sdk_validates_against() {
         ),
         (
             "config_report",
-            schema_for_serialize::<oneharness_core::domain::config::ConfigReport>(),
+            schema_for_serialize::<oneharness_core::domain::config::ConfigOutput>(),
         ),
         (
             "sync_report",

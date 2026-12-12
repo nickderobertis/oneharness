@@ -68,6 +68,9 @@ export function schemaBundle({
 		json = execFileSync("cargo", args, {
 			cwd,
 			encoding: "utf8",
+			// The bundle outgrew Node's 1 MiB default, past which the child is
+			// killed with no stderr to explain it.
+			maxBuffer: 64 * 1024 * 1024,
 			env: { ...process.env, RUSTFLAGS: process.env.RUSTFLAGS ?? "-D warnings" },
 		});
 	} catch (error) {

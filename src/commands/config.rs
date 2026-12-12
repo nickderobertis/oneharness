@@ -20,12 +20,14 @@ pub fn run(args: &ConfigArgs) -> Result<i32, OneharnessError> {
     };
     let layers = config_io::load_layers(&args.config, args.no_config, &project_start)?;
     let loaded = config_io::load(&args.config, args.no_config, &project_start)?;
-    let mut report = domain_config::explain(&layers);
+    let mut output = domain_config::explain_output(&layers);
     if loaded.config.domain.is_some() {
-        report.harnesses.value = loaded.config.harnesses;
-        report.domain_replacements = loaded.domain_replacements;
+        output.report.harnesses.value = loaded.config.harnesses;
+        output.report.domain_replacements = loaded.domain_replacements;
     }
-    print_report(&report, args.stdout, render_text)?;
+    // The text view is the report's rows; `answer_settings` is a projection
+    // of them, not a field, so it has no row.
+    print_report(&output, args.stdout, |output| render_text(&output.report))?;
     Ok(0)
 }
 

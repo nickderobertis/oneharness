@@ -609,7 +609,10 @@ fn check_key(
     {
         return Err(BillingFailure);
     }
-    let mut config = format!("url = \"{url}\"\n");
+    // The status marker travels in the config, not argv: a newline in an
+    // argument cannot be passed to a `curl` that resolves to a batch
+    // launcher on Windows, so the spawn would fail before any request.
+    let mut config = format!("url = \"{url}\"\nwrite-out = \"\\n%{{http_code}}\"\n");
     for header in headers {
         config.push_str(&format!("header = \"{header}\"\n"));
     }
@@ -620,8 +623,6 @@ fn check_key(
             "--silent".into(),
             "--max-time".into(),
             "10".into(),
-            "--write-out".into(),
-            "\n%{http_code}".into(),
             "--config".into(),
             "-".into(),
         ],

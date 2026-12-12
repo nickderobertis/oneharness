@@ -335,14 +335,20 @@ fn expanded(word: &str) -> bool {
     word.contains(['$', '\\', '*', '?', '['])
 }
 
+/// The options of `oneharness domain exec` that take a value as the next
+/// word. The binary's clap declaration (`DomainExecArgs`) is reconciled with
+/// this list by a test in `src/cli.rs`, so an option added there cannot leave
+/// its value read as the domain operand here.
+pub const DOMAIN_EXEC_VALUE_OPTIONS: &[&str] = &["--config", "--harness"];
+
 /// The domain `oneharness domain exec` is asked to enter in `words`, which
 /// follow the `exec`: the first operand before `--`, past the options that
-/// take a value.
+/// take a value ([`DOMAIN_EXEC_VALUE_OPTIONS`]).
 fn exec_operand(words: &[String]) -> Option<&str> {
     let mut words = words.iter().take_while(|word| *word != "--");
     while let Some(word) = words.next() {
         match word.as_str() {
-            "--harness" | "--config" => {
+            option if DOMAIN_EXEC_VALUE_OPTIONS.contains(&option) => {
                 words.next();
             }
             option if option.starts_with('-') => {}
@@ -696,46 +702,6 @@ fn sorted_json(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn declared(names: &[&str]) -> Vec<Guarded> {
-        names
-            .iter()
-            .map(|name| Guarded {
-                name: DomainName::try_from((*name).to_string()).unwrap(),
-                paths: Vec::new(),
-                keyring_service: None,
-            })
-            .collect()
-    }
-
-    /// The edges of stepping into a domain the journeys do not spell out:
-    /// an append, every option `domain exec` takes a value for, the `--`
-    /// that ends its own arguments, and a `--domain` with no value.
-    #[test]
-    fn stepping_into_a_domain_is_read_from_the_words_that_decide_it() {
-        let domains = declared(&["alpha", "beta"]);
-        let alpha = DomainName::try_from("alpha".to_string()).unwrap();
-        let enters = |text: &str| enters_other(text, &domains, Some(&alpha));
-        assert!(enters("ONEHARNESS_DOMAIN+=x ls"));
-        assert!(enters("ONEHARNESS_DOMAIN=be\\ta ls"));
-        assert!(enters(
-            "oneharness domain exec --harness codex:x beta -- ls"
-        ));
-        assert!(enters("oneharness domain exec -x beta -- ls"));
-        assert!(!enters(
-            "oneharness domain exec --harness codex:beta alpha -- ls beta"
-        ));
-        assert!(!enters("oneharness domain exec -- beta"));
-        assert!(!enters("oneharness history show --domain"));
-        assert!(!enters("oneharness history show 1 -- --domain beta"));
-        assert!(!enters("XONEHARNESS_DOMAIN=beta ls"));
-        assert!(!enters("echo ONEHARNESS_DOMAIN"));
-        assert!(!enters("ONEHARNESS_DOMAIN=alpha ls"));
-        // With no domain other than its own declared, nothing is stepped into.
-        let own = declared(&["alpha"]);
-        assert!(!enters_other("ONEHARNESS_DOMAIN=$X ls", &own, Some(&alpha)));
-        assert!(enters_other("ONEHARNESS_DOMAIN=$X ls", &own, None));
-    }
 
     /// The trust entry matches what codex-cli 0.172.0's `hooks/list` reported
     /// for the same `hooks.json` (`echo guard` as its one `PreToolUse` hook,

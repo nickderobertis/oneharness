@@ -579,6 +579,12 @@ fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
             "cd /tmp && oneharness history show 1 --domain \"beta\" | head",
             "ONEHARNESS_DOMAIN=$TARGET ls",
             "oneharness domain exec \"$TARGET\" -- ls",
+            // An append and an escape leave a value only the shell knows.
+            "ONEHARNESS_DOMAIN+=x ls",
+            "ONEHARNESS_DOMAIN=be\\ta ls",
+            // An option's value is skipped, not taken for the domain.
+            "oneharness domain exec --harness codex:x beta -- ls",
+            "oneharness domain exec -x beta -- ls",
         ] {
             assert!(asked(Some("alpha"), command), "{format}: {command}");
         }
@@ -596,6 +602,23 @@ fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
             "ONEHARNESS_DOMAIN=gamma ls",
         ] {
             assert!(!asked(None, command), "{format} outside: {command}");
+            assert!(
+                !asked(Some("alpha"), command),
+                "{format} in alpha: {command}"
+            );
+        }
+        // Only the words that decide the step are read: a domain named as an
+        // option's value or after the `--` that ends oneharness's own
+        // arguments, a `--domain` with no value, and a name that only
+        // contains the variable's are not a step into beta.
+        for command in [
+            "oneharness domain exec --harness codex:beta alpha -- ls beta",
+            "oneharness domain exec -- beta",
+            "oneharness history show --domain",
+            "oneharness history show 1 -- --domain beta",
+            "XONEHARNESS_DOMAIN=beta ls",
+            "echo ONEHARNESS_DOMAIN",
+        ] {
             assert!(
                 !asked(Some("alpha"), command),
                 "{format} in alpha: {command}"

@@ -932,7 +932,10 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
     while let Some(c) = chars.next() {
         match c {
             '$' | '`' | '%' | '!' | '^' | '@' | ',' | '(' | ')' | '{' | '}' | '[' | ']' | '<'
-            | '>' | '*' | '?' | '~' => return None,
+            | '>' | '*' | '?' => return None,
+            // A word's leading `~` is PowerShell's home; inside a word, as in
+            // an 8.3 short name (`RUNNER~1`), neither shell reads it.
+            '~' if word.is_none() => return None,
             c if typographic_quote(c) => return None,
             '\'' => {
                 let current = word.get_or_insert_with(String::new);
@@ -1545,6 +1548,24 @@ mod tests {
             "C:\\Tools\\canary.exe --flag=x -n:y #comment",
         ] {
             assert!(windows_granted(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_windows_short_name_reads_as_one_word_and_a_leading_tilde_does_not() {
+        assert_eq!(
+            windows_commands("C:\\PROGRA~1\\RUNNER~1\\canary.exe a~b"),
+            Some(vec![vec![
+                "C:\\PROGRA~1\\RUNNER~1\\canary.exe".to_string(),
+                "a~b".to_string()
+            ]])
+        );
+        for command in [
+            "~\\canary.exe",
+            "& ~/canary.exe",
+            "C:\\Tools\\canary.exe ~\\x",
+        ] {
+            assert_eq!(windows_commands(command), None, "{command}");
         }
     }
 

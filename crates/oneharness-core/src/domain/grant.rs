@@ -44,8 +44,12 @@ impl ExecutablePath {
         // A Windows path's separator is `\\`, which only POSIX shells read
         // as an escape: there the sealed guard reads commands in a grammar
         // that matches `\\` and `/` alike (`sandbox::CommandShell::Windows`).
-        let syntax = |c: char| SHELL_SYNTAX.contains(&c) && !(cfg!(windows) && c == '\\');
+        // A `~` inside a word is literal to every shell, and on Windows it
+        // is how an 8.3 short name (`C:\Users\RUNNER~1`) is spelled.
+        let syntax =
+            |c: char| SHELL_SYNTAX.contains(&c) && !(cfg!(windows) && (c == '\\' || c == '~'));
         let plain = !word.is_empty()
+            && !word.starts_with('~')
             && !word.contains(syntax)
             && !word.contains(['*', '?', '['])
             && !word.chars().any(|c| c.is_whitespace() || c.is_control());

@@ -2369,6 +2369,7 @@ fn run_inner(
             &mut event_sink,
             &cancel,
         );
+        attribute_plan(&mut jobs, &plan, &begun, args.session.as_deref());
         let mut attempts = 0;
         // A sink that stopped at the announcement leaves nothing to bind or spawn.
         let results = if cancel.is_cancelled() {
@@ -2459,6 +2460,7 @@ fn run_inner(
             &mut event_sink,
             spawn,
             sealed,
+            args.session.as_deref(),
         );
         earlier_attempts = earlier;
         (results, Some(fb), begun)
@@ -5358,6 +5360,7 @@ fn run_fallback(
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
     sealed: Option<&SealedRun>,
+    session: Option<&str>,
 ) -> (
     Vec<RunResult>,
     FallbackReport,
@@ -5394,13 +5397,9 @@ fn run_fallback(
                 prompt,
                 model,
             } => {
-                let outcome = run_one_job(
-                    &jobs[job_index],
-                    &job_plans[job_index],
-                    schema,
-                    retry_limits,
-                    spawn,
-                );
+                let mut job = jobs[job_index].clone();
+                attribute_job(&mut job, session, run_id);
+                let outcome = run_one_job(&job, &job_plans[job_index], schema, retry_limits, spawn);
                 let command = jobs[job_index].argv.clone();
                 let replaced = earlier_stdouts(&outcome);
                 let result = executed_result(

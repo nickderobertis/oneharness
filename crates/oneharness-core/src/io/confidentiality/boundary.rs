@@ -229,17 +229,24 @@ impl HookShell {
 
 /// A hook word its shell cannot carry literally: `cmd` expands `%NAME%`
 /// before it reads any quoting, so a path holding `%` would reach the guard
-/// as some variable's value. Refused before anything spawns rather than
-/// handed to a hook that would load another configuration, or none.
+/// as some variable's value, and a `"` ends `cmd`'s quoting whatever the C
+/// runtime's escape before it, so what follows would be `cmd`'s to act on.
+/// Refused before anything spawns rather than handed to a hook that would
+/// load another configuration, or none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Unquotable(String);
 
 impl std::fmt::Display for Unquotable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (held, why) = if self.0.contains('%') {
+            ('%', "`cmd` expands inside any quoting")
+        } else {
+            ('"', "ends `cmd`'s quoting")
+        };
         write!(
             f,
-            "`{}` holds `%`, which `cmd` expands inside any quoting, so the domain guard \
-             hook Codex runs on Windows cannot name it; move it to a path without `%`",
+            "`{}` holds `{held}`, which {why}, so the domain guard hook Codex runs on \
+             Windows cannot name it; move it to a path without `{held}`",
             self.0
         )
     }
@@ -247,12 +254,12 @@ impl std::fmt::Display for Unquotable {
 
 /// `word` as one word of a `cmd /C` command line, as the program it starts
 /// reads its arguments back (the C runtime's rules): plain text as it is,
-/// anything else in double quotes, where `cmd` acts on none of `&|<>()^`.
-/// A `"` is the C runtime's `\"`, and a run of backslashes before one is
-/// doubled; a path word never holds either. A word holding `%` is
-/// [`Unquotable`]: no quoting stops `cmd` expanding it.
+/// anything else in double quotes, where `cmd` acts on none of `&|<>()^`,
+/// with a run of backslashes before the closing quote doubled. A word
+/// holding `%` or `"` is [`Unquotable`]: no quoting stops `cmd` expanding
+/// the one or ending its quoting at the other.
 fn cmd_word(word: &str) -> std::result::Result<String, Unquotable> {
-    if word.contains('%') {
+    if word.contains(['%', '"']) {
         return Err(Unquotable(word.to_string()));
     }
     let plain = !word.is_empty()
@@ -262,26 +269,8 @@ fn cmd_word(word: &str) -> std::result::Result<String, Unquotable> {
     if plain {
         return Ok(word.to_string());
     }
-    let mut quoted = String::from('"');
-    let mut backslashes = 0;
-    for c in word.chars() {
-        match c {
-            '\\' => backslashes += 1,
-            '"' => {
-                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
-                quoted.push('"');
-                backslashes = 0;
-            }
-            other => {
-                quoted.push_str(&"\\".repeat(backslashes));
-                quoted.push(other);
-                backslashes = 0;
-            }
-        }
-    }
-    quoted.push_str(&"\\".repeat(backslashes * 2));
-    quoted.push('"');
-    Ok(quoted)
+    let trailing = word.len() - word.trim_end_matches('\\').len();
+    Ok(format!("\"{word}{}\"", "\\".repeat(trailing)))
 }
 
 /// `word` as one POSIX shell word: a harness runs its hook command through a shell.
@@ -455,14 +444,25 @@ mod tests {
         cmd_word(word).unwrap()
     }
 
-    /// A word holding `%` is refused on `cmd`, naming it, wherever it sits
-    /// in the guard's command line, and carried as it is in a POSIX shell.
+    /// A word holding `%` or `"` is refused on `cmd`, naming it and the
+    /// character, wherever it sits in the guard's command line, and carried
+    /// as it is in a POSIX shell.
     #[test]
-    fn a_percent_word_is_refused_for_cmd_and_never_expanded() {
-        for word in ["C:\\a%USERPROFILE%\\x", "%", "Bash(C:/50%/x:*)"] {
+    fn a_percent_or_quote_word_is_refused_for_cmd_and_never_expanded() {
+        for (word, held) in [
+            ("C:\\a%USERPROFILE%\\x", "`%`"),
+            ("%", "`%`"),
+            ("Bash(C:/50%/x:*)", "`%`"),
+            ("Bash(C:/x \" & calc :*)", "`\"`"),
+            ("say \"hi\"", "`\"`"),
+        ] {
             let refused = cmd_word(word).unwrap_err();
             assert_eq!(refused, Unquotable(word.to_string()));
-            assert!(refused.to_string().contains(word), "{refused}");
+            let message = refused.to_string();
+            assert!(
+                message.contains(word) && message.contains(held),
+                "{message}"
+            );
         }
         let config = [PathBuf::from("/cfg/100%PATH%/oneharness.toml")];
         assert!(guard_command(&config, HookShell::Cmd)
@@ -485,7 +485,6 @@ mod tests {
             "\"C:\\Program Files\\oh.exe\""
         );
         assert_eq!(cmd_word_ok("a & b"), "\"a & b\"");
-        assert_eq!(cmd_word_ok("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(cmd_word_ok("a dir\\"), "\"a dir\\\\\"");
         assert_eq!(cmd_word_ok(""), "\"\"");
         assert_eq!(HookShell::of("claude-code"), HookShell::Posix);

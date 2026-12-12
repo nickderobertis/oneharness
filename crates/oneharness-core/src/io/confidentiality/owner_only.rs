@@ -528,7 +528,10 @@ mod tests {
     #[test]
     fn a_key_inheriting_its_folders_entries_or_owned_by_another_account_is_named() {
         let scratch = crate::io::scratch::ScratchDir::new("owner-only-key").unwrap();
-        let key = scratch.join("key");
+        // In an owner-only folder, so what the key inherits grants no one else.
+        let dir = scratch.join("private");
+        create_dir(&dir).unwrap();
+        let key = dir.join("key");
         std::fs::write(&key, "x").unwrap();
         restrict(&key).unwrap();
         assert_eq!(key_exposure(&key).unwrap(), None);

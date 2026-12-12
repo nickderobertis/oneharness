@@ -469,9 +469,16 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("100%PATH%"));
-        assert!(guard_command(&config, HookShell::Posix)
-            .unwrap()
-            .contains("'/cfg/100%PATH%/oneharness.toml'"));
+        // Made absolute on the host (`C:\cfg\...` on Windows), then written
+        // with `/` and single-quoted, its `%` carried as it is.
+        let absolute = std::path::absolute(&config[0]).unwrap();
+        let posix = absolute.to_string_lossy().replace('\\', "/");
+        assert!(posix.ends_with("/cfg/100%PATH%/oneharness.toml"), "{posix}");
+        let rendered = guard_command(&config, HookShell::Posix).unwrap();
+        assert!(
+            rendered.contains(&format!(" --config '{posix}' ")),
+            "{rendered}"
+        );
     }
 
     /// A `cmd /C` word reads back, under the C runtime's argument rules, as

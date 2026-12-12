@@ -612,8 +612,11 @@ input names:
     domain's name: as a command prefix (`ONEHARNESS_DOMAIN=b cmd`), through
     `env`, through `export` (or `declare -x`, a bare assignment, or a
     `${ONEHARNESS_DOMAIN:=b}` default), the value read with its quotes
-    removed. A value the guard cannot know without running the shell (an
-    expansion, an escape, an append) could be any domain and is denied too;
+    removed, whether the quotes wrap the whole word
+    (`env "ONEHARNESS_DOMAIN=b" cmd`) or split the name
+    (`env ONEHARNESS_"DOMAIN"=b cmd`). A value the guard cannot know without
+    running the shell (an expansion, a command substitution, an escape, an
+    append) could be any domain and is denied too;
     an empty value (leaving every domain) or one naming no declared domain is
     not;
   - **runs `oneharness domain exec <name>`** into it: the words `domain

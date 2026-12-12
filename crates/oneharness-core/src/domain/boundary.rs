@@ -270,12 +270,36 @@ fn identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+/// The quote a shell is inside at the end of `text`, if any: a single quote
+/// ends only at the next single quote, a double one at the next double one.
+fn open_quote(text: &str) -> Option<char> {
+    text.chars()
+        .fold(None, |quote, character| match (quote, character) {
+            (None, '\'' | '"') => Some(character),
+            (Some(open), _) if character == open => None,
+            _ => quote,
+        })
+}
+
 /// Every assignment of [`MEMBERSHIP_VARIABLE`] in `text`: a command prefix
 /// (`ONEHARNESS_DOMAIN=b cmd`), an `env`, `export` or `declare` operand, a
 /// bare shell assignment, or a `${ONEHARNESS_DOMAIN:=b}` default. Its value
 /// runs to the next unquoted blank or shell operator, with its quotes
-/// removed.
+/// removed, a quote opened before the name counting as one around the value
+/// (`env "ONEHARNESS_DOMAIN=b" cmd`). The text is read twice, the second time
+/// with every quote and backslash dropped, so a name the shell only joins up
+/// once it removes them (`env ONEHARNESS_"DOMAIN"=b cmd`) is found too.
 fn membership_assignments(text: &str) -> Vec<Assignment> {
+    let joined: String = text
+        .chars()
+        .filter(|character| !"'\"\\".contains(*character))
+        .collect();
+    let mut found = assignments_in(text);
+    found.extend(assignments_in(&joined));
+    found
+}
+
+fn assignments_in(text: &str) -> Vec<Assignment> {
     let bytes = text.as_bytes();
     text.match_indices(MEMBERSHIP_VARIABLE)
         .filter_map(|(start, name)| {
@@ -292,16 +316,16 @@ fn membership_assignments(text: &str) -> Vec<Assignment> {
                 (false, rest.strip_prefix('=')?)
             };
             let mut literal = String::new();
-            let mut quote = None;
+            let mut quote = open_quote(&text[..start]);
             let mut unknown = append;
             for character in value.chars() {
                 match (quote, character) {
+                    (_, '$' | '`' | '\\') => unknown = true,
                     (None, '\'' | '"') => quote = Some(character),
                     (Some(open), _) if character == open => quote = None,
-                    (None, _) if character.is_whitespace() || ";|&()<>`}".contains(character) => {
+                    (None, _) if character.is_whitespace() || ";|&()<>}".contains(character) => {
                         break
                     }
-                    (_, '$' | '`' | '\\') => unknown = true,
                     _ => literal.push(character),
                 }
             }

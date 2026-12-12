@@ -582,6 +582,13 @@ fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
             // An append and an escape leave a value only the shell knows.
             "ONEHARNESS_DOMAIN+=x ls",
             "ONEHARNESS_DOMAIN=be\\ta ls",
+            // A quote opened before the name holds the value, a name the
+            // shell joins up once it drops the quotes is still the name, and
+            // a command substitution is a value only the shell knows.
+            "env \"ONEHARNESS_DOMAIN=beta\" ls",
+            "env ONEHARNESS_\"DOMAIN\"=beta ls",
+            "env ONEHARNESS_DOM\\AIN=beta ls",
+            "ONEHARNESS_DOMAIN=`printf beta` ls",
             // An option's value is skipped, not taken for the domain.
             "oneharness domain exec --harness codex:x beta -- ls",
             "oneharness domain exec -x beta -- ls",
@@ -600,6 +607,7 @@ fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
             "oneharness domain exec --help",
             "ONEHARNESS_DOMAIN= ls",
             "ONEHARNESS_DOMAIN=gamma ls",
+            "env \"ONEHARNESS_DOMAIN=gamma\" ls",
         ] {
             assert!(!asked(None, command), "{format} outside: {command}");
             assert!(

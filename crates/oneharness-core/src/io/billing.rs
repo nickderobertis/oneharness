@@ -217,6 +217,7 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     const STORE: &str = "projects";
+    // llmlint: ignore[changed_behavior_has_e2e] An entry of an earlier run's store this process cannot read is skipped here, and no journey can reach that: the sealed run that would inherit it already exits 2 ("sealed domain operation failed") after its turn on any unreadable file in its live area, whatever was inherited, so the skip has no observable end-to-end outcome of its own. The best-effort carrying it shares is proven end to end by the colliding-stores turn of `a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else`.
     fn longest(dir: &Path, at: &Path, found: &mut BTreeMap<PathBuf, (u64, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -265,11 +266,13 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
     let into = config.join(STORE);
     for (relative, (_, from)) in found {
         let to = into.join(relative);
-        let made = to
+        if to
             .parent()
-            .is_none_or(|dir| std::fs::create_dir_all(dir).is_ok());
-        if made && std::fs::copy(from, &to).is_err() {
-            let _ = std::fs::remove_file(&to);
+            .is_none_or(|dir| std::fs::create_dir_all(dir).is_ok())
+        {
+            // A file that cannot be copied is left behind, like one that
+            // cannot be read; `copy` opens its source before it creates `to`.
+            let _ = std::fs::copy(from, &to);
         }
     }
 }

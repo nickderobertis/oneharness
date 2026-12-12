@@ -1403,10 +1403,11 @@ fn sealed_codex_off_api_key_billing_is_refused_and_leaves_nothing_behind() {
             "none" => text.replace("billing = \"api-key\"\n", ""),
             other => text.replace("\"api-key\"", &format!("\"{other}\"")),
         };
-        // The grant that makes an unsealed Codex run build its overlay. Only
-        // Linux and macOS apply a run-level allowlist (`grant::PROVEN_PLATFORM`):
-        // every other platform withholds it as a usage error ahead of the
-        // billing check, and builds no overlay to leave behind.
+        // The grant that makes an unsealed Codex run build its overlay, given
+        // on Linux and macOS. Elsewhere the run carries none (a Windows grant
+        // spells its executable by drive-letter path, proven in
+        // `domain_exec_portable`), and the billing refusal must still come
+        // first and leave no overlay behind.
         let text = if cfg!(any(target_os = "linux", target_os = "macos")) {
             format!(
                 "allowed_tools = ['Bash({}:*)']\n{text}",

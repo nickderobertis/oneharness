@@ -2436,20 +2436,19 @@ fn the_list_text_view_states_each_lean_capability() {
             .trim()
             .to_string()
     };
-    // The run-level allowlist is proven on Linux and macOS; elsewhere every
-    // harness withholds it, and the row says so.
-    let granted = if cfg!(any(target_os = "linux", target_os = "macos")) {
-        "yes"
-    } else {
-        "no"
-    };
+    // The run-level allowlist is proven for both on Linux and macOS, and for
+    // Codex alone on Windows (its confined backend); elsewhere it is withheld,
+    // and the row says so.
+    let unix = cfg!(any(target_os = "linux", target_os = "macos"));
+    let claude_granted = if unix { "yes" } else { "no" };
+    let codex_granted = if unix || cfg!(windows) { "yes" } else { "no" };
     assert_eq!(
         row("claude-code"),
-        format!("auto_compact yes · compact_now yes · tool_set yes · skills_off yes · mcp_off yes · images yes · call_usage yes · run_allowed_tools {granted} · replace_system yes")
+        format!("auto_compact yes · compact_now yes · tool_set yes · skills_off yes · mcp_off yes · images yes · call_usage yes · run_allowed_tools {claude_granted} · replace_system yes")
     );
     assert_eq!(
         row("codex"),
-        format!("auto_compact yes · compact_now yes · tool_set no · skills_off yes · mcp_off yes · images yes · call_usage yes · run_allowed_tools {granted} · replace_system yes")
+        format!("auto_compact yes · compact_now yes · tool_set no · skills_off yes · mcp_off yes · images yes · call_usage yes · run_allowed_tools {codex_granted} · replace_system yes")
     );
     assert_eq!(
         row("goose"),

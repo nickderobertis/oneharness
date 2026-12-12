@@ -44,6 +44,7 @@ fn sealed_cli_content_is_only_in_the_audited_domain_record() {
     let shared = scratch.join("shared");
     let pointer = shared.join("pointer");
     let cfg = scratch.join("oneharness.toml");
+    let harness_env = scratch.join("harness-env.json");
     std::fs::write(&key, [9u8; 32]).unwrap();
     #[cfg(unix)]
     {
@@ -107,7 +108,8 @@ cleared_domains = ["hidden"]
             .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
-            .env("MOCK_STDOUT", stdout).output().unwrap();
+            .env("MOCK_STDOUT", stdout)
+            .env("MOCK_ENV_FILE", &harness_env).output().unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -172,18 +174,48 @@ cleared_domains = ["hidden"]
     assert!(reindexed.status.success(), "{reindexed:?}");
     assert_index_domains();
     assert_eq!(std::fs::read_dir(root.join("live")).unwrap().count(), 0);
-    let pointers = std::fs::read_to_string(pointer).unwrap();
-    for line in pointers.lines() {
-        let pointer: serde_json::Value = serde_json::from_str(line).unwrap();
-        assert_eq!(pointer["domain"], "hidden");
-        let id = pointer["history_id"].as_str().unwrap();
-        let output = cli()
+    let ids: Vec<String> = std::fs::read_to_string(pointer)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let pointer: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(pointer["domain"], "hidden");
+            pointer["history_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(ids.len(), 4);
+    // Every harness a run spawns is handed the run it serves, and no session
+    // the run was not given.
+    let env: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&harness_env).unwrap()).unwrap();
+    assert!(
+        ids.contains(&env["ONEHARNESS_RUN_ID"].as_str().unwrap().to_owned()),
+        "{env}"
+    );
+    assert!(env.get("ONEHARNESS_SESSION").is_none(), "{env}");
+    let read = |id: &str| {
+        let mut command = cli();
+        command
             .args(["history", "show", "--domain", "hidden", id, "--config"])
             .arg(&cfg)
-            .env_remove("ONEHARNESS_NO_CONFIG")
-            .env_remove("ONEHARNESS_DOMAIN")
-            .output()
-            .unwrap();
+            .env_remove("ONEHARNESS_NO_CONFIG");
+        command
+    };
+    // A reader inside the domain: the same read, through `domain exec`.
+    let inside = |id: &str| {
+        let mut command = cli();
+        command
+            .args(["domain", "exec", "hidden", "--config"])
+            .arg(&cfg)
+            .arg("--")
+            .arg(binary("oneharness"))
+            .args(["history", "show", "--domain", "hidden", id, "--config"])
+            .arg(&cfg)
+            .env_remove("ONEHARNESS_NO_CONFIG");
+        command
+    };
+    for id in &ids {
+        let output = inside(id).output().unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -194,7 +226,96 @@ cleared_domains = ["hidden"]
             assert!(full.contains(canary), "decrypt missing {canary}");
         }
     }
+    // From outside the domain the same read is refused, whether or not its
+    // key can be read: membership is decided before any key is opened, so
+    // the refusal is the same either way and never a key error.
+    let id = &ids[0];
+    let refused = read(id).output().unwrap();
+    let away = scratch.join("key-away");
+    std::fs::rename(&key, &away).unwrap();
+    let keyless = read(id)
+        .env("ONEHARNESS_RUN_ID", READER_RUN)
+        .env("ONEHARNESS_SESSION", "reader-session")
+        .output()
+        .unwrap();
+    std::fs::rename(&away, &key).unwrap();
+    for output in [&refused, &keyless] {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("decrypts only from inside the domain"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("key"), "{stderr}");
+        for canary in canaries {
+            assert!(
+                !stderr.contains(canary),
+                "the refusal leaked {canary}: {stderr}"
+            );
+        }
+        assert!(!stderr.contains(&*root.to_string_lossy()), "{stderr}");
+        assert!(!stderr.contains(&*scratch.to_string_lossy()), "{stderr}");
+    }
+    assert_eq!(refused.stderr, keyless.stderr);
+    // A read inside the domain whose caller runs under a run and a session.
+    let attributed = inside(id)
+        .env("ONEHARNESS_RUN_ID", READER_RUN)
+        .env("ONEHARNESS_SESSION", "reader-session")
+        .output()
+        .unwrap();
+    assert!(attributed.status.success(), "{attributed:?}");
+    // The audit names every reader: the verb it ran, whether it was inside,
+    // and the run and session it ran under, with neither content nor key.
+    let audit = std::fs::read_to_string(root.join("audit.jsonl")).unwrap();
+    for canary in canaries {
+        assert!(!audit.contains(canary), "the audit leaked {canary}");
+    }
+    for key_material in ["\t\t\t\t", "09090909", "CQkJCQkJ"] {
+        assert!(
+            !audit.contains(key_material),
+            "the audit holds key material"
+        );
+    }
+    let entries: Vec<serde_json::Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|entry: &serde_json::Value| entry["ref"] == format!("hidden:history/{id}"))
+        .map(|mut entry| {
+            for volatile in ["at", "pid"] {
+                entry.as_object_mut().unwrap().remove(volatile);
+            }
+            entry
+        })
+        .collect();
+    let entry = |outcome: &str, member: bool, attributed: bool| {
+        let mut entry = serde_json::json!({
+            "reader": "oneharness history show",
+            "ref": format!("hidden:history/{id}"),
+            "outcome": outcome,
+        });
+        if member {
+            entry["membership"] = "hidden".into();
+        }
+        if attributed {
+            entry["run_id"] = READER_RUN.into();
+            entry["session"] = "reader-session".into();
+        }
+        entry
+    };
+    assert_eq!(
+        entries,
+        [
+            entry("read", true, false),
+            entry("refused", false, false),
+            entry("refused", false, true),
+            entry("read", true, true),
+        ]
+    );
 }
+
+/// A run id a reader's environment carries (a canonical UUIDv7).
+const READER_RUN: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
 
 /// Every file under `path` with its content, by path.
 #[cfg(unix)]

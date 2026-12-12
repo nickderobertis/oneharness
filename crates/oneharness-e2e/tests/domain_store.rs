@@ -21,6 +21,17 @@ fn cli(config: &Path, args: &[&str]) -> Output {
         .output()
         .unwrap()
 }
+/// `oneharness history show --domain hidden <id>`, read from inside `hidden`,
+/// the only place a decrypting read is made.
+fn read_inside(config: &Path, id: &str) -> Output {
+    Command::new(binary())
+        .args(["history", "show", "--domain", "hidden", id, "--config"])
+        .arg(config)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env("ONEHARNESS_DOMAIN", "hidden")
+        .output()
+        .unwrap()
+}
 #[test]
 fn sealed_history_honors_no_config_and_recovers_through_discovery() {
     // `--no-config` reads no file, so no domain is declared: a sealed read
@@ -64,7 +75,7 @@ fn sealed_history_honors_no_config_and_recovers_through_discovery() {
             .current_dir(&*scratch)
             .env("ONEHARNESS_CONFIG", &user)
             .env_remove("ONEHARNESS_NO_CONFIG")
-            .env_remove("ONEHARNESS_DOMAIN")
+            .env("ONEHARNESS_DOMAIN", "hidden")
             .output()
             .unwrap()
     };
@@ -128,18 +139,12 @@ fn domain_initialization_decryption_and_audited_wrong_key() {
             b"{\"content\":\"synthetic-canary\"}\n",
         )
         .unwrap();
-    let shown = cli(
-        &config_path,
-        &["history", "show", "--domain", "hidden", "session"],
-    );
+    let shown = read_inside(&config_path, "session");
     assert!(shown.status.success());
     assert!(String::from_utf8_lossy(&shown.stdout).contains("synthetic-canary"));
     let original = std::fs::read(&key).unwrap();
     std::fs::write(&key, [0; 32]).unwrap();
-    let failed = cli(
-        &config_path,
-        &["history", "show", "--domain", "hidden", "session"],
-    );
+    let failed = read_inside(&config_path, "session");
     assert!(!failed.status.success());
     assert!(!String::from_utf8_lossy(&failed.stderr).contains("synthetic-canary"));
     std::fs::write(&key, original).unwrap();
@@ -249,10 +254,7 @@ fn hook_recorder_seals_content_and_shares_shape() {
     }
     sweep(&shared);
     let id = format!("{:x}", Sha256::digest(b"session-canary"));
-    let shown = cli(
-        &config_path,
-        &["history", "show", "--domain", "hidden", &id],
-    );
+    let shown = read_inside(&config_path, &id);
     assert!(
         shown.status.success(),
         "{}",
@@ -392,10 +394,7 @@ fn sealed_hook_failures_are_sanitized_and_retry_recovers() {
     std::fs::remove_file(&shared).unwrap();
     std::fs::rename(shared_backup, &shared).unwrap();
     assert!(record(payload).status.success());
-    let shown = cli(
-        &config_path,
-        &["history", "show", "--domain", "hidden", &id],
-    );
+    let shown = read_inside(&config_path, &id);
     assert!(shown.status.success(), "{shown:?}");
     assert!(String::from_utf8_lossy(&shown.stdout).contains("hook-prompt-canary"));
 }

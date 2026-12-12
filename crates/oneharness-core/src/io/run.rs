@@ -2228,9 +2228,21 @@ fn run_inner(
                 let bound = control_io::bind(&path, starts_on);
                 (path, bound)
             };
-            Some(bound.map_err(|source| OneharnessError::ControlSocket {
-                path: path.display().to_string(),
-                source,
+            Some(bound.map_err(|source| {
+                // A sealed run shows no error naming its live area, so the
+                // one cause that is configuration rather than the domain — a
+                // platform with no control sockets (Windows) — is a refusal
+                // that says so, not the opaque sealed failure.
+                if sealed.is_some() && source.kind() == std::io::ErrorKind::Unsupported {
+                    sealed_refusal(
+                        "--control needs a Unix domain socket, which this platform does not offer",
+                    )
+                } else {
+                    OneharnessError::ControlSocket {
+                        path: path.display().to_string(),
+                        source,
+                    }
+                }
             })?)
         }
         None => None,

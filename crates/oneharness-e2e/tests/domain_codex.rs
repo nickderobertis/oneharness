@@ -696,6 +696,26 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     assert_eq!(result(&output)["status"], "ok", "{output:?}");
 }
 
+/// On Windows, which has no control sockets (Unix-only by design, outside
+/// confidentiality domains' scope), a sealed `--control` run is refused
+/// before anything spawns, naming why, and leaves no live area behind.
+/// Whether it was (always `false` elsewhere).
+fn refused_for_want_of_a_control_socket(world: &World, output: &Output) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("sealed run refused: --control needs a Unix domain socket"),
+        "{stderr}"
+    );
+    assert_eq!(world.execs(), 0);
+    assert_eq!(world.live_areas(), 0);
+    true
+}
+
 #[test]
 fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
     // A pooled app-server runs on the user's own Codex home, outside the
@@ -720,6 +740,9 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
         &["--format", "json", "--control", "--session", "sealed-turn"],
     );
     // llmlint: ignore-end[e2e_not_mocked]
+    if refused_for_want_of_a_control_socket(&world, &output) {
+        return;
+    }
     let ran = result(&output);
     assert_eq!(ran["status"], "ok", "{output:?}");
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
@@ -776,6 +799,9 @@ fn a_key_rejected_inside_a_controlled_turn_stops_it_and_ends_billing() {
         ],
         &["--format", "json", "--control", "--session", "revoked-turn"],
     );
+    if refused_for_want_of_a_control_socket(&world, &output) {
+        return;
+    }
     let ended = result(&output);
     assert_eq!(ended["failure_kind"], "billing", "{output:?}");
     assert_eq!(ended["status"], "nonzero", "{ended}");

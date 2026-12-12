@@ -767,7 +767,10 @@ fn overlay_entry(target: &Path, link: &Path) -> io::Result<()> {
 /// failed one falls back to is reachable from a test on one volume. A copy
 /// is a plain file in the overlay home like a hard link, so what the run
 /// wrote to it is returned to the real home at [`RunOverlay::finish`] by the
-/// same sweep.
+/// same sweep. No journey can reach the fallback: a hosted runner has one
+/// volume, so every hard link there succeeds. It is proven through this seam
+/// by `a_copied_entry_is_returned_like_a_hard_linked_one`, and the sweep it
+/// shares by the Windows overlay run in `run_allowlist_platform`.
 #[cfg(windows)]
 fn overlay_entry_with(
     target: &Path,

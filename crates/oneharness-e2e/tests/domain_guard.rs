@@ -1133,8 +1133,8 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
 /// every read of the domain's root, key file and protect paths and every
 /// retrieval of a domain's keyring key, and keeps its transcript at home.
 // Unix alone: half of it is a `--control` turn, whose socket is served on
-// Unix only (out of scope by ruling a0 item 3); the overlay it also drives
-// is proven on every platform by the journey above.
+// Unix only; the overlay it also drives is proven on every platform by the
+// journey above.
 #[cfg(unix)]
 #[test]
 fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exec() {

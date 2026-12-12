@@ -871,10 +871,14 @@ fn run_inner(
             },
         )
     })?;
-    // A granted run killed before it could remove its overlay (SIGKILL) left
-    // the directory, and maybe its harness, behind with the owner lock
-    // released. Every run that may spawn reclaims such orphans first; a live
-    // run's overlay is locked and left alone. Only a Unix build ever makes one.
+    // A granted run killed before it could remove its overlay (SIGKILL, or
+    // TerminateProcess on Windows) left the directory, and maybe its harness,
+    // behind with the owner lock released. Every run that may spawn reclaims
+    // such orphans first; a live run's overlay is locked and left alone. The
+    // killed-run journey (`run_allowlist`) is Linux and macOS only, as killing
+    // a run mid-turn needs a signal; on Windows, which shares this reclaim
+    // and its lock, `run_overlay`'s own tests prove an orphan's return and a
+    // live overlay left alone, and `run_allowlist_platform` an overlay run.
     if !args.print_command {
         run_overlay::reclaim_orphans();
     }

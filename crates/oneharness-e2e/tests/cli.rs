@@ -45320,7 +45320,9 @@ fn a_harness_is_handed_its_own_runs_session_and_history_id_not_the_callers() {
     for (tag, extra) in variants {
         let dir = hist_dir(&format!("attribution-{tag}"));
         let ds = dir.display().to_string();
-        let store = session_store_dir(&format!("attribution-{tag}"));
+        // The controlled run binds its control socket under this store, so it
+        // goes where a socket address fits macOS's `sun_path`.
+        let store = control_store_dir(&format!("attr-{tag}"));
         let store_arg = store.display().to_string();
         let env_file = store.join("env.json");
         let env_arg = env_file.display().to_string();

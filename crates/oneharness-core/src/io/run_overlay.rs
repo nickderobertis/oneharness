@@ -724,7 +724,6 @@ enum LinkKind {
     File,
 }
 
-/// The kind of the link `meta` describes.
 fn link_kind(meta: &fs::Metadata) -> LinkKind {
     #[cfg(windows)]
     {

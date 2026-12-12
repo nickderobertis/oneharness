@@ -258,6 +258,12 @@ impl Domain {
                 diagnostic.message
             )));
         }
+        // A rule Codex's Windows hook shell cannot carry is refused here, as
+        // `run` refuses it, before any live area opens.
+        if base == "codex" {
+            super::sealed_codex_guard(&[], resolved.rules())
+                .map_err(|unquotable| ExecError::Refused(unquotable.to_string()))?;
+        }
         Ok(resolved.rules().to_vec())
     }
 

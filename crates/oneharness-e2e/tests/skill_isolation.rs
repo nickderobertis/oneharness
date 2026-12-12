@@ -2102,7 +2102,6 @@ fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() 
 mod windows {
     use super::*;
 
-    /// The folder every Windows world is made in.
     fn world_root() -> PathBuf {
         let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
         PathBuf::from(format!("{drive}\\ohsi"))

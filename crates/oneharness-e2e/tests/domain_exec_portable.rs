@@ -569,6 +569,74 @@ cleared_domains = ["phi"]
         );
         assert!(records().is_empty(), "unelevated {verb} started a harness");
     }
+    // A granted executable whose path holds `%`, which `cmd` expands inside
+    // any quoting: on Windows both refuse it, naming it, before anything
+    // starts; elsewhere the POSIX hook shell carries it and both start Codex.
+    let percent_canary = canary.replace("sealed", "sealed%PATH%");
+    let percent = scratch.join("percent.toml");
+    std::fs::write(
+        &percent,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace(canary, &percent_canary),
+    )
+    .unwrap();
+    let percent_text = percent.to_str().unwrap();
+    for (verb, command) in [
+        (
+            "run",
+            vec![
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                percent_text,
+                "--prompt",
+                "p",
+                "--timeout",
+                "60",
+                "--format",
+                "json",
+                "--harness",
+                "codex:api-key",
+            ],
+        ),
+        (
+            "exec",
+            vec![
+                oh.to_str().unwrap(),
+                "domain",
+                "exec",
+                "phi",
+                "--config",
+                percent_text,
+                "--harness",
+                "codex:api-key",
+                "--",
+                mock.to_str().unwrap(),
+                "session",
+            ],
+        ),
+    ] {
+        let output = in_area(&command, &[("MOCK_STDOUT", CODEX_TURN)]);
+        let started = records();
+        if cfg!(windows) {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "percent {verb}: {output:?}");
+            assert!(
+                stderr.contains(&percent_canary)
+                    && stderr.contains("holds `%`, which `cmd` expands inside any quoting"),
+                "percent {verb}: {stderr}"
+            );
+            assert!(started.is_empty(), "percent {verb} started {started:?}");
+        } else {
+            assert!(output.status.success(), "percent {verb}: {output:?}");
+            assert_eq!(started.len(), 1, "percent {verb}: {started:?}");
+            assert_eq!(
+                guard_allowlist(&started[0]),
+                format!("Read 'Bash({percent_canary}:*)'")
+            );
+        }
+    }
     // A cleared harness with no proven per-run mechanism: `run` withholds
     // its grant on every platform, so a session refuses it before spawn,
     // naming the harness's own reason (or, on Windows, the platform's).

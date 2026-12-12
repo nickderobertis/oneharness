@@ -12,7 +12,6 @@ use std::path::Path;
 /// turns there, its stand-in logging in and answering as Codex does.
 const NATIVE_WINDOWS: bool = cfg!(windows);
 
-/// The harness the library's sealed runs are turns of.
 const HARNESS: &str = if NATIVE_WINDOWS {
     "codex"
 } else {

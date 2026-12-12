@@ -1,6 +1,30 @@
 /* Generated from oneharness-core. Do not edit. */
 
 /**
+ * The unified approval mode, from least to most autonomy. A harness may not
+ * support every value (see [`crate::domain::harness::HarnessSpec::mode`]); the
+ * command layer refuses an unsupported one before spawning, never silently
+ * downgrading it.
+ */
+export type PermissionMode = "read-only" | "plan" | "default" | "edit" | "auto" | "bypass";
+/**
+ * How a harness emits its result, which decides how `text` is extracted.
+ *
+ * Also accepted as a CLI value (`--output-format`, parsed in the `oneharness`
+ * binary) and a config-file value (`output_format`, via `Deserialize`). The
+ * CLI parsing lives in the binary so this core crate stays free of `clap`.
+ */
+export type OutputFormat = "text" | "json" | "stream-json";
+/**
+ * The lifecycle event a normalized hook fires on — the `event` of a
+ * `[[sync.hooks]]` entry.
+ */
+export type HookEvent = "pre-tool" | "post-tool" | "user-prompt" | "user-answer" | "turn-end";
+/**
+ * A harness-agnostic class of built-in tool a turn may load (`tool_set`).
+ */
+export type ToolClass = "shell" | "read";
+/**
  * Billing identity required by a confidentiality policy.
  */
 export type Billing = "api-key" | "subscription";
@@ -29,36 +53,12 @@ export type DomainKeyDeclaration =
  */
 export type AppServerMode = "shared" | "per-dispatch";
 /**
- * The unified approval mode, from least to most autonomy. A harness may not
- * support every value (see [`crate::domain::harness::HarnessSpec::mode`]); the
- * command layer refuses an unsupported one before spawning, never silently
- * downgrading it.
- */
-export type PermissionMode = "read-only" | "plan" | "default" | "edit" | "auto" | "bypass";
-/**
- * How a harness emits its result, which decides how `text` is extracted.
- *
- * Also accepted as a CLI value (`--output-format`, parsed in the `oneharness`
- * binary) and a config-file value (`output_format`, via `Deserialize`). The
- * CLI parsing lives in the binary so this core crate stays free of `clap`.
- */
-export type OutputFormat = "text" | "json" | "stream-json";
-/**
  * How the selected harnesses are run. Accepted as a CLI value (`--run-mode`,
  * parsed in the `oneharness` binary) and a config-file value (`run_mode`, via
  * `Deserialize`); the CLI parsing lives in the binary so this core crate stays
  * free of `clap`.
  */
 export type RunMode = "parallel" | "fallback";
-/**
- * The lifecycle event a normalized hook fires on — the `event` of a
- * `[[sync.hooks]]` entry.
- */
-export type HookEvent = "pre-tool" | "post-tool" | "user-prompt" | "user-answer" | "turn-end";
-/**
- * A harness-agnostic class of built-in tool a turn may load (`tool_set`).
- */
-export type ToolClass = "shell" | "read";
 
 /**
  * The `oneharness config` report: the fully layered configuration with the
@@ -68,6 +68,7 @@ export type ToolClass = "shell" | "read";
 export interface ConfigReport {
   all: Field2;
   allowed_tools: Field3;
+  answer_settings: AnswerSettings;
   auto_compact_tokens: Field5;
   bypass: Field2;
   /**
@@ -143,6 +144,131 @@ export interface Field3 {
   source: string | null;
   value: string[] | null;
   [k: string]: unknown;
+}
+/**
+ * The effective settings that can change each reachable candidate's
+ * answer, with no provenance ([`crate::domain::answer_settings`]).
+ */
+export interface AnswerSettings {
+  candidates: AnswerCandidate[];
+  [k: string]: unknown;
+}
+/**
+ * One candidate a run can reach: a harness, the model it is asked with, and
+ * every other setting that can change its answer. `model` stands beside
+ * `settings` so a consumer can choose whether a model change counts by
+ * dropping one field.
+ */
+export interface AnswerCandidate {
+  /**
+   * The registry id (`codex`, `claude-code`), never a variant's name: an
+   * identity's label is routing.
+   */
+  harness: string;
+  model: string | null;
+  settings: CandidateSettings;
+  [k: string]: unknown;
+}
+/**
+ * The effective value of each answer-affecting setting for one candidate,
+ * with no source. Fields are declared in key order so the serialized object
+ * is already canonical.
+ */
+export interface CandidateSettings {
+  allowed_tools: string[];
+  /**
+   * Codex's ChatGPT apps opt-in; present only for `codex`.
+   */
+  apps?: boolean | null | undefined;
+  args: string[];
+  auto_compact_tokens: number | null;
+  load_mcp: boolean;
+  load_skills: boolean;
+  mode: PermissionMode;
+  output_format: OutputFormat | null;
+  /**
+   * Codex's plugins opt-in; present only for `codex`.
+   */
+  plugins?: boolean | null | undefined;
+  reasoning: string | null;
+  replace_system: boolean;
+  schema_file: string | null;
+  sync: SyncAnswerSettings;
+  system: string | null;
+  tool_set: ToolClass[] | null;
+  [k: string]: unknown;
+}
+/**
+ * The `[sync]` policy `oneharness sync` writes for this candidate's harness,
+ * which then governs every run of it in the project.
+ */
+export interface SyncAnswerSettings {
+  allowed_tools: string[];
+  denied_tools: string[];
+  /**
+   * The verbatim `[sync.harness.<id>].hooks` table, if any.
+   */
+  harness_hooks: {
+    [k: string]: unknown;
+  } | null;
+  /**
+   * The `[[sync.hooks]]` entries that reach this harness, in config order,
+   * each without its `harnesses` filter (which only routes it here).
+   */
+  hooks: HookEntry[];
+  /**
+   * The verbatim `[sync.harness.<id>].settings` table, if any.
+   */
+  settings: {
+    [k: string]: unknown;
+  } | null;
+  [k: string]: unknown;
+}
+/**
+ * One `[[sync.hooks]]` entry: a command installed into each targeted harness on
+ * one lifecycle [`HookEvent`] — a pre-tool gate unless `event` names another.
+ * The `command` may contain `{harness}`, replaced with the harness id when the
+ * hook is built (so one entry can route `mygate hook {harness}` to every CLI).
+ *
+ * Non-exhaustive so a field added later is no break: build one with
+ * `HookEntry { command, ..Default::default() }` inside this crate, or parse it.
+ */
+export interface HookEntry {
+  /**
+   * The command the harness runs on `event`. `{harness}` is substituted with
+   * the harness id. Required and non-empty.
+   */
+  command: string;
+  /**
+   * The event the command fires on. Absent means `pre-tool`, which renders
+   * exactly as an entry did before this field existed; a harness with no
+   * native hook for the event installs nothing for the entry and `sync`
+   * reports it under `unsupported_hooks`.
+   */
+  event?: HookEvent | null | undefined;
+  /**
+   * Restrict this entry to these harness ids; absent means every harness
+   * being synced.
+   */
+  harnesses: string[] | null;
+  /**
+   * Tool-name matcher in the harness's dialect (most read it as a regex);
+   * applied to every targeted harness as written. Absent means match-all.
+   * Refused beside `user-prompt`, `user-answer` and `turn-end`, whose matcher
+   * oneharness chooses.
+   */
+  matcher: string | null;
+  /**
+   * Identity for plugin-delivered harnesses (Goose, OpenCode) and Copilot's
+   * per-owner file, so two tools' hooks never collide. Defaults to
+   * `oneharness`.
+   */
+  plugin_name: string | null;
+  /**
+   * Timeout in seconds, for the harnesses whose hook schema carries one
+   * (Goose, Crush); ignored by the others.
+   */
+  timeout: number | null;
 }
 /**
  * One resolved field in the `oneharness config` report: the effective value
@@ -463,52 +589,6 @@ export interface Field11 {
   source: string | null;
   value: HookEntry[] | null;
   [k: string]: unknown;
-}
-/**
- * One `[[sync.hooks]]` entry: a command installed into each targeted harness on
- * one lifecycle [`HookEvent`] — a pre-tool gate unless `event` names another.
- * The `command` may contain `{harness}`, replaced with the harness id when the
- * hook is built (so one entry can route `mygate hook {harness}` to every CLI).
- *
- * Non-exhaustive so a field added later is no break: build one with
- * `HookEntry { command, ..Default::default() }` inside this crate, or parse it.
- */
-export interface HookEntry {
-  /**
-   * The command the harness runs on `event`. `{harness}` is substituted with
-   * the harness id. Required and non-empty.
-   */
-  command: string;
-  /**
-   * The event the command fires on. Absent means `pre-tool`, which renders
-   * exactly as an entry did before this field existed; a harness with no
-   * native hook for the event installs nothing for the entry and `sync`
-   * reports it under `unsupported_hooks`.
-   */
-  event?: HookEvent | null | undefined;
-  /**
-   * Restrict this entry to these harness ids; absent means every harness
-   * being synced.
-   */
-  harnesses: string[] | null;
-  /**
-   * Tool-name matcher in the harness's dialect (most read it as a regex);
-   * applied to every targeted harness as written. Absent means match-all.
-   * Refused beside `user-prompt`, `user-answer` and `turn-end`, whose matcher
-   * oneharness chooses.
-   */
-  matcher: string | null;
-  /**
-   * Identity for plugin-delivered harnesses (Goose, OpenCode) and Copilot's
-   * per-owner file, so two tools' hooks never collide. Defaults to
-   * `oneharness`.
-   */
-  plugin_name: string | null;
-  /**
-   * Timeout in seconds, for the harnesses whose hook schema carries one
-   * (Goose, Crush); ignored by the others.
-   */
-  timeout: number | null;
 }
 /**
  * One resolved field in the `oneharness config` report: the effective value

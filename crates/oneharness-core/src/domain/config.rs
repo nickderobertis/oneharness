@@ -2222,6 +2222,9 @@ pub struct ConfigReport {
     pub env: BTreeMap<String, Field<String>>,
     /// Per-harness overrides, with per-field provenance.
     pub harness: BTreeMap<String, HarnessReport>,
+    /// The effective settings that can change each reachable candidate's
+    /// answer, with no provenance ([`crate::domain::answer_settings`]).
+    pub answer_settings: crate::domain::answer_settings::AnswerSettings,
 }
 
 /// One harness's `[harness.<id>]` overrides, with provenance.
@@ -2602,12 +2605,12 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
         );
     }
 
+    let merged = layers
+        .iter()
+        .fold(FileConfig::default(), |base, (_, c)| merge(base, c.clone()));
     ConfigReport {
         domain: pick(layers, |c| c.domain.clone()),
-        domains: layers
-            .iter()
-            .fold(FileConfig::default(), |base, (_, c)| merge(base, c.clone()))
-            .domains,
+        domains: merged.domains.clone(),
         domain_replacements: Vec::new(),
         schema_version: crate::domain::report::SCHEMA_VERSION,
         config_files: layers.iter().map(|(path, _)| path.clone()).collect(),
@@ -2645,6 +2648,7 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
         sync: explain_sync(layers),
         env,
         harness,
+        answer_settings: crate::domain::answer_settings::project(&merged),
     }
 }
 

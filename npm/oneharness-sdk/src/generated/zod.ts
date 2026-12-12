@@ -5,7 +5,10 @@ import type { CompactOptions } from "./compact-options.js";
 import type { CompactOutcome, CompactStatus } from "./compact-outcome.js";
 import type { ConfigOptions } from "./config-options.js";
 import type {
+  AnswerCandidate,
+  AnswerSettings,
   AppServerMode,
+  CandidateSettings,
   ConfigReport,
   DomainReplacement,
   Field,
@@ -24,6 +27,7 @@ import type {
   HarnessReport,
   HookEntry,
   HookEvent,
+  SyncAnswerSettings,
   SyncHarnessPolicyReport,
   SyncPolicyReport,
   SyncVariantPolicyReport,
@@ -163,6 +167,18 @@ export const ActionEventSchema: z.ZodType<ActionEvent> = z.looseObject({
   tool_call_id: z.union([z.string(), z.null()]).optional(),
 });
 
+export const AnswerCandidateSchema: z.ZodType<AnswerCandidate> = z.looseObject({
+  harness: z.string().refine((value) => value !== undefined, { message: "Required" }),
+  model: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  settings: z.lazy(() => CandidateSettingsSchema).refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const AnswerSettingsSchema: z.ZodType<AnswerSettings> = z.looseObject({
+  candidates: z
+    .array(z.lazy(() => AnswerCandidateSchema))
+    .refine((value) => value !== undefined, { message: "Required" }),
+});
+
 export const AppServerModeSchema: z.ZodType<AppServerMode> = z.union([z.literal("shared"), z.literal("per-dispatch")]);
 
 export const AppServerReportSchema: z.ZodType<AppServerReport> = z.looseObject({
@@ -219,6 +235,30 @@ export const CacheInputSchema: z.ZodType<CacheInput> = z.union([
     path_from: z.string().refine((value) => value !== undefined, { message: "Required" }),
   }),
 ]);
+
+export const CandidateSettingsSchema: z.ZodType<CandidateSettings> = z.looseObject({
+  allowed_tools: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
+  apps: z.union([z.boolean(), z.null()]).optional(),
+  args: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
+  auto_compact_tokens: z
+    .union([z.int().gte(0), z.null()])
+    .refine((value) => value !== undefined, { message: "Required" }),
+  load_mcp: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
+  load_skills: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
+  mode: z.lazy(() => PermissionModeSchema).refine((value) => value !== undefined, { message: "Required" }),
+  output_format: z
+    .union([z.lazy(() => OutputFormatSchema), z.null()])
+    .refine((value) => value !== undefined, { message: "Required" }),
+  plugins: z.union([z.boolean(), z.null()]).optional(),
+  reasoning: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  replace_system: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
+  schema_file: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  sync: z.lazy(() => SyncAnswerSettingsSchema).refine((value) => value !== undefined, { message: "Required" }),
+  system: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  tool_set: z
+    .union([z.array(z.lazy(() => ToolClassSchema)), z.null()])
+    .refine((value) => value !== undefined, { message: "Required" }),
+});
 
 export const CheckOutcomeSchema: z.ZodType<CheckOutcome> = z.union([
   z.union([z.literal("pass"), z.literal("fail")]),
@@ -278,6 +318,7 @@ export const ConfigOptionsSchema: z.ZodType<ConfigOptions> = z.strictObject({
 export const ConfigReportSchema: z.ZodType<ConfigReport> = z.looseObject({
   all: z.lazy(() => Field2Schema).refine((value) => value !== undefined, { message: "Required" }),
   allowed_tools: z.lazy(() => Field3Schema).refine((value) => value !== undefined, { message: "Required" }),
+  answer_settings: z.lazy(() => AnswerSettingsSchema).refine((value) => value !== undefined, { message: "Required" }),
   auto_compact_tokens: z.lazy(() => Field5Schema).refine((value) => value !== undefined, { message: "Required" }),
   bypass: z.lazy(() => Field2Schema).refine((value) => value !== undefined, { message: "Required" }),
   config_files: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
@@ -4723,6 +4764,14 @@ export const StatusSchema: z.ZodType<Status> = z.union([
   z.literal("skipped"),
   z.literal("planned"),
 ]);
+
+export const SyncAnswerSettingsSchema: z.ZodType<SyncAnswerSettings> = z.looseObject({
+  allowed_tools: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
+  denied_tools: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
+  harness_hooks: z.union([z.looseObject({}), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+  hooks: z.array(z.lazy(() => HookEntrySchema)).refine((value) => value !== undefined, { message: "Required" }),
+  settings: z.union([z.looseObject({}), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
+});
 
 export const SyncHarnessPolicyReportSchema: z.ZodType<SyncHarnessPolicyReport> = z.looseObject({
   allowed_tools: z.lazy(() => Field3Schema).refine((value) => value !== undefined, { message: "Required" }),

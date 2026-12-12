@@ -34,7 +34,8 @@ pub fn run(args: &ConfigArgs) -> Result<i32, OneharnessError> {
 /// field wherever it sits (top level, a `[env]` key, a `[harness.<id>]`
 /// override, a variant), so a field added to the report appears here without
 /// this view having to learn it. An unset field reads `unset`; the source of a
-/// built-in default is the `default` token the JSON uses.
+/// built-in default is the `default` token the JSON uses. `answer_settings` is
+/// a projection of the rows above, not a field, so it has no row.
 fn render_text(report: &domain_config::ConfigReport) -> String {
     let value = serde_json::to_value(report).unwrap_or(serde_json::Value::Null);
     let mut out = String::new();
@@ -57,7 +58,10 @@ fn render_text(report: &domain_config::ConfigReport) -> String {
     }
     if let Some(fields) = value.as_object() {
         for (key, field) in fields {
-            if key == "schema_version" || key == "config_files" {
+            if matches!(
+                key.as_str(),
+                "schema_version" | "config_files" | "answer_settings"
+            ) {
                 continue;
             }
             render_field(&mut out, key, field);
@@ -139,7 +143,10 @@ mod tests {
         // Every top-level field the JSON carries has a row.
         let json = serde_json::to_value(&report).expect("serializable");
         for key in json.as_object().expect("an object").keys() {
-            if key == "schema_version" || key == "config_files" {
+            if matches!(
+                key.as_str(),
+                "schema_version" | "config_files" | "answer_settings"
+            ) {
                 continue;
             }
             assert!(

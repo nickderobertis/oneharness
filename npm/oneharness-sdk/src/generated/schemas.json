@@ -22374,6 +22374,10 @@
       "allowed_tools": {
         "$ref": "#/$defs/Field3"
       },
+      "answer_settings": {
+        "description": "The effective settings that can change each reachable candidate's\nanswer, with no provenance ([`crate::domain::answer_settings`]).",
+        "$ref": "#/$defs/AnswerSettings"
+      },
       "auto_compact_tokens": {
         "$ref": "#/$defs/Field5"
       },
@@ -22541,9 +22545,49 @@
       "allowed_tools",
       "sync",
       "env",
-      "harness"
+      "harness",
+      "answer_settings"
     ],
     "$defs": {
+      "AnswerCandidate": {
+        "description": "One candidate a run can reach: a harness, the model it is asked with, and\nevery other setting that can change its answer. `model` stands beside\n`settings` so a consumer can choose whether a model change counts by\ndropping one field.",
+        "type": "object",
+        "properties": {
+          "harness": {
+            "description": "The registry id (`codex`, `claude-code`), never a variant's name: an\nidentity's label is routing.",
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settings": {
+            "$ref": "#/$defs/CandidateSettings"
+          }
+        },
+        "required": [
+          "harness",
+          "model",
+          "settings"
+        ]
+      },
+      "AnswerSettings": {
+        "description": "`answer_settings`: one entry per distinct candidate the configuration can\nrun, in canonical order (see [`project`]).",
+        "type": "object",
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/AnswerCandidate"
+            }
+          }
+        },
+        "required": [
+          "candidates"
+        ]
+      },
       "AppServerMode": {
         "description": "Where a controlled (`--control`) Codex dispatch's turn runs: the\n`app_server` key of `[harness.codex]` and `[harness.codex.variant.<name>]`.\n\nResolved variant, then harness, then [`AppServerMode::Shared`] on every\nplatform, apart from `args` exactly as `plugins` is\n([`FileConfig::app_server_for`]). Accepted only for `codex`.",
         "oneOf": [
@@ -22584,6 +22628,113 @@
               "path_from"
             ]
           }
+        ]
+      },
+      "CandidateSettings": {
+        "description": "The effective value of each answer-affecting setting for one candidate,\nwith no source. Fields are declared in key order so the serialized object\nis already canonical.",
+        "type": "object",
+        "properties": {
+          "allowed_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "apps": {
+            "description": "Codex's ChatGPT apps opt-in; present only for `codex`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auto_compact_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "load_mcp": {
+            "type": "boolean"
+          },
+          "load_skills": {
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/$defs/PermissionMode"
+          },
+          "output_format": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OutputFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plugins": {
+            "description": "Codex's plugins opt-in; present only for `codex`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reasoning": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replace_system": {
+            "type": "boolean"
+          },
+          "schema_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync": {
+            "$ref": "#/$defs/SyncAnswerSettings"
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool_set": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/$defs/ToolClass"
+            }
+          }
+        },
+        "required": [
+          "allowed_tools",
+          "args",
+          "auto_compact_tokens",
+          "load_mcp",
+          "load_skills",
+          "mode",
+          "output_format",
+          "reasoning",
+          "replace_system",
+          "schema_file",
+          "sync",
+          "system",
+          "tool_set"
         ]
       },
       "DomainDeclaration": {
@@ -23366,6 +23517,54 @@
             "type": "string",
             "const": "fallback"
           }
+        ]
+      },
+      "SyncAnswerSettings": {
+        "description": "The `[sync]` policy `oneharness sync` writes for this candidate's harness,\nwhich then governs every run of it in the project.",
+        "type": "object",
+        "properties": {
+          "allowed_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "denied_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "harness_hooks": {
+            "description": "The verbatim `[sync.harness.<id>].hooks` table, if any.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "hooks": {
+            "description": "The `[[sync.hooks]]` entries that reach this harness, in config order,\neach without its `harnesses` filter (which only routes it here).",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/HookEntry"
+            }
+          },
+          "settings": {
+            "description": "The verbatim `[sync.harness.<id>].settings` table, if any.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "allowed_tools",
+          "denied_tools",
+          "harness_hooks",
+          "hooks",
+          "settings"
         ]
       },
       "SyncHarnessPolicyReport": {

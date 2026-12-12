@@ -1840,9 +1840,7 @@ fn run_inner(
                     .cloned()
                     .collect();
                 let guard = crate::io::confidentiality::sealed_codex_guard(&config_files, rules)
-                    .map_err(|unquotable| {
-                        OneharnessError::EnvConfigInvalid(format!("{SEALED_REFUSAL}{unquotable}"))
-                    })?;
+                    .map_err(|unquotable| sealed_refusal(&unquotable.to_string()))?;
                 crate::io::billing::seal_codex_home(
                     home,
                     sealed.live.path(),

@@ -10,6 +10,8 @@
 //!
 //! Pure: it reads a resolved [`FileConfig`] and the static registry.
 
+use std::num::NonZeroU64;
+
 use serde::Serialize;
 
 use crate::domain::config::{FileConfig, HookEntry};
@@ -19,10 +21,21 @@ use crate::domain::mode::PermissionMode;
 use crate::domain::report::OutputFormat;
 
 /// `answer_settings`: one entry per distinct candidate the configuration can
-/// run, in canonical order (see [`project`]).
+/// run, in canonical order.
+///
+/// [`project`] is the only constructor, and nothing it returns can be changed
+/// in place: that is what guarantees each candidate names a registry harness
+/// and carries Codex's opt-ins exactly when that harness is `codex`.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct AnswerSettings {
-    pub candidates: Vec<AnswerCandidate>,
+    candidates: Vec<AnswerCandidate>,
+}
+
+impl AnswerSettings {
+    #[must_use]
+    pub fn candidates(&self) -> &[AnswerCandidate] {
+        &self.candidates
+    }
 }
 
 /// One candidate a run can reach: a harness, the model it is asked with, and
@@ -32,22 +45,42 @@ pub struct AnswerSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct AnswerCandidate {
     /// The registry id (`codex`, `claude-code`), never a variant's name: an
-    /// identity's label is routing.
-    pub harness: &'static str,
-    pub model: Option<String>,
-    pub settings: CandidateSettings,
+    /// identity's label is routing. Always a [`harness::HarnessSpec::id`].
+    harness: &'static str,
+    model: Option<String>,
+    settings: CandidateSettings,
+}
+
+impl AnswerCandidate {
+    /// The registry entry of this candidate's harness.
+    #[must_use]
+    pub fn harness(&self) -> &'static harness::HarnessSpec {
+        harness::by_id(self.harness).expect("project only names registry harnesses")
+    }
+
+    /// The effective model, or `None` where none is set.
+    #[must_use]
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &CandidateSettings {
+        &self.settings
+    }
 }
 
 /// The effective value of each answer-affecting setting for one candidate,
 /// with no source.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct CandidateSettings {
     pub allowed_tools: Vec<String>,
-    /// `plugins` and `apps`, for a harness that has them (`codex`) only.
+    /// `plugins` and `apps`, present exactly when the harness is `codex`.
     #[serde(flatten)]
     pub codex: Option<CodexAnswerSettings>,
     pub args: Vec<String>,
-    pub auto_compact_tokens: Option<u64>,
+    pub auto_compact_tokens: Option<NonZeroU64>,
     pub load_mcp: bool,
     pub load_skills: bool,
     pub mode: PermissionMode,
@@ -63,6 +96,7 @@ pub struct CandidateSettings {
 /// Codex's launch opt-ins that add tools: its ChatGPT apps (connectors) and
 /// its plugins (skills and MCP servers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct CodexAnswerSettings {
     pub apps: bool,
     pub plugins: bool,
@@ -71,18 +105,17 @@ pub struct CodexAnswerSettings {
 /// The `[sync]` policy `oneharness sync` writes for this candidate's harness,
 /// which then governs every run of it in the project.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct SyncAnswerSettings {
     pub allowed_tools: Vec<String>,
     pub denied_tools: Vec<String>,
     /// The verbatim `[sync.harness.<id>].hooks` table, if any.
-    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
-    pub harness_hooks: Option<serde_json::Value>,
+    pub harness_hooks: Option<serde_json::Map<String, serde_json::Value>>,
     /// The `[[sync.hooks]]` entries that reach this harness, in config order,
     /// each without its `harnesses` filter (which only routes it here).
     pub hooks: Vec<HookEntry>,
     /// The verbatim `[sync.harness.<id>].settings` table, if any.
-    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
-    pub settings: Option<serde_json::Value>,
+    pub settings: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// Project `config` — the merged layers, with any confidentiality domain
@@ -204,8 +237,18 @@ fn candidates_for(config: &FileConfig, id: &str) -> Vec<AnswerCandidate> {
 
 fn settings_for(config: &FileConfig, id: &str) -> CandidateSettings {
     let (base, _) = config.split_harness_id(id);
+    // Parsing refuses a `hooks` or `settings` that is not a table, so each
+    // converts to a JSON object.
     let toml_json = |value: Option<&toml::Value>| {
-        value.map(|value| serde_json::to_value(value).unwrap_or(serde_json::Value::Null))
+        value.and_then(toml::Value::as_table).map(|table| {
+            table
+                .iter()
+                .map(|(key, value)| {
+                    let value = serde_json::to_value(value).unwrap_or(serde_json::Value::Null);
+                    (key.clone(), value)
+                })
+                .collect()
+        })
     };
     CandidateSettings {
         allowed_tools: config.allowed_tools_for(id).to_vec(),
@@ -214,7 +257,7 @@ fn settings_for(config: &FileConfig, id: &str) -> CandidateSettings {
             plugins: config.plugins_for(id),
         }),
         args: config.args_for(id).to_vec(),
-        auto_compact_tokens: config.auto_compact_tokens.map(std::num::NonZeroU64::get),
+        auto_compact_tokens: config.auto_compact_tokens,
         load_mcp: config.load_mcp.unwrap_or(true),
         load_skills: config.load_skills.unwrap_or(true),
         // The precedence `io::run::resolve_mode` applies, below the CLI.

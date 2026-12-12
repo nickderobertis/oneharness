@@ -241,7 +241,7 @@ export const CandidateSettingsSchema: z.ZodType<CandidateSettings> = z.looseObje
   apps: z.boolean().optional(),
   args: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   auto_compact_tokens: z
-    .union([z.int().gte(0), z.null()])
+    .union([z.int().gte(1), z.null()])
     .refine((value) => value !== undefined, { message: "Required" }),
   load_mcp: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   load_skills: z.boolean().refine((value) => value !== undefined, { message: "Required" }),

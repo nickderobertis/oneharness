@@ -22554,7 +22554,7 @@
         "type": "object",
         "properties": {
           "harness": {
-            "description": "The registry id (`codex`, `claude-code`), never a variant's name: an\nidentity's label is routing.",
+            "description": "The registry id (`codex`, `claude-code`), never a variant's name: an\nidentity's label is routing. Always a [`harness::HarnessSpec::id`].",
             "type": "string"
           },
           "model": {
@@ -22574,7 +22574,7 @@
         ]
       },
       "AnswerSettings": {
-        "description": "`answer_settings`: one entry per distinct candidate the configuration can\nrun, in canonical order (see [`project`]).",
+        "description": "`answer_settings`: one entry per distinct candidate the configuration can\nrun, in canonical order.\n\n[`project`] is the only constructor, and nothing it returns can be changed\nin place: that is what guarantees each candidate names a registry harness\nand carries Codex's opt-ins exactly when that harness is `codex`.",
         "type": "object",
         "properties": {
           "candidates": {
@@ -22655,7 +22655,7 @@
               "null"
             ],
             "format": "uint64",
-            "minimum": 0
+            "minimum": 1
           },
           "load_mcp": {
             "type": "boolean"

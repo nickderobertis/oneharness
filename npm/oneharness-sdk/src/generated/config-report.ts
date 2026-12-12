@@ -162,7 +162,7 @@ export interface AnswerSettings {
 export interface AnswerCandidate {
   /**
    * The registry id (`codex`, `claude-code`), never a variant's name: an
-   * identity's label is routing.
+   * identity's label is routing. Always a [`harness::HarnessSpec::id`].
    */
   harness: string;
   model: string | null;

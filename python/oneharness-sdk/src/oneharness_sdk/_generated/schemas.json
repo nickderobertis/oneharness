@@ -235,7 +235,7 @@
         "description": "One candidate a run can reach: a harness, the model it is asked with, and\nevery other setting that can change its answer. `model` stands beside\n`settings` so a consumer can choose whether a model change counts by\ndropping one field.",
         "properties": {
           "harness": {
-            "description": "The registry id (`codex`, `claude-code`), never a variant's name: an\nidentity's label is routing.",
+            "description": "The registry id (`codex`, `claude-code`), never a variant's name: an\nidentity's label is routing. Always a [`harness::HarnessSpec::id`].",
             "type": "string"
           },
           "model": {
@@ -256,7 +256,7 @@
         "type": "object"
       },
       "AnswerSettings": {
-        "description": "`answer_settings`: one entry per distinct candidate the configuration can\nrun, in canonical order (see [`project`]).",
+        "description": "`answer_settings`: one entry per distinct candidate the configuration can\nrun, in canonical order.\n\n[`project`] is the only constructor, and nothing it returns can be changed\nin place: that is what guarantees each candidate names a registry harness\nand carries Codex's opt-ins exactly when that harness is `codex`.",
         "properties": {
           "candidates": {
             "items": {
@@ -332,7 +332,7 @@
           },
           "auto_compact_tokens": {
             "format": "uint64",
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"

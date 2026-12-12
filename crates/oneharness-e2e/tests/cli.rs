@@ -40103,9 +40103,13 @@ fn config_text_view_lists_every_field_with_its_value_and_source() {
     );
     assert!(rendered.contains("bypass: false (default)\n"), "{rendered}");
     assert!(rendered.contains("system: unset\n"), "{rendered}");
-    // Every field the JSON carries has a row.
+    // Every field the JSON carries has a row; `answer_settings` is a
+    // projection of those rows, not a field, so the text view omits it.
     for key in report.as_object().unwrap().keys() {
-        if key == "schema_version" || key == "config_files" {
+        if matches!(
+            key.as_str(),
+            "schema_version" | "config_files" | "answer_settings"
+        ) {
             continue;
         }
         assert!(

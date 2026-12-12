@@ -226,7 +226,7 @@ pub fn bundle() -> SdkSchemaBundle {
         detect_report: schema_for_serialize::<crate::io::detect::DetectReport>(),
         detect_options: schema_for!(DetectOptions),
         config_options: schema_for!(ConfigOptions),
-        config_report: schema_for_serialize::<crate::domain::config::ConfigReport>(),
+        config_report: schema_for_serialize::<crate::domain::config::ConfigOutput>(),
         sync_options: schema_for!(SyncOptions),
         sync_report: schema_for_serialize::<crate::io::sync::SyncReport>(),
         init_options: schema_for!(InitOptions),

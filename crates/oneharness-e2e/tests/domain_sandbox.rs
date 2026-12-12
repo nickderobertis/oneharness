@@ -2120,21 +2120,59 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     assert!(asked(&shell_call(
         "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
     )));
-    // Granted commands of literal words pass joined by every operator,
-    // quoted and escaped as the shell removes it.
+    // Granted commands of literal words pass joined by every operator.
     for passes in [
         "/opt/sealed/canary a || /opt/sealed/canary b",
         "/opt/sealed/canary a; /opt/sealed/canary b",
         "/opt/sealed/canary a & /opt/sealed/canary b",
         "/opt/sealed/canary a\n/opt/sealed/canary b",
-        "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
         "/opt/sealed/canary '$HOME' x=1",
-        // Pattern, tilde and brace characters quoted or escaped are literal.
-        "/opt/sealed/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
         // A granted shell runs a literal script.
         "/bin/sh /opt/sealed/script.sh -c",
     ] {
         assert!(!asked(&shell_call(passes)), "{passes}");
+    }
+    // Quoting and escaping pass as the host's shell removes them: a POSIX
+    // backslash is PowerShell's literal, so each grammar has its own cases.
+    let (quoted, unreadable): (&[&str], &[&str]) = if NATIVE_WINDOWS {
+        (
+            &[
+                "& '/opt/sealed/canary' 'it''s' \"a (x86) b\"",
+                "C:\\OPT\\Sealed\\CANARY x",
+                // Pattern, tilde and brace characters quoted are literal.
+                "/opt/sealed/canary '*.sh' \"~\" '[a]' '{b,c}'",
+            ],
+            &[
+                "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
+                "/opt/sealed/canary \"a\"\"b\"",
+                "/opt/sealed/canary %USERPROFILE%",
+                "/opt/sealed/canary $env:USERPROFILE",
+                "& { /opt/sealed/canary }",
+                "& $exe",
+                "/opt/sealed/canary @args",
+                "/opt/sealed/canary a^&b",
+                "cmd /c /opt/sealed/canary",
+                "iex '/opt/sealed/canary'",
+                "Invoke-Expression x",
+                "powershell -EncodedCommand ZQBjAGgAbwA=",
+            ],
+        )
+    } else {
+        (
+            &[
+                "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
+                // Pattern, tilde and brace characters quoted or escaped are
+                // literal.
+                "/opt/sealed/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
+            ],
+            &[],
+        )
+    };
+    for passes in quoted {
+        assert!(!asked(&shell_call(passes)), "{passes}");
+    }
+    for denied_call in unreadable {
+        assert!(asked(&shell_call(denied_call)), "{denied_call}");
     }
     // Anything whose commands cannot be read from its text is denied.
     for denied_call in [

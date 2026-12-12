@@ -33,35 +33,39 @@ pub struct AnswerSettings {
 pub struct AnswerCandidate {
     /// The registry id (`codex`, `claude-code`), never a variant's name: an
     /// identity's label is routing.
-    pub harness: String,
+    pub harness: &'static str,
     pub model: Option<String>,
     pub settings: CandidateSettings,
 }
 
 /// The effective value of each answer-affecting setting for one candidate,
-/// with no source. Fields are declared in key order so the serialized object
-/// is already canonical.
+/// with no source.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct CandidateSettings {
     pub allowed_tools: Vec<String>,
-    /// Codex's ChatGPT apps opt-in; present only for `codex`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub apps: Option<bool>,
+    /// `plugins` and `apps`, for a harness that has them (`codex`) only.
+    #[serde(flatten)]
+    pub codex: Option<CodexAnswerSettings>,
     pub args: Vec<String>,
     pub auto_compact_tokens: Option<u64>,
     pub load_mcp: bool,
     pub load_skills: bool,
     pub mode: PermissionMode,
     pub output_format: Option<OutputFormat>,
-    /// Codex's plugins opt-in; present only for `codex`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugins: Option<bool>,
     pub reasoning: Option<String>,
     pub replace_system: bool,
     pub schema_file: Option<String>,
     pub sync: SyncAnswerSettings,
     pub system: Option<String>,
     pub tool_set: Option<Vec<ToolClass>>,
+}
+
+/// Codex's launch opt-ins that add tools: its ChatGPT apps (connectors) and
+/// its plugins (skills and MCP servers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct CodexAnswerSettings {
+    pub apps: bool,
+    pub plugins: bool,
 }
 
 /// The `[sync]` policy `oneharness sync` writes for this candidate's harness,
@@ -178,6 +182,11 @@ fn registry_ids(exclude: &[String]) -> Vec<String> {
 /// One candidate per model `id` runs with: each of `models`, else its own.
 fn candidates_for(config: &FileConfig, id: &str) -> Vec<AnswerCandidate> {
     let (base, _) = config.split_harness_id(id);
+    // Every selected id was checked against the registry when its config was
+    // parsed, so this drops nothing a run could reach.
+    let Some(spec) = harness::by_id(base) else {
+        return Vec::new();
+    };
     let settings = settings_for(config, id);
     let models: Vec<Option<String>> = match config.models.as_deref() {
         Some(list) if !list.is_empty() => list.iter().cloned().map(Some).collect(),
@@ -186,7 +195,7 @@ fn candidates_for(config: &FileConfig, id: &str) -> Vec<AnswerCandidate> {
     models
         .into_iter()
         .map(|model| AnswerCandidate {
-            harness: base.to_string(),
+            harness: spec.id,
             model,
             settings: settings.clone(),
         })
@@ -195,13 +204,15 @@ fn candidates_for(config: &FileConfig, id: &str) -> Vec<AnswerCandidate> {
 
 fn settings_for(config: &FileConfig, id: &str) -> CandidateSettings {
     let (base, _) = config.split_harness_id(id);
-    let codex_launch_keys = harness::has_plugins_toggle(base);
     let toml_json = |value: Option<&toml::Value>| {
         value.map(|value| serde_json::to_value(value).unwrap_or(serde_json::Value::Null))
     };
     CandidateSettings {
         allowed_tools: config.allowed_tools_for(id).to_vec(),
-        apps: codex_launch_keys.then(|| config.apps_for(id)),
+        codex: harness::has_plugins_toggle(base).then(|| CodexAnswerSettings {
+            apps: config.apps_for(id),
+            plugins: config.plugins_for(id),
+        }),
         args: config.args_for(id).to_vec(),
         auto_compact_tokens: config.auto_compact_tokens.map(std::num::NonZeroU64::get),
         load_mcp: config.load_mcp.unwrap_or(true),
@@ -213,7 +224,6 @@ fn settings_for(config: &FileConfig, id: &str) -> CandidateSettings {
                 .map_or(PermissionMode::Default, PermissionMode::from_bypass)
         }),
         output_format: config.output_format,
-        plugins: codex_launch_keys.then(|| config.plugins_for(id)),
         reasoning: config.reasoning_for(id).map(str::to_string),
         replace_system: config.replace_system.unwrap_or(false),
         schema_file: config.schema_file.clone(),
@@ -230,7 +240,7 @@ fn settings_for(config: &FileConfig, id: &str) -> CandidateSettings {
                     entry
                         .harnesses
                         .as_ref()
-                        .is_none_or(|ids| ids.iter().any(|h| h == base || h == id))
+                        .is_none_or(|ids| ids.iter().any(|h| h == base))
                 })
                 .map(|entry| HookEntry {
                     harnesses: None,

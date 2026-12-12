@@ -4,6 +4,7 @@
 //! `docs/contract.md` classifies `answer`, at every scope it has), which
 //! leave it alone (routing), and its exact shape and canonical order.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -222,8 +223,25 @@ fn routing_changes_leave_answer_settings_unchanged() {
     );
 }
 
-/// One answer-affecting change: the configuration before and after, and where
-/// the changed value lands for one candidate (a JSON pointer under it).
+/// The settings `docs/contract.md`'s classification table marks `answer`, from
+/// its rows `| \`path\` | answer | why |`.
+fn documented_answer_settings() -> Vec<String> {
+    include_str!("../../../docs/contract.md")
+        .split_once("## Answer settings")
+        .expect("docs/contract.md has an `## Answer settings` section")
+        .1
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            (cells.len() >= 4 && cells[2] == "answer")
+                .then(|| cells[1].trim_matches('`').to_string())
+        })
+        .collect()
+}
+
+/// One answer-affecting change: the setting it changes, as `docs/contract.md`'s
+/// classification names it, the configuration before and after, and where the
+/// changed value lands for one candidate (a JSON pointer under it).
 struct Change<'a> {
     label: &'a str,
     before: Child<'a>,
@@ -265,7 +283,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
     let extra = |extra| Child { extra, ..c };
     let cases = [
         change(
-            "top-level model",
+            "model",
             top("model = \"a\""),
             top("model = \"b\""),
             "claude-code",
@@ -273,7 +291,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("b"),
         ),
         change(
-            "harness model",
+            "harness.<id>.model",
             codex("model = \"a\""),
             codex("model = \"b\""),
             "codex",
@@ -281,7 +299,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("b"),
         ),
         change(
-            "variant model",
+            "harness.<id>.variant.<name>.model",
             work("model = \"a\""),
             work("model = \"b\""),
             "codex",
@@ -289,7 +307,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("b"),
         ),
         change(
-            "top-level reasoning",
+            "reasoning",
             top("reasoning = \"low\""),
             top("reasoning = \"high\""),
             "claude-code",
@@ -297,7 +315,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("high"),
         ),
         change(
-            "harness reasoning",
+            "harness.<id>.reasoning",
             claude("reasoning = \"low\""),
             claude("reasoning = \"high\""),
             "claude-code",
@@ -305,7 +323,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("high"),
         ),
         change(
-            "variant reasoning",
+            "harness.<id>.variant.<name>.reasoning",
             work("reasoning = \"low\""),
             work("reasoning = \"high\""),
             "codex",
@@ -313,7 +331,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("high"),
         ),
         change(
-            "top-level allowed_tools",
+            "allowed_tools",
             top("allowed_tools = [\"Read\"]"),
             top("allowed_tools = [\"Bash\"]"),
             "claude-code",
@@ -321,7 +339,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Bash"]),
         ),
         change(
-            "harness allowed_tools",
+            "harness.<id>.allowed_tools",
             claude("allowed_tools = [\"Read\"]"),
             claude("allowed_tools = [\"Bash\"]"),
             "claude-code",
@@ -329,7 +347,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Bash"]),
         ),
         change(
-            "variant allowed_tools",
+            "harness.<id>.variant.<name>.allowed_tools",
             work("allowed_tools = [\"Read\"]"),
             work("allowed_tools = [\"Bash\"]"),
             "codex",
@@ -337,7 +355,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Bash"]),
         ),
         change(
-            "top-level mode",
+            "mode",
             top("mode = \"plan\""),
             top("mode = \"edit\""),
             "codex",
@@ -345,15 +363,24 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("edit"),
         ),
         change(
-            "top-level bypass",
+            "bypass",
             top("bypass = false"),
             top("bypass = true"),
             "codex",
             "/settings/mode",
             json!("bypass"),
         ),
+        // `mode` beats `bypass` when both are set.
         change(
-            "harness args",
+            "mode",
+            top("bypass = true"),
+            top("bypass = true\nmode = \"plan\""),
+            "codex",
+            "/settings/mode",
+            json!("plan"),
+        ),
+        change(
+            "harness.<id>.args",
             codex("args = [\"-c\", \"a=1\"]"),
             codex("args = [\"-c\", \"a=2\"]"),
             "codex",
@@ -361,7 +388,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["-c", "a=2"]),
         ),
         change(
-            "variant args",
+            "harness.<id>.variant.<name>.args",
             main("args = [\"--a\"]"),
             main("args = [\"--b\"]"),
             "claude-code",
@@ -377,7 +404,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("two"),
         ),
         change(
-            "replace_system with system text",
+            "replace_system",
             top("system = \"text\""),
             top("system = \"text\"\nreplace_system = true"),
             "codex",
@@ -433,7 +460,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("b.json"),
         ),
         change(
-            "models fan-out",
+            "models",
             top("models = [\"a\"]"),
             top("models = [\"b\"]"),
             "codex",
@@ -441,7 +468,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!("b"),
         ),
         change(
-            "harness plugins",
+            "harness.<id>.plugins",
             c,
             codex("plugins = true"),
             "codex",
@@ -449,7 +476,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(true),
         ),
         change(
-            "variant plugins",
+            "harness.<id>.variant.<name>.plugins",
             c,
             work("plugins = true"),
             "codex",
@@ -457,7 +484,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(true),
         ),
         change(
-            "harness apps",
+            "harness.<id>.apps",
             c,
             codex("apps = true"),
             "codex",
@@ -465,7 +492,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(true),
         ),
         change(
-            "variant apps",
+            "harness.<id>.variant.<name>.apps",
             c,
             work("apps = true"),
             "codex",
@@ -473,7 +500,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(true),
         ),
         change(
-            "sync allowed_tools",
+            "sync.allowed_tools",
             c,
             extra("[sync]\nallowed_tools = [\"Read\"]"),
             "claude-code",
@@ -481,7 +508,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Read"]),
         ),
         change(
-            "sync denied_tools",
+            "sync.denied_tools",
             c,
             extra("[sync]\ndenied_tools = [\"Bash\"]"),
             "claude-code",
@@ -489,7 +516,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Bash"]),
         ),
         change(
-            "sync hooks",
+            "sync.hooks",
             c,
             extra("[[sync.hooks]]\ncommand = \"gate {harness}\""),
             "claude-code",
@@ -497,7 +524,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!([{"command": "gate {harness}", "harnesses": null, "matcher": null, "timeout": null, "plugin_name": null}]),
         ),
         change(
-            "sync harness allowed_tools",
+            "sync.harness.<id>.allowed_tools",
             c,
             extra("[sync.harness.claude-code]\nallowed_tools = [\"Read\"]"),
             "claude-code",
@@ -505,7 +532,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Read"]),
         ),
         change(
-            "sync harness denied_tools",
+            "sync.harness.<id>.denied_tools",
             c,
             extra("[sync.harness.claude-code]\ndenied_tools = [\"Bash\"]"),
             "claude-code",
@@ -513,7 +540,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Bash"]),
         ),
         change(
-            "sync harness hooks",
+            "sync.harness.<id>.hooks",
             c,
             extra("[sync.harness.claude-code.hooks]\nStop = []"),
             "claude-code",
@@ -521,7 +548,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!({"Stop": []}),
         ),
         change(
-            "sync harness settings",
+            "sync.harness.<id>.settings",
             c,
             extra("[sync.harness.claude-code.settings]\nmodel = \"x\""),
             "claude-code",
@@ -529,7 +556,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!({"model": "x"}),
         ),
         change(
-            "sync variant allowed_tools",
+            "sync.harness.<id>.variant.<name>.allowed_tools",
             c,
             extra("[sync.harness.claude-code.variant.main]\nallowed_tools = [\"Read\"]"),
             "claude-code",
@@ -537,7 +564,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Read"]),
         ),
         change(
-            "sync variant denied_tools",
+            "sync.harness.<id>.variant.<name>.denied_tools",
             c,
             extra("[sync.harness.claude-code.variant.main]\ndenied_tools = [\"Bash\"]"),
             "claude-code",
@@ -545,7 +572,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!(["Bash"]),
         ),
         change(
-            "sync variant hooks",
+            "sync.harness.<id>.variant.<name>.hooks",
             c,
             extra("[sync.harness.claude-code.variant.main.hooks]\nStop = []"),
             "claude-code",
@@ -553,7 +580,7 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!({"Stop": []}),
         ),
         change(
-            "sync variant settings",
+            "sync.harness.<id>.variant.<name>.settings",
             c,
             extra("[sync.harness.claude-code.variant.main.settings]\nmodel = \"x\""),
             "claude-code",
@@ -561,6 +588,15 @@ fn every_answer_setting_changes_answer_settings_at_every_scope() {
             json!({"model": "x"}),
         ),
     ];
+    let covered: BTreeSet<&str> = cases.iter().map(|case| case.label).collect();
+    assert_eq!(
+        covered,
+        documented_answer_settings()
+            .iter()
+            .map(String::as_str)
+            .collect(),
+        "every setting docs/contract.md classifies `answer`, and only those, has a case here"
+    );
     for case in cases {
         let before = case.before.answer_settings();
         let after = case.after.answer_settings();
@@ -764,5 +800,61 @@ fn a_sealed_selection_projects_the_twins_it_resolves_to() {
         candidate(&sealed, "codex").pointer("/settings/reasoning"),
         Some(&json!("high")),
         "{sealed:#}"
+    );
+}
+
+/// A `[[sync.hooks]]` entry reaches the candidates its `harnesses` filter
+/// names (all of them without one), and is reported without the filter,
+/// which only routes it.
+#[test]
+fn a_sync_hook_reaches_only_the_candidates_its_filter_names() {
+    let settings = Child {
+        extra: "[[sync.hooks]]\ncommand = \"claude-only\"\nharnesses = [\"claude-code\"]\n\
+                [[sync.hooks]]\ncommand = \"everywhere\"\n",
+        ..Child::default()
+    }
+    .answer_settings();
+    let hook = |command: &str| json!({"command": command, "harnesses": null, "matcher": null, "timeout": null, "plugin_name": null});
+    assert_eq!(
+        candidate(&settings, "claude-code").pointer("/settings/sync/hooks"),
+        Some(&json!([hook("claude-only"), hook("everywhere")]))
+    );
+    assert_eq!(
+        candidate(&settings, "codex").pointer("/settings/sync/hooks"),
+        Some(&json!([hook("everywhere")]))
+    );
+}
+
+/// A sealed `all` reaches every registry harness, `exclude` notwithstanding,
+/// as a sealed run does; where the domain has no twin for them, the
+/// projection keeps the unresolved candidates rather than dropping any.
+#[test]
+fn a_sealed_all_keeps_every_registry_harness_it_cannot_resolve() {
+    let dir = ScratchDir::new("answer-settings-sealed-all").expect("scratch directory");
+    let parent = format!(
+        "all = true\nexclude = [\"goose\"]\ndomain = \"synthetic\"\n\
+         [domains.synthetic]\nroot = '{}'\nkey = {{ file = '{}' }}\n",
+        dir.join("private").display(),
+        dir.join("key").display()
+    );
+    let sealed = answer_settings(&parent, "");
+    let harnesses: Vec<&str> = sealed["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .map(|c| c["harness"].as_str().expect("a harness id"))
+        .collect();
+    assert_eq!(
+        harnesses,
+        [
+            "claude-code",
+            "codex",
+            "copilot",
+            "crush",
+            "cursor",
+            "goose",
+            "opencode",
+            "qwen"
+        ]
     );
 }

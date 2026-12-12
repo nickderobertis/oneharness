@@ -238,7 +238,7 @@ export const CacheInputSchema: z.ZodType<CacheInput> = z.union([
 
 export const CandidateSettingsSchema: z.ZodType<CandidateSettings> = z.looseObject({
   allowed_tools: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
-  apps: z.union([z.boolean(), z.null()]).optional(),
+  apps: z.boolean().optional(),
   args: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   auto_compact_tokens: z
     .union([z.int().gte(0), z.null()])
@@ -249,7 +249,7 @@ export const CandidateSettingsSchema: z.ZodType<CandidateSettings> = z.looseObje
   output_format: z
     .union([z.lazy(() => OutputFormatSchema), z.null()])
     .refine((value) => value !== undefined, { message: "Required" }),
-  plugins: z.union([z.boolean(), z.null()]).optional(),
+  plugins: z.boolean().optional(),
   reasoning: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   replace_system: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   schema_file: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),

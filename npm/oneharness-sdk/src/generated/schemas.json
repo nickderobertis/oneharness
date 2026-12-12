@@ -22631,7 +22631,7 @@
         ]
       },
       "CandidateSettings": {
-        "description": "The effective value of each answer-affecting setting for one candidate,\nwith no source. Fields are declared in key order so the serialized object\nis already canonical.",
+        "description": "The effective value of each answer-affecting setting for one candidate,\nwith no source.",
         "type": "object",
         "properties": {
           "allowed_tools": {
@@ -22641,11 +22641,7 @@
             }
           },
           "apps": {
-            "description": "Codex's ChatGPT apps opt-in; present only for `codex`.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "args": {
             "type": "array",
@@ -22681,11 +22677,7 @@
             ]
           },
           "plugins": {
-            "description": "Codex's plugins opt-in; present only for `codex`.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "reasoning": {
             "type": [

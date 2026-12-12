@@ -171,25 +171,18 @@ export interface AnswerCandidate {
 }
 /**
  * The effective value of each answer-affecting setting for one candidate,
- * with no source. Fields are declared in key order so the serialized object
- * is already canonical.
+ * with no source.
  */
 export interface CandidateSettings {
   allowed_tools: string[];
-  /**
-   * Codex's ChatGPT apps opt-in; present only for `codex`.
-   */
-  apps?: boolean | null | undefined;
+  apps?: boolean | undefined;
   args: string[];
   auto_compact_tokens: number | null;
   load_mcp: boolean;
   load_skills: boolean;
   mode: PermissionMode;
   output_format: OutputFormat | null;
-  /**
-   * Codex's plugins opt-in; present only for `codex`.
-   */
-  plugins?: boolean | null | undefined;
+  plugins?: boolean | undefined;
   reasoning: string | null;
   replace_system: boolean;
   schema_file: string | null;

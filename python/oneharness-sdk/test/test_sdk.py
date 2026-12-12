@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import http.server
 import json
 import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import AsyncGenerator, Generator
 from contextlib import contextmanager
@@ -74,6 +76,34 @@ HISTORY_TRACE = "\n".join(
     )
 )
 FIXTURE = Path(__file__).with_name("fixture_cli.py")
+# The harness a sealed turn in these journeys is: Codex on native Windows,
+# where a sealed Claude Code run is refused before spawn (Claude Code has no
+# sandbox there), and Claude Code everywhere else.
+SEALED_VEHICLE = "codex" if os.name == "nt" else "claude-code"
+# A captured real `codex exec --json` turn billed by a stored API key.
+CODEX_TURN = (
+    ROOT / "crates" / "oneharness-e2e" / "tests" / "fixtures" / "codex-api-key.stdout.jsonl"
+).read_text(encoding="utf-8")
+
+
+def key_check(test: unittest.TestCase) -> str:
+    """Serve a provider's prompt-less key check, answering 200, for one test."""
+
+    class Accept(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            # `send_response_only`: no request line logged to the test's stderr.
+            self.send_response_only(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Accept)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}/v1/models"
+
+
 CONTRACT_MATRIX = json.loads(
     (ROOT / "tests" / "fixtures" / "sdk-contract-matrix.json").read_text(encoding="utf-8")
 )
@@ -307,7 +337,7 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 )
             config.write_text(
                 f"domain = 'hidden'\n[domains.hidden]\nroot = '{root}'\nbilling = 'api-key'\nkey = {{file = '{directory / 'key'}'}}\n"
-                "[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
+                f"[harness.{SEALED_VEHICLE}.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",
                 encoding="utf-8",
             )
             # A sealed run works only inside a live area of its domain: one
@@ -331,20 +361,29 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             live = (await holder.stdout.readline()).decode().strip()
             runner = OneHarness(
                 executable=str(BINARY),
-                env={
-                    "_ONEHARNESS_DOMAIN_LIVE": live,
-                    # A sealed Claude Code turn spawns only a release that
-                    # names a sandbox-capable version.
-                    "MOCK_CLAUDE_VERSION": "2.1.337",
-                    "ANTHROPIC_API_KEY": "synthetic-key",
-                    "MOCK_BILLING_ACCOUNT": json.dumps(
-                        {
-                            "apiKeySource": "ANTHROPIC_API_KEY",
-                            "apiProvider": "firstParty",
-                            "tokenSource": "none",
-                        }
-                    ),
-                },
+                env=(
+                    {
+                        "_ONEHARNESS_DOMAIN_LIVE": live,
+                        # A sealed Codex turn logs the key in and checks it first.
+                        "OPENAI_API_KEY": "synthetic-key",
+                        "ONEHARNESS_CODEX_KEY_CHECK_URL": key_check(self),
+                    }
+                    if SEALED_VEHICLE == "codex"
+                    else {
+                        "_ONEHARNESS_DOMAIN_LIVE": live,
+                        # A sealed Claude Code turn spawns only a release that
+                        # names a sandbox-capable version.
+                        "MOCK_CLAUDE_VERSION": "2.1.337",
+                        "ANTHROPIC_API_KEY": "synthetic-key",
+                        "MOCK_BILLING_ACCOUNT": json.dumps(
+                            {
+                                "apiKeySource": "ANTHROPIC_API_KEY",
+                                "apiProvider": "firstParty",
+                                "tokenSource": "none",
+                            }
+                        ),
+                    }
+                ),
             )
             unavailable = OneHarness(executable=str(directory / "missing-cli"))
             for malformed in [
@@ -366,15 +405,21 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             await runner.run(
                 {
                     "prompt": "domain-sdk-prompt",
-                    "harnesses": ["claude-code:cleared"],
+                    "harnesses": [f"{SEALED_VEHICLE}:cleared"],
                     "config": [str(config)],
                     "history": True,
                     "history_dir": str(directory / "shared"),
                     "history_pointer_file": str(pointer),
-                    "bins": {"claude-code": str(MOCK)},
+                    "bins": {SEALED_VEHICLE: str(MOCK)},
                     "timeout_seconds": 5,
                     "cwd": live,
-                    "env": {"MOCK_STDOUT": '{"type":"result","result":"domain-sdk-reply"}'},
+                    "env": {
+                        "MOCK_STDOUT": (
+                            CODEX_TURN.replace('"text":"ok"', '"text":"domain-sdk-reply"')
+                            if SEALED_VEHICLE == "codex"
+                            else '{"type":"result","result":"domain-sdk-reply"}'
+                        )
+                    },
                 }
             )
             holder.stdin.close()

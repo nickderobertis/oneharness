@@ -1083,7 +1083,16 @@ fn run_inner(
         stream,
         mode,
         replace_requested,
-    )?;
+    )
+    .map_err(|error| match error {
+        // A sealed run shows no error that is not a refusal of its own
+        // configuration, so a platform with no control sockets (Windows) is
+        // refused by name rather than masked as the opaque sealed failure.
+        OneharnessError::ControlPlatform if sealed.is_some() => sealed_refusal(
+            "--control needs a Unix domain socket, which this platform does not offer",
+        ),
+        other => other,
+    })?;
     // A model fan-out multiplies the run into several (harness, model) units, so —
     // like a batch — it refuses every single-unit shape up front (loud usage
     // errors). It is *compatible* with fallback: the model list is exactly the
@@ -2228,21 +2237,9 @@ fn run_inner(
                 let bound = control_io::bind(&path, starts_on);
                 (path, bound)
             };
-            Some(bound.map_err(|source| {
-                // A sealed run shows no error naming its live area, so the
-                // one cause that is configuration rather than the domain — a
-                // platform with no control sockets (Windows) — is a refusal
-                // that says so, not the opaque sealed failure.
-                if sealed.is_some() && source.kind() == std::io::ErrorKind::Unsupported {
-                    sealed_refusal(
-                        "--control needs a Unix domain socket, which this platform does not offer",
-                    )
-                } else {
-                    OneharnessError::ControlSocket {
-                        path: path.display().to_string(),
-                        source,
-                    }
-                }
+            Some(bound.map_err(|source| OneharnessError::ControlSocket {
+                path: path.display().to_string(),
+                source,
             })?)
         }
         None => None,

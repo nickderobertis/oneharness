@@ -423,6 +423,11 @@ so a sealed Codex turn loads no instruction, skill or configuration from the
 real user profile; the `skill-isolation` journeys prove it against the real
 Codex on `check (windows-latest)`.
 
+**No control socket.** `--control` serves a run through a Unix domain
+socket, which Windows lacks, so a sealed `--control` run there exits 2 before
+anything spawns, saying so (an unsealed one fails to bind the socket, as
+before).
+
 ### The allowlist
 
 A sealed run applies the run-level `allowed_tools` it resolves

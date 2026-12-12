@@ -148,11 +148,7 @@ fn sealed(dir: &Path) -> Sealed {
     };
     let key = dir.join("key");
     std::fs::write(&key, [5u8; 32]).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
+    oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
     std::fs::write(
         &sealed.config,
         format!(

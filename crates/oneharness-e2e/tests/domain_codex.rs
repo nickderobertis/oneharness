@@ -143,12 +143,7 @@ LLVM_PROFILE_FILE = '{profile}'
         .unwrap();
         // llmlint: ignore-end[e2e_not_mocked]
         std::fs::write(world.path("key"), [5u8; 32]).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(world.path("key"), std::fs::Permissions::from_mode(0o600))
-                .unwrap();
-        }
+        oneharness_core::io::confidentiality::restrict_to_owner(&world.path("key")).unwrap();
         world
     }
 

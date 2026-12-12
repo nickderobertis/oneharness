@@ -1133,7 +1133,12 @@ mod tests {
             // Pattern, tilde and brace characters the shell takes literally.
             "/opt/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
         ] {
-            assert!(granted(command, &granted_rules), "{command}");
+            // POSIX grammar on every host: the Windows shell's own is proven
+            // by the `windows_granted` cases.
+            assert!(
+                shell_command_granted_in(CommandShell::Posix, &host(command), &granted_rules),
+                "{command}"
+            );
         }
     }
 

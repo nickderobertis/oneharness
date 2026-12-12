@@ -111,11 +111,7 @@ fn sealed_cli_content_is_only_in_the_audited_domain_record() {
     let pointer = shared.join("pointer");
     let cfg = scratch.join("oneharness.toml");
     std::fs::write(&key, [9u8; 32]).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
+    oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
     std::fs::write(
         &cfg,
         format!(

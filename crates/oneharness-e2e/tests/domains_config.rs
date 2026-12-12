@@ -225,12 +225,7 @@ fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
         );
     std::fs::write(&path, format!("domain = 'synthetic'\n{source}")).unwrap();
     std::fs::write(scratch.join("key"), [7u8; 32]).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(scratch.join("key"), std::fs::Permissions::from_mode(0o600))
-            .unwrap();
-    }
+    oneharness_core::io::confidentiality::restrict_to_owner(&scratch.join("key")).unwrap();
     let shared = scratch.join("shared");
     let mut command = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)]);
     command

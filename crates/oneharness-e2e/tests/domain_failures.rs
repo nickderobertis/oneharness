@@ -146,11 +146,7 @@ fn sealed_failures_schema_errors_and_fallback_are_shape_only() {
             let config = scratch.join("oneharness.toml");
             let schema = scratch.join("schema.json");
             std::fs::write(&key, [13u8; 32]).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-            }
+            oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
             std::fs::write(&schema, r#"{"type":"object","required":["schema-error-canary"],"properties":{"schema-error-canary":{"type":"string"}}}"#).unwrap();
             let first_stdout = match (VEHICLE, scenario == "schema") {
                 ("codex", true) => codex_turn("schema-reply-canary {\"schema-output-canary\":true}"),

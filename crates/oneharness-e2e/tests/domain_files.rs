@@ -704,6 +704,8 @@ mod windows_acl {
     const CANARY: &str = "WINDOWS-ACL-SHARED-CANARY";
     /// `BUILTIN\Users`, granted to the key to loosen it.
     const USERS: &str = "S-1-5-32-545";
+    /// `BUILTIN\Administrators`, an account an elevated token can hand a file to.
+    const ADMINISTRATORS: &str = "S-1-5-32-544";
     const SYSTEM: &str = "S-1-5-18";
 
     fn binary(name: &str) -> PathBuf {
@@ -1070,5 +1072,72 @@ mod windows_acl {
             let reopened = world.domain("audit");
             assert!(reopened.status.success(), "{sddl}: {reopened:?}");
         }
+    }
+
+    /// A key another account owns (who can rewrite its DACL), or whose DACL
+    /// inherits its folder's entries, is not its owner's alone however narrow
+    /// those entries are today: every verb that opens the store refuses it,
+    /// naming why, and the same key opens the domain again once restricted.
+    #[test]
+    fn a_key_owned_by_another_account_or_inheriting_its_folder_is_refused_until_restricted() {
+        let world = World {
+            dir: ScratchDir::new("domain-files-windows-key-owner").unwrap(),
+        };
+        // An owner-only folder, so what the key inherits grants no one else
+        // and only the inheritance itself is wrong.
+        let private = world.path("private");
+        std::fs::create_dir(&private).unwrap();
+        oneharness_core::io::confidentiality::restrict_to_owner(&private).unwrap();
+        let key = private.join("key");
+        std::fs::write(
+            world.path("oneharness.toml"),
+            format!(
+                "[domains.phi]\nroot = '{}'\nkey = {{ file = '{}' }}\n",
+                world.path("root").display(),
+                key.display()
+            ),
+        )
+        .unwrap();
+        let initialized = world.domain("init");
+        assert!(initialized.status.success(), "{initialized:?}");
+        let icacls = |args: &[&str]| {
+            Command::new("icacls")
+                .arg(&key)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let refused_naming = |named: &[&str]| {
+            let refused = world.domain("audit");
+            assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+            let exec = world.exec().arg("whoami").output().unwrap();
+            assert_eq!(exec.status.code(), Some(2), "{exec:?}");
+            for output in [&refused, &exec] {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(stderr.contains("readable by its owner alone"), "{stderr}");
+                for name in named {
+                    assert!(stderr.contains(name), "{name}: {stderr}");
+                }
+            }
+            oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
+            let reopened = world.domain("audit");
+            assert!(reopened.status.success(), "{reopened:?}");
+        };
+
+        let inherited = icacls(&["/inheritance:e"]);
+        assert!(inherited.status.success(), "{inherited:?}");
+        refused_naming(&["its DACL is inherited, not protected"]);
+
+        // Handing the key to `Administrators` takes an elevated token, which
+        // the hosted runner has; elsewhere that half cannot be set up.
+        let handed = icacls(&["/setowner", &format!("*{ADMINISTRATORS}")]);
+        if !handed.status.success() {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "the hosted runner could not hand the key over: {handed:?}"
+            );
+            return;
+        }
+        refused_naming(&["its owner", ADMINISTRATORS]);
     }
 }

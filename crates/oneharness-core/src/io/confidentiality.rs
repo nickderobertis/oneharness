@@ -838,7 +838,6 @@ impl TryFrom<String> for SealedRef {
     }
 }
 impl SealedRef {
-    /// The domain this reference names.
     fn domain(&self) -> &str {
         self.0.split_once(':').map_or("", |(domain, _)| domain)
     }

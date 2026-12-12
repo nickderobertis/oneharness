@@ -139,6 +139,20 @@ pub enum WindowsSandbox {
 }
 
 impl WindowsSandbox {
+    /// Every confined backend: the one list the parser below and
+    /// [`escape`] admit a `windows.sandbox` value from. Drift-gated against
+    /// the installed Codex's own list of the setting's values by the
+    /// `skill-isolation` journey, on every platform's `check`.
+    pub const ALL: [WindowsSandbox; 2] = [WindowsSandbox::Elevated, WindowsSandbox::Mxc];
+
+    /// The confined backend `value` names, or `None` for any other value.
+    #[must_use]
+    pub fn named(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|backend| backend.as_str() == value)
+    }
+
     /// The value Codex's `[windows] sandbox` setting takes.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -165,10 +179,8 @@ pub fn codex_windows_sandbox(args: &[String]) -> WindowsSandbox {
         };
         if let Some((key, value)) = config.and_then(|config| config.split_once('=')) {
             if config_segments(key) == ["windows", "sandbox"] {
-                match unquoted(value) {
-                    "elevated" => chosen = WindowsSandbox::Elevated,
-                    "mxc" => chosen = WindowsSandbox::Mxc,
-                    _ => {}
+                if let Some(backend) = WindowsSandbox::named(unquoted(value)) {
+                    chosen = backend;
                 }
             }
         }
@@ -646,7 +658,7 @@ fn config_escape(override_: &str) -> Option<String> {
         ["web_search"] => Some(format!("web_search={value}")),
         // Only the confined Windows backends: `unelevated` holds no network,
         // and any other `windows` setting could loosen the one chosen.
-        ["windows", "sandbox"] if matches!(value, "elevated" | "mxc") => None,
+        ["windows", "sandbox"] if WindowsSandbox::named(value).is_some() => None,
         [root, ..] if CODEX_SEALED_KEYS.contains(root) => Some(format!("{key}={value}")),
         _ => None,
     }

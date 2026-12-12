@@ -1196,6 +1196,54 @@ fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() 
     }
 }
 
+/// The Windows backends oneharness writes into a sealed Codex turn's
+/// `[windows] sandbox` (`WindowsSandbox::ALL`), with the `unelevated` one a
+/// sealed role is refused for, are exactly the values the installed release
+/// itself lists for that setting: it refuses an unknown one naming every
+/// value it takes, on any platform, before a turn starts. So a release that
+/// renames a backend, or adds one oneharness has not judged confined or not,
+/// fails here rather than as a sealed turn Codex refuses to configure.
+#[test]
+#[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
+fn the_codex_windows_backends_oneharness_names_are_the_installed_releases_own() {
+    use oneharness_core::domain::sandbox::WindowsSandbox;
+    let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), "wsb").unwrap();
+    let codex = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    let output = Command::new(codex)
+        .args(["-c", "windows.sandbox=oneharness-unknown-backend"])
+        .args(["exec", "--skip-git-repo-check", "unused"])
+        .env("CODEX_HOME", &*dir)
+        .current_dir(&*dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !output.status.success(),
+        "codex accepted an unknown backend: {said}"
+    );
+    let listed = said
+        .lines()
+        .find_map(|line| line.split_once("expected one of ").map(|(_, rest)| rest))
+        .unwrap_or_else(|| panic!("codex named no backend values: {said}"));
+    let mut theirs: Vec<&str> = listed.split('`').skip(1).step_by(2).collect();
+    theirs.sort_unstable();
+    let mut ours: Vec<&str> = WindowsSandbox::ALL
+        .iter()
+        .map(|backend| backend.as_str())
+        .chain(["unelevated"])
+        .collect();
+    ours.sort_unstable();
+    assert_eq!(
+        theirs, ours,
+        "codex's `windows.sandbox` values drifted: {said}"
+    );
+}
+
 /// The hook trust a sealed Codex home persists for its guard
 /// (`boundary::codex_hook_trust`) is the trust the installed Codex computes
 /// itself: its own `app-server` lists the guard `trusted` under it, and every

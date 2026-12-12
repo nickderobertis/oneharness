@@ -156,6 +156,10 @@ fn malformed_attribution_is_recorded_as_none_and_never_grants_membership() {
             ("ONEHARNESS_RUN_ID", "run-1"),
         ],
     );
+    // A well-formed membership of another domain is outside this one too.
+    let elsewhere = read_as(&config, &[("ONEHARNESS_DOMAIN", "other")]);
+    assert_eq!(elsewhere.status.code(), Some(2), "{elsewhere:?}");
+    assert!(elsewhere.stdout.is_empty());
     // A session name is kept up to 128 characters and omitted past them.
     let kept = read_as(
         &config,
@@ -203,11 +207,16 @@ fn malformed_attribution_is_recorded_as_none_and_never_grants_membership() {
             "outcome": outcome,
         })
     };
+    let mut other = entry("refused");
+    other["membership"] = "other".into();
     let mut inside = entry("permitted");
     inside["membership"] = "hidden".into();
     let mut named = inside.clone();
     named["session"] = longest.into();
-    assert_eq!(entries, [entry("refused"), named, inside.clone(), inside]);
+    assert_eq!(
+        entries,
+        [entry("refused"), other, named, inside.clone(), inside]
+    );
 }
 #[test]
 fn a_refusal_that_cannot_be_audited_is_still_refused_and_says_so() {

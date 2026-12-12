@@ -45429,14 +45429,20 @@ fn each_parallel_or_fallback_candidate_is_handed_its_own_history_id() {
     let mock_bin = mock_bin();
     let mock = mock_bin.display();
     let harnesses = ["codex", "opencode"];
-    for mode in ["parallel", "fallback"] {
+    // The streamed fallback's driver begins each candidate itself, so it is
+    // driven through the same fall-through.
+    for (mode, run_mode, extra) in [
+        ("parallel", "parallel", None),
+        ("fallback", "fallback", None),
+        ("streamed-fallback", "fallback", Some("--stream")),
+    ] {
         let dir = hist_dir(&format!("{mode}-attribution"));
         let ds = dir.display().to_string();
         let captures = session_store_dir(&format!("{mode}-attribution"));
         let mut project = String::from("harnesses = [\"codex\", \"opencode\"]\n");
         for harness in harnesses {
             let env_file = captures.join(format!("{harness}.json"));
-            let fails = mode == "fallback" && harness == "codex";
+            let fails = run_mode == "fallback" && harness == "codex";
             project.push_str(&format!(
                 "[harness.{harness}]\nbin = '{mock}'\n[harness.{harness}.env]\n\
                  MOCK_STDOUT = {:?}\nMOCK_STDERR = '{}'\nMOCK_EXIT = '{}'\n\
@@ -45452,27 +45458,34 @@ fn each_parallel_or_fallback_candidate_is_handed_its_own_history_id() {
             ));
         }
         let fx = ConfigFixture::new(&format!("{mode}-attribution"), &project, "");
+        let cwd = fx.cwd();
+        let mut args = vec![
+            "run",
+            "--run-mode",
+            run_mode,
+            "--prompt",
+            "hi",
+            "--cwd",
+            &cwd,
+            "--history",
+            "--history-dir",
+            &ds,
+            "--bypass",
+            "--compact",
+        ];
+        args.extend(extra);
         let output = run_with_config(
-            &[
-                "run",
-                "--run-mode",
-                mode,
-                "--prompt",
-                "hi",
-                "--cwd",
-                &fx.cwd(),
-                "--history",
-                "--history-dir",
-                &ds,
-                "--bypass",
-                "--compact",
-            ],
+            &args,
             &[("ONEHARNESS_RUN_ID", OUTER_RUN_ID)],
             &fx.user_config(),
         );
-        let report = json_stdout(&output);
-        let records = materialized_history(Path::new(report["history_file"].as_str().unwrap()));
-        assert_eq!(report["results"].as_array().unwrap().len(), 2, "{mode}");
+        let sessions: Vec<PathBuf> = walk_files(&dir)
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .collect();
+        assert_eq!(sessions.len(), 1, "{mode}: {output:?}");
+        let records = materialized_history(&sessions[0]);
+        assert_eq!(records.len(), 2, "{mode}");
         let mut handed = Vec::new();
         for harness in harnesses {
             let record = records

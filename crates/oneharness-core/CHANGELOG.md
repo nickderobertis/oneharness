@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.41.2...oneharness-core-v0.42.0) - 2026-12-12
+
+### Added
+
+- *(domain)* [**breaking**] refuse a domain read from outside the domain and name its reader in the audit ([#1742](https://github.com/nickderobertis/oneharness/pull/1742))
+
 ## [0.41.2](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.41.1...oneharness-core-v0.41.2) - 2026-12-12
 
 ### Added

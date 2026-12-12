@@ -63,7 +63,7 @@ import type {
 } from "./contracts.js";
 import type { DetectOptions } from "./detect-options.js";
 import type { DetectInfo, DetectReport } from "./detection.js";
-import type { AuditRecord, DomainAudit } from "./domain-audit.js";
+import type { AuditOutcome, AuditRecord, DomainAudit } from "./domain-audit.js";
 import type {
   Billing,
   CacheInput,
@@ -194,11 +194,15 @@ export const AppServerReportSchema: z.ZodType<AppServerReport> = z.looseObject({
     .refine((value) => value !== undefined, { message: "Required" }),
 });
 
+export const AuditOutcomeSchema: z.ZodType<AuditOutcome> = z.union([z.literal("permitted"), z.literal("refused")]);
+
 export const AuditRecordSchema: z.ZodType<AuditRecord> = z.strictObject({
   at: z
     .int()
     .gte(0)
     .refine((value) => value !== undefined, { message: "Required" }),
+  membership: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
+  outcome: z.union([z.lazy(() => AuditOutcomeSchema), z.null()]).optional(),
   pid: z
     .int()
     .gte(1)
@@ -208,6 +212,30 @@ export const AuditRecordSchema: z.ZodType<AuditRecord> = z.strictObject({
     .string()
     .regex(new RegExp("^[a-z0-9-]+:[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
+  run_id: z
+    .union([
+      z
+        .string()
+        .min(36)
+        .regex(
+          new RegExp("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$", "u"),
+        )
+        .refine((value) => [...value].length <= 36, { message: "Too long: expected at most 36 characters" }),
+      z.null(),
+    ])
+    .optional(),
+  session: z
+    .union([
+      z
+        .string()
+        .min(1)
+        .refine((value) => [...value].length <= 128, { message: "Too long: expected at most 128 characters" })
+        .refine((value) => !new RegExp("[\\u0000-\\u001f\\u007f-\\u009f]", "u").test(value), {
+          message: "Invalid string: must not contain [\\u0000-\\u001f\\u007f-\\u009f]",
+        }),
+      z.null(),
+    ])
+    .optional(),
 });
 
 export const AuthModeSchema: z.ZodType<AuthMode> = z.union([

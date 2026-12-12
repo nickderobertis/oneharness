@@ -2137,14 +2137,16 @@ fn run_inner(
             if unit_control.is_some() {
                 unit_control_prompt = Some(built.prompt.clone());
             }
-            jobs.push(Job {
+            let mut job = Job {
                 argv: built.argv,
                 cwd: args.cwd.clone(),
                 env: job_env,
                 env_remove,
                 timeout: job_timeout,
                 stdin: built.stdin,
-            });
+            };
+            attribute_job(&mut job, args.session.as_deref(), None);
+            jobs.push(job);
             plan.push(Plan::Pending {
                 spec,
                 bin: resolved.bin,
@@ -2306,6 +2308,7 @@ fn run_inner(
             spawn,
             server_overloaded_max_retries,
             sealed,
+            args.session.as_deref(),
         );
         // A driven turn's signals are applied per candidate, inside the driver:
         // they come off that candidate's own protocol conversation, and the next
@@ -2378,6 +2381,7 @@ fn run_inner(
             &mut event_sink,
             &cancel,
         );
+        attribute_plan(&mut jobs, &plan, &begun, args.session.as_deref());
         let mut attempts = 0;
         // A sink that stopped at the announcement leaves nothing to bind or spawn.
         let results = if cancel.is_cancelled() {
@@ -2468,6 +2472,7 @@ fn run_inner(
             &mut event_sink,
             spawn,
             sealed,
+            args.session.as_deref(),
         );
         earlier_attempts = earlier;
         (results, Some(fb), begun)
@@ -2523,6 +2528,7 @@ fn run_inner(
             &mut event_sink,
             &cancel,
         );
+        attribute_plan(&mut jobs, &plan, &begun, args.session.as_deref());
         let outcomes = if fork_batch {
             let o = run_fork_batch(
                 &mut jobs,
@@ -3696,6 +3702,42 @@ fn open_history_writer(
     }
 }
 
+/// Hand a harness process the run it serves, which an audited domain read it
+/// makes records ([`crate::io::confidentiality::AuditReader`]): this run's
+/// `--session` name and the history id its run was begun with. Either one this
+/// run has not is removed, so a run nested in another is never attributed to
+/// the outer one's.
+fn attribute_job(
+    job: &mut Job,
+    session: Option<&str>,
+    run_id: Option<crate::domain::history::HistoryId>,
+) {
+    use crate::io::confidentiality::{RUN_ID_ENV, SESSION_ENV};
+    for (name, value) in [
+        (SESSION_ENV, session.map(str::to_string)),
+        (RUN_ID_ENV, run_id.map(|id| id.to_string())),
+    ] {
+        job.env.retain(|(key, _)| key != name);
+        job.env_remove.retain(|key| key != name);
+        match value {
+            Some(value) => job.env.push((name.to_string(), value)),
+            None => job.env_remove.push(name.to_string()),
+        }
+    }
+}
+
+/// [`attribute_job`] for every pending entry of a plan whose ids were begun
+/// before any spawn (`begun` is index-aligned with `plan`).
+fn attribute_plan(jobs: &mut [Job], plan: &[Plan], begun: &[BegunHistory], session: Option<&str>) {
+    for (entry, begun) in plan.iter().zip(begun) {
+        if let Plan::Pending { job_index, .. } = entry {
+            if let Some(job) = jobs.get_mut(*job_index) {
+                attribute_job(job, session, begun.run_id);
+            }
+        }
+    }
+}
+
 /// One result's begun history: `run_id` is `None` when history is off, and the
 /// indexes are the events a streamed run already appended live, which the
 /// closing record must not write again (empty on the buffered path).
@@ -4021,6 +4063,7 @@ fn drive_plan_sequentially(
     spawn: SpawnControls<'_>,
     server_overloaded_max_retries: u32,
     sealed: Option<&SealedRun>,
+    session: Option<&str>,
 ) -> StreamedPlan {
     let mut results: Vec<RunResult> = Vec::new();
     let mut history: Vec<BegunHistory> = Vec::new();
@@ -4062,8 +4105,10 @@ fn drive_plan_sequentially(
                 prompt,
                 model,
             } => {
+                let mut job = jobs[job_index].clone();
+                attribute_job(&mut job, session, run_id);
                 let unit = StreamedUnit {
-                    job: &jobs[job_index],
+                    job: &job,
                     spec,
                     bin: &bin,
                     output_format,
@@ -5326,6 +5371,7 @@ fn run_fallback(
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
     sealed: Option<&SealedRun>,
+    session: Option<&str>,
 ) -> (
     Vec<RunResult>,
     FallbackReport,
@@ -5362,13 +5408,9 @@ fn run_fallback(
                 prompt,
                 model,
             } => {
-                let outcome = run_one_job(
-                    &jobs[job_index],
-                    &job_plans[job_index],
-                    schema,
-                    retry_limits,
-                    spawn,
-                );
+                let mut job = jobs[job_index].clone();
+                attribute_job(&mut job, session, run_id);
+                let outcome = run_one_job(&job, &job_plans[job_index], schema, retry_limits, spawn);
                 let command = jobs[job_index].argv.clone();
                 let replaced = earlier_stdouts(&outcome);
                 let result = executed_result(

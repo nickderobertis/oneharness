@@ -188,6 +188,7 @@ impl Sealed {
         let output = cli()
             .args(["history", "show", "--domain", "hidden", id, "--config"])
             .arg(&self.config)
+            .env("ONEHARNESS_DOMAIN", "hidden")
             .output()
             .unwrap();
         assert!(

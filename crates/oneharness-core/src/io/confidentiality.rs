@@ -576,6 +576,48 @@ impl Domain {
             None
         }
     }
+    /// Record that `reader` was refused `reference` because it is outside
+    /// this domain. Neither the key nor the store is opened: the entry is
+    /// the audit log's alone.
+    pub fn refuse_read(&self, reference: &SealedRef, reader: &AuditReader) -> Result<()> {
+        if reference.domain() != self.name() {
+            return Err(DomainError::Invalid);
+        }
+        self.append_audit(reference, reader, AuditOutcome::Refused)
+    }
+    fn append_audit(
+        &self,
+        reference: &SealedRef,
+        reader: &AuditReader,
+        outcome: AuditOutcome,
+    ) -> Result<()> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| DomainError::Io)?
+            .as_millis()
+            .try_into()
+            .map_err(|_| DomainError::Io)?;
+        let audit = AuditRecord {
+            at,
+            reader: reader.verb.clone(),
+            pid: std::num::NonZeroU32::new(std::process::id()).ok_or(DomainError::Io)?,
+            reference: reference.clone(),
+            outcome: Some(outcome),
+            membership: reader.membership.clone(),
+            session: reader.session.clone(),
+            run_id: reader.run_id,
+        };
+        let audit = serde_json::to_string(&audit).map_err(|_| DomainError::Io)?;
+        owned_file(&self.root, &self.root.join("audit.jsonl"))?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
+        let mut file = private_options()
+            .create(true)
+            .append(true)
+            .open(self.root.join("audit.jsonl"))
+            .map_err(|_| DomainError::Io)?;
+        file.lock_exclusive().map_err(|_| DomainError::Io)?;
+        writeln!(file, "{audit}").map_err(|_| DomainError::Io)
+    }
     pub fn store(&self) -> Result<DomainStore> {
         let bytes = match &self.declaration.key {
             DomainKeyDeclaration::Keyring { keyring } => {
@@ -625,10 +667,134 @@ impl Domain {
 #[non_exhaustive]
 pub struct AuditRecord {
     pub at: u64,
+    /// The verb that read (`oneharness history show`, `oneharness domain
+    /// export`, or a library caller's own label).
     pub reader: String,
     pub pid: std::num::NonZeroU32,
     #[serde(rename = "ref")]
     pub reference: SealedRef,
+    /// Whether the read was made or refused. Every entry written since
+    /// readers were attributed carries it; an entry without it predates that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<AuditOutcome>,
+    /// The domain the reading process was inside (`ONEHARNESS_DOMAIN`).
+    /// Absent on an attributed entry, the reader was outside every domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership: Option<DomainName>,
+    /// The `oneharness run --session` name the reader ran under
+    /// (`ONEHARNESS_SESSION`), when it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<AuditSession>,
+    /// The history id of the `oneharness run` the reader ran under
+    /// (`ONEHARNESS_RUN_ID`), when it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<crate::domain::history::HistoryId>,
+}
+
+/// What became of an audited read.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditOutcome {
+    /// The reader was inside the domain, so the read was let through. The
+    /// entry is written before the store is opened (an unaudited read is
+    /// never made), so it records the permission, not that decryption then
+    /// succeeded: a missing key or a failed authentication follows it.
+    Permitted,
+    /// The reader was outside the domain: no key was opened and nothing
+    /// was decrypted.
+    Refused,
+}
+
+/// The environment variable naming the `oneharness run --session` a process
+/// runs under; `oneharness run` sets it on every harness it spawns.
+pub const SESSION_ENV: &str = "ONEHARNESS_SESSION";
+/// The environment variable holding the history id of the `oneharness run` a
+/// process runs under; `oneharness run` sets it on every harness it spawns.
+pub const RUN_ID_ENV: &str = "ONEHARNESS_RUN_ID";
+/// The environment variable a sealed run and `oneharness domain exec` set to
+/// the domain their process is inside: the membership the guard and every
+/// decrypting read decide by.
+pub const MEMBERSHIP_ENV: &str = "ONEHARNESS_DOMAIN";
+
+/// A session name as an audit entry records it: 1 to 128 characters, none of
+/// them a control character.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AuditSession(String);
+impl TryFrom<String> for AuditSession {
+    type Error = &'static str;
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
+        if value.is_empty() || value.chars().count() > 128 || value.chars().any(char::is_control) {
+            return Err("a session name of 1 to 128 characters, none a control character");
+        }
+        Ok(Self(value))
+    }
+}
+impl From<AuditSession> for String {
+    fn from(session: AuditSession) -> Self {
+        session.0
+    }
+}
+impl std::ops::Deref for AuditSession {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl schemars::JsonSchema for AuditSession {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AuditSession".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            // A forbidden-character search, not an anchored whole-string
+            // match: `$` matches before a final newline in Python's `re`, so
+            // an anchored pattern would let "name\n" through there.
+            "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]" }
+        })
+    }
+}
+
+/// Who is reading: the verb, and the membership, session and run the
+/// reading process's environment places it in. A value that does not parse
+/// (a domain name outside the grammar, a run id that is no history id) is
+/// none: it attributes nothing, and is inside no domain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AuditReader {
+    pub verb: String,
+    pub membership: Option<DomainName>,
+    pub session: Option<AuditSession>,
+    pub run_id: Option<crate::domain::history::HistoryId>,
+}
+impl AuditReader {
+    /// `verb`, placed by the values `get` returns for [`MEMBERSHIP_ENV`],
+    /// [`SESSION_ENV`] and [`RUN_ID_ENV`]. Pure: [`Self::from_env`] passes
+    /// the process environment.
+    pub fn new(verb: &str, get: impl Fn(&str) -> Option<String>) -> Self {
+        Self {
+            verb: verb.to_string(),
+            membership: get(MEMBERSHIP_ENV).and_then(|name| DomainName::try_from(name).ok()),
+            session: get(SESSION_ENV).and_then(|name| AuditSession::try_from(name).ok()),
+            run_id: get(RUN_ID_ENV).and_then(|id| id.parse().ok()),
+        }
+    }
+    /// `verb`, placed by this process's own environment.
+    pub fn from_env(verb: &str) -> Self {
+        Self::new(verb, |name| std::env::var(name).ok())
+    }
+    /// Whether the reading process is inside `domain`.
+    pub fn inside(&self, domain: &Domain) -> bool {
+        self.membership.as_ref() == Some(&domain.name)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -790,6 +956,11 @@ impl TryFrom<String> for SealedRef {
         value.parse()
     }
 }
+impl SealedRef {
+    fn domain(&self) -> &str {
+        self.0.split_once(':').map_or("", |(domain, _)| domain)
+    }
+}
 impl From<SealedRef> for String {
     fn from(value: SealedRef) -> Self {
         value.0
@@ -875,30 +1046,16 @@ impl DomainStore {
         }
         Ok(self.domain.root.join("history").join(rest))
     }
+    /// Decrypt `reference`, first auditing the read under `reader` placed by
+    /// this process's environment ([`AuditReader::from_env`]).
     pub fn get(&self, reference: &SealedRef, reader: &str) -> Result<Vec<u8>> {
+        self.get_as(reference, &AuditReader::from_env(reader))
+    }
+    /// Decrypt `reference`, first auditing the read under `reader`.
+    pub fn get_as(&self, reference: &SealedRef, reader: &AuditReader) -> Result<Vec<u8>> {
         let path = self.path(reference)?;
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| DomainError::Io)?
-            .as_millis()
-            .try_into()
-            .map_err(|_| DomainError::Io)?;
-        let audit = AuditRecord {
-            at,
-            reader: reader.to_string(),
-            pid: std::num::NonZeroU32::new(std::process::id()).ok_or(DomainError::Io)?,
-            reference: reference.clone(),
-        };
-        let audit = serde_json::to_string(&audit).map_err(|_| DomainError::Io)?;
-        owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
-        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
-        let mut file = private_options()
-            .create(true)
-            .append(true)
-            .open(self.domain.root.join("audit.jsonl"))
-            .map_err(|_| DomainError::Io)?;
-        file.lock_exclusive().map_err(|_| DomainError::Io)?;
-        writeln!(file, "{audit}").map_err(|_| DomainError::Io)?;
+        self.domain
+            .append_audit(reference, reader, AuditOutcome::Permitted)?;
         owned_file(&self.domain.root, &path)?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let records = fs::File::open(path)
@@ -983,6 +1140,42 @@ mod tests {
         assert_eq!((mode(&key), mode(&dir)), (0o600, 0o700));
         assert!(domain.store().is_ok());
     }
+    /// A refusal is the audit log's alone: it needs no key, records who was
+    /// refused, and is never written for another domain's reference.
+    #[test]
+    fn a_refused_read_is_audited_without_a_key() {
+        let scratch = ScratchDir::new("domain-refusal").unwrap();
+        let domain = domain(&scratch);
+        fs::create_dir(scratch.join("sealed")).unwrap();
+        let reader = AuditReader::new("reader-verb", |name| match name {
+            MEMBERSHIP_ENV => Some("other".into()),
+            SESSION_ENV => Some("\u{7}".into()),
+            RUN_ID_ENV => Some("0198f0d0-7b31-7000-8000-000000000001".into()),
+            _ => None,
+        });
+        assert!(!reader.inside(&domain));
+        let foreign: SealedRef = "other:history/id".parse().unwrap();
+        assert!(matches!(
+            domain.refuse_read(&foreign, &reader),
+            Err(DomainError::Invalid)
+        ));
+        let reference: SealedRef = "private:history/id".parse().unwrap();
+        domain.refuse_read(&reference, &reader).unwrap();
+        assert!(!scratch.join("key").exists());
+        let entry: serde_json::Value = serde_json::from_str(
+            fs::read_to_string(scratch.join("sealed/audit.jsonl"))
+                .unwrap()
+                .trim(),
+        )
+        .unwrap();
+        assert_eq!(entry["outcome"], "refused");
+        assert_eq!(entry["membership"], "other");
+        assert_eq!(entry["reader"], "reader-verb");
+        assert_eq!(entry["run_id"], "0198f0d0-7b31-7000-8000-000000000001");
+        // A session that is no session name attributes nothing.
+        assert!(entry.get("session").is_none(), "{entry}");
+    }
+
     #[test]
     fn public_domain_boundaries_reject_malformed_identity_and_references() {
         let scratch = ScratchDir::new("domain-validation").unwrap();

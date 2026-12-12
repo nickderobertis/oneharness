@@ -18,6 +18,7 @@ use oneharness_core::domain::history::{
 };
 use oneharness_core::domain::render::{render_event, render_history_show_text};
 use oneharness_core::errors::OneharnessError;
+use oneharness_core::io::confidentiality::AuditReader;
 use oneharness_core::io::history as history_io;
 use oneharness_core::io::history::{HistoryWindow, SessionSummary, UtcDate};
 use std::num::NonZeroU32;
@@ -347,10 +348,23 @@ fn show(args: &HistoryShowArgs) -> Result<i32, OneharnessError> {
         let reference = format!("{name}:history/{id}")
             .parse()
             .map_err(|_| crate::commands::domain::error())?;
+        let reader = AuditReader::from_env("oneharness history show");
+        // Membership is decided before the key is opened: a reader outside
+        // the domain is refused, and the refusal is audited, with no key
+        // read and nothing decrypted.
+        if !reader.inside(&domain) {
+            if domain.refuse_read(&reference, &reader).is_err() {
+                eprintln!("oneharness: history show: the refused read could not be audited");
+            }
+            return Err(OneharnessError::DomainRefused(format!(
+                "`history show --domain {name}` decrypts only from inside the domain; \
+                 run it through `oneharness domain exec {name} -- ...` or a run sealed in it"
+            )));
+        }
         let bytes = domain
             .store()
             .map_err(|_| crate::commands::domain::error())?
-            .get(&reference, "oneharness history show")
+            .get_as(&reference, &reader)
             .map_err(|_| crate::commands::domain::error())?;
         let text = String::from_utf8(bytes).map_err(|_| crate::commands::domain::error())?;
         crate::commands::print_text(&text)?;

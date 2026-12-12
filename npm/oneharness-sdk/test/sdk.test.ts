@@ -719,8 +719,13 @@ describe("OneHarness", () => {
 						}),
 			},
 		});
+		// A decrypting read is made only from inside the domain.
+		const member = new OneHarness({
+			executable: binary,
+			env: { ONEHARNESS_NO_CONFIG: "0", ONEHARNESS_DOMAIN: "hidden" },
+		});
 		await expect(
-			runner.history({
+			member.history({
 				domain: "hidden",
 				session: "missing",
 				config: [config],
@@ -756,7 +761,10 @@ describe("OneHarness", () => {
 			historyDir: resolve(directory, "shared"),
 		});
 		expect(ordinary[0]?.history_id).toBe(id);
-		const archive = await runner.history({
+		await expect(
+			runner.history({ domain: "hidden", session: id, config: [config] }),
+		).rejects.toThrow();
+		const archive = await member.history({
 			domain: "hidden",
 			session: id,
 			config: [config],
@@ -780,7 +788,7 @@ describe("OneHarness", () => {
 					env: {
 						...process.env,
 						ONEHARNESS_NO_CONFIG: "0",
-						ONEHARNESS_DOMAIN: "",
+						ONEHARNESS_DOMAIN: "hidden",
 					},
 				},
 			),

@@ -278,11 +278,192 @@ fn looks_up_only(text: &str, service: &KeyringService) -> bool {
     }
 }
 
+/// The environment variable whose value is the domain a process is inside:
+/// what a sealed run and `oneharness domain exec` set, and what the guard and
+/// every decrypting read decide membership by.
+pub const MEMBERSHIP_VARIABLE: &str = "ONEHARNESS_DOMAIN";
+
+/// How a text sets [`MEMBERSHIP_VARIABLE`]: to a literal value, or to one the
+/// guard cannot know without running the shell (an expansion, an escape, or
+/// an append to whatever it already holds).
+#[derive(Debug, PartialEq, Eq)]
+enum Assignment {
+    Literal(String),
+    Unknown,
+}
+
+fn identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// The quote a shell is inside at the end of `text`, if any: a single quote
+/// ends only at the next single quote, a double one at the next double one.
+fn open_quote(text: &str) -> Option<char> {
+    text.chars()
+        .fold(None, |quote, character| match (quote, character) {
+            (None, '\'' | '"') => Some(character),
+            (Some(open), _) if character == open => None,
+            _ => quote,
+        })
+}
+
+/// Every assignment of [`MEMBERSHIP_VARIABLE`] in `text`: a command prefix
+/// (`ONEHARNESS_DOMAIN=b cmd`), an `env`, `export` or `declare` operand, a
+/// bare shell assignment, or a `${ONEHARNESS_DOMAIN:=b}` default. Its value
+/// runs to the next unquoted blank or shell operator, with its quotes
+/// removed, a quote opened before the name counting as one around the value
+/// (`env "ONEHARNESS_DOMAIN=b" cmd`). The text is read twice, the second time
+/// with every quote and backslash dropped, so a name the shell only joins up
+/// once it removes them (`env ONEHARNESS_"DOMAIN"=b cmd`) is found too.
+fn membership_assignments(text: &str) -> Vec<Assignment> {
+    let joined: String = text
+        .chars()
+        .filter(|character| !"'\"\\".contains(*character))
+        .collect();
+    let mut found = assignments_in(text);
+    found.extend(assignments_in(&joined));
+    found
+}
+
+fn assignments_in(text: &str) -> Vec<Assignment> {
+    let bytes = text.as_bytes();
+    text.match_indices(MEMBERSHIP_VARIABLE)
+        .filter_map(|(start, name)| {
+            let before = start.checked_sub(1).and_then(|index| bytes.get(index));
+            if before.is_some_and(|byte| identifier_byte(*byte)) {
+                return None;
+            }
+            let rest = &text[start + name.len()..];
+            let (append, value) = if let Some(value) = rest.strip_prefix("+=") {
+                (true, value)
+            } else if let Some(value) = rest.strip_prefix(":=") {
+                (false, value)
+            } else {
+                (false, rest.strip_prefix('=')?)
+            };
+            let mut literal = String::new();
+            let mut quote = open_quote(&text[..start]);
+            let mut unknown = append;
+            for character in value.chars() {
+                match (quote, character) {
+                    (_, '$' | '`' | '\\') => unknown = true,
+                    (None, '\'' | '"') => quote = Some(character),
+                    (Some(open), _) if character == open => quote = None,
+                    (None, _) if character.is_whitespace() || ";|&()<>}".contains(character) => {
+                        break
+                    }
+                    _ => literal.push(character),
+                }
+            }
+            Some(if unknown {
+                Assignment::Unknown
+            } else {
+                Assignment::Literal(literal)
+            })
+        })
+        .collect()
+}
+
+/// `text` as shell words grouped into simple commands: split at every shell
+/// operator (`;`, `|`, `&`, a parenthesis, a redirect, a backtick, a line
+/// break), each word with its quotes removed. Coarse by design: an operator
+/// inside quotes splits too, which only ever finds more commands.
+fn commands(text: &str) -> Vec<Vec<String>> {
+    text.split(|character: char| ";|&()<>`\n".contains(character))
+        .map(|command| {
+            command
+                .split(|character: char| character.is_whitespace() || "{}".contains(character))
+                .map(|word| word.replace(['\'', '"'], ""))
+                .filter(|word| !word.is_empty())
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether a word is one the guard cannot know without running the shell.
+fn expanded(word: &str) -> bool {
+    word.contains(['$', '\\', '*', '?', '['])
+}
+
+/// The options of `oneharness domain exec` that take a value as the next
+/// word. The binary's clap declaration (`DomainExecArgs`) is reconciled with
+/// this list by a test in `src/cli.rs`, so an option added there cannot leave
+/// its value read as the domain operand here.
+pub const DOMAIN_EXEC_VALUE_OPTIONS: &[&str] = &["--config", "--harness"];
+
+/// The domain `oneharness domain exec` is asked to enter in `words`, which
+/// follow the `exec`: the first operand before `--`, past the options that
+/// take a value ([`DOMAIN_EXEC_VALUE_OPTIONS`]).
+fn exec_operand(words: &[String]) -> Option<&str> {
+    let mut words = words.iter().take_while(|word| *word != "--");
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            option if DOMAIN_EXEC_VALUE_OPTIONS.contains(&option) => {
+                words.next();
+            }
+            option if option.starts_with('-') => {}
+            operand => return Some(operand),
+        }
+    }
+    None
+}
+
+/// The domains `history show` is asked to decrypt in `words`, which follow
+/// the `show`: every `--domain` value.
+fn show_domains(words: &[String]) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut words = words.iter().take_while(|word| *word != "--");
+    while let Some(word) = words.next() {
+        if word == "--domain" {
+            if let Some(value) = words.next() {
+                found.push(value.as_str());
+            }
+        } else if let Some(value) = word.strip_prefix("--domain=") {
+            found.push(value);
+        }
+    }
+    found
+}
+
+/// Whether `text` steps into a domain other than `own`: it sets
+/// [`MEMBERSHIP_VARIABLE`] to another declared domain (or to a value the
+/// guard cannot know), runs `oneharness domain exec` into one, or runs the
+/// decrypting `oneharness history show --domain` on one. The verbs are
+/// matched by their words wherever they stand in a command, so a wrapper, an
+/// alias or a path to the executable does not hide them. A text naming no
+/// other domain is never matched.
+fn enters_other(text: &str, domains: &[Guarded], own: Option<&DomainName>) -> bool {
+    let others: Vec<&str> = others(domains, own).map(|domain| &*domain.name).collect();
+    if others.is_empty() {
+        return false;
+    }
+    let entered = |name: &str| expanded(name) || others.contains(&name);
+    let assigned = membership_assignments(text)
+        .into_iter()
+        .any(|assignment| match assignment {
+            Assignment::Unknown => true,
+            Assignment::Literal(value) => others.contains(&value.as_str()),
+        });
+    assigned
+        || commands(text).iter().any(|words| {
+            words.windows(2).enumerate().any(|(index, pair)| {
+                let after = &words[index + 2..];
+                match (pair[0].as_str(), pair[1].as_str()) {
+                    ("domain", "exec") => exec_operand(after).is_some_and(entered),
+                    ("history", "show") => show_domains(after).into_iter().any(entered),
+                    _ => false,
+                }
+            })
+        })
+}
+
 /// Whether a tool call with input `tool_input` crosses a boundary the calling
 /// process, inside `own` or outside every domain, is held behind: the input
-/// names a path of another declared domain, or runs a keyring lookup other
+/// names a path of another declared domain, runs a keyring lookup other
 /// than the one plain lookup of the keyring service of `own` that names no
-/// other domain's.
+/// other domain's, or steps into another declared domain (sets its
+/// membership, runs `domain exec` into it, or decrypts it with `history show
+/// --domain`).
 #[must_use]
 pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
     denies_matching(tool_input, domains, own, PLATFORM_PATH_CASE)
@@ -323,7 +504,7 @@ pub fn denies_matching(
             .filter_map(service)
             .any(|other| names_word(text, other.as_str()));
         let keyring = keyring_lookup(matched) && (!own_lookup || other_named);
-        path || keyring
+        path || keyring || enters_other(text, domains, own)
     })
 }
 

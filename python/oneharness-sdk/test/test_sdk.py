@@ -385,6 +385,8 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                     }
                 ),
             )
+            # A decrypting read is made only from inside the domain.
+            member = OneHarness(executable=str(BINARY), env={"ONEHARNESS_DOMAIN": "hidden"})
             unavailable = OneHarness(executable=str(directory / "missing-cli"))
             for malformed in [
                 {"domain": "Bad Domain", "session": "session"},
@@ -400,7 +402,7 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 "config": [str(config)],
             }
             with self.assertRaises(OneHarnessProcessError):
-                await runner.history(lookup)
+                await member.history(lookup)
             pointer = directory / "pointer"
             await runner.run(
                 {
@@ -425,7 +427,9 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             holder.stdin.close()
             self.assertEqual(await holder.wait(), 0)
             lookup["session"] = json.loads(pointer.read_text(encoding="utf-8"))["history_id"]
-            archive = await runner.history(lookup)
+            with self.assertRaises(OneHarnessProcessError):
+                await runner.history(lookup)
+            archive = await member.history(lookup)
             # Returning the archive as text is the manifest's declaration, not a
             # rule of this client: the form `domain` selects is declared there.
             self.assertEqual(

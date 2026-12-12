@@ -299,7 +299,7 @@ fn settings_for(config: &FileConfig, id: &str) -> CandidateSettings {
 
 #[cfg(test)]
 mod tests {
-    use crate::domain::config::{explain, parse};
+    use crate::domain::config::{explain_output, parse};
     use std::collections::BTreeSet;
 
     /// A configuration that populates every table the `config` report has, so
@@ -362,7 +362,7 @@ mod tests {
             }
         }
         let config = parse(EVERY_TABLE).expect("the fixture parses");
-        let report = explain(&[("/p/oneharness.toml".to_string(), config)]);
+        let report = explain_output(&[("/p/oneharness.toml".to_string(), config)]);
         let mut fields = BTreeSet::new();
         walk(
             "",

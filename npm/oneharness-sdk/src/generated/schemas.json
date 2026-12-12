@@ -22365,7 +22365,7 @@
   "config_report": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "ConfigReport",
-    "description": "The `oneharness config` report: the fully layered configuration with the\nprovenance of every value, so a consumer can see exactly which file (or\ndefault) shaped each setting of a run.",
+    "description": "The `oneharness config` report as printed: the fully layered configuration\nwith the provenance of every value, and beside it `answer_settings`, the\nsettings that can change each reachable candidate's answer.",
     "type": "object",
     "properties": {
       "all": {

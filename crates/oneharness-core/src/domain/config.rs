@@ -2222,9 +2222,6 @@ pub struct ConfigReport {
     pub env: BTreeMap<String, Field<String>>,
     /// Per-harness overrides, with per-field provenance.
     pub harness: BTreeMap<String, HarnessReport>,
-    /// The effective settings that can change each reachable candidate's
-    /// answer, with no provenance ([`crate::domain::answer_settings`]).
-    pub answer_settings: crate::domain::answer_settings::AnswerSettings,
 }
 
 /// One harness's `[harness.<id>]` overrides, with provenance.
@@ -2605,12 +2602,12 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
         );
     }
 
-    let merged = layers
-        .iter()
-        .fold(FileConfig::default(), |base, (_, c)| merge(base, c.clone()));
     ConfigReport {
         domain: pick(layers, |c| c.domain.clone()),
-        domains: merged.domains.clone(),
+        domains: layers
+            .iter()
+            .fold(FileConfig::default(), |base, (_, c)| merge(base, c.clone()))
+            .domains,
         domain_replacements: Vec::new(),
         schema_version: crate::domain::report::SCHEMA_VERSION,
         config_files: layers.iter().map(|(path, _)| path.clone()).collect(),
@@ -2648,6 +2645,34 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
         sync: explain_sync(layers),
         env,
         harness,
+    }
+}
+
+/// The `oneharness config` report as printed: the fully layered configuration
+/// with the provenance of every value, and beside it `answer_settings`, the
+/// settings that can change each reachable candidate's answer.
+//
+// A type of its own rather than a field of `ConfigReport`, so that published
+// struct stays exactly as it was; the SDKs know this shape as `ConfigReport`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[schemars(rename = "ConfigReport")]
+pub struct ConfigOutput {
+    #[serde(flatten)]
+    pub report: ConfigReport,
+    /// The effective settings that can change each reachable candidate's
+    /// answer, with no provenance ([`crate::domain::answer_settings`]).
+    pub answer_settings: crate::domain::answer_settings::AnswerSettings,
+}
+
+/// [`explain`] the layers, and project their merge onto the settings that can
+/// change a run's answer. Pure, like `explain`.
+#[must_use]
+pub fn explain_output(layers: &[(String, FileConfig)]) -> ConfigOutput {
+    let merged = layers
+        .iter()
+        .fold(FileConfig::default(), |base, (_, c)| merge(base, c.clone()));
+    ConfigOutput {
+        report: explain(layers),
         answer_settings: crate::domain::answer_settings::project(&merged),
     }
 }

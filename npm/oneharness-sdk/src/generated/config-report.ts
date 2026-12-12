@@ -61,9 +61,9 @@ export type AppServerMode = "shared" | "per-dispatch";
 export type RunMode = "parallel" | "fallback";
 
 /**
- * The `oneharness config` report: the fully layered configuration with the
- * provenance of every value, so a consumer can see exactly which file (or
- * default) shaped each setting of a run.
+ * The `oneharness config` report as printed: the fully layered configuration
+ * with the provenance of every value, and beside it `answer_settings`, the
+ * settings that can change each reachable candidate's answer.
  */
 export interface ConfigReport {
   all: Field2;

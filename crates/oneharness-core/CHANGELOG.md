@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.2](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.41.1...oneharness-core-v0.41.2) - 2026-12-12
+
+### Added
+
+- *(config)* report the settings that can change a run's answer, per reachable candidate ([#1741](https://github.com/nickderobertis/oneharness/pull/1741))
+
 ## [0.41.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.41.0...oneharness-core-v0.41.1) - 2026-12-11
 
 ### Added

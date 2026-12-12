@@ -1558,8 +1558,19 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
         let hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap_or_else(|| panic!("no guard hook: {settings}"));
+        // As one POSIX shell word: a path holding anything else, such as the
+        // `~` of a Windows 8.3 short name (`C:/Users/RUNNER~1`), is quoted.
+        let executable = executable.replace('\\', "/");
+        let plain = executable
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-:+=@,".contains(&byte));
+        let word = if plain {
+            executable
+        } else {
+            format!("'{executable}'")
+        };
         assert!(
-            hook.starts_with(&format!("{executable} domain guard --config ")),
+            hook.starts_with(&format!("{word} domain guard --config ")),
             "{path}: {hook}"
         );
         // The registered command is one the harness's shell can run: given a

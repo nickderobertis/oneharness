@@ -933,9 +933,16 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
         match c {
             '$' | '`' | '%' | '!' | '^' | '@' | ',' | '(' | ')' | '{' | '}' | '[' | ']' | '<'
             | '>' | '*' | '?' => return None,
-            // A word's leading `~` is PowerShell's home; inside a word, as in
-            // an 8.3 short name (`RUNNER~1`), neither shell reads it.
-            '~' if word.is_none() => return None,
+            // A `~` is read only where it follows a letter or digit inside a
+            // word, as in an 8.3 short name (`RUNNER~1`): a leading one is
+            // PowerShell's home, and one after `=` or `:` a POSIX shell's.
+            '~' if !word
+                .as_deref()
+                .and_then(|w| w.chars().last())
+                .is_some_and(char::is_alphanumeric) =>
+            {
+                return None;
+            }
             c if typographic_quote(c) => return None,
             '\'' => {
                 let current = word.get_or_insert_with(String::new);
@@ -1564,6 +1571,9 @@ mod tests {
             "~\\canary.exe",
             "& ~/canary.exe",
             "C:\\Tools\\canary.exe ~\\x",
+            "C:\\Tools\\canary.exe x=~\\a",
+            "C:\\Tools\\canary.exe a:~\\b",
+            "C:\\Tools\\~1\\canary.exe",
         ] {
             assert_eq!(windows_commands(command), None, "{command}");
         }

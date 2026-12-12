@@ -44,12 +44,16 @@ impl ExecutablePath {
         // A Windows path's separator is `\\`, which only POSIX shells read
         // as an escape: there the sealed guard reads commands in a grammar
         // that matches `\\` and `/` alike (`sandbox::CommandShell::Windows`).
-        // A `~` inside a word is literal to every shell, and on Windows it
-        // is how an 8.3 short name (`C:\Users\RUNNER~1`) is spelled.
+        // On Windows a `~` after a letter or digit is how an 8.3 short name
+        // (`C:\Users\RUNNER~1`) is spelled, and that grammar reads it there
+        // alone: a leading one, or one after `=` or `:`, a shell expands.
         let syntax =
             |c: char| SHELL_SYNTAX.contains(&c) && !(cfg!(windows) && (c == '\\' || c == '~'));
+        let short_names = word
+            .match_indices('~')
+            .all(|(at, _)| word[..at].chars().last().is_some_and(char::is_alphanumeric));
         let plain = !word.is_empty()
-            && !word.starts_with('~')
+            && short_names
             && !word.contains(syntax)
             && !word.contains(['*', '?', '['])
             && !word.chars().any(|c| c.is_whitespace() || c.is_control());
@@ -951,6 +955,19 @@ mod tests {
             );
             assert!(p.statement().unwrap().contains(&format!("`{path}`")));
         }
+    }
+
+    #[test]
+    fn a_tilde_is_part_of_a_path_only_inside_a_windows_short_name() {
+        for word in ["~/bin/x", "/opt/a=~/x", "/opt/a:~/x", "/opt/~1/x"] {
+            assert_eq!(ExecutablePath::new(word), None, "{word}");
+        }
+        let short = r"C:\PROGRA~1\RUNNER~1\canary.exe";
+        assert_eq!(
+            ExecutablePath::new(short).is_some(),
+            cfg!(windows),
+            "{short}"
+        );
     }
 
     #[test]

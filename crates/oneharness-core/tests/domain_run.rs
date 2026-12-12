@@ -1016,9 +1016,15 @@ fn billing_prepare_validates_selectors_clearance_and_live_ownership() {
             "{selector}"
         );
     }
+    // The config spells each root as its Debug form, whose separators
+    // Windows doubles (`C:\\x\\hidden`), so the root is swapped in that form.
     let other_config = config.replace(
-        &scratch.join("hidden").to_string_lossy().to_string(),
-        &scratch.join("other").to_string_lossy(),
+        &format!("{:?}", scratch.join("hidden").to_string_lossy()),
+        &format!("{:?}", scratch.join("other").to_string_lossy()),
+    );
+    assert_ne!(
+        other_config, config,
+        "the other domain must have its own root"
     );
     let other = Domain::from_config(&parse(&other_config).unwrap())
         .unwrap()

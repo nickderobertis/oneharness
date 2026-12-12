@@ -484,11 +484,12 @@ fn exec_refuses_without_its_key_or_live_area_and_fails_an_area_it_cannot_close()
     std::fs::remove_file(&live).unwrap();
 
     // The command leaves a directory in its area that cannot be emptied.
-    // Unix makes the directory read-only; Windows, where the owner keeps the
-    // right to delete a file whatever its directory allows, denies everyone
-    // deleting the file itself.
+    // Unix makes the directory read-only. Windows lets a file go when either
+    // the file grants DELETE or its directory grants delete-child, and the
+    // owner-only live area grants the owner both, so everyone is denied both:
+    // DELETE on the file and delete-child on the directory holding it.
     let lock = if cfg!(windows) {
-        r#"icacls "$_ONEHARNESS_DOMAIN_LIVE/locked/file" /deny '*S-1-1-0:(DE)' > /dev/null"#
+        r#"icacls "$_ONEHARNESS_DOMAIN_LIVE/locked/file" /deny '*S-1-1-0:(DE)' > /dev/null && icacls "$_ONEHARNESS_DOMAIN_LIVE/locked" /deny '*S-1-1-0:(DC)' > /dev/null"#
     } else {
         r#"chmod 500 "$_ONEHARNESS_DOMAIN_LIVE/locked""#
     };
@@ -512,12 +513,14 @@ fn exec_refuses_without_its_key_or_live_area_and_fails_an_area_it_cannot_close()
         }
         #[cfg(windows)]
         {
-            let unlocked = Command::new("icacls")
-                .arg(area.join("locked").join("file"))
-                .args(["/remove:d", "*S-1-1-0"])
-                .output()
-                .unwrap();
-            assert!(unlocked.status.success(), "{unlocked:?}");
+            for locked in [area.join("locked"), area.join("locked").join("file")] {
+                let unlocked = Command::new("icacls")
+                    .arg(&locked)
+                    .args(["/remove:d", "*S-1-1-0"])
+                    .output()
+                    .unwrap();
+                assert!(unlocked.status.success(), "{unlocked:?}");
+            }
         }
     }
     assert_eq!(areas.len(), 1, "{output:?}");

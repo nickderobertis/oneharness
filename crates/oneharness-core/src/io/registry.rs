@@ -279,9 +279,10 @@ fn describe(spec: &'static harness::HarnessSpec, cfg: &FileConfig) -> HarnessInf
         supports_mcp_off: lean::supports(spec.id, Setting::LoadMcp),
         supports_images: lean::supports(spec.id, Setting::Images),
         supports_call_usage: lean::supports(spec.id, Setting::Calls),
-        // Withheld by every harness where the grant is unproven (all but Linux).
+        // Withheld by each harness where its grant is unproven (every one but
+        // Claude Code and Codex on Linux and macOS, and Codex on Windows).
         supports_run_allowed_tools: lean::supports(spec.id, Setting::AllowedTools)
-            && crate::domain::grant::platform_withheld_reason().is_none(),
+            && crate::domain::grant::platform_withheld_reason_for(spec.id).is_none(),
         supports_replace_system: lean::supports(spec.id, Setting::ReplaceSystem),
         supports_required_skills: lean::supports(spec.id, Setting::RequiredSkills),
         example_command: (spec.build_argv)(&ctx),

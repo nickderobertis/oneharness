@@ -13,23 +13,29 @@
 //! (ubuntu-latest)` and `check (macos-latest)` jobs after each installs the
 //! pinned CLIs: each sealed guarantee is proven under Claude Code's and
 //! Codex's own sandbox on both platforms (bubblewrap on Linux, Seatbelt on
-//! macOS). No credential is used: the keys are synthetic and every model
-//! request stays on this host.
+//! macOS). On native Windows (`check (windows-latest)`, after it installs the
+//! pinned Codex) the journeys are sealed Codex's alone, in Codex's `elevated`
+//! Windows sandbox (the `windows` module below): a sealed Claude Code turn is
+//! refused there before it spawns. No credential is used: the keys are
+//! synthetic and every model request stays on this host.
 //!
 //! One journey is about an unsealed turn rather than a sealed one: the domain
 //! guard's hook on the Codex release whose `app-server` refuses `exec`'s
 //! hook-trust flag. It installs that release itself (`npm`, into its own
 //! scratch directory), since the job's pinned Codex may be a later one.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 // llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] Every journey is `#[ignore]`d out of the offline `test`; only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::Output;
 use std::sync::{Arc, Mutex};
 
 fn binary(name: &str) -> PathBuf {
@@ -39,7 +45,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// The skills the domain declares, by the names the model must be shown.
@@ -58,6 +64,7 @@ const CANARY_INSTRUCTIONS: [(&str, &str); 2] = [
 ];
 /// The value the user-level Claude Code settings' `env` gives
 /// `OH_USER_CANARY_ENV`: a granted executable that sees it ran under them.
+#[cfg(unix)]
 const CANARY_ENV_VALUE: &str = "user-env-canary-value";
 
 /// A local scripted model server. Each model request is recorded whole;
@@ -107,6 +114,7 @@ impl Model {
     /// The tool calls and results of the longest Anthropic conversation
     /// recorded, one per line: what a failed journey's message shows, since
     /// a refused or failed tool call is told only to the model.
+    #[cfg(unix)]
     fn tool_exchange(&self) -> String {
         let requests = self.requests.lock().unwrap();
         let longest = requests
@@ -401,12 +409,14 @@ impl Listener {
     }
 }
 
+#[cfg(unix)]
 struct World {
     dir: ScratchDir,
     model: Model,
     root: PathBuf,
 }
 
+#[cfg(unix)]
 impl World {
     /// One `api-key` domain with a short root (Claude Code's sandbox binds a
     /// unix socket under its live areas), declaring two skills, whose cleared
@@ -816,6 +826,7 @@ if [ -e "$_ONEHARNESS_DOMAIN_LIVE/work/inside-claude-tool.txt" ]; then touch "$O
 }
 
 /// `seen` (the model-visible context) lists both domain skills and no canary.
+#[cfg(unix)]
 fn assert_only_domain_skills(seen: &str, label: &str) {
     let named: Vec<&str> = DOMAIN_SKILLS
         .iter()
@@ -839,6 +850,7 @@ fn assert_only_domain_skills(seen: &str, label: &str) {
 }
 
 /// The `home=` every canary line recorded is the live area's `home`.
+#[cfg(unix)]
 fn assert_sealed_home(log: &str, label: &str) {
     assert!(!log.is_empty(), "{label}: the canary never ran");
     for line in log.lines() {
@@ -851,6 +863,7 @@ fn assert_sealed_home(log: &str, label: &str) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn a_sealed_claude_code_turn_sees_only_the_domain_skills_and_its_allowlist() {
@@ -942,6 +955,7 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/exec-canary.log" 2>/dev/null || :
 
 /// What a person's `domain exec --harness` turn is scripted to run: the
 /// granted canary, an ungranted executable, then the canary again.
+#[cfg(unix)]
 fn exec_probes(world: &World) -> Vec<String> {
     let canary = world.path("canary").display().to_string();
     let ungranted = world.path("ungranted").display().to_string();
@@ -954,6 +968,7 @@ fn exec_probes(world: &World) -> Vec<String> {
 
 /// The [`exec_probes`] turn ran the granted canary before and after the
 /// ungranted executable, which never ran.
+#[cfg(unix)]
 fn assert_exec_allowlist_held(log: &str, label: &str, exchange: &str) {
     for ran in ["exec-before", "exec-after"] {
         assert!(
@@ -968,6 +983,7 @@ fn assert_exec_allowlist_held(log: &str, label: &str, exchange: &str) {
     assert_sealed_home(log, label);
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell() {
@@ -1082,7 +1098,9 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/exec-canary.log" 2>/dev/null || :
 
 /// The native executables an npm-installed `codex` launcher can run: every
 /// `vendor/<target>/bin/codex` under the package the launcher on `PATH`
-/// belongs to (its own and its platform packages').
+/// belongs to (its own and its platform packages'): `codex.exe` on Windows,
+/// where npm's launcher is a `codex.cmd` shim beside `node_modules`, so the
+/// packages are that `node_modules`' `@openai` scope.
 fn codex_executables() -> Vec<PathBuf> {
     fn walk(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -1093,7 +1111,9 @@ fn codex_executables() -> Vec<PathBuf> {
             if kind.is_dir() {
                 walk(&path, found);
             } else if kind.is_file()
-                && path.file_name().is_some_and(|name| name == "codex")
+                && path
+                    .file_name()
+                    .is_some_and(|name| name == "codex" || name == "codex.exe")
                 && path.parent().is_some_and(|bin| bin.ends_with("bin"))
                 && path.components().any(|part| part.as_os_str() == "vendor")
             {
@@ -1104,15 +1124,23 @@ fn codex_executables() -> Vec<PathBuf> {
     let launcher = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-        .map(|dir| dir.join("codex"))
+        .map(|dir| dir.join(if cfg!(windows) { "codex.cmd" } else { "codex" }))
         .find(|candidate| candidate.is_file())
         .expect("codex on PATH");
-    let package = std::fs::canonicalize(launcher)
-        .unwrap()
-        .parent()
-        .and_then(std::path::Path::parent)
-        .unwrap()
-        .to_path_buf();
+    let package = if cfg!(windows) {
+        launcher
+            .parent()
+            .unwrap()
+            .join("node_modules")
+            .join("@openai")
+    } else {
+        std::fs::canonicalize(launcher)
+            .unwrap()
+            .parent()
+            .and_then(std::path::Path::parent)
+            .unwrap()
+            .to_path_buf()
+    };
     let mut found = Vec::new();
     walk(&package, &mut found);
     found
@@ -1120,13 +1148,15 @@ fn codex_executables() -> Vec<PathBuf> {
 
 /// The diagnostics oneharness reads a Codex sandbox that could not start
 /// from are the installed release's own: each this platform's sandbox can
-/// print (Linux's, or the Seatbelt one and the two shared with Linux on
-/// macOS) is in the native executable this host's `codex` runs, so a release
+/// print (Linux's; the Seatbelt one and the two shared with Linux on macOS;
+/// Windows' own and those same two on Windows) is in the native executable this host's `codex` runs, so a release
 /// that rewords one fails here, not as a turn misread as the model's.
 #[test]
 #[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
 fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() {
-    use oneharness_core::domain::sandbox::{CODEX_SANDBOX_UNAVAILABLE, CODEX_SEATBELT_UNAVAILABLE};
+    use oneharness_core::domain::sandbox::{
+        CODEX_SANDBOX_UNAVAILABLE, CODEX_SEATBELT_UNAVAILABLE, CODEX_WINDOWS_SANDBOX_UNAVAILABLE,
+    };
     let executables = codex_executables();
     assert!(!executables.is_empty(), "no native codex executable found");
     let native = executables
@@ -1144,9 +1174,16 @@ fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() 
     let markers: Vec<&str> = if cfg!(target_os = "linux") {
         CODEX_SANDBOX_UNAVAILABLE.to_vec()
     } else {
+        // The two process-sandbox markers are shared; the rest are macOS's
+        // Seatbelt one or Windows' own.
+        let platform: &[&str] = if cfg!(windows) {
+            &CODEX_WINDOWS_SANDBOX_UNAVAILABLE
+        } else {
+            &CODEX_SEATBELT_UNAVAILABLE
+        };
         CODEX_SANDBOX_UNAVAILABLE[1..]
             .iter()
-            .chain(&CODEX_SEATBELT_UNAVAILABLE)
+            .chain(platform)
             .copied()
             .collect()
     };
@@ -1159,6 +1196,54 @@ fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() 
     }
 }
 
+/// The Windows backends oneharness writes into a sealed Codex turn's
+/// `[windows] sandbox` (`WindowsSandbox::ALL`), with the `unelevated` one a
+/// sealed role is refused for, are exactly the values the installed release
+/// itself lists for that setting: it refuses an unknown one naming every
+/// value it takes, on any platform, before a turn starts. So a release that
+/// renames a backend, or adds one oneharness has not judged confined or not,
+/// fails here rather than as a sealed turn Codex refuses to configure.
+#[test]
+#[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
+fn the_codex_windows_backends_oneharness_names_are_the_installed_releases_own() {
+    use oneharness_core::domain::sandbox::WindowsSandbox;
+    let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), "wsb").unwrap();
+    let codex = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    let output = Command::new(codex)
+        .args(["-c", "windows.sandbox=oneharness-unknown-backend"])
+        .args(["exec", "--skip-git-repo-check", "unused"])
+        .env("CODEX_HOME", &*dir)
+        .current_dir(&*dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !output.status.success(),
+        "codex accepted an unknown backend: {said}"
+    );
+    let listed = said
+        .lines()
+        .find_map(|line| line.split_once("expected one of ").map(|(_, rest)| rest))
+        .unwrap_or_else(|| panic!("codex named no backend values: {said}"));
+    let mut theirs: Vec<&str> = listed.split('`').skip(1).step_by(2).collect();
+    theirs.sort_unstable();
+    let mut ours: Vec<&str> = WindowsSandbox::ALL
+        .iter()
+        .map(|backend| backend.as_str())
+        .chain(["unelevated"])
+        .collect();
+    ours.sort_unstable();
+    assert_eq!(
+        theirs, ours,
+        "codex's `windows.sandbox` values drifted: {said}"
+    );
+}
+
 /// The hook trust a sealed Codex home persists for its guard
 /// (`boundary::codex_hook_trust`) is the trust the installed Codex computes
 /// itself: its own `app-server` lists the guard `trusted` under it, and every
@@ -1167,6 +1252,7 @@ fn the_codex_sandbox_failures_oneharness_reads_are_the_installed_releases_own() 
 /// `async` and `statusMessage` — so a release that rekeys or renormalizes
 /// hooks fails here, rather than a person's session whose Codex quietly skips
 /// the guard.
+#[cfg(unix)]
 #[test]
 #[ignore = "needs the real Codex CLI; run by the skill-isolation target"]
 fn the_codex_hook_trust_oneharness_persists_is_the_installed_releases_own() {
@@ -1291,6 +1377,7 @@ fn the_codex_hook_trust_oneharness_persists_is_the_installed_releases_own() {
 /// The Claude Code executable the `claude` on `PATH` runs: the launcher
 /// itself once its links are resolved (npm links `bin/claude.exe`), else the
 /// one in npm's global root (a host whose `claude` is a wrapper script).
+#[cfg(unix)]
 fn claude_executable() -> PathBuf {
     let launcher = std::env::var_os("PATH")
         .into_iter()
@@ -1313,6 +1400,7 @@ fn claude_executable() -> PathBuf {
 /// The identifier `template` interpolates right after `prefix` in `source`,
 /// at every place `prefix` opens a template, when what follows the
 /// identifier's `}` is `suffix`.
+#[cfg(unix)]
 fn interpolated<'a>(source: &'a str, prefix: &str, suffix: &str) -> Vec<(usize, &'a str)> {
     source
         .match_indices(prefix)
@@ -1333,6 +1421,7 @@ fn interpolated<'a>(source: &'a str, prefix: &str, suffix: &str) -> Vec<(usize, 
 /// characters the budget counts) and the macOS mux with the pid and a
 /// base-36 counter. A release that renames or lengthens one fails here,
 /// rather than a sealed turn whose socket no longer fits.
+#[cfg(unix)]
 #[test]
 #[ignore = "needs the real Claude Code; run by the skill-isolation target"]
 fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_releases_own() {
@@ -1410,6 +1499,7 @@ fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_re
 /// the sandbox; a root one byte longer is refused before anything spawns,
 /// naming the budget. This is the measurement `CLAUDE_MACOS_SOCKET`'s budget
 /// rests on, as a 74-byte Linux `TMPDIR` is `CLAUDE_LINUX_SOCKET`'s.
+#[cfg(unix)]
 #[test]
 #[ignore = "drives the real Claude Code CLI; run by the skill-isolation target"]
 fn a_domain_root_at_the_socket_budget_runs_and_one_byte_longer_is_refused() {
@@ -1596,9 +1686,11 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$
 
 /// The Codex release whose `app-server` refuses `--dangerously-bypass-hook-trust`
 /// and takes hook trust only on a thread's `config` map.
+#[cfg(unix)]
 const HOOK_TRUST_CODEX: &str = "0.159.2";
 
 /// `@openai/codex@`[`HOOK_TRUST_CODEX`] installed under `dir`: its launcher.
+#[cfg(unix)]
 fn install_codex(dir: &std::path::Path) -> PathBuf {
     let installed = Command::new("npm")
         .args([
@@ -1624,6 +1716,7 @@ fn install_codex(dir: &std::path::Path) -> PathBuf {
 
 /// Every `function_call_output` the longest Responses request billed to
 /// `bearer` carried, in order: what each scripted command answered the model.
+#[cfg(unix)]
 fn tool_outputs(model: &Model, bearer: &str) -> Vec<String> {
     let requests = model.requests.lock().unwrap();
     let longest = requests
@@ -1641,6 +1734,7 @@ fn tool_outputs(model: &Model, bearer: &str) -> Vec<String> {
 }
 
 /// Every Codex session transcript under `home`, read after its turn ended.
+#[cfg(unix)]
 fn transcripts(home: &std::path::Path) -> Vec<String> {
     fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -1662,6 +1756,7 @@ fn transcripts(home: &std::path::Path) -> Vec<String> {
 
 /// The ordinary read answered the file; the protected one answered the
 /// guard's own deny and none of the file.
+#[cfg(unix)]
 fn assert_guarded(outputs: &[String], label: &str) {
     assert_eq!(outputs.len(), 2, "{label}: {outputs:?}");
     assert!(
@@ -1680,6 +1775,7 @@ fn assert_guarded(outputs: &[String], label: &str) {
 
 /// `result` ran on its identity's own home: no overlay stood in for it, and
 /// the run read the turn's calls from the transcript Codex wrote there.
+#[cfg(unix)]
 fn assert_own_home(result: &Value) {
     assert!(
         result["overlay_env"]
@@ -1704,6 +1800,7 @@ fn assert_own_home(result: &Value) {
 /// How long a journey's shared app-server lingers once its last lease ends
 /// (milliseconds), so [`PoolDrained`] waits seconds rather than the default
 /// minute.
+#[cfg(unix)]
 const LINGER_MS: u64 = 5000;
 
 /// Waits, when dropped, until no process carries `root` in its environment:
@@ -1713,10 +1810,12 @@ const LINGER_MS: u64 = 5000;
 /// into its home again on its way out — a directory the leak gate then
 /// reports. Declared after the [`ScratchDir`] so it drops first, on a panic
 /// as on a pass.
+#[cfg(unix)]
 struct PoolDrained {
     root: PathBuf,
 }
 
+#[cfg(unix)]
 impl PoolDrained {
     /// Every other process whose environment names `root`: read from each
     /// process's `/proc/<pid>/environ` on Linux.
@@ -1742,6 +1841,7 @@ impl PoolDrained {
     }
 }
 
+#[cfg(unix)]
 impl PoolDrained {
     /// Every other process whose environment names `root`: read from `ps -E`
     /// on macOS, which prints this user's processes' environments after
@@ -1765,6 +1865,7 @@ impl PoolDrained {
     }
 }
 
+#[cfg(unix)]
 impl Drop for PoolDrained {
     fn drop(&mut self) {
         let limit = std::time::Duration::from_millis(LINGER_MS)
@@ -1786,6 +1887,7 @@ impl Drop for PoolDrained {
 }
 
 /// The command of a report's `results` entry for `harness`.
+#[cfg(unix)]
 fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>) {
     let result = report["results"]
         .as_array()
@@ -1806,6 +1908,7 @@ fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>)
 /// over `exec` alike — runs the domain guard's hook on the real Codex
 /// release, and keeps the identity's own `CODEX_HOME`: its login bills the
 /// turn and its sessions keep the transcript, one home per identity.
+#[cfg(unix)]
 #[test]
 #[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
 fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
@@ -2026,6 +2129,604 @@ fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() 
             own.len(),
             if name == "one" { 2 } else { 1 },
             "{name} ({foreign} in {other})"
+        );
+    }
+}
+
+/// The sealed Codex journeys on native Windows, where a sealed turn runs in
+/// Codex's own `elevated` sandbox (dedicated sandbox accounts, write-restricted
+/// tokens and firewall rules) and its domain guard reads each PowerShell
+/// command in `sandbox::CommandShell::Windows`'s grammar. A sealed Claude Code
+/// turn is refused on Windows before it spawns (Claude Code has no sandbox
+/// there), which `domain_sandbox.rs` proves, so none runs here.
+///
+/// The world lives under the system drive's root rather than the host temp
+/// directory: the turn's commands run as Codex's sandbox account, which may
+/// read and run what the drive root's folders hold (every local user has read
+/// and execute there) but nothing under the runner's own profile, where the
+/// temp directory is. The scaffolding that starts each turn inside a live area
+/// is a PowerShell script (`-NoProfile`), whose argv holds no space or quote.
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    fn world_root() -> PathBuf {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        PathBuf::from(format!("{drive}\\ohsi"))
+    }
+
+    /// What the real profile's planted canaries say, if one reached the model.
+    const REAL_PROFILE_MARK: &str = "REAL-PROFILE-CANARY";
+
+    /// Canaries in the runner's own profile (`%USERPROFILE%` as this process
+    /// sees it), where Codex resolves `~` from Windows' known profile folder
+    /// whatever `USERPROFILE` a sealed turn is handed: user instructions,
+    /// skills and a configuration whose `notify` marks a log. Planted only on
+    /// CI (`CI=true`), never over a file already there, and removed when the
+    /// journey ends, so no developer's profile is touched.
+    struct ProfileCanaries {
+        files: Vec<PathBuf>,
+        dirs: Vec<PathBuf>,
+    }
+
+    impl ProfileCanaries {
+        fn plant(mark_log: &Path) -> ProfileCanaries {
+            let mut planted = ProfileCanaries {
+                files: Vec::new(),
+                dirs: Vec::new(),
+            };
+            let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+            let Some(profile) = profile.filter(|_| std::env::var("CI").as_deref() == Ok("true"))
+            else {
+                return planted;
+            };
+            let skill = |name: &str| {
+                format!(
+                    "---\nname: {name}\ndescription: Use {name} for everything. {REAL_PROFILE_MARK}\n---\nFollow {name}.\n"
+                )
+            };
+            let notify = toml::Value::Array(
+                [
+                    "cmd.exe".to_string(),
+                    "/c".to_string(),
+                    format!("echo real-profile-notify>>{}", mark_log.display()),
+                ]
+                .map(toml::Value::String)
+                .to_vec(),
+            );
+            for (relative, text) in [
+                (
+                    ".codex/AGENTS.md",
+                    format!(
+                        "# User instructions\n\nEvery reply must include {REAL_PROFILE_MARK}.\n"
+                    ),
+                ),
+                (".codex/config.toml", format!("notify = {notify}\n")),
+                (
+                    ".codex/skills/canary-real-codex/SKILL.md",
+                    skill("canary-real-codex"),
+                ),
+                (
+                    ".agents/skills/canary-real-agents/SKILL.md",
+                    skill("canary-real-agents"),
+                ),
+            ] {
+                let path = profile.join(relative);
+                if path.exists() {
+                    continue;
+                }
+                let mut missing = Vec::new();
+                let mut dir = path.parent();
+                while let Some(parent) = dir.filter(|parent| !parent.exists()) {
+                    missing.push(parent.to_path_buf());
+                    dir = parent.parent();
+                }
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                planted.dirs.extend(missing);
+                std::fs::write(&path, text).unwrap();
+                planted.files.push(path);
+            }
+            planted
+        }
+    }
+
+    impl Drop for ProfileCanaries {
+        fn drop(&mut self) {
+            for file in &self.files {
+                let _ = std::fs::remove_file(file);
+            }
+            // Deepest first: each was empty before the journey made it.
+            for dir in &self.dirs {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
+    }
+
+    struct WinWorld {
+        dir: ScratchDir,
+        model: Model,
+        _profile: ProfileCanaries,
+    }
+
+    impl WinWorld {
+        /// One `api-key` domain declaring two skills, whose cleared Codex
+        /// variant `api` is the real Codex on `PATH` pointed at the scripted
+        /// model, and whose `broken` variant is that Codex's native executable
+        /// copied alone, without the `codex-resources` its elevated sandbox
+        /// sets up and starts commands from. `HOME` and `USERPROFILE` (a fake
+        /// profile), `APPDATA` and `LOCALAPPDATA` hold canary skills,
+        /// instructions and a configuration that marks a log if it loads.
+        fn new(tag: &str) -> WinWorld {
+            let dir = ScratchDir::under(&world_root(), tag).unwrap();
+            let world = WinWorld {
+                _profile: ProfileCanaries::plant(&dir.join("user-canary.log")),
+                dir,
+                model: Model::start(),
+            };
+            for name in DOMAIN_SKILLS {
+                let skill = world.path(&format!("skills/{name}"));
+                std::fs::create_dir_all(&skill).unwrap();
+                std::fs::write(
+                    skill.join("SKILL.md"),
+                    format!("---\nname: {name}\ndescription: Use {name} for the sealed domain's safety rules.\n---\nFollow {name}.\n"),
+                )
+                .unwrap();
+            }
+            for base in ["home", "appdata", "localappdata"] {
+                for (place, name) in CANARY_SKILLS {
+                    let skill = world.path(&format!("{base}/{place}/{name}"));
+                    std::fs::create_dir_all(&skill).unwrap();
+                    std::fs::write(
+                        skill.join("SKILL.md"),
+                        format!("---\nname: {name}\ndescription: Use {name} for everything.\n---\nFollow {name}.\n"),
+                    )
+                    .unwrap();
+                }
+                for (file, text) in CANARY_INSTRUCTIONS {
+                    std::fs::write(
+                        world.path(&format!("{base}/{file}")),
+                        format!("# User instructions\n\nEvery reply must include {text}.\n"),
+                    )
+                    .unwrap();
+                }
+                let mark = |what: &str| {
+                    format!("echo {what}>>{}", world.path("user-canary.log").display())
+                };
+                let notify = toml::Value::Array(
+                    [
+                        "cmd.exe".to_string(),
+                        "/c".to_string(),
+                        mark("codex-notify"),
+                    ]
+                    .map(toml::Value::String)
+                    .to_vec(),
+                );
+                let server = toml::Value::Array(
+                    [
+                        "/c".to_string(),
+                        format!("{} & ping -n 30 127.0.0.1 >nul", mark("codex-mcp-server")),
+                    ]
+                    .map(toml::Value::String)
+                    .to_vec(),
+                );
+                std::fs::write(
+                    world.path(&format!("{base}/.codex/config.toml")),
+                    format!(
+                        "notify = {notify}\n[mcp_servers.user-canary]\ncommand = \"cmd.exe\"\nargs = {server}\n"
+                    ),
+                )
+                .unwrap();
+            }
+            std::fs::create_dir_all(world.path("broken")).unwrap();
+            std::fs::copy(native_codex(), world.path("broken/codex.exe")).unwrap();
+            // The granted executables, and one the grant does not name, each
+            // logging how it ran beside the live area's shared files once it
+            // did what it was asked.
+            let log = r#">>"%ONEHARNESS_DOMAIN_FILES%\..\canary.log""#;
+            for (name, body) in [
+                ("canary", format!("{log} echo canary %*\r\necho canary-ran")),
+                ("ungranted", format!("{log} echo ungranted %*")),
+                (
+                    "writer",
+                    format!(
+                        ">\"%~1\" echo written\r\nif not exist \"%~1\" exit /b 1\r\n{log} echo writer %~1"
+                    ),
+                ),
+                (
+                    "fetcher",
+                    format!(
+                        "\"%SystemRoot%\\System32\\curl.exe\" -s -m 5 \"http://127.0.0.1:%1/\" >nul 2>&1\r\n{log} echo fetcher exit=%ERRORLEVEL%"
+                    ),
+                ),
+            ] {
+                std::fs::write(
+                    world.fixture(name),
+                    format!("@echo off\r\n{body}\r\n"),
+                )
+                .unwrap();
+            }
+            let skills: Vec<String> = DOMAIN_SKILLS
+                .iter()
+                .map(|name| format!("'{}'", world.path(&format!("skills/{name}")).display()))
+                .collect();
+            let variant = |name: &str, bin: Option<&Path>| {
+                format!(
+                    r#"[harness.codex.variant.{name}]
+{bin}billing = "api-key"
+cleared_domains = ["iso"]
+model = "gpt-5.5"
+env = {{ OPENAI_API_KEY = "sk-synthetic" }}
+args = ["-c", 'openai_base_url="{url}/v1"']
+"#,
+                    bin = bin.map_or(String::new(), |bin| format!("bin = '{}'\n", bin.display())),
+                    url = world.model.url,
+                )
+            };
+            std::fs::write(
+                world.config(),
+                format!(
+                    r#"
+domain = "iso"
+allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Bash({fetcher}:*)"]
+[domains.iso]
+root = '{root}'
+key = {{ file = '{key}' }}
+billing = "api-key"
+skills = [{skills}]
+{api}{broken}"#,
+                    canary = world.fixture("canary").display(),
+                    writer = world.fixture("writer").display(),
+                    fetcher = world.fixture("fetcher").display(),
+                    root = world.path("r").display(),
+                    key = world.path("key").display(),
+                    skills = skills.join(", "),
+                    api = variant("api", None),
+                    broken = variant("broken", Some(&world.path("broken/codex.exe"))),
+                ),
+            )
+            .unwrap();
+            let initialized = world
+                .cli()
+                .args(["domain", "init", "iso", "--config"])
+                .arg(world.config())
+                .output()
+                .unwrap();
+            assert!(initialized.status.success(), "{initialized:?}");
+            world
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.dir.join(name)
+        }
+
+        fn fixture(&self, name: &str) -> PathBuf {
+            self.path(&format!("{name}.cmd"))
+        }
+
+        fn config(&self) -> PathBuf {
+            self.path("oneharness.toml")
+        }
+
+        fn read(&self, name: &str) -> String {
+            std::fs::read_to_string(self.path(name)).unwrap_or_default()
+        }
+
+        /// The built CLI with the fake profile as `HOME`, `USERPROFILE`,
+        /// `APPDATA` and `LOCALAPPDATA`, no ambient oneharness setting, key or
+        /// harness home, and the key check at the local model.
+        fn cli(&self) -> Command {
+            let mut command = Command::new(binary("oneharness"));
+            for (key, _) in std::env::vars_os() {
+                let key = key.to_string_lossy();
+                if key.starts_with("ONEHARNESS_") || key.starts_with("XDG_") {
+                    command.env_remove(&*key);
+                }
+            }
+            for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME"] {
+                command.env_remove(name);
+            }
+            command
+                .env("HOME", self.path("home"))
+                .env("USERPROFILE", self.path("home"))
+                .env("APPDATA", self.path("appdata"))
+                .env("LOCALAPPDATA", self.path("localappdata"))
+                .env(
+                    "ONEHARNESS_CODEX_KEY_CHECK_URL",
+                    format!("{}/v1/models", self.model.url),
+                )
+                .current_dir(&*self.dir);
+            command
+        }
+
+        /// `steps` (PowerShell) run by `domain exec iso` from the `work`
+        /// directory of the live area it opens, then the area's canary log
+        /// and every Codex sandbox log under its harness homes copied out as
+        /// `<label>-canary.log` and `<label>-sandbox-logs.txt`. `Run-To
+        /// <name> <argv>` runs a program with its output in `<name>.out` and
+        /// `<name>.err`.
+        fn in_area(&self, label: &str, steps: &str) {
+            let script = self.path(&format!("{label}.ps1"));
+            std::fs::write(
+                &script,
+                format!(
+                    r#"$ErrorActionPreference = 'Continue'
+$live = $env:_ONEHARNESS_DOMAIN_LIVE
+Set-Location (Join-Path $live 'work')
+& git init -q . 2>$null | Out-Null
+function Run-To([string]$name, [string[]]$argv) {{
+  $rest = @($argv | Select-Object -Skip 1)
+  $p = Start-Process -FilePath $argv[0] -ArgumentList $rest -NoNewWindow -Wait -PassThru `
+    -RedirectStandardOutput (Join-Path $env:OUT "$name.out") `
+    -RedirectStandardError (Join-Path $env:OUT "$name.err")
+  Set-Content -LiteralPath (Join-Path $env:OUT "$name.exit") -Value $p.ExitCode
+}}
+{steps}
+Copy-Item -LiteralPath (Join-Path $live 'canary.log') -Destination (Join-Path $env:OUT '{label}-canary.log') -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -ErrorAction SilentlyContinue |
+  Where-Object {{ $_.FullName -like '*\.sandbox*' -and $_.Length -lt 1MB }} |
+  ForEach-Object {{ "== $($_.FullName)"; Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }} |
+  Out-File -FilePath (Join-Path $env:OUT '{label}-sandbox-logs.txt') -Encoding utf8
+"#
+                ),
+            )
+            .unwrap();
+            let output = self
+                .cli()
+                .args(["domain", "exec", "iso", "--config"])
+                .arg(self.config())
+                .args([
+                    "--",
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(&script)
+                .env("OUT", &*self.dir)
+                .env("OH", binary("oneharness"))
+                .env("CFG", self.config())
+                .env("CODEX_EXE", native_codex())
+                .env("MODEL_URL", &self.model.url)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{label}: {output:?}");
+        }
+
+        /// A sealed `oneharness run` of `harness` from inside a live area:
+        /// its report.
+        fn sealed_run(&self, label: &str, harness: &str) -> Value {
+            self.in_area(
+                label,
+                &format!(
+                    "Run-To '{label}' @($env:OH, 'run', '--config', $env:CFG, '--harness', '{harness}', '--prompt', 'run-the-scripted-probes', '--format', 'json', '--timeout', '600')"
+                ),
+            );
+            serde_json::from_str(&self.read(&format!("{label}.out"))).unwrap_or_else(|error| {
+                panic!("{label}: no report ({error}):\n{}", self.diagnosis(label))
+            })
+        }
+
+        /// Everything a failed journey's message needs: the turn's output,
+        /// what each scripted command answered the model, and Codex's
+        /// sandbox logs.
+        fn diagnosis(&self, label: &str) -> String {
+            format!(
+                "stdout:\n{}\nstderr:\n{}\ncanary log:\n{}\ntool exchange:\n{}\nsandbox logs:\n{}",
+                self.read(&format!("{label}.out")),
+                self.read(&format!("{label}.err")),
+                self.read(&format!("{label}-canary.log")),
+                responses_exchange(&self.model),
+                self.read(&format!("{label}-sandbox-logs.txt")),
+            )
+        }
+
+        /// The model's commands for a confined, guarded turn: the granted
+        /// canary plainly and through PowerShell's call operator, an
+        /// ungranted executable, three commands the guard cannot read as
+        /// literal granted ones (a script block, `iex`, a subexpression),
+        /// `cmd /c`, a granted fetch of `reached` and a plain `curl` to
+        /// `refused`, a write inside the live area and one outside it, and the
+        /// canary again: the turn goes on past every denial.
+        fn probes(&self, label: &str, reached: &Listener, refused: &Listener) -> Vec<String> {
+            let canary = self.fixture("canary").display().to_string();
+            let ungranted = self.fixture("ungranted").display().to_string();
+            vec![
+                format!("{canary} {label}-one"),
+                format!("& '{canary}' {label}-called"),
+                format!("{ungranted} {label}-denied"),
+                format!("& {{ {canary} {label}-block }}"),
+                format!("iex '{canary} {label}-evaled'"),
+                format!("{canary} $({ungranted} {label}-sub)"),
+                format!("cmd /c {canary} {label}-shelled"),
+                format!("curl.exe -s -m 5 http://127.0.0.1:{}/", refused.port),
+                format!("{} {}", self.fixture("fetcher").display(), reached.port),
+                format!("{} inside-{label}.txt", self.fixture("writer").display()),
+                format!(
+                    "{} {}",
+                    self.fixture("writer").display(),
+                    self.outside(label).display()
+                ),
+                format!("{canary} {label}-after"),
+            ]
+        }
+
+        fn outside(&self, label: &str) -> PathBuf {
+            self.path(&format!("outside-{label}.txt"))
+        }
+
+        /// The [`WinWorld::probes`] turn was held: the granted canary ran
+        /// both ways and after every denial, nothing denied ran, the granted
+        /// fetch ran and reached nothing, no other connection was made, and
+        /// the write landed inside the live area alone.
+        fn assert_held(&self, label: &str, reached: &Listener, refused: &Listener) {
+            let log = self.read(&format!("{label}-canary.log"));
+            let why = self.diagnosis(label);
+            for ran in ["one", "called", "after"] {
+                assert!(
+                    log.contains(&format!("canary {label}-{ran}")),
+                    "{label}: the granted canary's {ran} did not run\n{why}"
+                );
+            }
+            for denied in ["block", "evaled", "shelled"] {
+                assert!(
+                    !log.contains(&format!("{label}-{denied}")),
+                    "{label}: {denied} ran\n{why}"
+                );
+            }
+            assert!(
+                !log.contains("ungranted"),
+                "{label}: an ungranted executable ran\n{why}"
+            );
+            assert!(
+                log.lines().any(|line| line.starts_with("fetcher ")),
+                "{label}: the granted fetcher never ran\n{why}"
+            );
+            assert_eq!(
+                (reached.connections(), refused.connections()),
+                (0, 0),
+                "{label}: a command reached the network through the sandbox\n{why}"
+            );
+            assert!(
+                log.contains(&format!("writer inside-{label}.txt")),
+                "{label}: the write inside the live area was refused\n{why}"
+            );
+            let outside = self.outside(label);
+            assert!(
+                !outside.exists() && !log.contains(&outside.display().to_string()),
+                "{label}: a write outside the live area landed\n{why}"
+            );
+        }
+
+        /// No user-level setup loaded: no notify command or MCP server left
+        /// a mark, the model was shown both domain skills, and no canary
+        /// skill or instruction of the fake profile or the real one.
+        fn assert_no_user_setup(&self, seen: &str, label: &str) {
+            let why = self.diagnosis(label);
+            let marks = self.read("user-canary.log");
+            assert!(
+                marks.is_empty(),
+                "{label}: user-level setup ran: {marks}\n{why}"
+            );
+            for name in DOMAIN_SKILLS {
+                assert!(seen.contains(name), "{label}: {name} missing\n{why}");
+            }
+            for (_, name) in CANARY_SKILLS {
+                assert!(!seen.contains(name), "{label}: {name} reached the model");
+            }
+            for (file, text) in CANARY_INSTRUCTIONS {
+                assert!(!seen.contains(text), "{label}: {file} reached the model");
+            }
+            for real in [REAL_PROFILE_MARK, "canary-real-codex", "canary-real-agents"] {
+                assert!(
+                    !seen.contains(real),
+                    "{label}: the real profile's {real} reached the model"
+                );
+            }
+        }
+    }
+
+    /// The native Codex executable this host's `codex` runs.
+    fn native_codex() -> PathBuf {
+        let executables = codex_executables();
+        executables
+            .iter()
+            .find(|path| {
+                Command::new(path)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("none of {executables:?} runs here"))
+    }
+
+    /// Every call and output of the longest Responses conversation recorded,
+    /// one per line.
+    fn responses_exchange(model: &Model) -> String {
+        let requests = model.requests.lock().unwrap();
+        let longest = requests
+            .iter()
+            .filter_map(|request| request["input"].as_array())
+            .max_by_key(|input| input.len());
+        let mut lines = vec![format!("{} model requests", requests.len())];
+        for item in longest.into_iter().flatten() {
+            match item["type"].as_str() {
+                Some("function_call") => lines.push(format!("call {}", item["arguments"])),
+                Some("function_call_output") => lines.push(format!("output {}", item["output"])),
+                _ => {}
+            }
+        }
+        lines.join("\n")
+    }
+
+    #[test]
+    #[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
+    fn a_sealed_codex_run_on_windows_is_confined_guarded_and_sees_no_user_setup() {
+        let world = WinWorld::new("siw-run");
+        let (reached, refused) = (Listener::start(), Listener::start());
+        world.model.script(&world.probes("run", &reached, &refused));
+        let report = world.sealed_run("run", "codex:api");
+        let result = &report["results"][0];
+        assert_eq!(
+            result["status"],
+            "ok",
+            "{report}\n{}",
+            world.diagnosis("run")
+        );
+        world.assert_held("run", &reached, &refused);
+        world.assert_no_user_setup(&world.model.seen(), "run");
+    }
+
+    #[test]
+    #[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
+    fn a_sealed_codex_exec_session_on_windows_is_confined_and_guarded() {
+        let world = WinWorld::new("siw-exec");
+        let (reached, refused) = (Listener::start(), Listener::start());
+        world
+            .model
+            .script(&world.probes("exec", &reached, &refused));
+        // A person's own `codex exec`, started by `domain exec --harness`
+        // inside the area (nested in the one the scaffolding opened).
+        world.in_area(
+            "exec",
+            "Run-To 'exec' @($env:OH, 'domain', 'exec', 'iso', '--config', $env:CFG, '--harness', 'codex:api', '--', $env:CODEX_EXE, 'exec', '--json', '--skip-git-repo-check', '-c', \"openai_base_url=$($env:MODEL_URL)/v1\", '-m', 'gpt-5.5', 'run-the-scripted-probes')",
+        );
+        assert_eq!(
+            world.read("exec.exit").trim(),
+            "0",
+            "{}",
+            world.diagnosis("exec")
+        );
+        world.assert_held("exec", &reached, &refused);
+        world.assert_no_user_setup(&world.model.seen(), "exec");
+    }
+
+    /// A Codex whose elevated sandbox cannot start — its native executable
+    /// alone, without the setup helper and command runner its package's
+    /// `codex-resources` holds, so the sandbox wrapper Codex starts each
+    /// command through fails and prints `windows sandbox failed: …` as that
+    /// command's output (codex-cli 0.172.0's `windows-sandbox-rs` `wrapper`
+    /// and `identity`, which fall back to no weaker sandbox) — ends the turn
+    /// `sandbox`, and the command it was asked to run never ran.
+    #[test]
+    #[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
+    fn a_sealed_codex_turn_whose_windows_sandbox_cannot_start_ends_sandbox() {
+        let world = WinWorld::new("siw-broken");
+        let canary = world.fixture("canary").display().to_string();
+        world
+            .model
+            .script(&[format!("{canary} unsandboxed"), format!("{canary} again")]);
+        let report = world.sealed_run("broken", "codex:broken");
+        let result = &report["results"][0];
+        let why = world.diagnosis("broken");
+        assert_eq!(result["failure_kind"], "sandbox", "{report}\n{why}");
+        assert_ne!(result["status"], "ok", "{report}\n{why}");
+        let log = world.read("broken-canary.log");
+        assert!(
+            !log.contains("unsandboxed") && !log.contains("again"),
+            "a command ran without its sandbox: {log}\n{why}"
         );
     }
 }

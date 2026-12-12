@@ -1,8 +1,44 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts which configured variant a sealed run resolves to, with the harness only as the vehicle: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; `just skill-isolation` drives the real CLIs through the same sealed path.
 //! Domain selection through the shipped configuration and run boundaries.
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+/// Whether this build runs on native Windows, where a sealed Claude Code turn
+/// is refused before spawn (Claude Code has no sandbox there), so a journey
+/// about domain selection drives sealed Codex instead. The one platform
+/// switch in this file, so the Windows path can be simulated on another host.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// A captured real `codex exec --json` turn billed by a stored API key.
+const CODEX_TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
+
+/// A local stand-in for a provider's prompt-less key check: every request
+/// answers 200. It lives as long as the test process.
+fn key_check() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
 
 fn bin(name: &str) -> PathBuf {
     std::env::current_exe()
@@ -154,46 +190,80 @@ fn domains_config_refuses_every_offending_entry_before_run() {
 fn domains_config_runs_the_cleared_twin_instead_of_the_subscription_entry() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-spawn").unwrap();
     let path = scratch.join("role.toml");
+    // The harness whose subscription entry is selected: Claude Code, or on
+    // native Windows (where it has no sandbox) Codex.
+    let vehicle = if NATIVE_WINDOWS {
+        "codex"
+    } else {
+        "claude-code"
+    };
+    // A sealed Codex turn logs its own key into the run's home.
+    let key = if NATIVE_WINDOWS {
+        "\nenv = { OPENAI_API_KEY = 'synthetic-key' }"
+    } else {
+        ""
+    };
     let source = policy(&scratch)
         .replace(
-            "\"codex:s1\", \"claude-code:s2\", \"claude-code\"",
-            "\"claude-code:s1\"",
+            if NATIVE_WINDOWS {
+                "\"claude-code:s1\", \"codex:s1\", \"claude-code:s2\", \"claude-code\""
+            } else {
+                "\"codex:s1\", \"claude-code:s2\", \"claude-code\""
+            },
+            &format!("\"{vehicle}:s1\""),
         )
         .replace(
-            "[harness.claude-code.variant.s1]",
-            "[harness.claude-code.variant.s1]\nbin = 'subscription-must-not-spawn'",
+            &format!("[harness.{vehicle}.variant.s1]"),
+            &format!("[harness.{vehicle}.variant.s1]\nbin = 'subscription-must-not-spawn'"),
         )
         .replace(
-            "[harness.claude-code.variant.k]",
+            &format!("[harness.{vehicle}.variant.k]"),
             &format!(
-                "[harness.claude-code.variant.k]\nbin = '{}'",
+                "[harness.{vehicle}.variant.k]\nbin = '{}'{key}",
                 bin("oneharness-mock-harness").display()
             ),
         );
     std::fs::write(&path, format!("domain = 'synthetic'\n{source}")).unwrap();
     std::fs::write(scratch.join("key"), [7u8; 32]).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(scratch.join("key"), std::fs::Permissions::from_mode(0o600))
-            .unwrap();
-    }
+    oneharness_core::io::confidentiality::restrict_to_owner(&scratch.join("key")).unwrap();
     let shared = scratch.join("shared");
-    let output = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)])
-        .args(["run", "--config"]).arg(&path)
-        .args(["--prompt", "synthetic", "--format", "json", "--timeout", "5"])
-        .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
-        .env_remove("ONEHARNESS_HARNESSES").env_remove("ONEHARNESS_ALL")
-        .env("ANTHROPIC_API_KEY", "synthetic-key")
-        .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
-        .output().unwrap();
+    let mut command = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)]);
+    command
+        .args(["run", "--config"])
+        .arg(&path)
+        .args([
+            "--prompt",
+            "synthetic",
+            "--format",
+            "json",
+            "--timeout",
+            "5",
+        ])
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env_remove("ONEHARNESS_HARNESSES")
+        .env_remove("ONEHARNESS_ALL");
+    if NATIVE_WINDOWS {
+        command
+            .env("ONEHARNESS_CODEX_KEY_CHECK_URL", key_check())
+            .env("MOCK_STDOUT", CODEX_TURN);
+    } else {
+        command
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#);
+    }
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["results"][0]["harness_id"], "claude-code:k");
+    assert_eq!(
+        report["results"][0]["harness_id"],
+        format!("{vehicle}:k").as_str(),
+        "{report}"
+    );
     assert_eq!(report["results"][0]["status"], "ok");
 }
 
@@ -464,14 +534,52 @@ fn sealed_all_resolves_every_registry_entry_and_refuses_missing_clearance() {
             .unwrap()
     };
     let output = invoke();
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        report["results"].as_array().unwrap().len(),
-        oneharness_core::domain::harness::all().len()
-    );
-    for result in report["results"].as_array().unwrap() {
-        assert!(result["harness_id"].as_str().unwrap().ends_with(":cleared"));
+    if NATIVE_WINDOWS {
+        // Every entry includes Claude Code, which has no sandbox on native
+        // Windows: the whole sealed selection is refused before spawn,
+        // naming it, and every other entry still resolves to its cleared
+        // variant on its own.
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("`claude-code:cleared`")
+                && stderr.contains(oneharness_core::domain::sandbox::CLAUDE_WINDOWS_REFUSAL),
+            "{stderr}"
+        );
+        for harness in oneharness_core::domain::harness::all() {
+            if harness.id == "claude-code" {
+                continue;
+            }
+            let id = format!("{}:cleared", harness.id);
+            let output = sealed(&path, &[])
+                .args(["run", "--config"])
+                .arg(&path)
+                .args([
+                    "--harness",
+                    &id,
+                    "--print-command",
+                    "--prompt",
+                    "synthetic-all",
+                ])
+                .args(["--format", "json"])
+                .env_remove("ONEHARNESS_NO_CONFIG")
+                .env_remove("ONEHARNESS_DOMAIN")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{id}: {output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["results"][0]["harness_id"], id.as_str(), "{report}");
+        }
+    } else {
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["results"].as_array().unwrap().len(),
+            oneharness_core::domain::harness::all().len()
+        );
+        for result in report["results"].as_array().unwrap() {
+            assert!(result["harness_id"].as_str().unwrap().ends_with(":cleared"));
+        }
     }
     std::fs::write(
         &path,

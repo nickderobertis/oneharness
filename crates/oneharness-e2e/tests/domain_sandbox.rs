@@ -10,10 +10,12 @@
 //! own discovery is proven by the `skill-isolation` target.
 //!
 //! Every journey runs on Linux, macOS and Windows alike, each asserting the
-//! outcome its platform is meant to produce. The run-level grant is applied
-//! only on Linux and macOS (`grant::PROVEN_PLATFORM`) and refused before
-//! spawn on Windows, so the shared domain grants a command only there; the
-//! grant's own journey proves both sides.
+//! outcome its platform is meant to produce. A sealed Claude Code turn is
+//! refused before spawn on native Windows, where Claude Code has no sandbox,
+//! so a journey about one runs it only elsewhere; the refusal's own journey
+//! proves it. The shared domain grants a command only on Linux and macOS
+//! (`grant::PROVEN_PLATFORM`), where both harnesses hold it; the grant's own
+//! journey proves sealed Codex holds it on Windows too.
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -32,7 +34,13 @@ fn binary(name: &str) -> PathBuf {
 }
 
 /// Whether this platform applies the run-level grant to a sealed turn.
-const GRANTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+const GRANTED: bool = !NATIVE_WINDOWS;
+
+/// Whether this build runs on native Windows, where a sealed Claude Code turn
+/// is refused before spawn (Claude Code has no sandbox there) and sealed
+/// Codex is what runs. Every platform switch in this file reads this one
+/// constant, so the Windows outcomes can be simulated on another host.
+const NATIVE_WINDOWS: bool = cfg!(windows);
 
 /// The `initialize` account a sealed `api-key` Claude Code run accepts.
 const VERIFIED_ACCOUNT: &str =
@@ -504,6 +512,25 @@ fn assert_codex_sealed_home(record: &Value) {
             "{hooks}"
         );
     }
+    // On Windows the turn runs in Codex's confined elevated backend, with
+    // no login shell to load the real profile's PowerShell profile.
+    let windows = config.get("windows").and_then(|table| table.get("sandbox"));
+    if NATIVE_WINDOWS {
+        assert_eq!(
+            windows.and_then(toml::Value::as_str),
+            Some("elevated"),
+            "{config}"
+        );
+        assert_eq!(
+            config
+                .get("allow_login_shell")
+                .and_then(toml::Value::as_bool),
+            Some(false),
+            "{config}"
+        );
+    } else {
+        assert_eq!(windows, None, "{config}");
+    }
     // The guard's trust is persisted, keyed by the hooks file Codex reads, so
     // a Codex given no trust flag (a person's own, in a session) runs it.
     let source = Path::new(record["env"]["CODEX_HOME"].as_str().unwrap()).join("hooks.json");
@@ -536,6 +563,10 @@ fn a_sealed_claude_code_turn_is_handed_its_sandbox_allowlist_and_clean_configura
             ),
         ],
     );
+    if NATIVE_WINDOWS {
+        assert_claude_refused(&world, &output, "sealed claude");
+        return;
+    }
     assert!(output.status.success(), "{output:?}");
     assert_eq!(report(&output)["results"][0]["status"], "ok");
     let records = world.records();
@@ -563,19 +594,21 @@ fn a_sealed_claude_code_turn_is_handed_its_sandbox_allowlist_and_clean_configura
     assert_eq!(world.live_areas(), 0);
 }
 
-/// The run-level grant a sealed turn applies: on Linux and macOS each
-/// harness is handed exactly the resolved rules (Claude Code's
+/// The run-level grant a sealed turn applies wherever its harness runs
+/// sealed: each harness is handed exactly the resolved rules (Claude Code's
 /// `--allowedTools` under `dontAsk`, Codex's guard `--allowlist`) and no
-/// withheld diagnostic is printed; on Windows the run is refused before
-/// spawn, naming the withheld grant and the platform.
+/// withheld diagnostic is printed. On Windows sealed Codex holds its grant
+/// too (its guard reads Windows commands), quoted for `cmd`, the shell Codex
+/// runs a hook in there, while a sealed Claude Code turn is refused before
+/// spawn for the sandbox it does not have there.
 #[test]
-fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_elsewhere() {
+fn a_sealed_turns_grant_is_applied_wherever_its_harness_runs_sealed() {
     let world = World::new("grant");
     world.initialize();
     let granted = world.path("granted.toml");
     // The shared domain's own top-level grant, if any, replaced by one
     // naming an executable by a path absolute on this platform.
-    let canary = if cfg!(windows) {
+    let canary = if NATIVE_WINDOWS {
         format!("C:{CANARY}")
     } else {
         CANARY.to_string()
@@ -612,11 +645,10 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_e
             &json!({}),
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if !GRANTED {
+        if NATIVE_WINDOWS && harness.starts_with("claude-code") {
             assert_eq!(output.status.code(), Some(2), "{harness}: {output:?}");
             assert!(
-                stderr.contains("withholds the run-level allowlist")
-                    && stderr.contains("withheld on Windows"),
+                stderr.contains("no released sandbox on native Windows"),
                 "{harness}: {output:?}"
             );
             assert!(world.records().is_empty(), "{harness} spawned a harness");
@@ -646,10 +678,156 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_e
             );
         } else {
             let hooks = record["config"]["hooks.json"]["file"].as_str().unwrap();
+            assert_eq!(guard_allowlist(hooks), granted_words(&canary), "{hooks}");
+        }
+    }
+    assert_eq!(world.live_areas(), 0);
+}
+
+/// The guard's `--allowlist` words in a sealed Codex home's `hooks.json`.
+fn guard_allowlist(hooks: &str) -> String {
+    let hooks: Value = serde_json::from_str(hooks).unwrap();
+    let command = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no guard hook: {hooks}"));
+    command
+        .split_once(" --allowlist ")
+        .unwrap_or_else(|| panic!("the guard holds no allowlist: {command}"))
+        .1
+        .to_string()
+}
+
+/// The guard words for the grant `Read`, `Bash(<canary>:*)`, as the shell
+/// Codex runs its hook in quotes them: `cmd`'s double quotes on Windows, a
+/// POSIX shell's single quotes elsewhere.
+fn granted_words(canary: &str) -> String {
+    if NATIVE_WINDOWS {
+        format!("Read \"Bash({canary}:*)\"")
+    } else {
+        format!("Read 'Bash({canary}:*)'")
+    }
+}
+
+/// On native Windows a sealed Claude Code run is refused before any harness
+/// process starts, naming the sealed Codex profile and WSL2 it may use
+/// instead, while an unsealed Claude Code run there runs as it always has.
+/// On every platform a sealed Codex run whose variant names the `unelevated`
+/// Windows backend (a restricted token holding no network) is refused before
+/// spawn, while one naming `mxc` runs with that backend in its home; on
+/// Windows one turning `allow_login_shell` back on (the real user's
+/// PowerShell profile) is refused too, and runs elsewhere.
+#[test]
+fn a_sealed_claude_code_or_unelevated_codex_run_is_refused_before_spawn() {
+    let world = World::new("windows-refusal");
+    world.initialize();
+    let claude = world.sealed_run(&["claude-code:api-key"], &[], &accepted_turn("claude-code"));
+    if NATIVE_WINDOWS {
+        assert_eq!(claude.status.code(), Some(2), "{claude:?}");
+        let stderr = String::from_utf8_lossy(&claude.stderr);
+        for named in [
+            "`claude-code:api-key`",
+            "no released sandbox on native Windows",
+            "sealed Codex profile",
+            "WSL2",
+        ] {
+            assert!(stderr.contains(named), "{named}: {stderr}");
+        }
+        assert!(
+            world.records().is_empty(),
+            "a sealed Claude Code turn spawned"
+        );
+        assert!(!world.path("later-spawned").exists());
+    } else {
+        assert!(claude.status.success(), "{claude:?}");
+        assert_eq!(world.records().len(), 1);
+    }
+    assert_eq!(world.live_areas(), 0);
+
+    // The same harness unsealed: no domain, so it runs as it always did.
+    let unsealed = world.path("unsealed.toml");
+    let text: String = std::fs::read_to_string(world.config())
+        .unwrap()
+        .lines()
+        .filter(|line| *line != "domain = \"phi\"")
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&unsealed, text).unwrap();
+    let _ = std::fs::remove_file(world.record());
+    let output = world
+        .cli()
+        .args(["run", "--config"])
+        .arg(&unsealed)
+        .args(["--prompt", "p", "--timeout", "60", "--format", "json"])
+        .args(["--harness", "claude-code:api-key"])
+        .env("MOCK_STDOUT", r#"{"type":"result","result":"ok"}"#)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(report(&output)["results"][0]["status"], "ok", "{output:?}");
+    assert_eq!(world.records().len(), 1);
+
+    // A sealed Codex variant naming the unconfined backend, one naming the
+    // confined `mxc` backend, and one turning the login shell back on.
+    let oh = binary("oneharness");
+    for (backend, override_, refused) in [
+        ("unelevated", "windows.sandbox=unelevated", true),
+        ("mxc", "windows.sandbox=mxc", false),
+        ("login", "allow_login_shell=true", NATIVE_WINDOWS),
+    ] {
+        let _ = std::fs::remove_file(world.record());
+        let config = world.path(&format!("{backend}.toml"));
+        world.write_config(&config, &format!("args = [\"-c\", '{override_}']"));
+        let output = world.in_area_with(
+            &config,
+            &[
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                config.to_str().unwrap(),
+                "--prompt",
+                "p",
+                "--timeout",
+                "60",
+                "--format",
+                "json",
+                "--harness",
+                "codex:api-key",
+            ],
+            &[("MOCK_STDOUT", CODEX_TURN)],
+            &json!({}),
+        );
+        if refused {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
-                hooks.contains(&format!("--allowlist Read 'Bash({canary}:*)'\"")),
-                "{hooks}"
+                stderr.contains(&format!("`codex:api-key` carries `{override_}`")),
+                "{stderr}"
             );
+            assert!(
+                world.records().is_empty(),
+                "a refused Codex turn ({override_}) spawned"
+            );
+            continue;
+        }
+        assert!(output.status.success(), "{override_}: {output:?}");
+        if backend == "login" {
+            continue;
+        }
+        let records = world.records();
+        let config: toml::Table = records[0]["config"]["config.toml"]["file"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let windows = config.get("windows").and_then(|table| table.get("sandbox"));
+        if NATIVE_WINDOWS {
+            assert_eq!(
+                windows.and_then(toml::Value::as_str),
+                Some("mxc"),
+                "{config}"
+            );
+        } else {
+            assert_eq!(windows, None, "{config}");
         }
     }
     assert_eq!(world.live_areas(), 0);
@@ -659,12 +837,14 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_e
 /// on Linux and macOS Claude Code is started in `dontAsk` with exactly the
 /// resolved rules as `--allowedTools`, and Codex on a per-run overlay whose
 /// rules allow exactly the granted executable and whose hooks carry the
-/// domain guard, and no withheld diagnostic is printed; on Windows the run
-/// goes ahead with the grant dropped, its report naming the withheld rules.
+/// domain guard, and no withheld diagnostic is printed. On Windows Codex is
+/// handed the same overlay (its entries junctions and hard links), and a
+/// Claude Code run goes ahead with the grant dropped, its report naming the
+/// withheld rules.
 #[test]
-fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagnostic_elsewhere() {
+fn an_unsealed_runs_grant_is_applied_where_proven_and_dropped_with_a_diagnostic_elsewhere() {
     let world = World::new("unsealed-grant");
-    let canary = if cfg!(windows) {
+    let canary = if NATIVE_WINDOWS {
         format!("C:{CANARY}")
     } else {
         CANARY.to_string()
@@ -718,7 +898,9 @@ fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagn
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
         let record = &records[0];
         let argv = record["argv"].as_array().unwrap();
-        if !GRANTED {
+        // Codex holds its grant on Windows too (its per-run overlay's rules
+        // beside the guard); every other harness drops it there.
+        if !GRANTED && !harness.starts_with("codex") {
             assert_eq!(withheld.len(), 1, "{harness}: {withheld:?}");
             let message = withheld[0]["message"].as_str().unwrap();
             assert!(
@@ -752,10 +934,14 @@ fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagn
             .filter(|line| line.contains("decision=\"allow\""))
             .collect();
         assert_eq!(allowed.len(), 1, "{rules}");
-        assert!(allowed[0].contains(&format!("[\"{canary}\"]")), "{rules}");
-        let root = world.root().display().to_string();
+        let quoted = |text: &str| Value::String(text.to_string()).to_string();
         assert!(
-            rules.contains(&format!("\"{root}\"], decision=\"forbidden\")")),
+            allowed[0].contains(&format!("[{}]", quoted(&canary))),
+            "{rules}"
+        );
+        let root = quoted(&world.root().display().to_string());
+        assert!(
+            rules.contains(&format!("{root}], decision=\"forbidden\")")),
             "{rules}"
         );
         let hooks = config["hooks.json"]["file"]
@@ -896,7 +1082,7 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
         &[],
     );
     refused(&pointed_out, "outside its live area");
-    let bypass = world.sealed_run(&["claude-code:api-key"], &["--mode", "bypass"], &[]);
+    let bypass = world.sealed_run(&["codex:api-key"], &["--mode", "bypass"], &[]);
     refused(&bypass, "`bypass`");
     // Each escaping flag or setting, as a run passes it to its harness.
     for (harness, args, named) in [
@@ -962,6 +1148,18 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
             "--allow-dangerously-skip-permissions",
         ),
         ("codex:api-key", vec!["--search"], "--search"),
+        // Codex's Windows backend that holds no network, and any other
+        // Windows setting, refused on every platform.
+        (
+            "codex:api-key",
+            vec!["-c", "windows.sandbox=\"unelevated\""],
+            "windows.sandbox=unelevated",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "windows.sandbox_private_desktop=false"],
+            "windows.sandbox_private_desktop=false",
+        ),
         // An override of any table the containment is made of.
         (
             "codex:api-key",
@@ -998,6 +1196,13 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
         let mut extra = vec!["--"];
         extra.extend(args);
         let output = world.sealed_run(&[harness], &extra, &[]);
+        // On native Windows a sealed Claude Code turn is refused first, for
+        // the sandbox it does not have there.
+        let named = if NATIVE_WINDOWS && harness.starts_with("claude-code") {
+            "no released sandbox on native Windows"
+        } else {
+            named
+        };
         refused(&output, named);
     }
     // The same, carried by the variant's own role arguments.
@@ -1020,8 +1225,13 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
     // A grant `grant::plan` withholds: OpenCode applies no run-level allowlist.
     let withheld = world.sealed_run(&["opencode:api-key"], &[], &[]);
     refused(&withheld, "withholds the run-level allowlist");
-    // The two overrides that keep the containment at least as narrow run.
-    for narrow in ["web_search=disabled", "sandbox_mode=read-only"] {
+    // The overrides that keep the containment at least as narrow run.
+    for narrow in [
+        "web_search=disabled",
+        "sandbox_mode=read-only",
+        "windows.sandbox=mxc",
+        "windows.sandbox=elevated",
+    ] {
         let output = world.sealed_run(
             &["codex:api-key"],
             &["--", "-c", narrow],
@@ -1039,7 +1249,13 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
 fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
     let world = World::new("unavailable");
     world.initialize();
+    // On native Windows every sealed Claude Code start below is refused
+    // before spawn instead, for the sandbox Claude Code does not have there.
     let ended_sandbox = |output: &Output, label: &str| {
+        if NATIVE_WINDOWS && label.starts_with("claude") {
+            assert_claude_refused(&world, output, label);
+            return;
+        }
         let report = report(output);
         let first = &report["results"][0];
         assert_eq!(first["failure_kind"], "sandbox", "{label}: {report}");
@@ -1066,7 +1282,7 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
     );
     ended_sandbox(&claude, "claude unavailable");
     // The same refusal said only on stderr, with no structured result.
-    std::fs::remove_file(world.record()).unwrap();
+    let _ = std::fs::remove_file(world.record());
     let said = world.sealed_run(
         &["claude-code:api-key", "claude-code:later"],
         &[],
@@ -1081,7 +1297,7 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
     // Claude Code whose sandbox started but failed for a command: the turn
     // went on and exited 0, yet no command could run, so it is the
     // sandbox's failure too and never falls through.
-    std::fs::remove_file(world.record()).unwrap();
+    let _ = std::fs::remove_file(world.record());
     let failed = world.sealed_run(
         &["claude-code:api-key", "claude-code:later"],
         &[],
@@ -1101,7 +1317,7 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
     // Claude Code whose seccomp helper could not apply the Bash sandbox, by
     // the diagnostic the hosted ubuntu-latest runner printed: the command
     // exited 1 and the turn went on to an ordinary result, exit 0.
-    std::fs::remove_file(world.record()).unwrap();
+    let _ = std::fs::remove_file(world.record());
     let seccomp = world.sealed_run(
         &["claude-code:api-key", "claude-code:later"],
         &[],
@@ -1124,7 +1340,7 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         "claude seccomp helper could not apply the sandbox",
     );
     // A Claude Code release older than 2.1.314: refused before it is spawned.
-    std::fs::remove_file(world.record()).unwrap();
+    let _ = std::fs::remove_file(world.record());
     let old = world.sealed_run(
         &["claude-code:api-key", "claude-code:later"],
         &[],
@@ -1144,11 +1360,12 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
         world.records().is_empty(),
         "a Claude Code of unknown version was spawned"
     );
-    // Codex failing to prepare its Linux or its macOS Seatbelt sandbox, by
-    // each of its own diagnostics.
+    // Codex failing to prepare its Linux, its macOS Seatbelt or its Windows
+    // sandbox, by each of its own diagnostics.
     for marker in oneharness_core::domain::sandbox::CODEX_SANDBOX_UNAVAILABLE
         .iter()
         .chain(&oneharness_core::domain::sandbox::CODEX_SEATBELT_UNAVAILABLE)
+        .chain(&oneharness_core::domain::sandbox::CODEX_WINDOWS_SANDBOX_UNAVAILABLE)
     {
         let _ = std::fs::remove_file(world.record());
         let stderr = format!("Error: {marker}: setting up the sandbox\n");
@@ -1244,6 +1461,10 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
                 ("MOCK_STDOUT", stdout),
             ],
         );
+        if NATIVE_WINDOWS && harness.starts_with("claude-code") {
+            assert_claude_refused(&world, &quoted, "claude quoting a marker");
+            continue;
+        }
         let report = report(&quoted);
         assert_eq!(report["results"][0]["status"], "ok", "{harness}: {report}");
         assert!(
@@ -1261,6 +1482,10 @@ fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
             ("MOCK_STDOUT", r#"{"type":"result","result":"ok"}"#),
         ],
     );
+    if NATIVE_WINDOWS {
+        assert_claude_refused(&world, &current, "claude current release");
+        return;
+    }
     assert_eq!(
         report(&current)["results"][0]["status"],
         "ok",
@@ -1353,6 +1578,10 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
             ],
             &[],
         );
+        if NATIVE_WINDOWS && harness.starts_with("claude-code") {
+            assert_claude_refused(&world, &output, "claude exec session");
+            continue;
+        }
         assert!(output.status.success(), "{harness}: {output:?}");
         let records = world.records();
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
@@ -1391,8 +1620,15 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
             .output()
             .unwrap();
         assert_eq!(outside.status.code(), Some(2), "{outside:?}");
+        // On native Windows a Claude Code session is refused for its missing
+        // sandbox before where it started is looked at.
+        let named = if NATIVE_WINDOWS && harness.starts_with("claude-code") {
+            oneharness_core::domain::sandbox::CLAUDE_WINDOWS_REFUSAL
+        } else {
+            "inside an area"
+        };
         assert!(
-            String::from_utf8_lossy(&outside.stderr).contains("inside an area"),
+            String::from_utf8_lossy(&outside.stderr).contains(named),
             "{outside:?}"
         );
         assert!(world.records().is_empty());
@@ -1405,8 +1641,9 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
 /// before anything spawns, naming the socket's path, its length and the
 /// platform's limit — for a run and for a `domain exec --harness` session.
 /// Linux's socket is the HTTP bridge (108-byte budget), macOS's the proxy
-/// mux's (104-byte budget). Windows binds no unix socket, so there the same
-/// root refuses nothing.
+/// mux's (104-byte budget). On native Windows a sealed Claude Code start is
+/// refused for the sandbox Claude Code does not have there, before any
+/// socket is planned.
 #[test]
 fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
     let world = World::new("deep");
@@ -1427,7 +1664,6 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
     // The root as the engine spells it (macOS resolves `/tmp` to `/private/tmp`).
     let deep = std::fs::canonicalize(&deep).unwrap();
     let socket = oneharness_core::domain::sandbox::claude_sandbox_socket();
-    assert_eq!(socket.is_some(), cfg!(unix));
     let oh = binary("oneharness");
     let mock = binary("oneharness-mock-harness");
     let in_deep_area = |command: &[&str]| {
@@ -1445,15 +1681,11 @@ fn a_root_too_deep_for_the_claude_sandbox_socket_is_refused_before_spawn() {
         )
     };
     let refused = |output: &Output, label: &str| {
-        let Some(socket) = socket else {
-            // No unix socket to bind: the turn is not refused for one.
-            assert!(
-                !String::from_utf8_lossy(&output.stderr).contains("unix-socket address limit"),
-                "{label}: {output:?}"
-            );
-            assert!(output.status.success(), "{label}: {output:?}");
+        if NATIVE_WINDOWS {
+            assert_claude_refused(&world, output, label);
             return;
-        };
+        }
+        let socket = socket.expect("Claude Code binds a sandbox socket off Windows");
         assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         // The socket path, masked where it is random but as long as it is.
@@ -1547,6 +1779,10 @@ fn a_link_inside_a_declared_skill_is_refused_rather_than_followed() {
         ("codex:api-key", &codex_turn[..]),
     ] {
         let output = world.sealed_run(&[harness], &[], envs);
+        if NATIVE_WINDOWS && harness.starts_with("claude-code") {
+            assert_claude_refused(&world, &output, harness);
+            continue;
+        }
         let report = report(&output);
         let first = &report["results"][0];
         assert_eq!(first["failure_kind"], "billing", "{harness}: {report}");
@@ -1559,6 +1795,24 @@ fn a_link_inside_a_declared_skill_is_refused_rather_than_followed() {
         );
     }
     assert_eq!(world.live_areas(), 0);
+}
+
+/// A sealed Claude Code start on native Windows was refused before any
+/// harness process started, naming why and what to use instead, and left
+/// no live area behind.
+fn assert_claude_refused(world: &World, output: &Output, label: &str) {
+    assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(oneharness_core::domain::sandbox::CLAUDE_WINDOWS_REFUSAL),
+        "{label}: {stderr}"
+    );
+    assert!(world.records().is_empty(), "{label} spawned a harness");
+    assert!(
+        !world.path("later-spawned").exists(),
+        "{label} fell through"
+    );
+    assert_eq!(world.live_areas(), 0, "{label} left a live area");
 }
 
 /// The mock turn each harness's sealed run accepts.
@@ -1629,6 +1883,10 @@ fn a_sealed_childs_git_identity_is_the_environments_valid_value_and_never_an_inv
                 "GIT_COMMITTER_NAME": "bad\u{1}name",
             }}),
         );
+        if NATIVE_WINDOWS && harness.starts_with("claude-code") {
+            assert_claude_refused(&world, &output, harness);
+            continue;
+        }
         assert!(output.status.success(), "{harness}: {output:?}");
         let records = world.records();
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
@@ -1746,17 +2004,31 @@ fn a_sealed_codex_turn_under_another_mode_keeps_that_modes_narrower_or_equal_san
 fn the_streaming_and_parallel_drivers_end_a_sandbox_failure_as_sealed_runs_do() {
     let world = World::new("drivers");
     world.initialize();
-    let unavailable = [
-        ("MOCK_STDOUT", CLAUDE_SANDBOX_UNAVAILABLE.trim_end()),
-        ("MOCK_STDERR", "Error: sandbox required but unavailable\n"),
-        ("MOCK_EXIT", "1"),
-    ];
+    // The sealed harness each driver runs: Claude Code, or on native Windows
+    // (where it has no sandbox) Codex, each refusing as it prints it.
+    let (first, later) = if NATIVE_WINDOWS {
+        ("codex:api-key", "codex:later")
+    } else {
+        ("claude-code:api-key", "claude-code:later")
+    };
+    let unavailable = if NATIVE_WINDOWS {
+        [
+            ("MOCK_STDOUT", "{}"),
+            (
+                "MOCK_STDERR",
+                "windows sandbox failed: sandbox setup required\n",
+            ),
+            ("MOCK_EXIT", "1"),
+        ]
+    } else {
+        [
+            ("MOCK_STDOUT", CLAUDE_SANDBOX_UNAVAILABLE.trim_end()),
+            ("MOCK_STDERR", "Error: sandbox required but unavailable\n"),
+            ("MOCK_EXIT", "1"),
+        ]
+    };
     // Streaming: the chain stops at the sandbox failure.
-    let streamed = world.sealed_run(
-        &["claude-code:api-key", "claude-code:later"],
-        &["--stream"],
-        &unavailable,
-    );
+    let streamed = world.sealed_run(&[first, later], &["--stream"], &unavailable);
     let text = String::from_utf8_lossy(&streamed.stdout);
     let results: Vec<Value> = text
         .lines()
@@ -1772,11 +2044,7 @@ fn the_streaming_and_parallel_drivers_end_a_sandbox_failure_as_sealed_runs_do() 
         "the streaming chain fell through"
     );
     // Parallel: every unit is judged, and each ends `sandbox`.
-    let parallel = world.sealed_run(
-        &["claude-code:api-key", "claude-code:later"],
-        &["--run-mode", "parallel"],
-        &unavailable,
-    );
+    let parallel = world.sealed_run(&[first, later], &["--run-mode", "parallel"], &unavailable);
     let report = report(&parallel);
     let results = report["results"].as_array().unwrap();
     assert_eq!(results.len(), 2, "{report}");
@@ -1791,7 +2059,7 @@ fn the_streaming_and_parallel_drivers_end_a_sandbox_failure_as_sealed_runs_do() 
 /// platform, so a rule naming one resolves as an executable wherever the
 /// journey runs.
 fn host(text: &str) -> String {
-    if cfg!(windows) {
+    if NATIVE_WINDOWS {
         text.replace("/opt/", "C:/opt/").replace("/bin/", "C:/bin/")
     } else {
         text.to_string()
@@ -1852,21 +2120,59 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     assert!(asked(&shell_call(
         "/opt/sealed/canary $\\\n(curl http://127.0.0.1:9)"
     )));
-    // Granted commands of literal words pass joined by every operator,
-    // quoted and escaped as the shell removes it.
+    // Granted commands of literal words pass joined by every operator.
     for passes in [
         "/opt/sealed/canary a || /opt/sealed/canary b",
         "/opt/sealed/canary a; /opt/sealed/canary b",
         "/opt/sealed/canary a & /opt/sealed/canary b",
         "/opt/sealed/canary a\n/opt/sealed/canary b",
-        "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
         "/opt/sealed/canary '$HOME' x=1",
-        // Pattern, tilde and brace characters quoted or escaped are literal.
-        "/opt/sealed/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
         // A granted shell runs a literal script.
         "/bin/sh /opt/sealed/script.sh -c",
     ] {
         assert!(!asked(&shell_call(passes)), "{passes}");
+    }
+    // Quoting and escaping pass as the host's shell removes them: a POSIX
+    // backslash is PowerShell's literal, so each grammar has its own cases.
+    let (quoted, unreadable): (&[&str], &[&str]) = if NATIVE_WINDOWS {
+        (
+            &[
+                "& '/opt/sealed/canary' 'it''s' \"a (x86) b\"",
+                "C:\\OPT\\Sealed\\CANARY x",
+                // Pattern, tilde and brace characters quoted are literal.
+                "/opt/sealed/canary '*.sh' \"~\" '[a]' '{b,c}'",
+            ],
+            &[
+                "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
+                "/opt/sealed/canary \"a\"\"b\"",
+                "/opt/sealed/canary %USERPROFILE%",
+                "/opt/sealed/canary $env:USERPROFILE",
+                "& { /opt/sealed/canary }",
+                "& $exe",
+                "/opt/sealed/canary @args",
+                "/opt/sealed/canary a^&b",
+                "cmd /c /opt/sealed/canary",
+                "iex '/opt/sealed/canary'",
+                "Invoke-Expression x",
+                "powershell -EncodedCommand ZQBjAGgAbwA=",
+            ],
+        )
+    } else {
+        (
+            &[
+                "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
+                // Pattern, tilde and brace characters quoted or escaped are
+                // literal.
+                "/opt/sealed/canary '*.sh' \"~\" \\? '[a]' \"{b,c}\"",
+            ],
+            &[],
+        )
+    };
+    for passes in quoted {
+        assert!(!asked(&shell_call(passes)), "{passes}");
+    }
+    for denied_call in unreadable {
+        assert!(asked(&shell_call(denied_call)), "{denied_call}");
     }
     // Anything whose commands cannot be read from its text is denied.
     for denied_call in [

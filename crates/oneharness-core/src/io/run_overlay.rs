@@ -38,9 +38,16 @@
 //! home to read each thread the run touched: finding no row, Codex locates the
 //! rollout under the real `sessions/` and writes the row with its real path.
 //!
-//! Compiled on Unix only: the grant is proven on Linux and macOS and withheld
-//! on Windows (`domain::grant::platform_withheld_reason`), so no Windows build
-//! ever opens an overlay.
+//! On Windows an entry is linked without the privilege a symbolic link there
+//! needs: a directory by a junction, which Codex writes through as it would a
+//! symlink, and a file by a hard link (a copy where the overlay and the home
+//! are on different volumes). Codex replaces `auth.json` by renaming a new
+//! file over it, which on a hard link replaces only the overlay's entry, so
+//! the login stays where it was until the sweep returns the new file to the
+//! real home, as it returns any file Codex created or replaced. So Windows
+//! opens an overlay wherever Linux and macOS do: for an unsealed Codex run's
+//! run-level grant (`domain::grant::platform_withheld_reason_for`) and its
+//! guard beside a declared domain.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
@@ -186,7 +193,7 @@ impl RunOverlay {
             if text == "rules" || is_thread_index(&text) {
                 continue;
             }
-            symlink(&real.join(&name), &home.join(&name))?;
+            overlay_entry(&real.join(&name), &home.join(&name))?;
         }
         let rules = home.join("rules");
         fs::create_dir_all(&rules)?;
@@ -211,7 +218,7 @@ impl RunOverlay {
                             ),
                         ));
                     }
-                    symlink(&user, &rules.join(&name))?;
+                    overlay_entry(&user, &rules.join(&name))?;
                 }
             }
         }
@@ -440,8 +447,8 @@ fn move_into(from: &Path, to: &Path) -> io::Result<()> {
     let from_meta = fs::symlink_metadata(from)?;
     let from_dir = from_meta.is_dir();
     let mut to_meta = fs::symlink_metadata(to).ok();
-    if to_meta.as_ref().is_some_and(fs::Metadata::is_symlink) {
-        fs::remove_file(to)?;
+    if let Some(meta) = to_meta.as_ref().filter(|meta| meta.is_symlink()) {
+        remove_link(to, link_kind(meta))?;
         to_meta = None;
     }
     let to_dir = to_meta.as_ref().is_some_and(fs::Metadata::is_dir);
@@ -464,7 +471,7 @@ fn move_into(from: &Path, to: &Path) -> io::Result<()> {
         fs::remove_file(to)?;
     }
     if from_meta.is_symlink() {
-        symlink(&fs::read_link(from)?, to)?;
+        relink(&fs::read_link(from)?, to, link_kind(&from_meta))?;
     } else {
         fs::copy(from, to)?;
     }
@@ -525,10 +532,11 @@ pub fn overlay_root() -> Option<PathBuf> {
     })
 }
 
+/// `dir`, created if missing, readable by its owner alone: mode 0700 on
+/// Unix, an owner-only protected DACL on Windows.
 fn create_private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    crate::io::confidentiality::restrict_to_owner(dir)
 }
 
 /// Reclaim every overlay whose run is gone.
@@ -647,9 +655,44 @@ fn recorded_real_home(dir: &Path) -> Option<PathBuf> {
                 return None;
             }
             links += 1;
+        } else if cfg!(windows) && same_file(&entry.path(), &real.join(entry.file_name())) {
+            // On Windows a file entry is a hard link: one that is still the
+            // real home's own file vouches for it as a link would.
+            links += 1;
         }
     }
     (links > 0).then_some(recorded)
+}
+
+/// Whether `a` and `b` are one file (a hard link of the other): the same
+/// volume and file index. `false` when either cannot be read.
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let identity = |path: &Path| {
+        let file = fs::File::open(path).ok()?;
+        // SAFETY: an all-zero `BY_HANDLE_FILE_INFORMATION` is a valid value
+        // of the plain-data struct the call fills in.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is `file`'s, open for the call, and `info` is a
+        // valid place for the answer.
+        let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        (read != 0).then_some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    };
+    matches!((identity(a), identity(b)), (Some(a), Some(b)) if a == b)
+}
+
+/// Hard links are made only on Windows, so nothing else asks.
+#[cfg(not(windows))]
+fn same_file(_: &Path, _: &Path) -> bool {
+    false
 }
 
 fn dir_name(path: &Path) -> String {
@@ -658,8 +701,186 @@ fn dir_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+/// `link`, an overlay home's entry, made to reach the real home's `target`:
+/// a symbolic link on Unix.
+#[cfg(unix)]
+fn overlay_entry(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
+}
+
+/// What a link names, as Windows records it on the link itself: a directory
+/// (a junction or directory symbolic link) or a file. A Unix link has no kind
+/// of its own and reads as [`LinkKind::File`], which it is recreated as alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkKind {
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "a Unix link records no kind; only Windows reads one"
+        )
+    )]
+    Directory,
+    File,
+}
+
+fn link_kind(meta: &fs::Metadata) -> LinkKind {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return LinkKind::Directory;
+        }
+    }
+    let _ = meta;
+    LinkKind::File
+}
+
+/// Remove the link at `path` itself, never its target: on Windows a link to
+/// a directory (a junction or directory symbolic link) is removed as the
+/// directory entry it is, which `remove_file` refuses with access denied.
+fn remove_link(path: &Path, kind: LinkKind) -> io::Result<()> {
+    match kind {
+        LinkKind::Directory => fs::remove_dir(path),
+        LinkKind::File => fs::remove_file(path),
+    }
+}
+
+/// `link` made as the link a moved one was (`target` as it read, `kind` what
+/// it named), never by following it: a symbolic link on Unix; on Windows a
+/// junction to a directory, else a file symbolic link (which may need a
+/// privilege the run lacks, and then is reported).
+fn relink(target: &Path, link: &Path, kind: LinkKind) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        match kind {
+            LinkKind::Directory => junction(target, link),
+            LinkKind::File => std::os::windows::fs::symlink_file(target, link),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = kind;
+        std::os::unix::fs::symlink(target, link)
+    }
+}
+
+/// `link`, an overlay home's entry, made to reach the real home's `target`
+/// with no privilege: a junction to a directory, a hard link to a file, else
+/// a copy of it (a hard link cannot cross volumes).
+#[cfg(windows)]
+fn overlay_entry(target: &Path, link: &Path) -> io::Result<()> {
+    overlay_entry_with(target, link, |target, link| fs::hard_link(target, link))
+}
+
+/// [`overlay_entry`] with the hard link made by `hard_link`, so the copy a
+/// failed one falls back to is reachable from a test on one volume. A copy
+/// is a plain file in the overlay home like a hard link, so what the run
+/// wrote to it is returned to the real home at [`RunOverlay::finish`] by the
+/// same sweep. No journey can reach the fallback: a hosted runner has one
+/// volume, so every hard link there succeeds. It is proven through this seam
+/// by `a_copied_entry_is_returned_like_a_hard_linked_one`, and the sweep it
+/// shares by the Windows overlay run in `run_allowlist_platform`.
+#[cfg(windows)]
+fn overlay_entry_with(
+    target: &Path,
+    link: &Path,
+    hard_link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if fs::metadata(target)?.is_dir() {
+        return junction(target, link);
+    }
+    hard_link(target, link).or_else(|_| fs::copy(target, link).map(|_| ()))
+}
+
+/// Make `link` a new junction (an NTFS mount point) to the directory
+/// `target`, as `mklink /J` does: an empty directory given a mount-point
+/// reparse point whose substitute name is `\\??\\<absolute target>`.
+#[cfg(windows)]
+fn junction(target: &Path, link: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    // winioctl.h and winnt.h.
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_string());
+    let target = std::path::absolute(target)?;
+    let text = target
+        .to_str()
+        .ok_or_else(|| invalid("a junction target must be Unicode"))?;
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    if text.as_bytes().get(1) != Some(&b':') {
+        return Err(invalid("a junction targets a drive-letter path"));
+    }
+    let substitute: Vec<u16> = format!(r"\??\{text}").encode_utf16().collect();
+    let print: Vec<u16> = text.encode_utf16().collect();
+    let too_long = || invalid("a junction target is too long");
+    let substitute_bytes = u16::try_from(substitute.len() * 2).map_err(|_| too_long())?;
+    let print_bytes = u16::try_from(print.len() * 2).map_err(|_| too_long())?;
+    // The four offset and length fields, then both names, each terminated.
+    let data_len =
+        u16::try_from(8 + (substitute.len() + print.len() + 2) * 2).map_err(|_| too_long())?;
+    let mut buffer = Vec::with_capacity(8 + usize::from(data_len));
+    buffer.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    buffer.extend(data_len.to_le_bytes());
+    buffer.extend(0u16.to_le_bytes());
+    buffer.extend(0u16.to_le_bytes());
+    buffer.extend(substitute_bytes.to_le_bytes());
+    buffer.extend((substitute_bytes + 2).to_le_bytes());
+    buffer.extend(print_bytes.to_le_bytes());
+    for unit in substitute.iter().chain(&[0]).chain(&print).chain(&[0]) {
+        buffer.extend(unit.to_le_bytes());
+    }
+    let buffer_len = u32::try_from(buffer.len()).map_err(|_| too_long())?;
+    fs::create_dir(link)?;
+    let wide: Vec<u16> = link.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call;
+    // no security attributes or template handle are passed.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let error = io::Error::last_os_error();
+        let _ = fs::remove_dir(link);
+        return Err(error);
+    }
+    let mut returned = 0u32;
+    // SAFETY: `handle` is the directory opened above and still open; the
+    // input is `buffer`, `buffer_len` bytes long and alive for the call; no
+    // output buffer or overlapped structure is passed, and `returned` is a
+    // valid place for the byte count.
+    let set = unsafe {
+        DeviceIoControl(
+            handle,
+            FSCTL_SET_REPARSE_POINT,
+            buffer.as_ptr().cast(),
+            buffer_len,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    let error = (set == 0).then(io::Error::last_os_error);
+    // SAFETY: `handle` is open and closed exactly once, here.
+    unsafe { CloseHandle(handle) };
+    if let Some(error) = error {
+        let _ = fs::remove_dir(link);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Copy every thread-index file at `template`'s top level into `home`. A copy
@@ -786,6 +1007,47 @@ fn exchange(
 mod tests {
     use super::*;
 
+    /// An operating-system link of `link` to `target`, as a user's own home
+    /// may hold one: a symbolic link (on Windows a file or directory one, by
+    /// what `target` is; the runner may make one).
+    fn os_symlink(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        if target.is_dir() {
+            std::os::windows::fs::symlink_dir(target, link).unwrap();
+        } else {
+            std::os::windows::fs::symlink_file(target, link).unwrap();
+        }
+    }
+
+    /// Remove the link, file or empty directory at `path`.
+    fn unlink(path: &Path) {
+        fs::remove_file(path)
+            .or_else(|_| fs::remove_dir(path))
+            .unwrap();
+    }
+
+    /// `entry` reaches the real home's `real`: a link on Unix and, on
+    /// Windows, a junction to a directory or the same file as a hard link,
+    /// seen by a write through `real` reaching it.
+    fn assert_linked(entry: &Path, real: &Path) {
+        let meta = fs::symlink_metadata(entry).unwrap();
+        if cfg!(unix) || meta.is_symlink() {
+            assert!(meta.is_symlink(), "{} is not a link", entry.display());
+            return;
+        }
+        let before = fs::read(real).unwrap();
+        fs::write(real, b"written through").unwrap();
+        assert_eq!(
+            fs::read(entry).unwrap(),
+            b"written through",
+            "{}",
+            entry.display()
+        );
+        fs::write(real, before).unwrap();
+    }
+
     #[test]
     fn the_thread_index_is_the_state_database_and_its_companions_only() {
         for name in [
@@ -871,16 +1133,15 @@ mod tests {
         let mut overlay = RunOverlay::create_in(&root.join("run-overlays")).unwrap();
         let dir = overlay.path().to_path_buf();
         let home = overlay.codex_home(real.path(), "# run\n").unwrap();
-        assert!(fs::symlink_metadata(home.join("auth.json"))
-            .unwrap()
-            .is_symlink());
+        assert_linked(&home.join("auth.json"), &real.join("auth.json"));
         assert!(fs::symlink_metadata(home.join("sessions"))
             .unwrap()
             .is_symlink());
         assert!(!home.join("state_5.sqlite").exists());
-        assert!(fs::symlink_metadata(home.join("rules").join("user.rules"))
-            .unwrap()
-            .is_symlink());
+        assert_linked(
+            &home.join("rules").join("user.rules"),
+            &real.join("rules").join("user.rules"),
+        );
         assert_eq!(
             fs::read_to_string(home.join("rules").join(RUN_RULES_FILE)).unwrap(),
             "# run\n"
@@ -1018,17 +1279,17 @@ mod tests {
             // A real-home entry that is itself a link, which Codex replaced
             // with a directory of its own.
             fs::create_dir_all(outside.join("linked")).unwrap();
-            symlink(&outside.join("linked"), &real.join("replaced")).unwrap();
+            os_symlink(&outside.join("linked"), &real.join("replaced"));
 
             let overlays = ScratchDir::new("run-overlay-test-nested-overlays").unwrap();
             let mut overlay = RunOverlay::create_in(&overlays.join("run-overlays")).unwrap();
             let home = overlay.codex_home(&real, "# run\n").unwrap();
             // Codex replaced the overlay's link with a directory of its own.
-            fs::remove_file(home.join("made")).unwrap();
+            unlink(&home.join("made"));
             fs::create_dir(home.join("made")).unwrap();
-            symlink(&outside.join("dir"), &home.join("made").join("dir-link")).unwrap();
-            symlink(&outside.join("file"), &home.join("made").join("file-link")).unwrap();
-            fs::remove_file(home.join("replaced")).unwrap();
+            os_symlink(&outside.join("dir"), &home.join("made").join("dir-link"));
+            os_symlink(&outside.join("file"), &home.join("made").join("file-link"));
+            unlink(&home.join("replaced"));
             fs::create_dir(home.join("replaced")).unwrap();
             fs::write(home.join("replaced").join("new"), "n").unwrap();
             overlay.finish();
@@ -1092,9 +1353,9 @@ mod tests {
         fs::create_dir_all(to.join("a-dir")).unwrap();
         fs::write(to.join("a-dir").join("own"), "o").unwrap();
         fs::create_dir_all(&from).unwrap();
-        symlink(&root.join("elsewhere"), &from.join("a-dir")).unwrap();
+        os_symlink(&root.join("elsewhere"), &from.join("a-dir"));
         fs::write(from.join("b-file"), "b").unwrap();
-        symlink(&root.join("target"), &from.join("c-link")).unwrap();
+        os_symlink(&root.join("target"), &from.join("c-link"));
 
         let error = move_into(&from, &to).expect_err("the blocked entry is reported");
         assert!(error.to_string().contains("in the way"), "{error}");
@@ -1109,6 +1370,43 @@ mod tests {
         );
     }
 
+    /// A real-home file the overlay cannot hard-link (it is on another
+    /// volume) is copied in: the copy is independent of the real file while
+    /// the run works, and what the run wrote to it is returned at finish
+    /// like a hard-linked entry, an untouched copy leaving its file as it was.
+    #[cfg(windows)]
+    #[test]
+    fn a_copied_entry_is_returned_like_a_hard_linked_one() {
+        let real = ScratchDir::new("run-overlay-test-copied").unwrap();
+        fs::write(real.join("auth.json"), "{}").unwrap();
+        fs::write(real.join("config.toml"), "a = 1\n").unwrap();
+        let root = ScratchDir::new("run-overlay-test-copied-overlays").unwrap();
+        let mut overlay = RunOverlay::create_in(&root.join("run-overlays")).unwrap();
+        let dir = overlay.path().to_path_buf();
+        let home = overlay.codex_home(real.path(), "# run\n").unwrap();
+        let another_volume = |_: &Path, _: &Path| Err(io::Error::other("another volume"));
+        for name in ["auth.json", "config.toml"] {
+            fs::remove_file(home.join(name)).unwrap();
+            overlay_entry_with(&real.join(name), &home.join(name), another_volume).unwrap();
+            assert!(!fs::symlink_metadata(home.join(name)).unwrap().is_symlink());
+        }
+        assert_eq!(fs::read_to_string(home.join("auth.json")).unwrap(), "{}");
+        fs::write(home.join("config.toml"), "a = 2\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(real.join("config.toml")).unwrap(),
+            "a = 1\n",
+            "a copy, not a link"
+        );
+
+        overlay.finish();
+        assert!(!dir.exists(), "the overlay is removed");
+        assert_eq!(
+            fs::read_to_string(real.join("config.toml")).unwrap(),
+            "a = 2\n"
+        );
+        assert_eq!(fs::read_to_string(real.join("auth.json")).unwrap(), "{}");
+    }
+
     #[test]
     fn an_orphans_recorded_home_is_trusted_only_when_its_links_agree() {
         let root = ScratchDir::new("run-overlay-test-recorded").unwrap();
@@ -1117,7 +1415,7 @@ mod tests {
         fs::write(real.join("auth.json"), "{}").unwrap();
         let orphan = root.join("orphan");
         fs::create_dir_all(orphan.join(CODEX_HOME_DIR)).unwrap();
-        symlink(
+        overlay_entry(
             &real.join("auth.json"),
             &orphan.join(CODEX_HOME_DIR).join("auth.json"),
         )
@@ -1139,7 +1437,7 @@ mod tests {
         );
         // A target that names the home lexically but resolves out of it.
         let sneaky = orphan.join(CODEX_HOME_DIR).join("sneaky");
-        symlink(&real.join("..").join("elsewhere"), &sneaky).unwrap();
+        overlay_entry(&real.join("..").join("elsewhere"), &sneaky).unwrap();
         record(real.to_str().unwrap());
         assert_eq!(
             recorded_real_home(&orphan),
@@ -1197,7 +1495,16 @@ mod tests {
         // and older than the grace a run takes to lock one.
         let stale = root.join(format!("{PREFIX}{TAG}stale"));
         fs::create_dir_all(&stale).unwrap();
-        fs::File::open(&stale)
+        let mut open = fs::OpenOptions::new();
+        open.read(true);
+        // A directory opens on Windows only with backup semantics, and its
+        // time is set only through a handle that may write attributes.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            open.write(true).custom_flags(0x0200_0000);
+        }
+        open.open(&stale)
             .unwrap()
             .set_modified(SystemTime::now() - UNLOCKED_GRACE - Duration::from_secs(5))
             .unwrap();

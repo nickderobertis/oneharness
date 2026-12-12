@@ -6,12 +6,10 @@
 //! seam (its `login --with-api-key` and its turn), since the paid,
 //! authenticated CLI cannot run in the deterministic gate; the key check is
 //! the real `curl` against a real socket, and every file is real.
-#![cfg(unix)]
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
@@ -23,7 +21,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// The key every cleared variant here bills.
@@ -145,8 +143,7 @@ LLVM_PROFILE_FILE = '{profile}'
         .unwrap();
         // llmlint: ignore-end[e2e_not_mocked]
         std::fs::write(world.path("key"), [5u8; 32]).unwrap();
-        std::fs::set_permissions(world.path("key"), std::fs::Permissions::from_mode(0o600))
-            .unwrap();
+        oneharness_core::io::confidentiality::restrict_to_owner(&world.path("key")).unwrap();
         world
     }
 
@@ -160,6 +157,11 @@ LLVM_PROFILE_FILE = '{profile}'
 
     fn root(&self) -> PathBuf {
         self.path("root")
+    }
+
+    /// The live areas' parent, spelled as a run names it.
+    fn live(&self) -> PathBuf {
+        oneharness_e2e::resolved(&self.root()).join("live")
     }
 
     /// The built CLI with no ambient oneharness, mock, OpenAI key or Codex
@@ -186,8 +188,13 @@ LLVM_PROFILE_FILE = '{profile}'
     /// A sealed run works only from inside a live area of its domain, so it
     /// runs in the `work` directory of the area `domain exec` opens (and
     /// removes once the run exits). Its own environment is set after exec's,
-    /// through `env`, so what exec scrubs or relocates (`OPENAI_BASE_URL`,
-    /// `TMPDIR`, ...) still reaches the run exactly as the journey names it.
+    /// by sourcing a file of assignments, so what exec scrubs or relocates
+    /// (`OPENAI_BASE_URL`, `TMPDIR`, ...) still reaches the run exactly as the
+    /// journey names it. The values travel in that file rather than on `sh`'s
+    /// command line because on Windows Git Bash re-parses its command line
+    /// itself, braces and quotes included: there the JSON values of
+    /// `a_login_with_emptied_tokens_still_bills_its_key` left `env` with no
+    /// command, so it printed the environment and no run started.
     fn run(&self, check: &KeyCheck, envs: &[(&str, &str)], extra: &[&str]) -> Output {
         let tmp = format!("TMPDIR={}", self.path("tmp").display());
         let execs = format!("MOCK_CODEX_EXEC_COUNT={}", self.path("execs").display());
@@ -199,6 +206,17 @@ LLVM_PROFILE_FILE = '{profile}'
         let turn = format!("MOCK_STDOUT={TURN}");
         let mut assignments = vec![tmp, url, execs, logins, turn];
         assignments.extend(envs.iter().map(|(key, value)| format!("{key}={value}")));
+        let sourced: String = assignments
+            .iter()
+            .map(|assignment| {
+                let (key, value) = assignment.split_once('=').unwrap();
+                format!("{key}='{}'\n", value.replace('\'', r"'\''"))
+            })
+            .collect();
+        // Its own scratch, outside the world a journey watches for changes.
+        let scratch = ScratchDir::new("domain-codex-run-env").unwrap();
+        let file = scratch.join("run.env");
+        std::fs::write(&file, sourced).unwrap();
         self.cli()
             .args(["domain", "exec", "sealed", "--config"])
             .arg(self.config())
@@ -206,11 +224,12 @@ LLVM_PROFILE_FILE = '{profile}'
                 "--",
                 "sh",
                 "-c",
-                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#,
+                r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && set -a && . "$1" && set +a && shift && exec "$@""#,
                 "sh",
-                "env",
             ])
-            .args(&assignments)
+            // `.` searches PATH for a name without a `/`, which a Windows
+            // path spelled with `\` is.
+            .arg(file.to_string_lossy().replace('\\', "/"))
             .arg(binary("oneharness"))
             .args(["run", "--config"])
             .arg(self.config())
@@ -277,8 +296,7 @@ fn a_sealed_codex_turn_runs_only_on_a_logged_in_and_checked_api_key() {
     )
     .unwrap();
     let home = taken["home"].as_str().unwrap();
-    let live = world.root().canonicalize().unwrap().join("live");
-    assert!(home.starts_with(live.to_str().unwrap()), "{home}");
+    assert!(home.starts_with(world.live().to_str().unwrap()), "{home}");
     let auth: Value =
         serde_json::from_str(taken["entries"]["auth.json"]["file"].as_str().unwrap()).unwrap();
     assert_eq!(auth["auth_mode"], "apikey");
@@ -700,6 +718,26 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     assert_eq!(result(&output)["status"], "ok", "{output:?}");
 }
 
+/// On Windows, which has no control sockets (Unix-only by design, outside
+/// confidentiality domains' scope), a sealed `--control` run is refused
+/// before anything spawns, naming why, and leaves no live area behind.
+/// Whether it was (always `false` elsewhere).
+fn refused_for_want_of_a_control_socket(world: &World, output: &Output) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("sealed run refused: --control needs a Unix domain socket"),
+        "{stderr}"
+    );
+    assert_eq!(world.execs(), 0);
+    assert_eq!(world.live_areas(), 0);
+    true
+}
+
 #[test]
 fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
     // A pooled app-server runs on the user's own Codex home, outside the
@@ -724,6 +762,9 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
         &["--format", "json", "--control", "--session", "sealed-turn"],
     );
     // llmlint: ignore-end[e2e_not_mocked]
+    if refused_for_want_of_a_control_socket(&world, &output) {
+        return;
+    }
     let ran = result(&output);
     assert_eq!(ran["status"], "ok", "{output:?}");
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
@@ -752,12 +793,11 @@ fn a_sealed_controlled_codex_turn_runs_its_own_app_server_on_the_sealed_home() {
     assert_eq!(call["denied"], true, "the sealed guard never ran: {call}");
     let env: Value =
         serde_json::from_str(&std::fs::read_to_string(world.path("env.json")).unwrap()).unwrap();
-    let live = world.root().canonicalize().unwrap().join("live");
     assert!(
         env["CODEX_HOME"]
             .as_str()
             .unwrap()
-            .starts_with(live.to_str().unwrap()),
+            .starts_with(world.live().to_str().unwrap()),
         "{env}"
     );
     assert!(std::fs::read_to_string(&frames)
@@ -780,6 +820,9 @@ fn a_key_rejected_inside_a_controlled_turn_stops_it_and_ends_billing() {
         ],
         &["--format", "json", "--control", "--session", "revoked-turn"],
     );
+    if refused_for_want_of_a_control_socket(&world, &output) {
+        return;
+    }
     let ended = result(&output);
     assert_eq!(ended["failure_kind"], "billing", "{output:?}");
     assert_eq!(ended["status"], "nonzero", "{ended}");
@@ -815,24 +858,23 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
     // llmlint: ignore-block[e2e_not_mocked] This journey watches the key check's stderr for a canary, and the real curl run `--silent` against a real stub writes none; this wrapper only prepends one line and then execs the real curl, which still makes the real request the stub answers.
     let client = world.path("client");
     std::fs::create_dir(&client).unwrap();
-    let real =
-        String::from_utf8(Command::new("which").arg("curl").output().unwrap().stdout).unwrap();
-    let wrapper = client.join("curl");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\necho \"$CHECK_STDERR_CANARY\" >&2\nexec '{}' \"$@\"\n",
-            real.trim()
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(format!("curl{}", std::env::consts::EXE_SUFFIX)))
+        .find(|candidate| candidate.is_file())
+        .expect("no curl on PATH");
+    let _ = oneharness_e2e::sh_fixture(
+        &client.join("curl"),
+        &format!(
+            "echo \"$CHECK_STDERR_CANARY\" >&2\nexec '{}' \"$@\"",
+            real.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // llmlint: ignore-end[e2e_not_mocked]
-    let path = format!(
-        "{}:{}",
-        client.display(),
-        std::env::var("PATH").unwrap_or_default()
     );
+    // llmlint: ignore-end[e2e_not_mocked]
+    let path = std::env::join_paths(std::iter::once(client.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let path = path.to_str().unwrap();
     let passing = KeyCheck::answering(200, "passing-check-stdout-canary");
     let failing = KeyCheck::answering(401, "failing-check-stdout-canary");
     let mut canaries = Vec::new();
@@ -857,7 +899,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
             let output = world.run(
                 check,
                 &[
-                    ("PATH", &path),
+                    ("PATH", path),
                     ("MOCK_CODEX_LOGIN_STDOUT", &phased("login-stdout")),
                     ("MOCK_CODEX_LOGIN_STDERR", &phased("login-stderr")),
                     ("CHECK_STDERR_CANARY", &phased("check-stderr")),
@@ -882,7 +924,7 @@ fn what_a_codex_preflight_prints_stays_in_the_domain_record() {
         .args(["--ignored", "--exact", "codex_preflight_library_child"])
         .env("CODEX_CHILD_CONFIG", world.config())
         .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &failing.url)
-        .env("PATH", &path)
+        .env("PATH", path)
         .env("MOCK_CODEX_LOGIN_STDOUT", "library-login-stdout-canary")
         .env("MOCK_CODEX_LOGIN_STDERR", "library-login-stderr-canary")
         .env("CHECK_STDERR_CANARY", "library-check-stderr-canary")

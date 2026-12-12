@@ -101,7 +101,8 @@
         "{workspaceRoot}/justfile",
         "{workspaceRoot}/src/project.json",
         "{workspaceRoot}/crates/sdk-conformance/project.json",
-        "{workspaceRoot}/python/oneharness-sdk/project.json"
+        "{workspaceRoot}/python/oneharness-sdk/project.json",
+        "{workspaceRoot}/crates/oneharness-e2e/tests/fixtures/codex-api-key.stdout.jsonl"
       ]
     },
     "e2e": {

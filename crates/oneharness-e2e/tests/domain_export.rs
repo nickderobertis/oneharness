@@ -1,13 +1,11 @@
 //! Domain journeys for `oneharness domain export`: the real CLI over a real
 //! domain root, with the domain's checks as real fixture scripts that count
 //! their own runs, so a cached pass is seen as a check that did not run.
-#![cfg(unix)]
 
 use oneharness_core::domain::config::DomainDeclaration;
 use oneharness_core::io::confidentiality::Domain;
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -18,7 +16,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// One journey's domain: its root and key, a config the checks are declared
@@ -82,16 +80,40 @@ impl World {
     /// An executable fixture check: it appends a line to its own counter,
     /// then runs `body` with the request on stdin in `$input`.
     fn check(&self, name: &str, body: &str) -> PathBuf {
-        let path = self.path(name);
+        oneharness_e2e::sh_fixture(
+            &self.path(name),
+            &format!(
+                "input=$(cat)\necho run >> '{}'\n{body}",
+                self.path(&format!("{name}.count")).display()
+            ),
+        )
+    }
+
+    /// A fixture check that counts its run, then ends without answering: by
+    /// `SIGKILL` on Unix, and on Windows (which has no signals, and where
+    /// Cygwin's emulated one reaches a native parent as an ordinary exit
+    /// code) by ending its process with `STATUS_CONTROL_C_EXIT`, the status
+    /// Windows gives a console process an interrupt ends.
+    fn killed_check(&self, name: &str) -> PathBuf {
+        if cfg!(windows) {
+            self.cmd_check(name, -1_073_741_510)
+        } else {
+            self.check(name, "kill -KILL $$")
+        }
+    }
+
+    /// A native Windows fixture check: it counts its run, then ends its
+    /// process with `status`, which no shell in between can narrow.
+    fn cmd_check(&self, name: &str, status: i32) -> PathBuf {
+        let path = self.path(&format!("{name}.cmd"));
         std::fs::write(
             &path,
             format!(
-                "#!/bin/sh\ninput=$(cat)\necho run >> '{}'\n{body}\n",
+                "@ECHO off\r\nECHO run>> \"{}\"\r\nEXIT {status}\r\n",
                 self.path(&format!("{name}.count")).display()
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
 
@@ -198,12 +220,7 @@ fn table(kind: &str, name: &str, command: &Path, rest: &str) -> String {
 
 /// Make `path` unreadable to this process, which a superuser's cannot be.
 fn unreadable(path: &Path) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(
-        std::fs::read(path).is_err(),
-        "{} is still readable: this journey cannot run as a superuser",
-        path.display()
-    );
+    oneharness_e2e::make_unreadable(path);
 }
 
 #[test]
@@ -257,7 +274,7 @@ done
 [ "$(pwd -P)" = "$(cd '{root}' && pwd -P)" ] || exit 5"#,
             // The root as the domain resolves it, which a temp directory
             // reached through a link (macOS's `/var`) is not spelled as.
-            root = world.root().canonicalize().unwrap().display()
+            root = oneharness_e2e::resolved(&world.root()).display()
         ),
     );
     let declared = std::fs::read_to_string(world.config()).unwrap();
@@ -513,7 +530,7 @@ fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
 
     // Only a pass is cached: an identical export a cacheable check failed, or
     // gave no answer to, runs that check again and leaves the store no entry.
-    let killed = world.check("killed", "kill -KILL $$");
+    let killed = world.killed_check("killed");
     world.declare(&format!(
         "{}{}",
         table("note", "failing", &failing, "cacheable = true"),
@@ -532,6 +549,19 @@ fn a_passed_export_is_reused_until_its_checks_or_their_inputs_change() {
         }
     }
     assert_eq!(world.cached(), cached);
+
+    // Only Windows' system error statuses are no answer there: a check that
+    // ends with an ordinary `exit(-1)`, `0xFFFFFFFF`, answered and failed.
+    if cfg!(windows) {
+        let minus_one = world.cmd_check("minus-one", -1);
+        world.declare(&table("minus-one", "minus-one", &minus_one, ""));
+        let (code, verdict) = world.export("minus-one", &content, &[]);
+        assert_eq!(
+            (code, &verdict["checks"][0]["verdict"]),
+            (1, &json!("fail"))
+        );
+        assert_eq!(world.runs("minus-one"), 1);
+    }
 }
 
 /// A directory entry or link target that is not Unicode has no exact text to
@@ -670,7 +700,10 @@ fn an_unreadable_cache_key_input_leaves_the_pass_uncached() {
             one.display(),
             table("note", "two", &two, "cacheable = true"),
         ));
-        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o111)).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o111)).unwrap();
+        }
         assert!(
             std::fs::read(&runner).is_err(),
             "this journey cannot run as a superuser"
@@ -785,21 +818,24 @@ fn a_cached_pass_follows_every_kind_of_input_its_key_covers() {
     }
     std::fs::write(world.path("terms/nested/list"), "allowed\n").unwrap();
     std::fs::write(world.path("named-by-env"), "allowed\n").unwrap();
-    std::os::unix::fs::symlink("first-target", world.path("terms/link")).unwrap();
+    oneharness_e2e::symlink("first-target", &world.path("terms/link"));
     // One check found on PATH, one by a path relative to the domain root.
-    world.check("bin/path-check", "exit 0");
-    world.check("root/relative-check", "exit 0");
-    world.declare(
+    let _ = world.check("bin/path-check", "exit 0");
+    // Named as written on disk: a Windows fixture is a `.cmd`, which a path
+    // (unlike a bare name found on PATH) must spell out.
+    let relative = world.check("root/relative-check", "exit 0");
+    world.declare(&format!(
         "[[domains.priv.export.note]]\nname = 'on-path'\ncommand = ['path-check']\n\
-         cacheable = true\ncache_inputs = ['terms', { path_from = 'TERMS_FILE' }]\n\
-         [[domains.priv.export.note]]\nname = 'relative'\ncommand = ['./relative-check']\n\
+         cacheable = true\ncache_inputs = ['terms', {{ path_from = 'TERMS_FILE' }}]\n\
+         [[domains.priv.export.note]]\nname = 'relative'\ncommand = ['./{}']\n\
          cacheable = true\n",
-    );
-    let path = format!(
-        "{}:{}",
-        world.path("bin").display(),
-        std::env::var("PATH").unwrap()
-    );
+        relative.file_name().unwrap().to_string_lossy()
+    ));
+    let path = std::env::join_paths(
+        std::iter::once(world.path("bin"))
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
     let export = |terms_file: Option<&str>| {
         let file = world.path("input.json");
         std::fs::write(&file, r#"{"content":"fine"}"#).unwrap();
@@ -841,16 +877,16 @@ fn a_cached_pass_follows_every_kind_of_input_its_key_covers() {
     });
     changed("a link in a directory input", &|| {
         std::fs::remove_file(world.path("terms/link")).unwrap();
-        std::os::unix::fs::symlink("second-target", world.path("terms/link")).unwrap();
+        oneharness_e2e::symlink("second-target", &world.path("terms/link"));
     });
     changed("the file an environment variable names", &|| {
         std::fs::write(world.path("named-by-env"), "changed\n").unwrap();
     });
     changed("the executable found on PATH", &|| {
-        world.check("bin/path-check", "exit 0 # changed");
+        let _ = world.check("bin/path-check", "exit 0 # changed");
     });
     changed("the executable relative to the domain root", &|| {
-        world.check("root/relative-check", "exit 0 # changed");
+        let _ = world.check("root/relative-check", "exit 0 # changed");
     });
 
     // A pass cached under another key is no pass. The domain is declared

@@ -135,8 +135,10 @@ pinned real CLIs on Linux (bubblewrap) and on macOS (Seatbelt) by the
 `skill-isolation` journeys, which `check (ubuntu-latest)` and `check
 (macos-latest)` run: a sealed turn's write outside its live area fails and
 leaves nothing, a connection to any host fails, and a sandbox that cannot
-start ends the turn `sandbox` rather than running a command without it.
-Windows is not yet proven. Concurrent adversarial symlink swaps by
+start ends the turn `sandbox` rather than running a command without it. On
+native Windows the same is proven for Codex, in its confined `elevated`
+sandbox, by those journeys on `check (windows-latest)`; a sealed Claude Code
+turn is refused there before it starts (*Native Windows* below). Concurrent adversarial symlink swaps by
 another process running as the same user are out of scope: guard rules,
 instructions and encryption address this local model, rather than a hard OS
 boundary.
@@ -159,7 +161,8 @@ Hook-driven `history record` honors `ONEHARNESS_DOMAIN` too.
 
 The full transcript, including all child outputs and failures, is encrypted
 under `<root>/history/` with XChaCha20-Poly1305 and a fresh 24-byte nonce per
-appended line. Key files require Unix mode 0600. OS keyrings use macOS
+appended line. Key files require Unix mode 0600, or on Windows a protected
+DACL granting no account but the owner and SYSTEM (*Native Windows* below). OS keyrings use macOS
 Keychain, Windows Credential Manager, or Linux Secret Service when available.
 `Domain::store` opens the configured backend; `DomainKey::from_bytes` and
 `store_with` support a caller-held key. `put(kind,name,bytes)` returns the safe
@@ -311,8 +314,10 @@ Codex `-c` override of the tables the containment is made of
 `--disable` feature switch, a directory the harness would treat as its own
 to write (`--add-dir`, Codex's `-C` / `--cd`), a non-empty
 `excludedCommands`, `--dangerously-skip-permissions`, `--permission-mode
-bypassPermissions` (or `--permission-mode=bypassPermissions`), `--search` or a
-`web_search` other than `disabled` — or
+bypassPermissions` (or `--permission-mode=bypassPermissions`), `--search`, a
+`web_search` other than `disabled`, or a Codex `windows` setting other than a
+confined `windows.sandbox` (`elevated` or `mxc`; `unelevated` holds no
+network) — or
 that runs under the `bypass` mode, exits 2 naming it, before anything is
 spawned. So does a sealed `oneharness run` whose working directory (`--cwd`,
 else its own) is outside its live area. A sandbox the harness reports
@@ -323,8 +328,10 @@ socat missing on Linux, or native Windows) or a command result saying "Sandbox
 is required but failed to initialize" or carrying its seccomp helper's
 `apply-seccomp: ` failure; Codex's "failed to verify Linux sandbox
 capabilities", "failed to prepare process sandbox", "failed to start fs
-sandbox helper runtime" or (macOS) "failed to prepare Seatbelt sandbox" on its
-stderr, in an error event or in a command's output; and, on macOS, a command
+sandbox helper runtime", (macOS) "failed to prepare Seatbelt sandbox" or
+(Windows) "failed to prepare Windows sandbox", "failed to prepare MXC
+sandbox", "windows sandbox failed: " or "Windows sandbox setup failed: " on
+its stderr, in an error event or in a command's output; and, on macOS, a command
 result of either harness with a line opening `sandbox-exec: ` (Seatbelt's own
 refusal, e.g. `sandbox-exec: sandbox_apply: Operation not permitted` inside a
 process already sandboxed). Codex tells only the model when Seatbelt refused
@@ -387,6 +394,81 @@ tools are held by its permission setting, not the OS; reads are not confined
 project and local settings beside the per-run `--settings`, so a project's
 `.claude/settings.json` inside the area is read too.
 
+### Native Windows
+
+Claude Code ships no sandbox on native Windows (its commands run
+unsandboxed there), so a sealed Claude Code `run` or `domain exec --harness`
+session on Windows exits 2 before any harness process starts, saying so and
+naming the alternatives: a sealed Codex profile, or Claude Code under WSL2.
+An unsealed Claude Code run on Windows is unchanged.
+
+A sealed Codex turn on Windows runs in a confined backend of Codex's own
+Windows sandbox, which its home's `config.toml` names beside the settings
+above, with no login shell (a PowerShell login shell would load the real
+user's profile script, which no routed variable moves):
+
+```toml
+allow_login_shell = false
+
+[windows]
+sandbox = "elevated"   # or "mxc", where the role or variant names it
+```
+
+`elevated` runs each command as a dedicated low-privilege sandbox user, with
+ACLs and firewall egress rules; `mxc` uses Windows 11's own process
+containers (24H2 and later builds) and needs no setup. A role or variant
+naming `-c windows.sandbox="mxc"` gets `mxc`; one naming `unelevated` (a
+restricted token with no network confinement), or any other `windows`
+setting, is refused with exit 2 by `run` and `domain exec --harness` alike.
+
+**Prerequisite.** Codex keeps its elevated setup under each `CODEX_HOME`, and
+a sealed turn has a home of its own, so Codex runs that setup for each sealed
+turn's home on its first sandboxed command: run oneharness from an elevated
+process (as GitHub's Windows runners are), or accept Codex's elevation prompt
+for each sealed turn. Run `codex sandbox setup --elevated` once to create the
+machine-wide sandbox accounts and firewall rules. oneharness never copies a
+home's sandbox credentials into a live area. A setup that fails or is
+declined ends the turn `failure_kind: "sandbox"`, never an unconfined run.
+
+**Allowlist.** Codex runs a model's command in PowerShell by default and may
+be asked for `cmd` or a POSIX shell, so the guard reads a Windows command in
+a grammar all three read alike: a granted executable's absolute path matched
+in any letter case and with `\` or `/` (a grant may be written either way,
+and a `Bash($NAME)` grant resolves a Windows path per run), PowerShell's call
+operator `&` before a literal path, and single or double quotes holding
+nothing `cmd` acts on. Anything else is denied with the same reply: a
+variable or substitution in any shell's spelling (`$x`, `$env:X`, `%X%`,
+`!X!`, `` `…` ``), a script block, subexpression, splat, array, type or
+redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a
+typographic quote, and the string runners `cmd`, `powershell`, `pwsh`,
+`Invoke-Expression` and `iex` (so `cmd /c` and `-EncodedCommand`).
+
+**Owner-only files.** Where Unix sets mode 0700 or 0600 — the domain root,
+each live area, the store, shared files, a created key file and a run
+overlay's root — Windows sets a protected DACL (not inherited from the
+parent) granting only the current user, and SYSTEM, the OS itself, which a
+Unix mode never excludes either. A key file is refused, naming why, when
+another account owns it, its DACL inherits its folder's entries, or it
+grants any other account — what a Unix key's own 0600 mode, readable only by
+its owner, states. Make a hand-written key file owner-only with
+`icacls <key> /setowner "%USERNAME%"` then
+`icacls <key> /inheritance:r /grant:r "%USERNAME%:F"`.
+
+**Guard spellings.** On Windows a protected path matches in any letter case,
+with `\` or `/` and any run of them, and spelled from the home as `~`,
+`$HOME`, `%USERPROFILE%` or `$env:USERPROFILE`.
+
+**No user-level setup.** `HOME`, `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`
+are routed into the live area and `HOMEDRIVE` and `HOMEPATH` removed (below),
+so a sealed Codex turn loads no instruction, skill or configuration from the
+real user profile; the `skill-isolation` journeys prove it against the real
+Codex on `check (windows-latest)`.
+
+**No control socket.** `--control` serves a run through a Unix domain
+socket, which Windows lacks, so a sealed `--control` run there exits 2 before
+anything spawns, saying so (an unsealed one fails to bind the socket, as
+before).
+
 ### The allowlist
 
 A sealed run applies the run-level `allowed_tools` it resolves
@@ -415,8 +497,8 @@ or key.
   literal script as its first argument (`sh -c '…'`, or a bare `sh` reading
   its standard input), an assignment or a variable in command position, and
   an unclosed quote.
-- **Limits:** a sealed run whose grant `grant::plan` withholds (on Windows, or a
-  harness other than Claude Code and Codex) exits 2 naming the reason. Not
+- **Limits:** a sealed run whose grant `grant::plan` withholds (a harness other
+  than Claude Code and Codex) exits 2 naming the reason. Not
   command-gated: Claude Code's file tools (held by
   `blockWritesOutsideWorkingDirectories`) and Codex's `apply_patch` (held by its
   sandbox); a granted executable's own children are its own.
@@ -541,7 +623,13 @@ Each check of the kind runs in the domain root with `ONEHARNESS_DOMAIN`,
 `ONEHARNESS_DOMAIN_ROOT` and `ONEHARNESS_EXPORT_KIND` set, and reads the
 request `{"schema_version": 1, "kind", "content", "history_ids"}` on stdin.
 Exit 0 passes and any other exit fails. A check that gives no answer, by
-passing its `timeout_secs` or by not starting at all, is an `error`.
+passing its `timeout_secs`, by not starting at all, or by ending abnormally,
+is an `error`. Ending abnormally is a signal on Unix; Windows has no signals,
+so there it is an exit status in the system NTSTATUS error range
+(`0xC0000000`–`0xCFFFFFFF`, such as a crash's `0xC0000005` or an interrupt's
+`0xC000013A`), while an ordinary `exit(-1)` still fails. A Cygwin or Git Bash
+check killed by a signal reaches oneharness as an ordinary exit code, so it
+fails.
 
 **The verdict fails closed.** A kind the domain does not declare, or declares
 with no check, fails with no check run. Any `fail` or `error` makes the verdict
@@ -662,7 +750,9 @@ own, plus the guard hook:
   the guard beside the real home's own hooks, never reaching the real home; a
   hooks file of the home's own that cannot be read as a hooks document stops
   that run before the turn starts. A sealed turn's guard is in its sealed
-  home. On Windows the guard is withheld with a warning on stderr.
+  home. On Windows the overlay's entries are junctions (directories) and hard
+  links (files), and Codex runs the guard hook through `cmd /C`, so its
+  command is quoted for `cmd` there.
 - **Codex hook trust.** A hook nobody reviewed runs only under trust:
   `codex exec` takes `-c features.hooks=true --dangerously-bypass-hook-trust`
   on its argv. `codex app-server` (every `--control` turn) refuses that flag

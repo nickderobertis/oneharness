@@ -5,7 +5,6 @@
 //! The harness process is the repository's mock harness at the existing
 //! `--bin` seam, since the paid, authenticated CLIs cannot run in the
 //! deterministic gate; everything else is the built binary and real files.
-#![cfg(unix)]
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
@@ -20,7 +19,7 @@ fn binary(name: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join(name)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 // llmlint: ignore-block[e2e_not_mocked] This node's acceptance criteria name the mock harness as the process a run hands its rules and guard to: the paid, authenticated CLIs cannot run in the deterministic gate, so only that subprocess is replaced, at the existing `--bin` seam, and the built `oneharness` and every file are real.
@@ -33,6 +32,15 @@ fn mock_bin(id: &str) -> String {
 /// The `initialize` account a sealed `api-key` run accepts.
 const VERIFIED_ACCOUNT: &str =
     r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
+
+/// Native Windows, where a sealed Claude Code turn is refused before spawn
+/// (Claude Code has no sandbox there): a journey about the boundary seals a
+/// Codex turn there instead, and one about sealed Claude Code asserts the
+/// refusal.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// A captured real `codex exec --json` turn billed by a stored API key.
+const CODEX_TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
 
 /// Two declared domains, `alpha` and `beta`, each with a root, a key file and
 /// a `protect` path, and a second config declaring two keyring-keyed domains.
@@ -130,7 +138,12 @@ LLVM_PROFILE_FILE = '{profile}'
         let mut command = Command::new(binary("oneharness"));
         for (key, _) in std::env::vars_os() {
             let key = key.to_string_lossy();
-            if key.starts_with("ONEHARNESS_") || key.starts_with("MOCK_") || key == "CODEX_HOME" {
+            // A harness home of the host's own is never the journey's.
+            if key.starts_with("ONEHARNESS_")
+                || key.starts_with("MOCK_")
+                || key == "CODEX_HOME"
+                || key == "CLAUDE_CONFIG_DIR"
+            {
                 command.env_remove(&*key);
             }
         }
@@ -141,6 +154,8 @@ LLVM_PROFILE_FILE = '{profile}'
             .env("ONEHARNESS_CONFIG", self.path("user.toml"))
             .env("HOME", self.path("home"))
             .env("XDG_STATE_HOME", self.path("state"))
+            // Windows' per-user state directory, where a run overlay is made.
+            .env("LOCALAPPDATA", self.path("state"))
             .env("CODEX_HOME", self.path("codex-home"))
             .current_dir(self.path("project"));
         command
@@ -636,7 +651,8 @@ fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
 }
 
 fn claude_denies(path: &str) -> Vec<String> {
-    let rooted = format!("//{}", path.trim_start_matches('/'));
+    // Claude Code spells every separator `/`, a Windows path's too.
+    let rooted = format!("//{}", path.replace('\\', "/").trim_start_matches('/'));
     ["Read", "Edit"]
         .iter()
         .flat_map(|tool| [format!("{tool}({rooted})"), format!("{tool}({rooted}/**)")])
@@ -811,6 +827,28 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
     assert!(hooks.iter().any(|hook| hook.contains("domain guard")));
     assert!(denies(&spied, "beta"));
 
+    // Sealed in alpha on native Windows: refused before spawn, for the
+    // sandbox Claude Code does not have there.
+    if NATIVE_WINDOWS {
+        std::fs::remove_file(&record).unwrap();
+        let refused = world.sealed_run(
+            "claude-code:cleared",
+            &[
+                ("ONEHARNESS_DOMAIN", "alpha"),
+                ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+                ("MOCK_SETTINGS_RECORD", record.to_str().unwrap()),
+            ],
+            &[],
+        );
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains(oneharness_core::domain::sandbox::CLAUDE_WINDOWS_REFUSAL),
+            "{refused:?}"
+        );
+        assert!(!record.exists(), "a refused sealed turn was spawned");
+        return;
+    }
     // Sealed in alpha: beta's paths and the guard, and none of alpha's.
     let sealed = settings(&world.sealed_run(
         "claude-code:cleared",
@@ -832,6 +870,12 @@ fn a_claude_code_run_is_handed_rules_and_the_guard_for_every_domain_but_its_own(
         .as_str()
         .unwrap()
         .contains("domain guard"));
+}
+
+/// `text` as a rules file's `prefix_rule` spells a token: a JSON string,
+/// whose escapes a Windows path's backslashes need.
+fn quoted(text: &str) -> String {
+    Value::String(text.to_string()).to_string()
 }
 
 /// The guard an unsealed Codex argv carries as a `-c hooks.PreToolUse=`
@@ -941,16 +985,16 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
         .unwrap();
     assert!(
         rules.contains(&format!(
-            "{}\"], decision=\"allow\"",
-            world.s("bin/granted")
+            "{}], decision=\"allow\"",
+            quoted(&world.s("bin/granted"))
         )),
         "{rules}"
     );
     for name in ["alpha", "beta"] {
         for suffix in ["", ".key", "-protected"] {
-            let path = world.s(&format!("{name}{suffix}"));
+            let path = quoted(&world.s(&format!("{name}{suffix}")));
             assert!(
-                rules.contains(&format!("\"{path}\"], decision=\"forbidden\")")),
+                rules.contains(&format!("{path}], decision=\"forbidden\")")),
                 "{path} is not forbidden in:\n{rules}"
             );
         }
@@ -1033,29 +1077,44 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     assert!(argv.lines().any(|arg| arg == "exec"), "{argv}");
     let taken = std::fs::read_to_string(&snapshot).unwrap();
     let home: Value = serde_json::from_str(taken.lines().last().unwrap()).unwrap();
-    let alpha_root = world.path("alpha").canonicalize().unwrap();
+    let alpha_root = oneharness_e2e::resolved(&world.path("alpha"));
     let overlay = home["home"].as_str().unwrap();
     assert!(
         overlay.starts_with(alpha_root.to_str().unwrap()) && overlay.contains("run-overlay"),
         "{overlay}"
     );
-    // The overlay links the sealed home's login, never the user's own.
-    let login = home["entries"]["auth.json"]["link"].as_str().unwrap();
-    assert!(
-        login.starts_with(alpha_root.join("live").to_str().unwrap()),
-        "{login}"
-    );
+    // The overlay links the sealed home's login, never the user's own: a
+    // link into the live area, or on Windows a hard link of the sealed
+    // home's own file (every directory link there still a junction into it).
+    let entries = home["entries"].as_object().unwrap();
+    if cfg!(windows) {
+        assert!(entries["auth.json"].get("file").is_some(), "{home}");
+        for (name, entry) in entries {
+            if let Some(target) = entry.get("link").and_then(Value::as_str) {
+                assert!(
+                    target.contains(alpha_root.join("live").to_str().unwrap()),
+                    "{name} -> {target}"
+                );
+            }
+        }
+    } else {
+        let login = entries["auth.json"]["link"].as_str().unwrap();
+        assert!(
+            login.starts_with(alpha_root.join("live").to_str().unwrap()),
+            "{login}"
+        );
+    }
     let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
         .as_str()
         .unwrap();
     for suffix in ["", ".key", "-protected"] {
-        let beta = world.s(&format!("beta{suffix}"));
+        let beta = quoted(&world.s(&format!("beta{suffix}")));
         assert!(
-            rules.contains(&format!("\"{beta}\"], decision=\"forbidden\")")),
+            rules.contains(&format!("{beta}], decision=\"forbidden\")")),
             "{rules}"
         );
-        let alpha = world.s(&format!("alpha{suffix}"));
-        assert!(!rules.contains(&format!("\"{alpha}\"]")), "{rules}");
+        let alpha = quoted(&world.s(&format!("alpha{suffix}")));
+        assert!(!rules.contains(&format!("{alpha}]")), "{rules}");
     }
     let hooks: Value =
         serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
@@ -1078,7 +1137,112 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
 
 // llmlint: ignore-end[e2e_not_mocked]
 
+/// On Windows, where a process started outside Git Bash has no `HOME`, the
+/// guard places a path under the profile `USERPROFILE` names in each spelling
+/// a Windows shell gives it. The hook command an unsealed Codex run is handed
+/// runs through `cmd /C`, as Codex runs hooks there, from a configuration path
+/// `cmd` would otherwise split or act on, and reaches the guard with that path
+/// intact; a configuration path holding `%`, which `cmd` would expand inside
+/// any quoting, refuses the run before Codex starts.
+#[cfg(windows)]
+#[test]
+fn on_windows_the_guard_reads_the_profile_and_its_hook_survives_cmd() {
+    use std::os::windows::process::CommandExt;
+    use std::path::Path;
+    let world = World::new("win");
+    std::fs::write(
+        world.path("profile.toml"),
+        format!(
+            "[domains.homed]\nroot = '{}'\nkey = {{ keyring = {{ service = 's', account = 'a' }} }}\n",
+            world.s("home/vault")
+        ),
+    )
+    .unwrap();
+    let asked = |command: &str| {
+        let mut guard = world.cli();
+        guard
+            .env_remove("HOME")
+            .env("USERPROFILE", world.path("home"))
+            .args(["domain", "guard", "--format", "codex", "--config"])
+            .arg(world.path("profile.toml"));
+        let output = piped(&mut guard, &shell_call(command).to_string());
+        denied(&String::from_utf8(output.stdout).unwrap(), &world)
+    };
+    for command in [
+        r"type %USERPROFILE%\vault\key",
+        r"type %userprofile%/VAULT/key",
+        r"Get-Content $env:USERPROFILE\vault\key",
+        r"Get-Content ${env:USERPROFILE}/vault/key",
+        r"type ~\vault\key",
+        "cat ~/vault/key",
+    ] {
+        assert!(asked(command), "{command}");
+    }
+    assert!(!asked(&format!("dir {}", world.s("project"))));
+
+    // The guard an unsealed Codex run is handed, from a config path holding a
+    // space, `&` and parentheses.
+    let codex_run = |config: &Path| {
+        let _ = std::fs::remove_file(world.path("argv"));
+        let mut run = world.cli();
+        run.args(["run", "--harness", "codex", "--prompt", "work"])
+            .args(["--format", "json", "--timeout", "30", "--config"])
+            .arg(config)
+            .arg("--cwd")
+            .arg(world.path("project"))
+            .arg("--bin")
+            // llmlint: ignore[e2e_not_mocked] The `--bin` seam `mock_bin` documents: only the paid, authenticated Codex subprocess is replaced, and the hook command it is handed is then run through the real `cmd`.
+            .arg(mock_bin("codex"))
+            .env("MOCK_ARGV_FILE", world.path("argv"))
+            .output()
+            .unwrap()
+    };
+    let spaced = world.path("cfg dir & (x)");
+    std::fs::create_dir_all(&spaced).unwrap();
+    std::fs::copy(world.config(), spaced.join("oneharness.toml")).unwrap();
+    let output = codex_run(&spaced.join("oneharness.toml"));
+    assert!(output.status.success(), "{output:?}");
+    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+    let guard = argv_guard(&argv).unwrap_or_else(|| panic!("no guard on {argv}"));
+    let hook = |command: &str| {
+        let mut cmd = Command::new("cmd");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("ONEHARNESS_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.arg("/C")
+            .raw_arg(&guard)
+            .env("ONEHARNESS_CONFIG", world.path("user.toml"))
+            .current_dir(world.path("project"));
+        let output = piped(&mut cmd, &shell_call(command).to_string());
+        assert_eq!(output.status.code(), Some(0), "{guard}: {output:?}");
+        denied(&String::from_utf8(output.stdout).unwrap(), &world)
+    };
+    // A guard whose config path `cmd` mangled could load no configuration and
+    // would deny everything: an unrelated call passing is the path intact.
+    assert!(!hook(&format!("dir {}", world.s("project"))), "{guard}");
+    assert!(
+        hook(&format!(r"type {}\history\session", world.s("beta"))),
+        "{guard}"
+    );
+
+    let percent = world.path("cfg 100%PATH%");
+    std::fs::create_dir_all(&percent).unwrap();
+    std::fs::copy(world.config(), percent.join("oneharness.toml")).unwrap();
+    let refused = codex_run(&percent.join("oneharness.toml"));
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("100%PATH%") && stderr.contains("`cmd` expands"),
+        "{stderr}"
+    );
+    let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
+    assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+}
+
 /// The shell calls a mocked Codex turn logged, one JSON value each.
+#[cfg(unix)] // Its one caller drives `--control`, whose socket is Unix's alone.
 fn shell_log(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -1095,6 +1259,10 @@ fn shell_log(path: &std::path::Path) -> Vec<Value> {
 /// Each completes an ordinary operation on its own home's login, is denied
 /// every read of the domain's root, key file and protect paths and every
 /// retrieval of a domain's keyring key, and keeps its transcript at home.
+// Unix alone: half of it is a `--control` turn, whose socket is served on
+// Unix only; the overlay it also drives is proven on every platform by the
+// journey above.
+#[cfg(unix)]
 #[test]
 fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exec() {
     let world = World::new("own-home");
@@ -1340,6 +1508,10 @@ fn an_unsealed_codex_turn_runs_the_guard_on_its_own_home_over_app_server_and_exe
 /// hook still gets the hook trust that hook asks for: `codex app-server`
 /// refuses `exec`'s flag (as codex-cli 0.159.2 does), so the trust rides the
 /// thread instead, and the mocked deny stops the call it matches.
+///
+/// Unix alone: `--control` serves its socket on Unix only, which every run
+/// shares, sealed or not, and stays so on every platform's plan.
+#[cfg(unix)]
 #[test]
 fn a_controlled_codex_turn_runs_its_mock_hook_with_no_domain_declared() {
     let world = World::new("mock-control");
@@ -1490,13 +1662,11 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
     for sub in ["bin", "empty"] {
         std::fs::create_dir_all(world.path(sub)).unwrap();
     }
-    std::os::unix::fs::symlink(binary("oneharness"), world.path("bin/oneharness")).unwrap();
+    let linked = format!("bin/oneharness{}", std::env::consts::EXE_SUFFIX);
+    oneharness_e2e::symlink(binary("oneharness"), &world.path(&linked));
     // With the CLI on the embedder's PATH the hook names that file; with none
     // it names `oneharness`, for the harness's own shell to resolve.
-    for (path, executable) in [
-        ("bin", world.s("bin/oneharness")),
-        ("empty", "oneharness".into()),
-    ] {
+    for (path, executable) in [("bin", world.s(&linked)), ("empty", "oneharness".into())] {
         let embedder = Command::new(std::env::current_exe().unwrap())
             .args(["embedder_prints_the_settings_its_run_is_handed", "--exact"])
             .args(["--ignored", "--nocapture"])
@@ -1515,13 +1685,24 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
         let hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap_or_else(|| panic!("no guard hook: {settings}"));
+        // As one POSIX shell word: a path holding anything else, such as the
+        // `~` of a Windows 8.3 short name (`C:/Users/RUNNER~1`), is quoted.
+        let executable = executable.replace('\\', "/");
+        let plain = executable
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-:+=@,".contains(&byte));
+        let word = if plain {
+            executable
+        } else {
+            format!("'{executable}'")
+        };
         assert!(
-            hook.starts_with(&format!("{executable} domain guard --config ")),
+            hook.starts_with(&format!("{word} domain guard --config ")),
             "{path}: {hook}"
         );
         // The registered command is one the harness's shell can run: given a
         // call naming a declared root, it answers with the deny.
-        let mut shell = Command::new("sh");
+        let mut shell = Command::new(oneharness_e2e::sh());
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("ONEHARNESS_") {
                 shell.env_remove(key);
@@ -1533,7 +1714,11 @@ fn an_embedders_run_registers_the_cli_and_never_its_own_executable() {
             .env("HOME", world.path("home"))
             .env(
                 "PATH",
-                format!("{}:{}", world.s("bin"), std::env::var("PATH").unwrap()),
+                std::env::join_paths(
+                    std::iter::once(world.path("bin"))
+                        .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+                )
+                .unwrap(),
             );
         let answered = piped(
             &mut shell,
@@ -1586,6 +1771,11 @@ fn an_overlay_takes_the_runs_hooks_only_once_its_codex_home_is_built() {
     );
 }
 
+/// Sealed inside the only declared domain, a turn is handed no deny rule and
+/// no domain guard: Claude Code's one settings document is its sandbox's
+/// alone. On native Windows, where the sealed turn is Codex's, its home holds
+/// no forbidding rules file, its argv no guard override, and its one hook is
+/// the allowlist guard its sandbox always carries.
 #[test]
 fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() {
     let world = World::new("none");
@@ -1600,6 +1790,34 @@ fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() 
         format!("{}{}", &config[..beta], &config[harness..]),
     )
     .unwrap();
+    if NATIVE_WINDOWS {
+        let record = world.path("sealed.jsonl");
+        let output = world.sealed_run(
+            "codex:cleared",
+            &[
+                ("ONEHARNESS_DOMAIN", "alpha"),
+                ("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check_always_200()),
+                ("MOCK_SEALED_RECORD", record.to_str().unwrap()),
+                ("MOCK_STDOUT", CODEX_TURN),
+            ],
+            &[],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let started: Vec<Value> = std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["argv"][0] != "login")
+            .collect();
+        assert_eq!(started.len(), 1, "{started:?}");
+        let argv = started[0]["argv"].to_string();
+        assert!(!argv.contains("hooks.PreToolUse"), "{argv}");
+        assert!(started[0]["config"].get("rules").is_none(), "{started:?}");
+        let hooks = started[0]["config"]["hooks.json"]["file"].as_str().unwrap();
+        assert!(hooks.contains("--format codex --allowlist"), "{hooks}");
+        assert!(!hooks.contains(&world.s("alpha")), "{hooks}");
+        return;
+    }
     let output = world.sealed_run(
         "claude-code:cleared",
         &[
@@ -1628,13 +1846,39 @@ fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() 
     assert!(!settings.to_string().contains("domain guard"), "{settings}");
 }
 
+/// A local stand-in for a provider's prompt-less key check that answers every
+/// request 200 for as long as the test process lives.
+fn key_check_always_200() -> String {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
+
 #[test]
 fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() {
     let world = World::new("spellings");
     // A root under the home directory, a root reached through a link, and a
     // root and key the environment names.
     std::fs::create_dir_all(world.path("real-store/held")).unwrap();
-    std::os::unix::fs::symlink(world.path("real-store"), world.path("linked-store")).unwrap();
+    oneharness_e2e::symlink(world.path("real-store"), &world.path("linked-store"));
     std::fs::write(
         world.path("spellings.toml"),
         format!(
@@ -1675,11 +1919,24 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert!(!asked(&[], &format!("ls {root}/live")));
     assert!(asked(&[], "cat ~/vault/key"));
     // A variable holding a path the guard cannot place leaves no call checked.
-    use std::os::unix::ffi::OsStrExt;
+    // Text that is no Unicode: a stray byte on Unix, an unpaired surrogate on
+    // Windows.
+    #[cfg(unix)]
+    let not_unicode: std::ffi::OsString = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"/a/root-\xff").to_owned()
+    };
+    #[cfg(windows)]
+    let not_unicode: std::ffi::OsString = {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = "C:/a/root-".encode_utf16().collect();
+        wide.push(0xD800);
+        std::ffi::OsString::from_wide(&wide)
+    };
     for unplaceable in [
         std::ffi::OsStr::new("relative/root"),
         std::ffi::OsStr::new("/a/root\nwith a line break"),
-        std::ffi::OsStr::from_bytes(b"/a/root-\xff"),
+        not_unicode.as_os_str(),
     ] {
         let mut guard = world.cli();
         guard

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,6 +77,34 @@ import { registerScratchCleanup } from "./scratch-hook.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const binary = resolve(here, "../../../target/debug/oneharness");
 const mock = resolve(here, "../../../target/debug/oneharness-mock-harness");
+// The harness a sealed turn in these journeys is: Codex on native Windows,
+// where a sealed Claude Code run is refused before spawn (Claude Code has no
+// sandbox there), and Claude Code everywhere else.
+const sealedVehicle = process.platform === "win32" ? "codex" : "claude-code";
+
+/** A captured real `codex exec --json` turn billed by a stored API key. */
+const codexTurn = await readFile(
+	resolve(
+		here,
+		"../../../crates/oneharness-e2e/tests/fixtures/codex-api-key.stdout.jsonl",
+	),
+	"utf8",
+);
+
+/** A provider's prompt-less key check, answering 200, until `close`. */
+async function keyCheck(): Promise<{ url: string; close: () => void }> {
+	const server = createServer((_request, response) => {
+		response.writeHead(200, { "Content-Length": "2" }).end("{}");
+	});
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	const address = server.address();
+	if (address === null || typeof address === "string")
+		throw new Error("key check listens on no port");
+	return {
+		url: `http://127.0.0.1:${address.port}/v1/models`,
+		close: () => server.close(),
+	};
+}
 const invalidCli = resolve(here, "invalid-cli-fixture.mjs");
 const contractMatrix = JSON.parse(
 	await readFile(
@@ -626,7 +655,7 @@ describe("OneHarness", () => {
 		const pointer = resolve(directory, "pointer");
 		await writeFile(
 			config,
-			`domain = 'hidden'\n[domains.hidden]\nroot = '${root}'\nbilling = 'api-key'\nkey = { file = '${resolve(directory, "key")}' }\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n`,
+			`domain = 'hidden'\n[domains.hidden]\nroot = '${root}'\nbilling = 'api-key'\nkey = { file = '${resolve(directory, "key")}' }\n[harness.${sealedVehicle}.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n`,
 		);
 		// A sealed run works only inside a live area of its domain: one
 		// `domain exec` holds open while its command waits on stdin.
@@ -664,21 +693,30 @@ describe("OneHarness", () => {
 			holder.on("error", fail);
 			holder.on("close", () => fail(new Error(`domain exec ended: ${seen}`)));
 		});
+		const checked = await keyCheck();
 		const runner = new OneHarness({
 			executable: binary,
 			env: {
 				ONEHARNESS_NO_CONFIG: "0",
 				ONEHARNESS_DOMAIN: "",
 				_ONEHARNESS_DOMAIN_LIVE: live,
-				// A sealed Claude Code turn spawns only a release that names
-				// a sandbox-capable version.
-				MOCK_CLAUDE_VERSION: "2.1.337",
-				ANTHROPIC_API_KEY: "synthetic-key",
-				MOCK_BILLING_ACCOUNT: JSON.stringify({
-					apiKeySource: "ANTHROPIC_API_KEY",
-					apiProvider: "firstParty",
-					tokenSource: "none",
-				}),
+				...(sealedVehicle === "codex"
+					? {
+							// A sealed Codex turn logs the key in and checks it first.
+							OPENAI_API_KEY: "synthetic-key",
+							ONEHARNESS_CODEX_KEY_CHECK_URL: checked.url,
+						}
+					: {
+							// A sealed Claude Code turn spawns only a release that
+							// names a sandbox-capable version.
+							MOCK_CLAUDE_VERSION: "2.1.337",
+							ANTHROPIC_API_KEY: "synthetic-key",
+							MOCK_BILLING_ACCOUNT: JSON.stringify({
+								apiKeySource: "ANTHROPIC_API_KEY",
+								apiProvider: "firstParty",
+								tokenSource: "none",
+							}),
+						}),
 			},
 		});
 		// A decrypting read is made only from inside the domain.
@@ -693,18 +731,25 @@ describe("OneHarness", () => {
 				config: [config],
 			}),
 		).rejects.toThrow();
-		await runner.run({
-			prompt: "domain-sdk-prompt",
-			harnesses: ["claude-code:cleared"],
-			config: [config],
-			history: true,
-			historyDir: resolve(directory, "shared"),
-			historyPointerFile: pointer,
-			bins: { "claude-code": mock },
-			env: { MOCK_STDOUT: '{"type":"result","result":"domain-sdk-reply"}' },
-			timeoutSeconds: 5,
-			cwd: live,
-		});
+		await runner
+			.run({
+				prompt: "domain-sdk-prompt",
+				harnesses: [`${sealedVehicle}:cleared`],
+				config: [config],
+				history: true,
+				historyDir: resolve(directory, "shared"),
+				historyPointerFile: pointer,
+				bins: { [sealedVehicle]: mock },
+				env: {
+					MOCK_STDOUT:
+						sealedVehicle === "codex"
+							? codexTurn.replace('"text":"ok"', '"text":"domain-sdk-reply"')
+							: '{"type":"result","result":"domain-sdk-reply"}',
+				},
+				timeoutSeconds: 5,
+				cwd: live,
+			})
+			.finally(checked.close);
 		holder.stdin.end();
 		expect(await closed).toBe(0);
 		const id = (await runner.historyPointers({ file: pointer })).pointers[0]

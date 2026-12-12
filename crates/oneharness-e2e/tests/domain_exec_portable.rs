@@ -253,14 +253,26 @@ fn guard_allowlist(record: &serde_json::Value) -> String {
         .to_string()
 }
 
+/// The sealed Codex home's `config.toml` a recorded start was handed.
+fn codex_config(record: &serde_json::Value) -> toml::Table {
+    record["config"]["config.toml"]["file"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no config.toml: {record}"))
+        .parse()
+        .unwrap()
+}
+
 /// `domain exec --harness` hands the harness it starts exactly the allowlist
 /// a sealed `run` of the same variant gives for the same grant — Claude
 /// Code's `dontAsk` allow rules (`--allowedTools` for a run, its user
-/// settings for a session) and Codex's guard `--allowlist` — wherever `run`
-/// applies the grant (Linux and macOS). Where `run` withholds it (Windows),
-/// both refuse with exit 2 naming the platform, and no harness starts. A
-/// cleared harness with no proven per-run mechanism (OpenCode) is refused
-/// the same way by both on every platform, naming its own reason.
+/// settings for a session) and Codex's guard `--allowlist`, with the same
+/// sandbox in its home (on Windows, Codex's confined `elevated` backend) —
+/// wherever a sealed `run` of it runs. On native Windows, where Claude Code
+/// has no sandbox, both refuse a sealed Claude Code start with exit 2, naming
+/// the same reason and alternatives, and no harness starts. A cleared
+/// harness with no proven per-run mechanism (OpenCode) is refused the same
+/// way by both on every platform, naming its own reason (on Windows, the
+/// platform's).
 #[test]
 fn exec_with_a_harness_applies_the_allowlist_a_sealed_run_gives() {
     use serde_json::{json, Value};
@@ -420,7 +432,7 @@ cleared_domains = ["phi"]
             &[],
         );
         let session = records();
-        if !granted {
+        if cfg!(windows) && harness.starts_with("claude-code") {
             for (verb, output, started) in [("run", &run, &ran), ("exec", &exec, &session)] {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(
@@ -428,11 +440,15 @@ cleared_domains = ["phi"]
                     Some(2),
                     "{harness} {verb}: {output:?}"
                 );
-                assert!(
-                    stderr.contains(&format!("`{harness}` withholds the run-level allowlist"))
-                        && stderr.contains(&format!("withheld on {}", "Windows")),
-                    "{harness} {verb}: {stderr}"
-                );
+                for named in [
+                    format!(
+                        "`{harness}`: Claude Code offers no released sandbox on native Windows"
+                    ),
+                    "use a sealed Codex profile".to_string(),
+                    "run Claude Code under WSL2".to_string(),
+                ] {
+                    assert!(stderr.contains(&named), "{harness} {verb}: {stderr}");
+                }
                 assert!(started.is_empty(), "{harness} {verb} started {started:?}");
             }
             continue;
@@ -461,9 +477,164 @@ cleared_domains = ["phi"]
                 "{settings}"
             );
         } else {
-            let expected = format!("Read 'Bash({canary}:*)'");
+            // Quoted for the shell Codex runs a hook in: `cmd` on Windows.
+            let expected = if cfg!(windows) {
+                format!("Read \"Bash({canary}:*)\"")
+            } else {
+                format!("Read 'Bash({canary}:*)'")
+            };
             assert_eq!(guard_allowlist(ran), expected);
             assert_eq!(guard_allowlist(session), expected);
+            // The same sandbox in both homes: the live area the one
+            // writable root, no network, and on Windows the elevated backend
+            // with no login shell.
+            let (ran_config, session_config) = (codex_config(ran), codex_config(session));
+            for config in [&ran_config, &session_config] {
+                assert_eq!(config["sandbox_mode"].as_str(), Some("workspace-write"));
+                assert_eq!(
+                    config["sandbox_workspace_write"]["network_access"].as_bool(),
+                    Some(false)
+                );
+                let backend = config.get("windows").and_then(|table| table.get("sandbox"));
+                if cfg!(windows) {
+                    assert_eq!(backend.and_then(toml::Value::as_str), Some("elevated"));
+                    assert_eq!(config["allow_login_shell"].as_bool(), Some(false));
+                } else {
+                    assert_eq!(backend, None, "{config}");
+                }
+            }
+            assert_eq!(
+                ran_config.get("windows"),
+                session_config.get("windows"),
+                "run and exec name different Windows backends"
+            );
+        }
+    }
+    // A Codex variant naming the backend that holds no network is refused by
+    // both, naming it, on every platform; none starts.
+    let unelevated = scratch.join("unelevated.toml");
+    std::fs::write(
+        &unelevated,
+        std::fs::read_to_string(&config).unwrap().replace(
+            "env = { OPENAI_API_KEY = \"openai-synthetic-key\" }",
+            "env = { OPENAI_API_KEY = \"openai-synthetic-key\" }\nargs = [\"-c\", 'windows.sandbox=\"unelevated\"']",
+        ),
+    )
+    .unwrap();
+    let unelevated_text = unelevated.to_str().unwrap();
+    for (verb, command) in [
+        (
+            "run",
+            vec![
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                unelevated_text,
+                "--prompt",
+                "p",
+                "--harness",
+                "codex:api-key",
+            ],
+        ),
+        (
+            "exec",
+            vec![
+                oh.to_str().unwrap(),
+                "domain",
+                "exec",
+                "phi",
+                "--config",
+                unelevated_text,
+                "--harness",
+                "codex:api-key",
+                "--",
+                mock.to_str().unwrap(),
+                "session",
+            ],
+        ),
+    ] {
+        let output = in_area(&command, &[("MOCK_STDOUT", CODEX_TURN)]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "unelevated {verb}: {output:?}"
+        );
+        assert!(
+            stderr.contains(
+                "`codex:api-key` carries `windows.sandbox=unelevated`, which escapes the harness \
+                 sandbox a sealed turn runs in"
+            ),
+            "unelevated {verb}: {stderr}"
+        );
+        assert!(records().is_empty(), "unelevated {verb} started a harness");
+    }
+    // A granted executable whose path holds `%`, which `cmd` expands inside
+    // any quoting: on Windows both refuse it, naming it, before anything
+    // starts; elsewhere the POSIX hook shell carries it and both start Codex.
+    let percent_canary = canary.replace("sealed", "sealed%PATH%");
+    let percent = scratch.join("percent.toml");
+    std::fs::write(
+        &percent,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace(canary, &percent_canary),
+    )
+    .unwrap();
+    let percent_text = percent.to_str().unwrap();
+    for (verb, command) in [
+        (
+            "run",
+            vec![
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                percent_text,
+                "--prompt",
+                "p",
+                "--timeout",
+                "60",
+                "--format",
+                "json",
+                "--harness",
+                "codex:api-key",
+            ],
+        ),
+        (
+            "exec",
+            vec![
+                oh.to_str().unwrap(),
+                "domain",
+                "exec",
+                "phi",
+                "--config",
+                percent_text,
+                "--harness",
+                "codex:api-key",
+                "--",
+                mock.to_str().unwrap(),
+                "session",
+            ],
+        ),
+    ] {
+        let output = in_area(&command, &[("MOCK_STDOUT", CODEX_TURN)]);
+        let started = records();
+        if cfg!(windows) {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "percent {verb}: {output:?}");
+            assert!(
+                stderr.contains(&percent_canary)
+                    && stderr.contains("holds `%`, which `cmd` expands inside any quoting"),
+                "percent {verb}: {stderr}"
+            );
+            assert!(started.is_empty(), "percent {verb} started {started:?}");
+        } else {
+            assert!(output.status.success(), "percent {verb}: {output:?}");
+            assert_eq!(started.len(), 1, "percent {verb}: {started:?}");
+            assert_eq!(
+                guard_allowlist(&started[0]),
+                format!("Read 'Bash({percent_canary}:*)'")
+            );
         }
     }
     // A cleared harness with no proven per-run mechanism: `run` withholds

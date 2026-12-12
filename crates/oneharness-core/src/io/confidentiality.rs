@@ -16,7 +16,9 @@ mod boundary;
 mod exec;
 mod export;
 mod files;
-pub(crate) use boundary::sealed_codex_guard;
+#[cfg(windows)]
+mod owner_only;
+pub(crate) use boundary::{guard_command, sealed_codex_guard, HookShell};
 pub use boundary::{guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
@@ -53,7 +55,7 @@ fn directory(path: &Path) -> Result<()> {
         }
         Ok(_) => (),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path).map_err(|_| DomainError::Io)?;
+            create_private_dir(path).map_err(|_| DomainError::Io)?;
         }
         Err(_) => return Err(DomainError::Io),
     }
@@ -90,13 +92,54 @@ fn owned_file(root: &Path, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-/// Owner-only options for the domain's own files.
+/// Create the directory `path` owner-only from the moment it exists: on
+/// Windows with a protected DACL granting only the current user and `SYSTEM`
+/// ([`owner_only`]); on Unix [`directory`] narrows it to 0700 before anything
+/// is written in it.
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        owner_only::create_dir(path)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::create_dir(path)
+    }
+}
+/// Make the existing file or directory `path` readable by its owner alone —
+/// on Unix mode 0600 (a directory 0700), on Windows a protected DACL owned by
+/// the current user granting only that user and `SYSTEM` — as a domain key
+/// file must be before a domain reads it.
+pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        owner_only::restrict(path)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if fs::symlink_metadata(path)?.is_dir() {
+            0o700
+        } else {
+            0o600
+        };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+/// Owner-only options for the domain's own files: created 0600 on Unix, and
+/// on Windows with a protected DACL granting only the current user and
+/// `SYSTEM`, so no byte of one is ever written under an inherited DACL.
 ///
 /// Read access is part of every such handle because these files are locked:
 /// Windows refuses to lock a handle opened for append alone, and its locks are
 /// mandatory, so whatever is read under a lock is read through the handle that
 /// holds it ([`read_shared`], the ledger's read-check-append).
-fn private_options() -> OpenOptions {
+fn private_options() -> PrivateOptions {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(unix)]
@@ -104,7 +147,57 @@ fn private_options() -> OpenOptions {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options
+    PrivateOptions {
+        options,
+        create: false,
+        create_new: false,
+    }
+}
+/// [`OpenOptions`] whose creations are owner-only on every platform. Windows'
+/// standard library cannot hand a security descriptor to the creation, so
+/// there the file is first created owner-only ([`owner_only`]), empty, and
+/// then opened as the options say.
+struct PrivateOptions {
+    options: OpenOptions,
+    create: bool,
+    create_new: bool,
+}
+impl PrivateOptions {
+    fn create(&mut self, create: bool) -> &mut Self {
+        self.create = create;
+        self.options.create(create);
+        self
+    }
+    fn create_new(&mut self, create_new: bool) -> &mut Self {
+        self.create_new = create_new;
+        self.options.create_new(create_new);
+        self
+    }
+    fn truncate(&mut self, truncate: bool) -> &mut Self {
+        self.options.truncate(truncate);
+        self
+    }
+    fn append(&mut self, append: bool) -> &mut Self {
+        self.options.append(append);
+        self
+    }
+    fn open(&self, path: impl AsRef<Path>) -> std::io::Result<fs::File> {
+        let path = path.as_ref();
+        #[cfg(windows)]
+        if self.create || self.create_new {
+            match owner_only::create_file(path) {
+                Ok(()) => {}
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists && !self.create_new => {}
+                Err(error) => return Err(error),
+            }
+            // It exists now, owner-only if this call made it: open it as it is.
+            let mut options = self.options.clone();
+            options.create(false).create_new(false);
+            return options.open(path);
+        }
+        self.options.open(path)
+    }
 }
 /// Read a domain file whole under a shared lock, through the locking handle:
 /// a second handle would be refused by a writer's lock on Windows.
@@ -315,7 +408,7 @@ impl Domain {
             })
         };
         let path = self.root.join("live").join(id);
-        fs::create_dir(&path).map_err(|_| DomainError::Io)?;
+        create_private_dir(&path).map_err(|_| DomainError::Io)?;
         directory(&path)?;
         let area = LiveArea {
             name: self.name.clone(),
@@ -394,7 +487,7 @@ impl Domain {
         if self.root.exists() {
             return Err(DomainError::Invalid);
         }
-        fs::create_dir(&self.root).map_err(|_| DomainError::Io)?;
+        create_private_dir(&self.root).map_err(|_| DomainError::Io)?;
         directory(&self.root)?;
         let result = (|| {
             let mut bytes = [0; 32];
@@ -461,6 +554,28 @@ impl Domain {
         }
         visit(&self.store()?, live.path(), live.path(), reference)
     }
+    /// Why this domain's key file is not its reader's alone on Windows — the
+    /// account other than the current user that owns it or that its DACL
+    /// grants, named (`DOMAIN\name (S-…)`), or an inherited DACL — the reason
+    /// [`Domain::store`] refuses it. `None` for a keyring key, a key file only
+    /// its owner can reach, one that cannot be read, and on every other
+    /// platform, where the refusal is the file's mode.
+    #[must_use]
+    pub fn key_file_exposure(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            if matches!(self.declaration.key, DomainKeyDeclaration::Keyring { .. }) {
+                return None;
+            }
+            owner_only::key_exposure(&self.key_path().ok()?)
+                .ok()
+                .flatten()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
     /// Record that `reader` was refused `reference` because it is outside
     /// this domain. Neither the key nor the store is opened: the entry is
     /// the audit log's alone.
@@ -524,6 +639,10 @@ impl Domain {
                     if metadata.permissions().mode() & 0o777 != 0o600 {
                         return Err(DomainError::Key);
                     }
+                }
+                #[cfg(windows)]
+                if !matches!(owner_only::key_exposure(&path), Ok(None)) {
+                    return Err(DomainError::Key);
                 }
                 // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
                 fs::read(path).map_err(|_| DomainError::Key)?
@@ -999,6 +1118,28 @@ mod tests {
         .unwrap();
         Domain::new("private".into(), declaration).unwrap()
     }
+    #[cfg(unix)]
+    #[test]
+    fn restricting_to_the_owner_makes_a_loose_key_open_the_store() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = ScratchDir::new("restrict-to-owner").unwrap();
+        let domain = domain(&scratch);
+        domain.init().unwrap();
+        let key = scratch.join("key");
+        let dir = scratch.join("dir");
+        fs::create_dir(&dir).unwrap();
+        for path in [&key, &dir] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(matches!(domain.store(), Err(DomainError::Key)));
+        // Unix names no grantee: the refusal is the file's mode.
+        assert_eq!(domain.key_file_exposure(), None);
+        restrict_to_owner(&key).unwrap();
+        restrict_to_owner(&dir).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&key), mode(&dir)), (0o600, 0o700));
+        assert!(domain.store().is_ok());
+    }
     /// A refusal is the audit log's alone: it needs no key, records who was
     /// refused, and is never written for another domain's reference.
     #[test]
@@ -1083,34 +1224,59 @@ mod tests {
         .is_ok());
     }
 
-    #[cfg(unix)]
+    /// Link `link` to the directory `target` (on Windows a directory
+    /// symbolic link, which an account makes only holding the privilege, as
+    /// the GitHub-hosted runners' administrator does).
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    }
+
+    /// Remove a link [`link_dir`] made: Windows removes a directory link as
+    /// the directory it stands for, Unix as a file.
+    fn unlink_dir(link: &Path) {
+        #[cfg(unix)]
+        fs::remove_file(link).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(link).unwrap();
+    }
+
+    /// Link `link` to the file `target`.
+    fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        return std::os::windows::fs::symlink_file(target, link);
+    }
+
     #[test]
     fn store_and_live_area_refuse_link_redirection_and_nonregular_keys() {
-        use std::os::unix::fs::symlink;
         let scratch = ScratchDir::new("domain-link-boundaries").unwrap();
         let domain = domain(&scratch);
         domain.init().unwrap();
         let outside = scratch.join("outside");
         fs::create_dir(&outside).unwrap();
-        symlink(&outside, domain.root().join("history")).unwrap();
+        link_dir(&outside, &domain.root().join("history"));
         assert!(domain.store().is_err());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-        fs::remove_file(domain.root().join("history")).unwrap();
+        unlink_dir(&domain.root().join("history"));
         let store = domain.store().unwrap();
         let reference = store.put("session", "id", b"private-content").unwrap();
         assert_eq!(
             store.get(&reference, "validated-reader").unwrap(),
             b"private-content"
         );
-        symlink(&outside, domain.root().join("live")).unwrap();
+        link_dir(&outside, &domain.root().join("live"));
         fs::create_dir(outside.join("inherited")).unwrap();
         assert!(domain.live_at(&outside.join("inherited")).is_err());
         assert!(domain.open_live("turn").is_err());
-        fs::remove_file(domain.root().join("live")).unwrap();
+        unlink_dir(&domain.root().join("live"));
         let live = domain.open_live("turn").unwrap();
-        symlink(&outside, live.path().join("harness")).unwrap();
+        link_dir(&outside, &live.path().join("harness"));
         assert!(live.harness_dir("claude-code-api-key").is_err());
-        fs::remove_file(live.path().join("harness")).unwrap();
+        unlink_dir(&live.path().join("harness"));
         assert!(live.harness_dir("claude-code-api-key").is_ok());
         live.close().unwrap();
         fs::remove_file(scratch.join("key")).unwrap();
@@ -1240,11 +1406,8 @@ mod tests {
         assert!(live.harness_dir("../escape").is_err());
         assert!(domain.open_live("../escape").is_err());
         fs::write(live.tmp().join("native.jsonl"), "native-output-canary").unwrap();
-        #[cfg(unix)]
-        {
-            fs::write(scratch.join("outside"), "linked-content-canary").unwrap();
-            std::os::unix::fs::symlink(scratch.join("outside"), live.tmp().join("linked")).unwrap();
-        }
+        fs::write(scratch.join("outside"), "linked-content-canary").unwrap();
+        symlink(&scratch.join("outside"), &live.tmp().join("linked")).unwrap();
         assert!(domain
             .seal_live(&live, &"other:history/session".parse().unwrap())
             .is_err());
@@ -1271,10 +1434,8 @@ mod tests {
         live.close().unwrap();
         assert!(!path.exists());
     }
-    #[cfg(unix)]
     #[test]
     fn storage_files_and_ledger_reject_links_and_malformed_entries() {
-        use std::os::unix::fs::symlink;
         let scratch = ScratchDir::new("domain-storage-links").unwrap();
         let domain = domain(&scratch);
         domain.init().unwrap();

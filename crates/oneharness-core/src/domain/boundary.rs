@@ -46,16 +46,42 @@ pub enum PathCase {
     Exact,
     /// In any letter case, as a case-insensitive filesystem names a path.
     Insensitive,
+    /// In any letter case and with `\` and `/` alike, any run of them one
+    /// separator, as Windows names a path: `C:\Users\x\phi`, `c:/users/x/phi`
+    /// and `C:\\Users\\x\\phi` are one path.
+    Windows,
 }
 
 /// How this platform's filesystems name a path by default: case-insensitively
-/// on APFS (macOS) and NTFS (Windows), so that `/D/PHI` reaches `/d/phi`, and
-/// exactly on Linux. A compile-time fact about the build, never a probe.
-pub const PLATFORM_PATH_CASE: PathCase = if cfg!(any(target_os = "macos", windows)) {
+/// on APFS (macOS), so that `/D/PHI` reaches `/d/phi`; case- and
+/// separator-insensitively on NTFS (Windows); and exactly on Linux. A
+/// compile-time fact about the build, never a probe.
+pub const PLATFORM_PATH_CASE: PathCase = if cfg!(windows) {
+    PathCase::Windows
+} else if cfg!(target_os = "macos") {
     PathCase::Insensitive
 } else {
     PathCase::Exact
 };
+
+/// `text` as `case` compares it: unchanged when exact, lower-cased when
+/// insensitive, and on Windows also with every run of `\` and `/` one `/`.
+fn folded(text: &str, case: PathCase) -> std::borrow::Cow<'_, str> {
+    match case {
+        PathCase::Exact => std::borrow::Cow::Borrowed(text),
+        PathCase::Insensitive => std::borrow::Cow::Owned(text.to_lowercase()),
+        PathCase::Windows => {
+            let mut out = String::with_capacity(text.len());
+            for c in text.chars().flat_map(char::to_lowercase) {
+                let c = if c == '\\' { '/' } else { c };
+                if !(c == '/' && out.ends_with('/')) {
+                    out.push(c);
+                }
+            }
+            std::borrow::Cow::Owned(out)
+        }
+    }
+}
 
 /// One spelling of a guarded path: never empty, and free of control
 /// characters, so it is something a tool input can name and a rule can quote.
@@ -455,7 +481,6 @@ pub fn denies_matching(
     own: Option<&DomainName>,
     case: PathCase,
 ) -> bool {
-    let fold = case == PathCase::Insensitive;
     let mut texts = Vec::new();
     strings(tool_input, &mut texts);
     let service = |domain: &'_ Guarded| domain.keyring_service.clone();
@@ -464,17 +489,13 @@ pub fn denies_matching(
         .find(|domain| Some(&domain.name) == own)
         .and_then(service);
     texts.into_iter().any(|text| {
-        let folded = fold.then(|| text.to_lowercase());
-        let matched = folded.as_deref().unwrap_or(text);
+        let matched = folded(text, case);
+        let matched = matched.as_ref();
         let path = others(domains, own)
             .flat_map(|domain| &domain.paths)
             .any(|path| {
-                if fold {
-                    GuardedPath::new(&path.as_str().to_lowercase())
-                        .is_some_and(|path| names_path(matched, &path))
-                } else {
-                    names_path(text, path)
-                }
+                GuardedPath::new(&folded(path.as_str(), case))
+                    .is_some_and(|path| names_path(matched, &path))
             });
         let own_lookup = own_service
             .as_ref()
@@ -1077,12 +1098,65 @@ mod tests {
         }
         assert_eq!(
             PLATFORM_PATH_CASE,
-            if cfg!(any(target_os = "macos", windows)) {
+            if cfg!(windows) {
+                PathCase::Windows
+            } else if cfg!(target_os = "macos") {
                 PathCase::Insensitive
             } else {
                 PathCase::Exact
             }
         );
+    }
+
+    /// Windows names one path in any letter case, with either separator and
+    /// any run of them, and from the home in each of its shells' spellings
+    /// (which the `io` layer adds to a domain's paths): every one reaches
+    /// the guarded path, and a sibling whose name extends it does not.
+    #[test]
+    fn a_windows_path_is_named_in_any_case_separator_and_home_spelling() {
+        let domains = vec![Guarded {
+            name: name("phi"),
+            paths: paths(&[
+                "C:\\Users\\Pat\\phi",
+                "~/phi",
+                "$HOME/phi",
+                "%USERPROFILE%\\phi",
+                "$env:USERPROFILE\\phi",
+            ]),
+            keyring_service: None,
+        }];
+        for command in [
+            "type C:\\Users\\Pat\\phi\\history\\x",
+            "Get-Content c:/users/pat/PHI/history/x",
+            "Get-Content 'C:\\\\Users\\\\Pat\\\\phi'",
+            "Get-ChildItem C:/Users\\Pat//phi/live",
+            "type %userprofile%\\PHI\\x",
+            "Get-Content $env:UserProfile/phi/x",
+            "Get-Content ~\\phi\\x",
+            "cat $HOME/Phi/x",
+        ] {
+            assert!(
+                denies_matching(&call(command), &domains, None, PathCase::Windows),
+                "{command}"
+            );
+        }
+        for command in ["type C:\\Users\\Pat\\phi-2\\x", "dir C:\\Users\\Pat"] {
+            assert!(
+                !denies_matching(&call(command), &domains, None, PathCase::Windows),
+                "{command}"
+            );
+        }
+        // A separator is a separator only on Windows.
+        assert!(!denies_matching(
+            &call("type C:\\Users\\Pat\\phi"),
+            &[Guarded {
+                name: name("phi"),
+                paths: paths(&["C:/Users/Pat/phi"]),
+                keyring_service: None,
+            }],
+            None,
+            PathCase::Insensitive
+        ));
     }
 
     #[test]

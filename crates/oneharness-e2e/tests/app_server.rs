@@ -131,22 +131,35 @@ struct Pool {
 impl Drop for Pool {
     fn drop(&mut self) {
         // Every server a dispatch here started stops on its own once its
-        // linger passes; a journey that failed half way gets them stopped.
+        // linger passes, and its sweeper exits once the entry names no server;
+        // a journey that failed half way gets them stopped. The processes are
+        // read before the wait too: a sweeper deletes its `sweeper.json` on the
+        // way out, and one still running then — or past the wait — would
+        // recreate its entry (`EntryLock::acquire`) under the scratch
+        // directory as it is removed, leaving it behind.
+        let before = self.recorded_processes();
         let servers = self.servers_dir();
         let deadline = Instant::now() + Duration::from_secs(15);
         let live = || {
             std::fs::read_dir(&servers)
                 .map(|entries| {
-                    entries
-                        .flatten()
-                        .any(|e| e.path().join("server.json").is_file())
+                    entries.flatten().any(|e| {
+                        e.path().join("server.json").is_file()
+                            || std::fs::read_to_string(e.path().join("sweeper.json"))
+                                .ok()
+                                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                                .and_then(|record| recorded_process(&record))
+                                .is_some_and(|sweeper| sweeper.is_live())
+                    })
                 })
                 .unwrap_or(false)
         };
         while live() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
-        self.stop_recorded();
+        let mut recorded = before;
+        recorded.extend(self.recorded_processes());
+        stop_recorded(&recorded);
     }
 }
 

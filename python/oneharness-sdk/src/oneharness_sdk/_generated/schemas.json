@@ -2181,7 +2181,7 @@
           },
           {
             "const": "error",
-            "description": "The check gave no answer: it timed out or could not be started.",
+            "description": "The check gave no answer: it timed out, could not be started, or\nended abnormally (a signal on Unix, an NTSTATUS error on Windows).",
             "type": "string"
           }
         ]

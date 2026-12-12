@@ -403,7 +403,7 @@ class ExportVerdict(_ExportVerdictOptional):
     verdict: ExportVerdictExportOutcome
 
 
-DomainAuditRecordAuditOutcome = Union[Literal["read"], Literal["refused"]]
+DomainAuditRecordAuditOutcome = Union[Literal["permitted"], Literal["refused"]]
 
 
 class _DomainAuditRecordOptional(TypedDict, total=False):

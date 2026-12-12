@@ -3,7 +3,7 @@
 /**
  * What became of an audited read.
  */
-export type AuditOutcome = "read" | "refused";
+export type AuditOutcome = "permitted" | "refused";
 export type DomainAudit = AuditRecord[];
 
 /**

@@ -1581,8 +1581,8 @@
         "description": "What became of an audited read.",
         "oneOf": [
           {
-            "const": "read",
-            "description": "The store was opened and the entry decrypted.",
+            "const": "permitted",
+            "description": "The reader was inside the domain, so the read was let through. The\nentry is written before the store is opened (an unaudited read is\nnever made), so it records the permission, not that decryption then\nsucceeded: a missing key or a failed authentication follows it.",
             "type": "string"
           },
           {
@@ -1647,7 +1647,9 @@
             "description": "The `oneharness run --session` name the reader ran under\n(`ONEHARNESS_SESSION`), when it had one.",
             "maxLength": 128,
             "minLength": 1,
-            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+            },
             "type": [
               "string",
               "null"

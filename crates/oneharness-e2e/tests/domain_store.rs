@@ -93,6 +93,125 @@ fn sealed_history_honors_no_config_and_recovers_through_discovery() {
     assert!(String::from_utf8_lossy(&shown.stdout).contains("synthetic-no-config-canary"));
     assert_eq!(audits(), 1);
 }
+/// A domain `hidden` initialized under a fresh scratch directory, holding one
+/// sealed record `session` with a synthetic canary; returns the scratch, the
+/// domain root and the config path.
+fn initialized_domain(tag: &str) -> (ScratchDir, PathBuf, PathBuf) {
+    let scratch = ScratchDir::new(tag).unwrap();
+    let root = scratch.join("private");
+    let config_path = scratch.join("oneharness.toml");
+    let config = format!(
+        "[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        root.to_string_lossy(),
+        root.join("key").to_string_lossy()
+    );
+    std::fs::write(&config_path, &config).unwrap();
+    assert!(cli(&config_path, &["domain", "init", "hidden"])
+        .status
+        .success());
+    let parsed: oneharness_core::domain::config::FileConfig = toml::from_str(&config).unwrap();
+    Domain::new("hidden".into(), parsed.domains["hidden"].clone())
+        .unwrap()
+        .store()
+        .unwrap()
+        .put(
+            "history",
+            "session",
+            b"{\"content\":\"attribution-canary\"}\n",
+        )
+        .unwrap();
+    (scratch, root, config_path)
+}
+/// `history show --domain hidden session` with `env` as the reader's own
+/// attribution variables (and no others).
+fn read_as(config: &Path, env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(binary());
+    command
+        .args([
+            "history", "show", "--domain", "hidden", "session", "--config",
+        ])
+        .arg(config)
+        .env_remove("ONEHARNESS_NO_CONFIG")
+        .env_remove("ONEHARNESS_DOMAIN")
+        .env_remove("ONEHARNESS_SESSION")
+        .env_remove("ONEHARNESS_RUN_ID");
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().unwrap()
+}
+#[test]
+fn malformed_attribution_is_recorded_as_none_and_never_grants_membership() {
+    // A membership, session or run id outside its grammar attributes nothing:
+    // the audit entry omits it, and a malformed membership is inside no
+    // domain — not even the one it nearly names.
+    let (_scratch, root, config) = initialized_domain("domain-cli-attribution");
+    let refused = read_as(
+        &config,
+        &[
+            ("ONEHARNESS_DOMAIN", "Hidden"),
+            ("ONEHARNESS_SESSION", ""),
+            ("ONEHARNESS_RUN_ID", "run-1"),
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty());
+    let permitted = read_as(
+        &config,
+        &[
+            ("ONEHARNESS_DOMAIN", "hidden"),
+            ("ONEHARNESS_SESSION", "a\u{7}b"),
+            ("ONEHARNESS_RUN_ID", "0198f0d0"),
+        ],
+    );
+    assert!(permitted.status.success(), "{permitted:?}");
+    assert!(String::from_utf8_lossy(&permitted.stdout).contains("attribution-canary"));
+    let entries: Vec<serde_json::Value> = std::fs::read_to_string(root.join("audit.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            for volatile in ["at", "pid"] {
+                entry.as_object_mut().unwrap().remove(volatile);
+            }
+            entry
+        })
+        .collect();
+    let entry = |outcome: &str| {
+        serde_json::json!({
+            "reader": "oneharness history show",
+            "ref": "hidden:history/session",
+            "outcome": outcome,
+        })
+    };
+    let mut inside = entry("permitted");
+    inside["membership"] = "hidden".into();
+    assert_eq!(entries, [entry("refused"), inside]);
+}
+#[test]
+fn a_refusal_that_cannot_be_audited_is_still_refused_and_says_so() {
+    // The refusal does not depend on its audit entry: with the audit log
+    // unwritable it still refuses (exit 2, nothing decrypted), and its
+    // warning names neither the domain's root nor any of its content.
+    let (scratch, root, config) = initialized_domain("domain-cli-unaudited");
+    let audit = root.join("audit.jsonl");
+    let _ = std::fs::remove_file(&audit);
+    std::fs::create_dir(&audit).unwrap();
+    let refused = read_as(&config, &[]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("the refused read could not be audited"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("decrypts only from inside the domain"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("attribution-canary"), "{stderr}");
+    assert!(!stderr.contains(&*scratch.to_string_lossy()), "{stderr}");
+}
 #[test]
 fn domain_initialization_decryption_and_audited_wrong_key() {
     let scratch = ScratchDir::new("domain-cli-store").unwrap();
@@ -154,6 +273,10 @@ fn domain_initialization_decryption_and_audited_wrong_key() {
     assert!(entries
         .iter()
         .all(|entry| entry["reader"] == "oneharness history show"));
+    // Both reads were let through from inside the domain, so both record
+    // `permitted`: the entry is written before the store is opened, and the
+    // wrong key's failed decryption does not change what it says.
+    assert!(entries.iter().all(|entry| entry["outcome"] == "permitted"));
     let human = cli(&config_path, &["domain", "audit", "hidden"]);
     assert!(human.status.success());
     assert_eq!(

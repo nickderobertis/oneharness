@@ -178,7 +178,7 @@ export const AppServerReportSchema: z.ZodType<AppServerReport> = z.looseObject({
     .refine((value) => value !== undefined, { message: "Required" }),
 });
 
-export const AuditOutcomeSchema: z.ZodType<AuditOutcome> = z.union([z.literal("read"), z.literal("refused")]);
+export const AuditOutcomeSchema: z.ZodType<AuditOutcome> = z.union([z.literal("permitted"), z.literal("refused")]);
 
 export const AuditRecordSchema: z.ZodType<AuditRecord> = z.strictObject({
   at: z
@@ -213,8 +213,10 @@ export const AuditRecordSchema: z.ZodType<AuditRecord> = z.strictObject({
       z
         .string()
         .min(1)
-        .regex(new RegExp("^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "u"))
-        .refine((value) => [...value].length <= 128, { message: "Too long: expected at most 128 characters" }),
+        .refine((value) => [...value].length <= 128, { message: "Too long: expected at most 128 characters" })
+        .refine((value) => !new RegExp("[\\u0000-\\u001f\\u007f-\\u009f]", "u").test(value), {
+          message: "Invalid string: must not contain [\\u0000-\\u001f\\u007f-\\u009f]",
+        }),
       z.null(),
     ])
     .optional(),

@@ -188,11 +188,17 @@ cleared_domains = ["hidden"]
     // the run was not given.
     let env: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&harness_env).unwrap()).unwrap();
+    // Only the attribution variables reach a message, never the rest of the
+    // inherited environment.
+    let handed = (env.get("ONEHARNESS_RUN_ID"), env.get("ONEHARNESS_SESSION"));
     assert!(
-        ids.contains(&env["ONEHARNESS_RUN_ID"].as_str().unwrap().to_owned()),
-        "{env}"
+        handed
+            .0
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| ids.iter().any(|known| known == id)),
+        "{handed:?}"
     );
-    assert!(env.get("ONEHARNESS_SESSION").is_none(), "{env}");
+    assert!(handed.1.is_none(), "{handed:?}");
     let read = |id: &str| {
         let mut command = cli();
         command
@@ -306,10 +312,10 @@ cleared_domains = ["hidden"]
     assert_eq!(
         entries,
         [
-            entry("read", true, false),
+            entry("permitted", true, false),
             entry("refused", false, false),
             entry("refused", false, true),
-            entry("read", true, true),
+            entry("permitted", true, true),
         ]
     );
 }

@@ -25870,9 +25870,9 @@
         "description": "What became of an audited read.",
         "oneOf": [
           {
-            "description": "The store was opened and the entry decrypted.",
+            "description": "The reader was inside the domain, so the read was let through. The\nentry is written before the store is opened (an unaudited read is\nnever made), so it records the permission, not that decryption then\nsucceeded: a missing key or a failed authentication follows it.",
             "type": "string",
-            "const": "read"
+            "const": "permitted"
           },
           {
             "description": "The reader was outside the domain: no key was opened and nothing\nwas decrypted.",
@@ -25940,7 +25940,9 @@
             ],
             "maxLength": 128,
             "minLength": 1,
-            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]"
+            }
           }
         },
         "additionalProperties": false,

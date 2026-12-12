@@ -578,8 +578,11 @@ pub struct AuditRecord {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum AuditOutcome {
-    /// The store was opened and the entry decrypted.
-    Read,
+    /// The reader was inside the domain, so the read was let through. The
+    /// entry is written before the store is opened (an unaudited read is
+    /// never made), so it records the permission, not that decryption then
+    /// succeeded: a missing key or a failed authentication follows it.
+    Permitted,
     /// The reader was outside the domain: no key was opened and nothing
     /// was decrypted.
     Refused,
@@ -633,7 +636,10 @@ impl schemars::JsonSchema for AuditSession {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            // A forbidden-character search, not an anchored whole-string
+            // match: `$` matches before a final newline in Python's `re`, so
+            // an anchored pattern would let "name\n" through there.
+            "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]" }
         })
     }
 }
@@ -931,7 +937,7 @@ impl DomainStore {
     pub fn get_as(&self, reference: &SealedRef, reader: &AuditReader) -> Result<Vec<u8>> {
         let path = self.path(reference)?;
         self.domain
-            .append_audit(reference, reader, AuditOutcome::Read)?;
+            .append_audit(reference, reader, AuditOutcome::Permitted)?;
         owned_file(&self.domain.root, &path)?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let records = fs::File::open(path)

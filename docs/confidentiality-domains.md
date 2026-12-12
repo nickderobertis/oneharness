@@ -172,7 +172,10 @@ wrong key cannot decrypt.
 
 - `reader`: the verb that read (`oneharness history show`, `oneharness
   history record`, `oneharness domain export`, or a library caller's label);
-- `outcome`: `read`, or `refused` for a reader outside the domain (below);
+- `outcome`: `permitted` for a reader inside the domain, or `refused` for one
+  outside it (below). The entry is written before the store is opened, so
+  `permitted` records that the read was let through, not that it then
+  decrypted: a missing key or a wrong one still follows it;
 - `membership`: the domain the reading process was inside, from its
   `ONEHARNESS_DOMAIN`. Absent on a record that carries `outcome`, the reader
   was outside every domain; a record without `outcome` predates attribution;

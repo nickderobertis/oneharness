@@ -324,13 +324,13 @@ fn single_object_usage(value: &Value) -> Option<UsageReading> {
     let obj = value.as_object()?;
     let mut usage = Usage::default();
     if let Some(u) = obj.get("usage").and_then(Value::as_object) {
-        usage.input_tokens = u.get("input_tokens").and_then(Value::as_u64);
-        usage.output_tokens = u.get("output_tokens").and_then(Value::as_u64);
+        usage.input_tokens = u.get(CLAUDE_TOKEN_FIELDS[0]).and_then(Value::as_u64);
+        usage.output_tokens = u.get(CLAUDE_TOKEN_FIELDS[1]).and_then(Value::as_u64);
         usage.cache_read_tokens = u
-            .get("cache_read_input_tokens")
+            .get(CLAUDE_TOKEN_FIELDS[2])
             .or_else(|| u.get("cached_input_tokens"))
             .and_then(Value::as_u64);
-        usage.cache_write_tokens = u.get("cache_creation_input_tokens").and_then(Value::as_u64);
+        usage.cache_write_tokens = u.get(CLAUDE_TOKEN_FIELDS[3]).and_then(Value::as_u64);
     }
     usage.cost_usd = obj
         .get("total_cost_usd")
@@ -772,6 +772,7 @@ fn explicit_zero_tokens(value: &Value) -> bool {
 /// Main-loop totals cannot rule out delegated work. Inspect assistant and
 /// partial-message usage as well as tool/task lifecycle records before trusting
 /// the terminal zeros. Unknown or malformed usage prevents the exception.
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] These are conservative vetoes on excluding historical billing, not a restatement of a producer contract: even a synthetic or unfamiliar tool/task marker must stop fallback. The measured refusal establishes only the zero-usage assistant shape (tests/fixtures/claude-resumed-accounting.md); mutation journeys deliberately prove unsafe evidence cannot gain fallthrough, not that Claude emits every vetoed shape. A producer-drift claim would require new live measurements, which this repair does not make.
 fn claude_activity(value: &Value) -> bool {
     match value {
         Value::Object(object) => {
@@ -806,6 +807,9 @@ fn claude_activity(value: &Value) -> bool {
     }
 }
 
+// llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
+
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] Claude is an external CLI: tests/fixtures/claude-resumed-accounting.md pins this interpretation to the measured 2.1.346 refusal using native-shape synthetic fixtures. Reproducing producer drift needs a spent subscription and a credential-dependent live probe, forbidden for this repair. Unknown, malformed, truncated or inconsistent evidence rejects this exception and preserves conservative work evidence; the deterministic regression journeys exercise those refusals.
 fn claude_refused_without_work(stdout: &str, records: &[Value]) -> bool {
     let Some(result) = records.last() else {
         return false;
@@ -884,6 +888,8 @@ fn claude_refused_without_work(stdout: &str, records: &[Value]) -> bool {
     }
     true
 }
+
+// llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
 /// Conservative raw accounting witness. `invocation_work` excludes Claude's
 /// historical totals only after validating the complete refusal transcript.

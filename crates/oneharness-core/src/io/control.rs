@@ -4979,8 +4979,26 @@ mod sealed_interrupt_tests {
                     stream
                         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                         .unwrap();
-                    let mut request = [0; 8192];
-                    assert!(stream.read(&mut request).unwrap() > 0);
+                    // Closing with unread request bytes can reset the peer on
+                    // macOS, discarding the response before the client sees it.
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        assert!(head.len() < 8192, "request headers exceeded fixture bound");
+                        let mut byte = [0];
+                        stream.read_exact(&mut byte).unwrap();
+                        head.push(byte[0]);
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|value| value.trim().parse().unwrap())
+                        })
+                        .expect("the HTTP client sends Content-Length");
+                    assert!(length <= 8192, "request body exceeded fixture bound");
+                    stream.read_exact(&mut vec![0; length]).unwrap();
                     write!(stream, "HTTP/1.1 {code} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
                 }
             });

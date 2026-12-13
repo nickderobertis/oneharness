@@ -848,6 +848,19 @@ fn put_refuses_an_unreadable_key_or_stdin_and_a_store_it_cannot_place_and_change
     assert!(files.join("terms.yaml").is_dir());
     std::fs::remove_dir(files.join("terms.yaml")).unwrap();
 
+    // A file where the store's history directory goes: the store does not
+    // open, and nothing is stored.
+    let history = world.root().join("history");
+    std::fs::remove_dir_all(&history).unwrap();
+    std::fs::write(&history, "not a directory").unwrap();
+    refused(
+        &world.put("terms.yaml", "-", CANARY.as_bytes()),
+        &world,
+        "history",
+    );
+    assert!(world.stored().is_empty());
+    std::fs::remove_file(&history).unwrap();
+
     // A file where the store's files directory goes: no lock, nothing stored.
     std::fs::remove_dir_all(&files).unwrap();
     std::fs::write(&files, "not a directory").unwrap();

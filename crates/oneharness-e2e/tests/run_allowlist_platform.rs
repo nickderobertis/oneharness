@@ -1,9 +1,11 @@
 //! The run-level allowlist where it is withheld, on every platform: each
-//! harness that withholds it on this host — every harness but Codex on
-//! Windows, where no test against a real CLI proves the grant; the six with
-//! no proven mechanism on Linux and macOS — runs exactly as it does with no run-level
-//! allowlist, writes nothing, and says so in its report; `oneharness list`
-//! reports the same. Codex's grant on Windows has its own journey below.
+//! harness that withholds it from an unsealed run on this host — every
+//! harness off Linux and macOS, where no test against a real CLI proves an
+//! unsealed grant; the six with no proven mechanism on Linux and macOS — runs
+//! exactly as it does with no run-level allowlist, writes nothing, and says so
+//! in its report; `oneharness list` reports the same. A sealed Codex run's
+//! grant on Windows is its domain guard's, proven against the real Codex by
+//! `skill_isolation.rs` and on the arguments by `domain_exec_portable.rs`.
 //!
 //! Not platform-gated, unlike `run_allowlist.rs`: this is the journey the
 //! macOS and windows-latest legs run, so their CI exercises what a run does
@@ -43,16 +45,14 @@ const HARNESSES: [&str; 8] = [
     "cursor",
 ];
 
-/// The harnesses that withhold the run-level allowlist on this host.
+/// The harnesses that withhold the run-level allowlist from an unsealed run
+/// on this host.
 fn withholding() -> Vec<&'static str> {
     HARNESSES
         .into_iter()
         .filter(|id| {
-            if cfg!(any(target_os = "linux", target_os = "macos")) {
-                !matches!(*id, "claude-code" | "codex")
-            } else {
-                !(cfg!(windows) && *id == "codex")
-            }
+            !(cfg!(any(target_os = "linux", target_os = "macos"))
+                && matches!(*id, "claude-code" | "codex"))
         })
         .collect()
 }
@@ -278,9 +278,10 @@ fn a_withheld_run_level_allowlist_changes_nothing_a_run_spawns_or_writes_and_say
         if let Some(platform) = withheld_platform() {
             assert!(message.contains(&format!("on {platform}")), "{message}");
             // Where the grant is proven, as `grant::platform_withheld_reason`
-            // names it: on Windows, Codex's grant is the one exception.
+            // names it: on Windows, a sealed Codex run's grant is the one
+            // exception.
             let proven = if cfg!(windows) {
-                "proven on Linux and macOS, and for Codex on Windows"
+                "proven on Linux and macOS, and for sealed Codex on Windows"
             } else {
                 "proven on Linux and macOS only"
             };
@@ -345,91 +346,4 @@ fn a_rule_that_cannot_be_granted_is_refused_before_spawn_wherever_it_is_withheld
             assert!(!argv.exists(), "{harness}: the harness was spawned");
         }
     }
-}
-
-/// On Windows the one harness that applies the grant, Codex, applies it to an
-/// unsealed run with no domain declared: the turn runs on a per-run overlay
-/// of its home whose rules file allows the granted executable beside the
-/// home's own rules, reports nothing withheld, and leaves the real home and
-/// no overlay behind.
-#[cfg(windows)]
-#[test]
-fn an_unsealed_codex_grant_with_no_domain_runs_on_an_overlay_holding_its_rules() {
-    let world = World::new("codex-grant");
-    let config = world.path("oneharness.toml");
-    std::fs::write(
-        &config,
-        format!("allowed_tools = [\"Bash({})\"]\n", granted()),
-    )
-    .unwrap();
-    let codex_home = || -> Vec<_> {
-        let home = world.path("codex-home");
-        world
-            .files()
-            .into_iter()
-            .filter(|(path, _)| path.starts_with(&home))
-            .collect()
-    };
-    let before = codex_home();
-    assert!(!before.is_empty());
-    let (argv, snapshot) = (world.path("out/argv"), world.path("out/home.jsonl"));
-    let bin = format!(
-        "codex={}",
-        // llmlint: ignore[e2e_not_mocked] As `World::run`'s seam: the deterministic gate cannot run the paid, authenticated Codex, so only its process is replaced; the overlay, its rules file and the real home it is built over are real, and `just skill-isolation` proves the grant against the real Codex on Windows.
-        workspace_bin("oneharness-mock-harness").display()
-    );
-    let project = world.path("project").display().to_string();
-    let output = world
-        .command(
-            &[
-                "run",
-                "--harness",
-                "codex",
-                "--mode",
-                mode("codex"),
-                "--prompt",
-                "p",
-                "--cwd",
-                &project,
-                "--bin",
-                &bin,
-            ],
-            &config,
-        )
-        // Windows' per-user state directory, where a run overlay is made.
-        .env("LOCALAPPDATA", world.path("state"))
-        .env("MOCK_ARGV_FILE", &argv)
-        .env("MOCK_HOME_SNAPSHOT", &snapshot)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let spawn = Spawn {
-        report,
-        argv: std::fs::read_to_string(&argv).unwrap(),
-        env: serde_json::Map::new(),
-        stdin: String::new(),
-    };
-    assert!(allowlist_diagnostics(&spawn).is_empty(), "{}", spawn.report);
-    // No domain is declared, so no guard rides the turn.
-    assert!(!spawn.argv.contains("domain guard"), "{}", spawn.argv);
-    let home: Value = std::fs::read_to_string(&snapshot)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .find(|taken| taken["home"].as_str().unwrap().contains("run-overlay"))
-        .expect("a granted turn runs on a run overlay");
-    let rules = &home["entries"]["rules"]["dir"];
-    let run_rules = rules["oneharness-run.rules"]["file"].as_str().unwrap();
-    assert!(
-        run_rules.contains("grant-tool") && run_rules.contains("decision=\"allow\""),
-        "{run_rules}"
-    );
-    assert!(rules.get("user.rules").is_some(), "{home}");
-    // The real home is as it was, and the overlay went with the run.
-    assert_eq!(codex_home(), before);
-    assert_eq!(
-        std::fs::read_dir(world.path("state/oneharness/run-overlays")).map_or(0, Iterator::count),
-        0
-    );
 }

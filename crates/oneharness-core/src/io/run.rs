@@ -7176,7 +7176,8 @@ fn plan_unit_grant(
             refusal,
         }
     })?;
-    let platform_reason = grant::platform_withheld_reason_for(spec.id);
+    let platform_reason =
+        grant::platform_withheld_reason_for(spec.id, policy == GrantPolicy::Sealed);
     let planned = grant::plan(spec.id, &resolved, platform_reason.as_deref());
     // A sealed run applies its allowlist or does not run: a withheld grant is
     // refused, and a Codex grant is the guard's to enforce, never a rules file

@@ -41,7 +41,7 @@ pub enum ExecError {
     Allowlist,
     /// The harness session would carry a run-level allowlist that `run`
     /// withholds for the same sealed harness on this platform (every harness
-    /// but Codex on Windows, and a harness with no proven per-run mechanism
+    /// but sealed Codex on Windows, and a harness with no proven per-run mechanism
     /// everywhere),
     /// so nothing was started: the message names the harness, the withheld
     /// rules and the reason.
@@ -249,7 +249,7 @@ impl Domain {
         .map_err(|_| ExecError::Allowlist)?;
         // The session applies the allowlist exactly where `run` would for
         // the same harness, and, being sealed, refuses where `run` refuses.
-        let platform = crate::domain::grant::platform_withheld_reason_for(base);
+        let platform = crate::domain::grant::platform_withheld_reason_for(base, true);
         if let crate::domain::grant::GrantPlan::Withheld(diagnostic) =
             crate::domain::grant::plan(base, &resolved, platform.as_deref())
         {

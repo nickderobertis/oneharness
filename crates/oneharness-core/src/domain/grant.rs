@@ -570,7 +570,7 @@ pub fn platform_withheld_reason() -> Option<String> {
          CLI proves it applies to this run alone and nothing wider; it is proven on \
          {PROVEN_PLATFORM}{}",
         if cfg!(windows) {
-            ", and for Codex on Windows"
+            ", and for sealed Codex on Windows"
         } else {
             " only"
         }
@@ -587,16 +587,19 @@ pub fn platform_withheld_reason() -> Option<String> {
 }
 
 /// Why harness `id` (a base id) withholds the run-level allowlist on this
-/// platform, or `None` where it applies: [`platform_withheld_reason`]'s
-/// answer, but for Codex on Windows. There a sealed Codex turn's grant is its
-/// domain guard's, which reads Windows commands in their own grammar
-/// (`sandbox::CommandShell::Windows`), and an unsealed one's is the per-run
-/// overlay's rules file beside the same guard (`io::run_overlay`, junctions
-/// and hard links on Windows); the `skill-isolation` journeys prove the
-/// sealed grant against the real Codex on `check (windows-latest)`.
+/// platform for a `sealed` run or an unsealed one, or `None` where it
+/// applies: [`platform_withheld_reason`]'s answer, but for a sealed Codex run
+/// on Windows. There a sealed Codex turn's grant is its domain guard's, which
+/// reads Windows commands in their own grammar
+/// (`sandbox::CommandShell::Windows`), and the `skill-isolation` journeys
+/// prove it against the real Codex on `check (windows-latest)`. An unsealed
+/// Codex run's grant is a different mechanism, the per-run overlay's
+/// `prefix_rule` file, which no real-CLI test proves on Windows, so it is
+/// withheld there. This is the one answer `run`, `domain exec --harness` and
+/// `oneharness list` (an unsealed run's) read.
 #[must_use]
-pub fn platform_withheld_reason_for(id: &str) -> Option<String> {
-    if cfg!(windows) && id == CODEX {
+pub fn platform_withheld_reason_for(id: &str, sealed: bool) -> Option<String> {
+    if cfg!(windows) && sealed && id == CODEX {
         return None;
     }
     platform_withheld_reason()
@@ -1036,10 +1039,10 @@ mod tests {
         let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
         let p = PROVEN_PLATFORM;
         for stated in [
-            format!("**It applies on {p}, and for Codex on Windows; on Windows every other harness withholds it, and on every other platform every harness does.**"),
-            format!("| Harness | run-level `allowed_tools` ({p}, and Codex on Windows; withheld elsewhere) |"),
+            format!("**It applies on {p}, and for sealed Codex on Windows; on Windows every other run withholds it, and on every other platform every harness does.**"),
+            format!("| Harness | run-level `allowed_tools` ({p}, and sealed Codex on Windows; withheld elsewhere) |"),
             format!("`--tools` gains `Bash` ({p}; withheld elsewhere) |"),
-            format!("adds one `prefix_rule` per rule ({p}, and Windows; withheld elsewhere) |"),
+            format!("adds one `prefix_rule` per rule ({p}; withheld elsewhere) |"),
             format!("The table below is the {p} behaviour."),
         ] {
             assert!(flat.contains(&stated), "README no longer states: {stated}");
@@ -1056,7 +1059,7 @@ mod tests {
             .map(|spec| readme_name(spec.id))
             .collect();
         let named = format!(
-            "that enforce it ({} on {p}, and Codex on Windows);",
+            "that enforce it ({} on {p}, and sealed Codex on Windows);",
             enforcing.join(" and ")
         );
         assert!(flat.contains(&named), "README no longer states: {named}");
@@ -1064,15 +1067,23 @@ mod tests {
 
     #[test]
     fn a_codex_grant_applies_wherever_its_guard_is_proven() {
-        assert_eq!(platform_withheld_reason_for(CODEX), None);
+        assert_eq!(platform_withheld_reason_for(CODEX, true), None);
+        // An unsealed Codex grant is the overlay's rules file, proven on
+        // Linux and macOS alone.
         assert_eq!(
-            platform_withheld_reason_for(CLAUDE),
+            platform_withheld_reason_for(CODEX, false),
             platform_withheld_reason()
         );
-        assert_eq!(
-            platform_withheld_reason_for("opencode"),
-            platform_withheld_reason()
-        );
+        for sealed in [true, false] {
+            assert_eq!(
+                platform_withheld_reason_for(CLAUDE, sealed),
+                platform_withheld_reason()
+            );
+            assert_eq!(
+                platform_withheld_reason_for("opencode", sealed),
+                platform_withheld_reason()
+            );
+        }
     }
 
     #[test]

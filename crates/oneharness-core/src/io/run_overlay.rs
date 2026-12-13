@@ -45,9 +45,10 @@
 //! file over it, which on a hard link replaces only the overlay's entry, so
 //! the login stays where it was until the sweep returns the new file to the
 //! real home, as it returns any file Codex created or replaced. So Windows
-//! opens an overlay wherever Linux and macOS do: for an unsealed Codex run's
-//! run-level grant (`domain::grant::platform_withheld_reason_for`) and its
-//! guard beside a declared domain.
+//! opens an overlay for an unsealed Codex run's guard beside a declared
+//! domain, as Linux and macOS do; its run-level grant's rules file is
+//! withheld there (`domain::grant::platform_withheld_reason_for`), unproven
+//! against the real Codex on Windows.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};

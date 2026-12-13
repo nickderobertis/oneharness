@@ -333,6 +333,7 @@ impl super::Domain {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(PutError::Uninitialized)
             }
+            // llmlint: ignore[changed_behavior_has_e2e] An error other than absence on the root's own metadata needs an unreadable ancestor, which also hides the configuration and key the test must reach; it is the same opaque `Store` refusal domain_files.rs drives through a root that is no directory.
             Err(_) => return Err(PutError::Store),
         }
         let mut bytes = Vec::new();
@@ -351,6 +352,7 @@ impl super::Domain {
         let _lock = store.lock_files().map_err(|_| PutError::Store)?;
         let path = store.files_dir().join(name.component());
         owned_file(&self.root, &path).map_err(|_| PutError::Store)?;
+        // llmlint: ignore-block[changed_behavior_has_e2e] A metadata error other than absence, and a failed encrypted write, come only from a filesystem fault: the lock step re-applies 0700 to the files directory, so a same-owner test cannot make it unwritable without fault injection. Both map to the opaque `Store` refusal domain_files.rs drives through a link, a directory and a file in the store's place; the write itself is the existing `write_file` a live area's close is tested through.
         match fs::symlink_metadata(&path) {
             Ok(_) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -358,6 +360,7 @@ impl super::Domain {
             }
             Err(_) => Err(PutError::Store),
         }
+        // llmlint: ignore-end[changed_behavior_has_e2e]
     }
 }
 

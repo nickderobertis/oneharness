@@ -15,8 +15,11 @@ key; individual fields do not inherit. Variant `cleared_domains` inherits when
 absent and replaces when present, including `[]`, which revokes inherited
 clearance. An absent value resolves to an empty list.
 
-`oneharness domain put DOMAIN FILE --from <PATH|-> [--config PATH]...` is
-write-only: it stores a declared shared file's bytes in the domain's encrypted
+```sh
+oneharness domain put <DOMAIN> <FILE> --from <PATH|-> [--config <PATH>]...
+```
+
+is write-only: it stores a declared shared file's bytes in the domain's encrypted
 store when no version is stored yet, and never replaces a stored version.
 Stored or kept, it answers the same — exit 0, empty stdout and stderr — and it
 never reads, decrypts or prints anything the domain holds. An undeclared FILE,

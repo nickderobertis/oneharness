@@ -1835,7 +1835,7 @@ pub struct DomainExecArgs {
 }
 #[derive(Debug, Args)]
 pub struct DomainPutArgs {
-    #[arg(value_parser = domain_name_parser)]
+    #[arg(value_name = "DOMAIN", value_parser = domain_name_parser)]
     pub name: DomainName,
     /// The shared file's name, one the domain's `files` declares.
     #[arg(value_name = "FILE")]

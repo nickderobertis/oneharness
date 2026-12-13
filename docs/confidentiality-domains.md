@@ -489,10 +489,14 @@ else — removing the area all the same. `CloseOutcome` carries only the names s
 `domain exec` prints on stderr (`domain files sealed: …`, `domain files
 conflicted: …`). No plaintext of a file remains outside an open live area.
 
-**Putting a file in from outside.** `oneharness domain put DOMAIN FILE --from
-<PATH|-> [--config PATH]...` is write-only: it stores the bytes of `--from` (a
-path, or `-` for standard input) verbatim as FILE, which must be a name the
-domain's `files` declares, encrypted as a new version exactly as a close seals
+**Putting a file in from outside.**
+
+```sh
+oneharness domain put <DOMAIN> <FILE> --from <PATH|-> [--config <PATH>]...
+```
+
+is write-only: it stores the bytes of `--from` (a path, or `-` for standard
+input) verbatim as FILE, which must be a name the domain's `files` declares, encrypted as a new version exactly as a close seals
 one, so every reader of the store reads it. Under the store's files lock it
 checks only whether `<root>/files/FILE` exists, never opening it. When a
 version is already stored, it writes nothing and keeps that version; it never

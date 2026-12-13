@@ -878,25 +878,40 @@ allowed_tools = ["Bash(git log:*)"]  # what `sync` writes; never applied to a ru
   "allowed_tools"`, naming the harness and the withheld rules). `oneharness
   list` reports `supports_run_allowed_tools` per harness, for the platform it
   runs on.
-- **It applies on Linux and macOS only; on Windows and every other platform
-  every harness withholds it.** The real Claude Code and Codex CLIs are driven
-  under a grant on both, against a local scripted model, by the
-  `oneharness-e2e` project's `skill-isolation` journeys, which `check
-  (ubuntu-latest)` and `check (macos-latest)` run: a granted executable runs, an
-  ungranted one is denied and the turn goes on, through `run` and `domain exec
-  --harness` alike (beside `just live-run-allowlist`, the live-control suite's
-  run-overlay phase and `spike-command-grant` on Linux). None has run on
-  Windows. So a run there with a run-level allowlist runs exactly as it would
-  with none — same argv, environment and files — and its report carries the
-  withheld diagnostic, naming the harness and the platform; `oneharness list`
-  reports `supports_run_allowed_tools: false` for every harness there. The table
-  below is the Linux and macOS behaviour. Rules are still validated first, so a
+- **Sealed Codex on Windows requires Windows Firewall enabled** for all three
+  profiles (Domain, Private, Public) when using the default `elevated` backend.
+  A disabled or unverifiable firewall is refused before Codex starts. The
+  explicit `mxc` backend supplies its own network confinement; `unelevated`
+  is refused. Sealed Claude Code requires Linux, macOS or WSL2 because it
+  has no released native Windows sandbox.
+- **It applies on Linux and macOS, and for sealed Codex on Windows; on Windows
+  every other run withholds it, and on every other platform every harness
+  does.** The real Claude Code and Codex CLIs are driven under a grant on
+  Linux and macOS, and the real sealed Codex on Windows, against a local scripted
+  model, by the `oneharness-e2e` project's `skill-isolation` journeys, which
+  `check (ubuntu-latest)`, `check (macos-latest)` and `check (windows-latest)`
+  run: a granted executable runs, an ungranted one is denied and the turn goes
+  on, through `run` and `domain exec --harness` alike (beside `just
+  live-run-allowlist`, the live-control suite's run-overlay phase and
+  `spike-command-grant` on Linux). On Windows a sealed Codex turn's grant is
+  its domain guard's alone (an unsealed Codex run's overlay rules file is
+  unproven there and withheld), and the domain guard reads commands in a
+  grammar PowerShell, `cmd` and a POSIX shell all read alike (the model may
+  name the shell Codex runs a command in, and the guard is not told which),
+  matching a granted path in any letter case and with `\` or `/`, written
+  `C:/Tools/x.exe` or `& 'C:\Tools\x.exe'`: an unquoted `\`, which a POSIX
+  shell removes, is denied. A withholding harness's run with
+  a run-level allowlist runs exactly as it would with none — same argv,
+  environment and files — and its report carries the withheld diagnostic,
+  naming the harness and the platform; `oneharness list` reports
+  `supports_run_allowed_tools: false` for it. The table below is the Linux and
+  macOS behaviour. Rules are still validated first, so a
   rule refused before spawn is refused on every platform.
 
-| Harness | run-level `allowed_tools` (Linux and macOS; every harness withholds it elsewhere) |
+| Harness | run-level `allowed_tools` (Linux and macOS, and sealed Codex on Windows; withheld elsewhere) |
 |---|---|
 | Claude Code | **Applied**, on per-run flags; nothing is written. Under `read-only` the run uses `--permission-mode dontAsk` (not `bypassPermissions`) with `--tools Read Grep Glob WebFetch WebSearch Bash` and `--allowedTools` the same read tools plus each `Bash(<absolute path>:*)`, so reads outside the worktree behave as before; in other modes the rules join `--allowedTools`. Type the absolute path. Besides one quoted argument it admits the payload on stdin as a quoted here-document, a here-string, or a `printf`/`echo` pipe (`spike-command-grant`, Claude Code 2.1.323). |
-| Codex | **Applied**, through a per-run `CODEX_HOME` overlay: every entry but `rules/` and the thread index links to the home the run would use (the identity's own, `env_from` honoured), `rules/` links the user's rule files beside one file of the run's `prefix_rule(pattern=["<absolute path>"], decision="allow")` rules, and `--sandbox read-only` is unchanged — a matching plain command runs outside the sandbox, every other command stays sandboxed. Type the absolute path. One quoted argument is the only payload form: every stdin form runs sandboxed. Outside `read-only`, a rule Codex cannot express as a prefix rule is reported and the rest applied. Withheld for a login in the OS keyring (`cli_auth_credentials_store = "keyring"` or `"auto"`; Codex keys it by the home's path), a home that does not exist, and a run with no per-user state directory to hold the overlay (neither an absolute `XDG_STATE_HOME` nor `HOME`; it is never made in the shared temp dir or under the working directory); on Windows every harness withholds it (above). |
+| Codex | **Applied**, through a per-run `CODEX_HOME` overlay: every entry but `rules/` and the thread index links to the home the run would use (the identity's own, `env_from` honoured), `rules/` links the user's rule files beside one file of the run's `prefix_rule(pattern=["<absolute path>"], decision="allow")` rules, and `--sandbox read-only` is unchanged — a matching plain command runs outside the sandbox, every other command stays sandboxed. Type the absolute path. One quoted argument is the only payload form: every stdin form runs sandboxed. Outside `read-only`, a rule Codex cannot express as a prefix rule is reported and the rest applied. Withheld for a login in the OS keyring (`cli_auth_credentials_store = "keyring"` or `"auto"`; Codex keys it by the home's path), a home that does not exist, and a run with no per-user state directory to hold the overlay (neither an absolute `XDG_STATE_HOME` nor `HOME`, nor on Windows `%LOCALAPPDATA%`; it is never made in the shared temp dir or under the working directory). On Windows a sealed run's grant is its domain guard's (above), and an unsealed run's is withheld. |
 | OpenCode | **Withheld.** Its `read-only` mapping (`--agent plan`) is not a no-mutation guarantee on opencode 1.18.22 — a redirection or an arbitrary executable wrote the worktree under it — and a permission override reaches only the plan agent, not a subagent it delegates to (`spike-command-grant`, 216 probes; `just live-run-allowlist` holds the withheld run equal to an ungranted one on the real CLI). |
 | Copilot | **Withheld.** Its `read-only` denies the shell outright (`--deny-tool shell`, and deny beats allow), so a grant would have to lift that deny and rest on `--allow-tool 'shell(<cmd>)'` matching command text; no test against its real CLI proves that refuses a compound or a redirection. |
 | Cursor | **Withheld.** `cursor-agent` has no per-run command allowlist; its permissions live in config files every session reads (`oneharness sync`'s territory). |
@@ -3531,8 +3546,9 @@ concern (`oneharness sync`), not `--mode`.
 
 Under `read-only`, a [run-level `allowed_tools`](#the-run-level-allowlist) can
 permit a short list of named executables and nothing else, on the harnesses
-that enforce it (Claude Code and Codex, on Linux and macOS); every other harness,
-and every harness on Windows or any other platform, withholds it and says so.
+that enforce it (Claude Code and Codex on Linux and macOS, and sealed Codex on Windows);
+every other harness, and every harness on any other platform, withholds it and
+says so.
 
 Relatedly, a harness can carry a small **default environment** so headless runs
 stay clean — e.g. oneharness sets `QWEN_CODE_SUPPRESS_YOLO_WARNING=1` for Qwen

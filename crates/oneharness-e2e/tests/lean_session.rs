@@ -2436,8 +2436,9 @@ fn the_list_text_view_states_each_lean_capability() {
             .trim()
             .to_string()
     };
-    // The run-level allowlist is proven on Linux and macOS; elsewhere every
-    // harness withholds it, and the row says so.
+    // The run-level allowlist is proven for an unsealed run on Linux and
+    // macOS; elsewhere every harness withholds it, and the row says so (a
+    // sealed Codex run's grant on Windows is its guard's, not this row's).
     let granted = if cfg!(any(target_os = "linux", target_os = "macos")) {
         "yes"
     } else {

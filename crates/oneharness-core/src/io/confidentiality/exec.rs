@@ -40,12 +40,20 @@ pub enum ExecError {
     #[error("the harness session's allowlist cannot be resolved")]
     Allowlist,
     /// The harness session would carry a run-level allowlist that `run`
-    /// withholds for the same harness on this platform (every harness on
-    /// Windows, and a harness with no proven per-run mechanism everywhere),
+    /// withholds for the same sealed harness on this platform (every harness
+    /// but sealed Codex on Windows, and a harness with no proven per-run mechanism
+    /// everywhere),
     /// so nothing was started: the message names the harness, the withheld
     /// rules and the reason.
     #[error("{0}")]
     AllowlistWithheld(String),
+    /// A sealed session of the harness is refused here, as a sealed `run`
+    /// of it is, before anything is started: it has no sandbox on this
+    /// platform (Claude Code on native Windows), or its variant carries an
+    /// argument that escapes its sandbox. The message names the harness and
+    /// the reason, as `run`'s refusal does.
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Domain(#[from] DomainError),
 }
@@ -106,6 +114,20 @@ impl Domain {
             if !cleared {
                 return Err(ExecError::NotCleared);
             }
+            // Refused where `run` refuses the same variant sealed: a harness
+            // with no sandbox here, or a variant argument escaping it.
+            if let Some(why) = crate::domain::sandbox::sealed_refusal(
+                harness,
+                self.environment().args_for(harness.as_str()),
+                crate::domain::sandbox::SealedPlatform::current(),
+            ) {
+                return Err(ExecError::Refused(why));
+            }
+            crate::io::billing::sealed_platform_preflight(
+                harness,
+                self.environment().args_for(harness.as_str()),
+            )
+            .map_err(ExecError::Refused)?;
         }
         // The key is needed by everything a sealed command records; without
         // it nothing is opened.
@@ -202,6 +224,7 @@ impl Domain {
         harness: &HarnessIdentity,
     ) -> Result<Vec<crate::domain::grant::ResolvedRule>, ExecError> {
         let base = harness.base();
+        let spec = harness.spec();
         let harness = harness.as_str();
         let rules = self.environment().allowed_tools_for(harness);
         if rules.is_empty() {
@@ -232,7 +255,10 @@ impl Domain {
         .map_err(|_| ExecError::Allowlist)?;
         // The session applies the allowlist exactly where `run` would for
         // the same harness, and, being sealed, refuses where `run` refuses.
-        let platform = crate::domain::grant::platform_withheld_reason();
+        let platform = crate::domain::grant::platform_withheld_reason_for(
+            spec,
+            crate::domain::grant::GrantPolicy::Sealed,
+        );
         if let crate::domain::grant::GrantPlan::Withheld(diagnostic) =
             crate::domain::grant::plan(base, &resolved, platform.as_deref())
         {
@@ -240,6 +266,12 @@ impl Domain {
                 "`{harness}` withholds the run-level allowlist: {}",
                 diagnostic.message
             )));
+        }
+        // A rule Codex's Windows hook shell cannot carry is refused here, as
+        // `run` refuses it, before any live area opens.
+        if base == "codex" {
+            super::sealed_codex_guard(&[], resolved.rules())
+                .map_err(|unquotable| ExecError::Refused(unquotable.to_string()))?;
         }
         Ok(resolved.rules().to_vec())
     }
@@ -286,8 +318,11 @@ impl Domain {
             crate::io::billing::seal_codex_home(
                 &home,
                 live.path(),
-                &super::sealed_codex_guard(&[], rules),
+                &super::sealed_codex_guard(&[], rules).map_err(|_| DomainError::Invalid)?,
                 &untrusted,
+                crate::domain::sandbox::codex_windows_sandbox(
+                    self.environment().args_for(harness.as_str()),
+                ),
             )
             .map_err(|_| DomainError::Io)?;
         }

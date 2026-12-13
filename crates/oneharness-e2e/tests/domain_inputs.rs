@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts where a sealed run's file-backed input and interrupt land in the live area, with the harness only as the vehicle: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; `just skill-isolation` drives the real CLIs through the same sealed path.
 //! What a sealed run is handed beside its prompt — a file-backed input, and a
 //! supervisor's interrupt — driven through the real binary over the mock harness.
 use oneharness_core::io::scratch::ScratchDir;
@@ -8,6 +9,73 @@ use std::process::Command;
 /// The `initialize` account a sealed `api-key` run accepts.
 const VERIFIED_ACCOUNT: &str =
     r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#;
+
+/// Native Windows, where a sealed Claude Code turn is refused (it has no
+/// sandbox there): these journeys are about what a sealed run is handed, so
+/// there they seal a Codex turn instead.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The cleared variant a sealed run here starts.
+const VEHICLE: &str = if NATIVE_WINDOWS {
+    "codex:cleared"
+} else {
+    "claude-code:cleared"
+};
+
+/// A captured real `codex exec --json` turn billed by a stored API key.
+const CODEX_TURN: &str = include_str!("fixtures/codex-api-key.stdout.jsonl");
+
+/// The environment a sealed [`VEHICLE`] turn answering `reply` runs under:
+/// its key, and the mock's turn.
+fn vehicle_turn(reply: &str) -> Vec<(&'static str, String)> {
+    if NATIVE_WINDOWS {
+        vec![
+            ("OPENAI_API_KEY", "synthetic-key".into()),
+            (
+                "MOCK_STDOUT",
+                CODEX_TURN.replace("\"text\":\"ok\"", &format!("\"text\":\"{reply}\"")),
+            ),
+        ]
+    } else {
+        vec![
+            ("ANTHROPIC_API_KEY", "synthetic-key".into()),
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT.into()),
+            (
+                "MOCK_STDOUT",
+                format!(r#"{{"type":"result","result":"{reply}"}}"#),
+            ),
+        ]
+    }
+}
+
+/// A local stand-in for a provider's prompt-less key check: every request
+/// answers 200. It lives as long as the test process.
+fn key_check() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+            }
+        });
+        url
+    })
+}
 
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
@@ -26,7 +94,9 @@ fn cli() -> Command {
             command.env_remove(key);
         }
     }
-    command.env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION);
+    command
+        .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+        .env("ONEHARNESS_CODEX_KEY_CHECK_URL", key_check());
     command
 }
 
@@ -61,7 +131,7 @@ fn files(path: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// One sealed Claude Code profile whose every shared place is inside `dir`.
+/// One sealed [`VEHICLE`] profile whose every shared place is inside `dir`.
 struct Sealed {
     root: PathBuf,
     shared: PathBuf,
@@ -78,33 +148,34 @@ fn sealed(dir: &Path) -> Sealed {
     };
     let key = dir.join("key");
     std::fs::write(&key, [5u8; 32]).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
+    oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
     std::fs::write(
         &sealed.config,
         format!(
             r#"
 domain = "hidden"
-harnesses = ["claude-code:cleared"]
-history_dir = '{}'
-history_pointer_file = '{}'
+harnesses = ["{vehicle}"]
+history_dir = '{shared}'
+history_pointer_file = '{pointer}'
 [domains.hidden]
-root = '{}'
-key = {{ file = '{}' }}
+root = '{root}'
+key = {{ file = '{key}' }}
 billing = "api-key"
 [harness.claude-code.variant.cleared]
-bin = '{}'
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["hidden"]
+[harness.codex.variant.cleared]
+bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["hidden"]
 "#,
-            sealed.shared.display(),
-            sealed.pointer.display(),
-            sealed.root.display(),
-            key.display(),
-            binary("oneharness-mock-harness").display()
+            vehicle = VEHICLE,
+            shared = sealed.shared.display(),
+            pointer = sealed.pointer.display(),
+            root = sealed.root.display(),
+            key = key.display(),
+            mock = binary("oneharness-mock-harness").display()
         ),
     )
     .unwrap();
@@ -126,6 +197,39 @@ impl Sealed {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Assert a sealed run succeeded. Its outward report withholds the
+    /// harness's stdout and stderr, so a failure also names what the domain
+    /// record holds for every run so far — a harness's panic among it.
+    fn assert_ran(&self, output: &std::process::Output, outward: &str) {
+        if output.status.success() {
+            return;
+        }
+        let records: Vec<String> = std::fs::read_to_string(&self.pointer)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|pointer| {
+                let output = cli()
+                    .args(["history", "show", "--domain", "hidden"])
+                    .arg(pointer["history_id"].as_str()?)
+                    .arg("--config")
+                    .arg(&self.config)
+                    .env("ONEHARNESS_DOMAIN", "hidden")
+                    .output()
+                    .ok()?;
+                Some(format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ))
+            })
+            .collect();
+        panic!(
+            "sealed run failed: {outward}\nits domain records:\n{}",
+            records.join("\n")
+        );
     }
 
     /// No shared file, and nothing left in plaintext under the root, holds a canary.
@@ -154,7 +258,9 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
     let host_tmp = scratch.join("host-tmp");
     std::fs::create_dir_all(&host_tmp).unwrap();
     // The host's temporary directory is the run's own to replace: it is set
-    // again inside the area, past the one `domain exec` routes there.
+    // again inside the area, past the one `domain exec` routes there. Codex
+    // takes a system text in a file only as its replacement
+    // (`model_instructions_file`); Claude Code appends one.
     let output = in_live_area(&sealed.config, "export TMPDIR=\"$0\"", &host_tmp)
         .args(["run", "--config"])
         .arg(&sealed.config)
@@ -164,14 +270,10 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
             "--prompt",
             "prompt-canary",
         ])
+        .args(NATIVE_WINDOWS.then_some("--replace-system"))
         .args(["--format", "json", "--timeout", "5"])
-        .env("ANTHROPIC_API_KEY", "synthetic-key")
-        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .envs(vehicle_turn("reply-canary"))
         .env("MOCK_SYSTEM_FILE_RECORD", &record)
-        .env(
-            "MOCK_STDOUT",
-            r#"{"type":"result","result":"reply-canary"}"#,
-        )
         .output()
         .unwrap();
     let outward = format!(
@@ -179,7 +281,7 @@ fn sealed_file_backed_input_lives_only_in_the_live_area_and_is_removed() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output.status.success(), "{outward}");
+    sealed.assert_ran(&output, &outward);
     let canaries = ["system-file-canary", "prompt-canary", "reply-canary"];
     for canary in canaries.iter().chain(&["root-path-canary"]) {
         assert!(!outward.contains(canary), "CLI leaked {canary}: {outward}");
@@ -256,12 +358,7 @@ fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() 
             .args(["--prompt", "prompt-canary", "--format", "json"])
             .args(["--compact", "--timeout", "5"])
             .args(extra)
-            .env("ANTHROPIC_API_KEY", "synthetic-key")
-            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
-            .env(
-                "MOCK_STDOUT",
-                r#"{"type":"result","result":"reply-canary"}"#,
-            )
+            .envs(vehicle_turn("reply-canary"))
             .output()
             .unwrap();
         let outward = format!(
@@ -269,7 +366,7 @@ fn sealed_run_inputs_beside_the_prompt_are_reported_only_in_the_domain_record() 
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(output.status.success(), "{outward}");
+        sealed.assert_ran(&output, &outward);
         let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
         (report, outward)
     };
@@ -446,7 +543,7 @@ fn sealed_run_is_interrupted_through_the_cli_with_only_shape_outside() {
     let answer: Value = serde_json::from_slice(&delivered.stdout).unwrap();
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["mechanism"], "claude-control-request");
-    assert!(output.status.success(), "{outward}");
+    sealed.assert_ran(&output, &outward);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["results"][0]["domain"], "hidden", "{report}");
     assert_eq!(refused.status.code(), Some(1), "{outward}");

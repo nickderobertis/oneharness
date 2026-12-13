@@ -1,8 +1,74 @@
+// llmlint: ignore-file[e2e_not_mocked] Every journey here asserts what the domain boundary lets out of a sealed run's transcript, so it needs a transcript holding a canary in each channel: the paid, authenticated Claude Code and Codex CLIs cannot run in the deterministic gate, so only that harness subprocess is replaced, at the variant `bin` / `--bin` seam, while the built `oneharness`, the domain store, its encryption and every file are real; the transcripts are captured Claude Code and Codex shapes, and `just skill-isolation` drives the real CLIs through the same sealed path.
 //! The shared boundary is observed as a consumer sees it: a real CLI, files,
 //! and an audited decrypt, with a distinct marker for each content channel.
 use oneharness_core::io::scratch::ScratchDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Whether this build runs on native Windows, where a sealed Claude Code turn
+/// is refused before spawn (Claude Code has no sandbox there), so the
+/// journey drives sealed Codex instead. The one platform switch in this file,
+/// so the Windows path can be simulated on another host.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+/// The sealed harness the journey drives: Claude Code, or Codex on native
+/// Windows. Its subject is which content channels cross the domain
+/// boundary, which each harness's transcript carries alike.
+const VEHICLE: &str = if NATIVE_WINDOWS {
+    "codex"
+} else {
+    "claude-code"
+};
+
+/// Claude Code's transcript, one marker per content channel.
+const CLAUDE_TRANSCRIPT: &str = concat!(
+    "{\"type\":\"system\",\"subtype\":\"init\",\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"session_id\":\"session-canary\"}\n",
+    "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"call-canary\",\"name\":\"tool-name-canary\",\"input\":{\"value\":\"tool-input-canary\"}}]}}\n",
+    "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"call-canary\",\"content\":\"tool-output-canary\"}]}}\n",
+    "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"skill-call\",\"name\":\"Skill\",\"input\":{\"skill\":\"skill-name-canary\"}}]}}\n",
+    "{\"type\":\"result\",\"result\":\"reply-canary\",\"session_id\":\"session-canary\"}\n");
+
+/// Codex's `exec --json` transcript, with the same marker per channel: an
+/// MCP tool call's name, input and output, a skill read by its command, and
+/// the reply, which names the session marker (a Codex thread id is a UUID).
+/// Each tool item opens with `item.started`, as Codex's do, so the run's
+/// history carries its timing.
+const CODEX_TRANSCRIPT: &str = concat!(
+    "{\"type\":\"thread.started\",\"thread_id\":\"0198f0d0-7b31-7000-8000-00000000c0de\"}\n",
+    "{\"type\":\"turn.started\"}\n",
+    "{\"type\":\"item.started\",\"item\":{\"id\":\"call-canary\",\"type\":\"mcp_tool_call\",\"server\":\"server\",\"tool\":\"tool-name-canary\",\"arguments\":{\"value\":\"tool-input-canary\"},\"result\":null,\"status\":\"in_progress\"}}\n",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"call-canary\",\"type\":\"mcp_tool_call\",\"server\":\"server\",\"tool\":\"tool-name-canary\",\"arguments\":{\"value\":\"tool-input-canary\"},\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"tool-output-canary\"}]},\"status\":\"completed\"}}\n",
+    "{\"type\":\"item.started\",\"item\":{\"id\":\"item_2\",\"type\":\"command_execution\",\"command\":\"cat skills/skill-name-canary/SKILL.md\",\"aggregated_output\":\"\",\"exit_code\":null,\"status\":\"in_progress\"}}\n",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_2\",\"type\":\"command_execution\",\"command\":\"cat skills/skill-name-canary/SKILL.md\",\"aggregated_output\":\"\",\"exit_code\":0,\"status\":\"completed\"}}\n",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_3\",\"type\":\"agent_message\",\"text\":\"reply-canary session-canary\"}}\n",
+    "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":1,\"reasoning_output_tokens\":0}}\n",
+);
+
+/// A local stand-in for a provider's prompt-less key check: every request
+/// answers 200. It lives as long as the test process.
+fn key_check() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
 
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
@@ -46,42 +112,45 @@ fn sealed_cli_content_is_only_in_the_audited_domain_record() {
     let cfg = scratch.join("oneharness.toml");
     let harness_env = scratch.join("harness-env.json");
     std::fs::write(&key, [9u8; 32]).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
+    oneharness_core::io::confidentiality::restrict_to_owner(&key).unwrap();
     std::fs::write(
         &cfg,
         format!(
             r#"
 domain = "hidden"
-harnesses = ["claude-code:cleared"]
+harnesses = ["{VEHICLE}:cleared"]
 history_dir = '{}'
 history_pointer_file = '{}'
 [domains.hidden]
 root = '{}'
 key = {{ file = '{}' }}
 billing = "api-key"
-[harness.claude-code.variant.cleared]
+[harness.{VEHICLE}.variant.cleared]
 bin = '{}'
 billing = "api-key"
 cleared_domains = ["hidden"]
+{key}
 "#,
             shared.display(),
             pointer.display(),
             root.display(),
             key.display(),
-            binary("oneharness-mock-harness").display()
+            binary("oneharness-mock-harness").display(),
+            // A sealed Codex turn logs its own key into the run's home.
+            key = if VEHICLE == "codex" {
+                "env = { OPENAI_API_KEY = 'synthetic-key' }"
+            } else {
+                ""
+            },
         ),
     )
     .unwrap();
-    let stdout = concat!(
-        "{\"type\":\"system\",\"subtype\":\"init\",\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"session_id\":\"session-canary\"}\n",
-        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"call-canary\",\"name\":\"tool-name-canary\",\"input\":{\"value\":\"tool-input-canary\"}}]}}\n",
-        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"call-canary\",\"content\":\"tool-output-canary\"}]}}\n",
-        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"skill-call\",\"name\":\"Skill\",\"input\":{\"skill\":\"skill-name-canary\"}}]}}\n",
-        "{\"type\":\"result\",\"result\":\"reply-canary\",\"session_id\":\"session-canary\"}\n");
+    let checked = key_check();
+    let stdout = if VEHICLE == "codex" {
+        CODEX_TRANSCRIPT
+    } else {
+        CLAUDE_TRANSCRIPT
+    };
     let canaries = [
         "skill-name-canary",
         "prompt-canary",
@@ -106,8 +175,14 @@ cleared_domains = ["hidden"]
             .args(["run", "--config"]).arg(&cfg)
             .args([stream, "--prompt", "prompt-canary", "--format", format, "--timeout", "5"])
             .env_remove("ONEHARNESS_NO_CONFIG").env_remove("ONEHARNESS_DOMAIN")
-            .env("ANTHROPIC_API_KEY", "synthetic-key")
-            .env("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#)
+            .envs(if VEHICLE == "codex" {
+                vec![("ONEHARNESS_CODEX_KEY_CHECK_URL", checked.as_str())]
+            } else {
+                vec![
+                    ("ANTHROPIC_API_KEY", "synthetic-key"),
+                    ("MOCK_BILLING_ACCOUNT", r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#),
+                ]
+            })
             .env("MOCK_STDOUT", stdout)
             .env("MOCK_ENV_FILE", &harness_env).output().unwrap();
         assert!(

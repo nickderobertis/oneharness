@@ -41,8 +41,20 @@ impl ExecutablePath {
     /// `word` as an executable path, or `None` when it is not one.
     #[must_use]
     pub fn new(word: &str) -> Option<ExecutablePath> {
+        // A Windows path's separator is `\\`, which only POSIX shells read
+        // as an escape: there the sealed guard reads commands in a grammar
+        // that matches `\\` and `/` alike (`sandbox::CommandShell::Windows`).
+        // On Windows a `~` after a letter or digit is how an 8.3 short name
+        // (`C:\Users\RUNNER~1`) is spelled, and that grammar reads it there
+        // alone: a leading one, or one after `=` or `:`, a shell expands.
+        let syntax =
+            |c: char| SHELL_SYNTAX.contains(&c) && !(cfg!(windows) && (c == '\\' || c == '~'));
+        let short_names = word
+            .match_indices('~')
+            .all(|(at, _)| word[..at].chars().last().is_some_and(char::is_alphanumeric));
         let plain = !word.is_empty()
-            && !word.contains(SHELL_SYNTAX)
+            && short_names
+            && !word.contains(syntax)
             && !word.contains(['*', '?', '['])
             && !word.chars().any(|c| c.is_whitespace() || c.is_control());
         (plain && std::path::Path::new(word).is_absolute())
@@ -556,7 +568,12 @@ pub fn platform_withheld_reason() -> Option<String> {
     Some(format!(
         "the per-run allowlist is withheld on {PLATFORM}, where no test against a harness's real \
          CLI proves it applies to this run alone and nothing wider; it is proven on \
-         {PROVEN_PLATFORM} only"
+         {PROVEN_PLATFORM}{}",
+        if cfg!(windows) {
+            ", and for sealed Codex on Windows"
+        } else {
+            " only"
+        }
     ))
 }
 
@@ -567,6 +584,37 @@ pub fn platform_withheld_reason() -> Option<String> {
 #[must_use]
 pub fn platform_withheld_reason() -> Option<String> {
     None
+}
+
+/// How a run's run-level allowlist may be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantPolicy {
+    /// An ordinary run: a withheld grant is reported and the run goes on.
+    Ordinary,
+    /// A sealed run: the grant applies or the run is refused, and a Codex
+    /// grant is its guard's to enforce, never a rules file.
+    Sealed,
+}
+
+/// Why harness `spec` withholds the run-level allowlist on this platform from
+/// a run under `policy`, or `None` where it applies: [`platform_withheld_reason`]'s answer, but for a sealed Codex run
+/// on Windows. There a sealed Codex turn's grant is its domain guard's, which
+/// reads Windows commands in their own grammar
+/// (`sandbox::CommandShell::Windows`), and the `skill-isolation` journeys
+/// prove it against the real Codex on `check (windows-latest)`. An unsealed
+/// Codex run's grant is a different mechanism, the per-run overlay's
+/// `prefix_rule` file, which no real-CLI test proves on Windows, so it is
+/// withheld there. This is the one answer `run`, `domain exec --harness` and
+/// `oneharness list` (an unsealed run's) read.
+#[must_use]
+pub fn platform_withheld_reason_for(
+    spec: &crate::domain::harness::HarnessSpec,
+    policy: GrantPolicy,
+) -> Option<String> {
+    if cfg!(windows) && policy == GrantPolicy::Sealed && spec.id == CODEX {
+        return None;
+    }
+    platform_withheld_reason()
 }
 
 /// The diagnostic a run that withholds `resolved` on harness `id` (a base
@@ -620,8 +668,18 @@ pub fn plan(id: &str, resolved: &ResolvedRules, withhold: Option<&str>) -> Grant
     let mut unmapped: Vec<&str> = Vec::new();
     let mut granted: Vec<&ExecutablePath> = Vec::new();
     for rule in rules {
+        // A granted executable becomes its one validated path token, never a
+        // re-split of the rule's text: `exec_policy_pattern` reads POSIX
+        // shell words, where a Windows path's `\` is an escape and vanishes.
         let tokens = match (rule.kind(), read_only) {
-            (RuleKind::Executable { path, .. }, true) => Ok(ExecPolicyPattern::executable(path)),
+            (RuleKind::Executable { path, .. }, true)
+            | (
+                RuleKind::Executable {
+                    path,
+                    arguments: Arguments::Any,
+                },
+                false,
+            ) => Ok(ExecPolicyPattern::executable(path)),
             _ => exec_policy_pattern(&rule.resolved()),
         };
         match tokens {
@@ -891,6 +949,43 @@ mod tests {
     }
 
     #[test]
+    fn codex_allow_rule_keeps_the_granted_path_whole_in_every_mode() {
+        // On Windows the path carries `\` separators, which a POSIX re-split
+        // of the rule would drop; the rule must name the path as granted.
+        let path = if cfg!(windows) {
+            r"C:\Users\RUNNER~1\bin/granted"
+        } else {
+            "/opt/bin/granted"
+        };
+        let escaped = path.replace('\\', "\\\\");
+        let rule = format!("Bash({path}:*)");
+        for mode in [PermissionMode::ReadOnly, PermissionMode::Default] {
+            let p = plan(CODEX, &rules(&[&rule], mode), None);
+            let text = p.codex().unwrap().rules();
+            assert!(
+                text.contains(&format!(
+                    "prefix_rule(pattern=[\"{escaped}\"], decision=\"allow\")"
+                )),
+                "{mode:?}: {text}"
+            );
+            assert!(p.statement().unwrap().contains(&format!("`{path}`")));
+        }
+    }
+
+    #[test]
+    fn a_tilde_is_part_of_a_path_only_inside_a_windows_short_name() {
+        for word in ["~/bin/x", "/opt/a=~/x", "/opt/a:~/x", "/opt/~1/x"] {
+            assert_eq!(ExecutablePath::new(word), None, "{word}");
+        }
+        let short = r"C:\PROGRA~1\RUNNER~1\canary.exe";
+        assert_eq!(
+            ExecutablePath::new(short).is_some(),
+            cfg!(windows),
+            "{short}"
+        );
+    }
+
+    #[test]
     fn codex_with_no_expressible_rule_applies_nothing_and_names_them_all() {
         let def = rules(&["Edit", "Bash($TOOL)"], PermissionMode::Default);
         let p = plan(CODEX, &def, None);
@@ -956,8 +1051,8 @@ mod tests {
         let flat = readme.split_whitespace().collect::<Vec<_>>().join(" ");
         let p = PROVEN_PLATFORM;
         for stated in [
-            format!("**It applies on {p} only; on Windows and every other platform every harness withholds it.**"),
-            format!("| Harness | run-level `allowed_tools` ({p}; every harness withholds it elsewhere) |"),
+            format!("**It applies on {p}, and for sealed Codex on Windows; on Windows every other run withholds it, and on every other platform every harness does.**"),
+            format!("| Harness | run-level `allowed_tools` ({p}, and sealed Codex on Windows; withheld elsewhere) |"),
             format!("`--tools` gains `Bash` ({p}; withheld elsewhere) |"),
             format!("adds one `prefix_rule` per rule ({p}; withheld elsewhere) |"),
             format!("The table below is the {p} behaviour."),
@@ -975,8 +1070,36 @@ mod tests {
             .filter(|spec| withheld_reason(spec.id).is_none())
             .map(|spec| readme_name(spec.id))
             .collect();
-        let named = format!("that enforce it ({}, on {p});", enforcing.join(" and "));
+        let named = format!(
+            "that enforce it ({} on {p}, and sealed Codex on Windows);",
+            enforcing.join(" and ")
+        );
         assert!(flat.contains(&named), "README no longer states: {named}");
+    }
+
+    #[test]
+    fn a_codex_grant_applies_wherever_its_guard_is_proven() {
+        let spec = |id| crate::domain::harness::by_id(id).unwrap();
+        assert_eq!(
+            platform_withheld_reason_for(spec(CODEX), GrantPolicy::Sealed),
+            None
+        );
+        // An unsealed Codex grant is the overlay's rules file, proven on
+        // Linux and macOS alone.
+        assert_eq!(
+            platform_withheld_reason_for(spec(CODEX), GrantPolicy::Ordinary),
+            platform_withheld_reason()
+        );
+        for policy in [GrantPolicy::Sealed, GrantPolicy::Ordinary] {
+            assert_eq!(
+                platform_withheld_reason_for(spec(CLAUDE), policy),
+                platform_withheld_reason()
+            );
+            assert_eq!(
+                platform_withheld_reason_for(spec("opencode"), policy),
+                platform_withheld_reason()
+            );
+        }
     }
 
     #[test]

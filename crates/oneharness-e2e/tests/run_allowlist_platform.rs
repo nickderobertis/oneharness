@@ -1,9 +1,11 @@
 //! The run-level allowlist where it is withheld, on every platform: each
-//! harness that withholds it on this host — every harness off Linux and macOS
-//! (Windows), where no test against a real CLI proves the grant; the six with
-//! no proven mechanism on Linux and macOS — runs exactly as it does with no run-level
-//! allowlist, writes nothing, and says so in its report; `oneharness list`
-//! reports the same.
+//! harness that withholds it from an unsealed run on this host — every
+//! harness off Linux and macOS, where no test against a real CLI proves an
+//! unsealed grant; the six with no proven mechanism on Linux and macOS — runs
+//! exactly as it does with no run-level allowlist, writes nothing, and says so
+//! in its report; `oneharness list` reports the same. A sealed Codex run's
+//! grant on Windows is its domain guard's, proven against the real Codex by
+//! `skill_isolation.rs` and on the arguments by `domain_exec_portable.rs`.
 //!
 //! Not platform-gated, unlike `run_allowlist.rs`: this is the journey the
 //! macOS and windows-latest legs run, so their CI exercises what a run does
@@ -43,13 +45,14 @@ const HARNESSES: [&str; 8] = [
     "cursor",
 ];
 
-/// The harnesses that withhold the run-level allowlist on this host.
+/// The harnesses that withhold the run-level allowlist from an unsealed run
+/// on this host.
 fn withholding() -> Vec<&'static str> {
     HARNESSES
         .into_iter()
         .filter(|id| {
-            !cfg!(any(target_os = "linux", target_os = "macos"))
-                || !matches!(*id, "claude-code" | "codex")
+            !(cfg!(any(target_os = "linux", target_os = "macos"))
+                && matches!(*id, "claude-code" | "codex"))
         })
         .collect()
 }
@@ -274,10 +277,15 @@ fn a_withheld_run_level_allowlist_changes_nothing_a_run_spawns_or_writes_and_say
         );
         if let Some(platform) = withheld_platform() {
             assert!(message.contains(&format!("on {platform}")), "{message}");
-            assert!(
-                message.contains("proven on Linux and macOS only"),
-                "{message}"
-            );
+            // Where the grant is proven, as `grant::platform_withheld_reason`
+            // names it: on Windows, a sealed Codex run's grant is the one
+            // exception.
+            let proven = if cfg!(windows) {
+                "proven on Linux and macOS, and for sealed Codex on Windows"
+            } else {
+                "proven on Linux and macOS only"
+            };
+            assert!(message.contains(proven), "{message}");
         }
     }
 }

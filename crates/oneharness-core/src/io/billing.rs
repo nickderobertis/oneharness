@@ -4,6 +4,63 @@ use crate::domain::billing::BillingFailure;
 use crate::domain::config::Billing;
 use crate::io::confidentiality::{Domain, LiveArea};
 
+/// Refuse an elevated Windows sandbox whose TCP/UDP firewall rules cannot
+/// protect the turn. MXC enforces its own network boundary.
+pub(crate) fn sealed_platform_preflight(
+    harness: &crate::domain::harness::HarnessIdentity,
+    args: &[String],
+) -> Result<(), String> {
+    #[cfg(windows)]
+    if harness.base() == "codex"
+        && crate::domain::sandbox::codex_windows_sandbox(args)
+            == crate::domain::sandbox::WindowsSandbox::Elevated
+    {
+        windows_firewall_preflight().map_err(|why| format!("`{harness}`: {why}"))?;
+    }
+    #[cfg(not(windows))]
+    let _ = (harness, args);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_firewall_preflight() -> Result<(), String> {
+    use crate::io::process::{Finish, Process};
+    use std::os::windows::ffi::OsStringExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let refused = || {
+        "sealed Codex requires Windows Firewall Domain, Private and Public profiles enabled for its elevated sandbox; enable those profiles before starting the turn".to_string()
+    };
+    let mut directory = vec![0u16; 32768];
+    // SAFETY: the buffer is writable for its supplied length.
+    let length = unsafe { GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) };
+    if length == 0 || length as usize >= directory.len() {
+        return Err(refused());
+    }
+    let system =
+        std::path::PathBuf::from(std::ffi::OsString::from_wide(&directory[..length as usize]));
+    let mut command = Command::new(system.join("WindowsPowerShell/v1.0/powershell.exe"));
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference = 'Stop'; $p = New-Object -ComObject HNetCfg.FwPolicy2; if (@(1,2,4 | Where-Object { -not $p.FirewallEnabled($_) }).Count) { exit 1 }; 'enabled'"])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = Process::spawn(command).map_err(|_| refused())?;
+    let status = child.wait_until(Instant::now() + Duration::from_secs(15));
+    let success = matches!(status, Ok(Some(status)) if status.success());
+    let output = child.finish(if success {
+        Finish::Exited
+    } else {
+        Finish::Terminate
+    });
+    if success && output.stdout.trim() == "enabled" {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
 /// Ambient authentication and routing settings forbidden in sealed children.
 pub const SCRUBBED_ENV: [&str; 8] = [
     "ANTHROPIC_AUTH_TOKEN",
@@ -290,9 +347,9 @@ pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathB
 }
 
 /// Give a sealed Codex home its sandbox (`workspace-write`, the live area its
-/// one writable root, no network, approval `never`) after its login was
-/// checked, and the guard hook `guard` that holds its shell commands to the
-/// run's grant.
+/// one writable root, no network, approval `never`, and on Windows the
+/// confined backend `windows` names) after its login was checked, and the
+/// guard hook `guard` that holds its shell commands to the run's grant.
 /// Each of `untrusted` is declared an untrusted Codex project: `codex exec`
 /// otherwise trusts its working directory itself and loads that project's
 /// `.codex/config.toml` (its MCP servers included), which a person's session
@@ -302,12 +359,38 @@ pub(crate) fn seal_codex_home(
     live: &std::path::Path,
     guard: &str,
     untrusted: &[std::path::PathBuf],
+    windows: crate::domain::sandbox::WindowsSandbox,
 ) -> std::io::Result<()> {
     let path = home.join("config.toml");
     let mut config: toml::Table = std::fs::read_to_string(&path)?
         .parse()
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-    crate::domain::sandbox::apply_codex_config(&mut config, &live.to_string_lossy());
+    crate::domain::sandbox::apply_codex_config_for(
+        &mut config,
+        &live.to_string_lossy(),
+        cfg!(windows).then_some(windows),
+    );
+    #[cfg(windows)]
+    {
+        // Protected children cannot inherit the sandbox capability ACE
+        // Codex adds to the live root. Name each protected surface explicitly.
+        let mut paths = vec![live.join("work"), live.join("tmp"), live.join("files")];
+        for entry in std::fs::read_dir(live.join("files"))? {
+            paths.push(entry?.path());
+        }
+        if let Some(roots) = config
+            .get_mut("sandbox_workspace_write")
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|write| write.get_mut("writable_roots"))
+            .and_then(toml::Value::as_array_mut)
+        {
+            for path in paths {
+                roots.push(toml::Value::String(
+                    std::fs::canonicalize(path)?.to_string_lossy().into_owned(),
+                ));
+            }
+        }
+    }
     for project in untrusted {
         let projects = config
             .entry("projects")
@@ -685,7 +768,10 @@ fn check_key(
     {
         return Err(BillingFailure);
     }
-    let mut config = format!("url = \"{url}\"\n");
+    // The status marker travels in the config, not argv: a newline in an
+    // argument cannot be passed to a `curl` that resolves to a batch
+    // launcher on Windows, so the spawn would fail before any request.
+    let mut config = format!("url = \"{url}\"\nwrite-out = \"\\n%{{http_code}}\"\n");
     for header in headers {
         config.push_str(&format!("header = \"{header}\"\n"));
     }
@@ -696,8 +782,6 @@ fn check_key(
             "--silent".into(),
             "--max-time".into(),
             "10".into(),
-            "--write-out".into(),
-            "\n%{http_code}".into(),
             "--config".into(),
             "-".into(),
         ],

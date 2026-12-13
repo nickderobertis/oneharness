@@ -1,5 +1,4 @@
 //! The library caller keeps full events while consumers opt into shape.
-#![cfg(unix)]
 use oneharness_core::domain::{config::FileConfig, events::ActionEvent, shape};
 use oneharness_core::io::{
     confidentiality::Domain,
@@ -7,6 +6,74 @@ use oneharness_core::io::{
     scratch::ScratchDir,
 };
 use std::path::Path;
+
+/// Native Windows, where a sealed Claude Code turn is refused before spawn
+/// (Claude Code has no sandbox there): the library's sealed runs are Codex
+/// turns there, its stand-in logging in and answering as Codex does.
+const NATIVE_WINDOWS: bool = cfg!(windows);
+
+const HARNESS: &str = if NATIVE_WINDOWS {
+    "codex"
+} else {
+    "claude-code"
+};
+
+/// Codex's stand-in: its login, then an `exec --json` turn carrying the same
+/// canaries as [`CLAUDE_STAND_IN`]'s (a tool, its input and output, a reply
+/// and a stderr line), its prompt read from stdin.
+const CODEX_STAND_IN: &str = r#"if [ "$1" = "login" ]; then key=$(cat); printf '{"auth_mode":"apikey","OPENAI_API_KEY":"%s"}' "$key" > "$CODEX_HOME/auth.json"; exit 0; fi
+if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
+cat > /dev/null
+printf '%s\n' '{"type":"thread.started","thread_id":"01a2467f-f632-79e3-abab-f0cd57d24a7c"}'
+printf '%s\n' '{"type":"turn.started"}'
+printf '%s\n' '{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"tool-canary input-canary","aggregated_output":"","exit_code":null,"status":"in_progress"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"tool-canary input-canary","aggregated_output":"output-canary","exit_code":0,"status":"completed"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"reply-canary"}}'
+printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}'
+printf '%s\n' 'stderr-canary' >&2"#;
+
+/// Claude Code's stand-in: a sealed run starts only on a verified
+/// credential, so it answers the `initialize` request before it takes the
+/// prompt, and the sealed run's `--version` probe as a release new enough for
+/// the sandbox, which no turn's marker records.
+const CLAUDE_STAND_IN: &str = r#"if [ "$1" = "--version" ]; then echo "2.1.314 (Claude Code)"; exit 0; fi
+if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
+IFS= read -r request
+id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"request_id\":\"$id\",\"subtype\":\"success\",\"response\":{\"account\":{\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"apiProvider\":\"firstParty\",\"tokenSource\":\"none\"}}}}"
+IFS= read -r prompt
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-id","name":"tool-canary","input":{"value":"input-canary"}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-id","content":"output-canary"}]}}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"reply-canary"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","result":"reply-canary"}'
+printf '%s\n' 'stderr-canary' >&2"#;
+
+/// A local stand-in for the provider's prompt-less key check answering every
+/// request 200, for as long as the test process lives: a sealed Codex run's
+/// login is checked there before its turn.
+fn key_check_always_200() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+        }
+    });
+    url
+}
 
 struct Sink {
     events: Vec<ActionEvent>,
@@ -37,7 +104,6 @@ fn library_full_content_and_inherited_live_ledger() {
         child_journey();
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
     // Under `/tmp` on Unix: Claude Code's sandbox binds a unix socket under
     // the live area's `tmp`, and macOS's own temp directory is too deep for it.
     let short = if cfg!(unix) {
@@ -48,29 +114,16 @@ fn library_full_content_and_inherited_live_ledger() {
     let scratch = ScratchDir::under(&short, "domain-library").unwrap();
     let root = scratch.join("private");
     let script = scratch.join("harness");
-    // A sealed run starts only on a verified credential, so the stand-in
-    // answers Claude Code's `initialize` request before it takes the prompt.
-    // It answers the sealed run's `--version` probe as a release new enough
-    // for the sandbox, which no turn's marker records.
-    std::fs::write(
+    let script = sh_fixture(
         &script,
-        r#"#!/bin/sh
-if [ "$1" = "--version" ]; then echo "2.1.314 (Claude Code)"; exit 0; fi
-if [ -n "$OH_DOMAIN_SPAWN_MARKER" ]; then : > "$OH_DOMAIN_SPAWN_MARKER"; fi
-IFS= read -r request
-id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
-printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"request_id\":\"$id\",\"subtype\":\"success\",\"response\":{\"account\":{\"apiKeySource\":\"ANTHROPIC_API_KEY\",\"apiProvider\":\"firstParty\",\"tokenSource\":\"none\"}}}}"
-IFS= read -r prompt
-printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-id","name":"tool-canary","input":{"value":"input-canary"}}]}}'
-printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-id","content":"output-canary"}]}}'
-printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"reply-canary"}]}}'
-printf '%s\n' '{"type":"result","subtype":"success","result":"reply-canary"}'
-printf '%s\n' 'stderr-canary' >&2
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let config = format!("domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.claude-code.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
+        if NATIVE_WINDOWS {
+            CODEX_STAND_IN
+        } else {
+            CLAUDE_STAND_IN
+        },
+    );
+    let config = format!("domain = 'hidden'\nharnesses = ['{HARNESS}:cleared']\nhistory = true\n[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n[harness.{HARNESS}.variant.cleared]\nbilling = 'api-key'\ncleared_domains = ['hidden']\n",root.to_string_lossy(),root.join("key").to_string_lossy());
+    let key_check = key_check_always_200();
     let config_path = scratch.join("oneharness.toml");
     std::fs::write(&config_path, &config).unwrap();
     let parsed: FileConfig = toml::from_str(&config).unwrap();
@@ -92,6 +145,8 @@ printf '%s\n' 'stderr-canary' >&2
         .envs(live.child_env())
         .env("OH_DOMAIN_LIBRARY_CHILD", "1")
         .env("ANTHROPIC_API_KEY", "synthetic-key")
+        .env("OPENAI_API_KEY", "synthetic-key")
+        .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check)
         .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
         .env("OH_DOMAIN_LIBRARY_BIN", &script)
         // A sealed run works only from inside the area it inherits.
@@ -116,6 +171,7 @@ printf '%s\n' 'stderr-canary' >&2
         "ledger-failure",
     ] {
         // Root bypasses this permission fault; geteuid has no safety preconditions.
+        #[cfg(unix)]
         if mode == "close-failure" && unsafe { libc::geteuid() } == 0 {
             continue;
         }
@@ -135,6 +191,8 @@ printf '%s\n' 'stderr-canary' >&2
             .env("ONEHARNESS_DOMAIN", "hidden")
             .env("OH_DOMAIN_LIBRARY_CHILD", mode)
             .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("OPENAI_API_KEY", "synthetic-key")
+            .env("ONEHARNESS_CODEX_KEY_CHECK_URL", &key_check)
             .env("OH_DOMAIN_LIBRARY_CONFIG", &config_path)
             .env("OH_DOMAIN_LIBRARY_BIN", &script)
             .env("OH_DOMAIN_LIBRARY_INHERITED_KEY", &inherited_key)
@@ -159,6 +217,79 @@ printf '%s\n' 'stderr-canary' >&2
         );
     }
 }
+/// Write an executable fixture at `path` that runs `body` as POSIX `sh`, and
+/// return the path to run it by: on Unix `path` itself, a `#!/bin/sh` script
+/// only its owner runs; on Windows, which runs no shebang, `<path>.cmd`, an
+/// npm-shaped command shim that runs `<path>.sh` with Git for Windows' `sh`
+/// (the shape oneharness spawns directly when an argument is multi-line).
+fn sh_fixture(path: &Path, body: &str) -> std::path::PathBuf {
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    #[cfg(windows)]
+    {
+        let program_files =
+            std::env::var_os("ProgramFiles").unwrap_or_else(|| "C:\\Program Files".into());
+        let sh = Path::new(&program_files).join("Git\\bin\\sh.exe");
+        assert!(sh.is_file(), "{} is missing", sh.display());
+        std::fs::write(
+            path.with_file_name(format!("{name}.sh")),
+            format!("export MSYS_NO_PATHCONV=1\n{body}\n"),
+        )
+        .unwrap();
+        let shim = path.with_file_name(format!("{name}.cmd"));
+        std::fs::write(
+            &shim,
+            format!(
+                "@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nSET \"_prog={}\"\r\n\
+                 \"%_prog%\" \"%dp0%\\{name}.sh\" %*\r\n",
+                sh.display()
+            ),
+        )
+        .unwrap();
+        shim
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = name;
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path.to_path_buf()
+    }
+}
+
+/// Make the live area under `live` impossible to remove (`block`) or
+/// removable again, so closing it fails once its contents are gone: on Unix
+/// by making `live` read-only (mode `500`, then `700`); on Windows, where an
+/// owner keeps the right to delete what a parent's mode cannot take, by an
+/// entry denying everyone `DELETE` on each area and `FILE_DELETE_CHILD` on
+/// `live`, removed again to unblock.
+fn block_area_removal(live: &Path, block: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if block { 0o500 } else { 0o700 };
+        std::fs::set_permissions(live, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let icacls = |path: &Path, right: &str| {
+            let mut command = std::process::Command::new("icacls");
+            command.arg(path);
+            if block {
+                command.args(["/deny", &format!("*S-1-1-0:({right})")]);
+            } else {
+                command.args(["/remove:d", "*S-1-1-0"]);
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        for area in std::fs::read_dir(live).unwrap() {
+            icacls(&area.unwrap().path(), "DE");
+        }
+        icacls(live, "DC");
+    }
+}
+
 fn child_journey() {
     let path = std::env::var("OH_DOMAIN_LIBRARY_CONFIG").unwrap();
     let config: FileConfig = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -177,7 +308,7 @@ fn child_journey() {
             cwd: Some(live.work_dir()),
             stream: Some(true),
             bin: vec![format!(
-                "claude-code={}",
+                "{HARNESS}={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(domain.root().parent().unwrap().join("shared")),
@@ -211,7 +342,7 @@ fn child_journey() {
             stream: Some(true),
             events: true,
             bin: vec![format!(
-                "claude-code={}",
+                "{HARNESS}={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(domain.root().parent().unwrap().join("shared")),
@@ -300,12 +431,7 @@ fn child_journey() {
             }
             fn event(&mut self, _: &str, _: &ActionEvent) -> SinkStep {
                 if self.block_close {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(
-                        self.domain.root().join("live"),
-                        std::fs::Permissions::from_mode(0o500),
-                    )
-                    .unwrap();
+                    block_area_removal(&self.domain.root().join("live"), true);
                     self.block_close = false;
                 }
                 if self.remove_key {
@@ -339,7 +465,6 @@ fn child_journey() {
         );
         assert!(sink.observed);
         if std::env::var("OH_DOMAIN_LIBRARY_CHILD").unwrap() == "close-failure" {
-            use std::os::unix::fs::PermissionsExt;
             // The run leaves the area it inherited to its opener, whose close
             // is the one that fails, after the run archived its history.
             assert_eq!(outcome.unwrap().exit_code, 0);
@@ -355,7 +480,7 @@ fn child_journey() {
                 .unwrap();
             assert!(String::from_utf8(archived).unwrap().contains("run-outcome"));
             let parent = domain.root().join("live");
-            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+            block_area_removal(&parent, false);
             let area = std::fs::read_dir(&parent)
                 .unwrap()
                 .next()
@@ -397,7 +522,7 @@ fn child_journey() {
             stream: Some(true),
             events: true,
             bin: vec![format!(
-                "claude-code={}",
+                "{HARNESS}={}",
                 std::env::var("OH_DOMAIN_LIBRARY_BIN").unwrap()
             )],
             history_dir: Some(live.path().join("shared")),
@@ -662,7 +787,6 @@ fn key_store_resolution_follows_the_declared_key_in_isolated_process() {
 fn key_store_resolution_child() {
     use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
     use oneharness_core::io::confidentiality::DomainKey;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 
     // Unless a caller swaps the provider, the keyring store is this platform's
@@ -768,10 +892,14 @@ fn key_store_resolution_child() {
         let domain = domain(name);
         domain.init().unwrap();
         let key: [u8; 32] = std::fs::read(key_file).unwrap().try_into().unwrap();
-        assert_eq!(
-            std::fs::metadata(key_file).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(key_file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         assert_ne!(key, KEYRING_KEY);
         opens_with(&domain, key);
     }
@@ -888,9 +1016,15 @@ fn billing_prepare_validates_selectors_clearance_and_live_ownership() {
             "{selector}"
         );
     }
+    // The config spells each root as its Debug form, whose separators
+    // Windows doubles (`C:\\x\\hidden`), so the root is swapped in that form.
     let other_config = config.replace(
-        &scratch.join("hidden").to_string_lossy().to_string(),
-        &scratch.join("other").to_string_lossy(),
+        &format!("{:?}", scratch.join("hidden").to_string_lossy()),
+        &format!("{:?}", scratch.join("other").to_string_lossy()),
+    );
+    assert_ne!(
+        other_config, config,
+        "the other domain must have its own root"
     );
     let other = Domain::from_config(&parse(&other_config).unwrap())
         .unwrap()

@@ -204,7 +204,10 @@ interrupt` exchanged), never under another session sharing the area;
 interrupting a session no run began in the area is refused with exit 2.
 
 `oneharness domain init NAME` creates a private root (0700) and file key
-(0600) or keyring entry, refusing overwrite. `domain show NAME` shows the
+(0600) or keyring entry, refusing overwrite. Directories above the root that
+do not exist yet (a fresh host's `domains` directory) are created first,
+owner-only (0700); existing ones are left as they are, and an existing root is
+still refused. `domain show NAME` shows the
 declaration without key material; `domain audit NAME` lists unseal entries.
 `history show --domain NAME ID` decrypts and audits a session; under
 `--no-config` no domain is declared, so it is refused without a read. Domain verbs
@@ -486,6 +489,23 @@ else — removing the area all the same. `CloseOutcome` carries only the names s
 `domain exec` prints on stderr (`domain files sealed: …`, `domain files
 conflicted: …`). No plaintext of a file remains outside an open live area.
 
+**Putting a file in from outside.** `oneharness domain put DOMAIN FILE --from
+<PATH|-> [--config PATH]...` is write-only: it stores the bytes of `--from` (a
+path, or `-` for standard input) verbatim as FILE, which must be a name the
+domain's `files` declares, encrypted as a new version exactly as a close seals
+one, so every reader of the store reads it. Under the store's files lock it
+checks only whether `<root>/files/FILE` exists, never opening it. When a
+version is already stored, it writes nothing and keeps that version; it never
+replaces one. Either way the answer is the same — exit 0 and nothing on stdout
+or stderr — so a caller cannot tell whether the file was already stored. It is
+refused with exit 2 and a one-line reason, before anything is stored, for an
+undeclared FILE, an unreadable or missing `--from`, an uninitialized domain or
+an unreadable key. It never decrypts or reads a stored file, opens no live
+area, runs nothing in the domain, reads no history or audit record and writes
+none, and prints no path under the root. Sending work into a domain exposes
+nothing it holds, so the guard lets any session outside the domain run `put`
+and `init` (below).
+
 ### Export and exec
 
 Export checks also get `ONEHARNESS_DOMAIN_FILES`: the inherited live area's
@@ -647,7 +667,9 @@ input names:
     a `--domain` value (`--domain b` or `--domain=b`) naming it.
 
   The same calls for the caller's own domain are allowed, and a call naming
-  no domain is unchanged. Commands are split at shell operators (an operator
+  no domain is unchanged. `domain put` and `domain init` read nothing the
+  domain holds, so they pass from outside it — unless the call also names a
+  guarded path, as a `put --from` under the root or at the key does. Commands are split at shell operators (an operator
   inside quotes splits too, which only ever finds more), so a substitution
   `$(...)` or a chained command is read as its own command.
 

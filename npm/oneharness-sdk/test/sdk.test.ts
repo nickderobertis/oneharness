@@ -16,6 +16,7 @@ import {
 	DetectReportSchema,
 	DomainAuditSchema,
 	DomainExportOptionsSchema,
+	DomainPutOptionsSchema,
 	ExportVerdictSchema,
 	FallbackReportSchema,
 	GateOptionsSchema,
@@ -504,6 +505,134 @@ describe("OneHarness", () => {
 			token: null,
 			store_file: null,
 		});
+	});
+
+	test("domain put is write-only for path and stdin and refuses invalid input", async () => {
+		const directory = await scratch("domain-put-sdk");
+		const root = resolve(directory, "sealed");
+		const config = resolve(directory, "domain.toml");
+		await writeFile(
+			config,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\nfiles = ['path.txt', 'stdin.txt', 'dash.txt']\n`,
+		);
+		const client = new OneHarness({
+			executable: binary,
+			env: { ONEHARNESS_NO_CONFIG: "0", ONEHARNESS_DOMAIN: "" },
+		});
+		const options = { name: "hidden", config: [config] };
+		await client.domainInit(options);
+		const source = resolve(directory, "input");
+		await writeFile(source, Buffer.from([0, 255, 10, 42]));
+		expect(
+			await client.domainPut({
+				...options,
+				file: "path.txt",
+				source: { kind: "path", path: source },
+			}),
+		).toBeUndefined();
+		await writeFile(resolve(directory, "-"), "literal dash");
+		const previousCwd = process.cwd();
+		try {
+			process.chdir(directory);
+			await client.domainPut({
+				...options,
+				file: "dash.txt",
+				source: { kind: "path", path: "-" },
+			});
+		} finally {
+			process.chdir(previousCwd);
+		}
+		const stored = resolve(root, "files", "path.txt");
+		const earlier = await readFile(stored);
+		await writeFile(source, "different");
+		expect(
+			await client.domainPut({
+				...options,
+				file: "path.txt",
+				source: { kind: "path", path: source },
+			}),
+		).toBeUndefined();
+		expect(await readFile(stored)).toEqual(earlier);
+		expect(
+			await client.domainPut({
+				...options,
+				file: "stdin.txt",
+				source: { kind: "stdin", input: "synthetic\n" },
+			}),
+		).toBeUndefined();
+		const materialized = execFileSync(
+			binary,
+			[
+				"domain",
+				"exec",
+				"hidden",
+				"--config",
+				config,
+				"--",
+				process.execPath,
+				"-e",
+				"const fs=require('node:fs'),p=require('node:path');process.stdout.write(JSON.stringify(['path.txt','stdin.txt','dash.txt'].map(n=>fs.readFileSync(p.join(process.env.ONEHARNESS_DOMAIN_FILES,n)).toString('hex'))))",
+			],
+			{
+				env: {
+					...process.env,
+					ONEHARNESS_NO_CONFIG: "0",
+					ONEHARNESS_DOMAIN: "",
+				},
+			},
+		);
+		expect(JSON.parse(materialized.toString())).toEqual([
+			"00ff0a2a",
+			Buffer.from("synthetic\n").toString("hex"),
+			Buffer.from("literal dash").toString("hex"),
+		]);
+		await writeFile(stored, "undecryptable");
+		expect(
+			await client.domainPut({
+				...options,
+				file: "path.txt",
+				source: { kind: "path", path: source },
+			}),
+		).toBeUndefined();
+		expect(await readFile(stored, "utf8")).toBe("undecryptable");
+		expect(await client.domainAudit(options)).toEqual([]);
+		await expect(
+			client.domainPut({
+				...options,
+				file: "unknown",
+				source: { kind: "path", path: source },
+			}),
+		).rejects.toThrow("not one this domain declares");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				source: { kind: "path", path: resolve(directory, "missing") },
+			}),
+		).rejects.toThrow("source cannot be read");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				source: { kind: "path", path: "" },
+			}),
+		).rejects.toThrow("invalid oneharness domain put options");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				// @ts-expect-error Deliberately exercise runtime refusal of text paired with a path.
+				source: { kind: "path", path: source, input: "ignored" },
+			}),
+		).rejects.toThrow("invalid oneharness domain put options");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				// @ts-expect-error Deliberately exercise runtime refusal of stdin without text.
+				source: { kind: "stdin" },
+			}),
+		).rejects.toThrow("invalid oneharness domain put options");
 	});
 
 	test("domain administration creates, inspects, audits and refuses overwrite", async () => {
@@ -2723,6 +2852,21 @@ describe("OneHarness", () => {
 		// absent from `HistoryListOptions`: a populated object naming them would
 		// have been rejected as an unknown field.
 		const populated: Array<[string, ZodType<unknown>, unknown]> = [
+			...(["path", "stdin"] as const).map(
+				(kind): [string, ZodType<unknown>, unknown] => [
+					`DomainPutOptions (${kind})`,
+					DomainPutOptionsSchema,
+					{
+						name: "sealed",
+						file: "input.txt",
+						source:
+							kind === "path"
+								? { kind, path: "/nowhere/input.txt" }
+								: { kind, input: "synthetic\n" },
+						config: ["/nowhere/oneharness.toml"],
+					},
+				],
+			),
 			[
 				"DetectOptions",
 				DetectOptionsSchema,

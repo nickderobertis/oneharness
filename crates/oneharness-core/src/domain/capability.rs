@@ -591,6 +591,25 @@ const RUN_STREAM_UNCOVERED: &[UncoveredFlag] = &[
 /// implement. Neither can be satisfied by editing a checklist — the bindings ARE
 /// how the SDKs build their argv.
 pub const CAPABILITIES: &[Capability] = &[
+    // llmlint: ignore-block[code_lands_in_the_domain_that_owns_it] This is the engine's CLI-to-SDK argv contract, owned by oneharness-core alongside confidentiality. Every CLI verb must register here so the clap and SDK drift gates can reconcile the surfaces; it is not a registry of independently owned application domains.
+    Capability {
+        method: "domainPut",
+        argv: &["domain", "put"],
+        options: Some("domain_put_options"),
+        stdout: StdoutShape::Text,
+        alternate: None,
+        stdin: true,
+        rust: "oneharness_core::io::confidentiality::Domain::put_file",
+        always: &[],
+        bindings: &[
+            bind("name", FlagKind::Positional),
+            bind("file", FlagKind::Positional),
+            bind("source", FlagKind::Value("--from")),
+            bind("config", FlagKind::Repeated("--config")),
+        ],
+        uncovered: &[],
+    },
+    // llmlint: ignore-end[code_lands_in_the_domain_that_owns_it]
     Capability {
         method: "domainInit",
         argv: &["domain", "init"],

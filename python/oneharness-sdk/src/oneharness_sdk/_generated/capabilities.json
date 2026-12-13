@@ -284,6 +284,46 @@
     "stdout": "json",
     "uncovered": []
   },
+  "domainPut": {
+    "always": [],
+    "argv": [
+      "domain",
+      "put"
+    ],
+    "bindings": [
+      {
+        "flag": "",
+        "kind": "positional",
+        "option": "name",
+        "unless": null
+      },
+      {
+        "flag": "",
+        "kind": "positional",
+        "option": "file",
+        "unless": null
+      },
+      {
+        "flag": "--from",
+        "kind": "value",
+        "option": "source",
+        "unless": null
+      },
+      {
+        "flag": "--config",
+        "kind": "repeated",
+        "option": "config",
+        "unless": null
+      }
+    ],
+    "method": "domainPut",
+    "options": "domain_put_options",
+    "output": null,
+    "rust": "oneharness_core::io::confidentiality::Domain::put_file",
+    "stdin": true,
+    "stdout": "text",
+    "uncovered": []
+  },
   "domainShow": {
     "always": [
       "--json"

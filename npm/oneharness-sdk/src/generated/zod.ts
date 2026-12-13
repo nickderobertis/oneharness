@@ -76,6 +76,7 @@ import type { DomainExportOptions } from "./domain-export-options.js";
 import type { DomainHistoryLookup } from "./domain-history-lookup.js";
 import type { DomainInitReport } from "./domain-init-report.js";
 import type { DomainOptions } from "./domain-options.js";
+import type { DomainPutOptions, DomainPutSource } from "./domain-put-options.js";
 import type { CheckOutcome, CheckVerdict, ExportOutcome, ExportVerdict } from "./export-verdict.js";
 import type { GateOptions } from "./gate-options.js";
 import type { HistoryRecord } from "./history.js";
@@ -547,6 +548,33 @@ export const DomainOptionsSchema: z.ZodType<DomainOptions> = z.strictObject({
     .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
     .refine((value) => value !== undefined, { message: "Required" }),
 });
+
+export const DomainPutOptionsSchema: z.ZodType<DomainPutOptions> = z.strictObject({
+  config: z.array(z.string()).optional(),
+  file: z
+    .string()
+    .min(1)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  name: z
+    .string()
+    .regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u"))
+    .refine((value) => value !== undefined, { message: "Required" }),
+  source: z.lazy(() => DomainPutSourceSchema).refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const DomainPutSourceSchema: z.ZodType<DomainPutSource> = z.union([
+  z.strictObject({
+    kind: z.literal("path").refine((value) => value !== undefined, { message: "Required" }),
+    path: z
+      .string()
+      .min(1)
+      .refine((value) => value !== undefined, { message: "Required" }),
+  }),
+  z.strictObject({
+    input: z.string().refine((value) => value !== undefined, { message: "Required" }),
+    kind: z.literal("stdin").refine((value) => value !== undefined, { message: "Required" }),
+  }),
+]);
 
 export const DomainReplacementSchema: z.ZodType<DomainReplacement> = z.looseObject({
   original: z.string().refine((value) => value !== undefined, { message: "Required" }),

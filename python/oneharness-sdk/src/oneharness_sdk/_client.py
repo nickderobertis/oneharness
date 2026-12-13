@@ -29,6 +29,7 @@ from ._generated_types import (
     DomainHistoryLookup,
     DomainInitReport,
     DomainOptions,
+    DomainPutOptions,
     ExportVerdict,
     GateOptions,
     HarnessInfo,
@@ -540,6 +541,19 @@ class OneHarness:
         report = await self._call("detect", options, "detect_options", "detect_report")
         # cast: `_call` validated `detect_report`, whose `detected` items are Detection.
         return cast("builtins.list[Detection]", report["detected"])
+
+    async def domain_put(self, options: DomainPutOptions) -> None:
+        """Store input without reading or replacing any stored version."""
+        parsed = _input("domain_put_options", options, "invalid oneharness domain put options")
+        source = options["source"]
+        path = str(Path(source["path"]).absolute()) if source["kind"] == "path" else "-"
+        await self._invoke_text(
+            _capability_arguments(
+                "domainPut",
+                {**parsed, "source": path},
+            ),
+            stdin=source["input"] if source["kind"] == "stdin" else None,
+        )
 
     async def domain_init(self, options: DomainOptions) -> DomainInitReport:
         """Call the configured domain's init operation."""

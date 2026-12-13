@@ -657,3 +657,327 @@ fn a_deletion_that_loses_a_race_leaves_the_newer_version_stored() {
     assert_eq!(world.read_shared(), "newer\n");
     assert_eq!(world.live_areas(), 0);
 }
+
+impl World {
+    /// `oneharness domain put phi <file> --from <from>` from outside the
+    /// domain, `stdin` piped in.
+    fn put(&self, file: &str, from: &str, stdin: &[u8]) -> Output {
+        use std::io::Write;
+        let mut child = self
+            .cli()
+            .args(["domain", "put", "phi", file, "--from", from, "--config"])
+            .arg(self.config())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    /// The shared file's bytes as an area opened now reads them.
+    fn read_bytes(&self) -> Vec<u8> {
+        self.run(r#"cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#)
+            .stdout
+    }
+
+    fn audit_log(&self) -> Vec<u8> {
+        std::fs::read(self.root().join("audit.jsonl")).unwrap_or_default()
+    }
+}
+
+/// A store's answer: exit 0 and nothing on either stream.
+fn answered_as_stored(output: &Output) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn put_stores_a_declared_file_from_a_path_or_stdin_that_a_later_area_reads_verbatim() {
+    // Bytes no text decoding would keep verbatim.
+    let bytes = [CANARY.as_bytes(), b"\n\x00\xff\xfe binary\r\n"].concat();
+    let by_path = World::new("put-path");
+    let source = by_path.path("terms-source");
+    std::fs::write(&source, &bytes).unwrap();
+    answered_as_stored(&by_path.put("terms.yaml", &source.display().to_string(), b""));
+    assert_eq!(by_path.stored(), ["terms.yaml"]);
+    assert_eq!(by_path.live_areas(), 0);
+    assert_eq!(by_path.read_bytes(), bytes);
+    // Stored encrypted: the plaintext is nowhere under the root.
+    assert!(files(&by_path.root())
+        .iter()
+        .all(|(_, content)| !holds(content, CANARY)));
+
+    let by_stdin = World::new("put-stdin");
+    answered_as_stored(&by_stdin.put("terms.yaml", "-", &bytes));
+    assert_eq!(by_stdin.read_bytes(), bytes);
+}
+
+#[test]
+fn put_keeps_a_stored_version_and_answers_as_a_store_does_without_decrypting_it() {
+    let world = World::new("put-kept");
+    answered_as_stored(&world.put("terms.yaml", "-", b"first\n"));
+    let stored = world.root().join("files/terms.yaml");
+    let first = std::fs::read(&stored).unwrap();
+    // A second put of different bytes answers exactly as the first did, and
+    // the stored version is the first one, byte for byte.
+    answered_as_stored(&world.put("terms.yaml", "-", b"second\n"));
+    assert_eq!(std::fs::read(&stored).unwrap(), first);
+    assert_eq!(world.read_bytes(), b"first\n");
+    // A stored version no key decrypts gets the same answer, so the put never
+    // decrypted it, and it is left as it was with no audit entry written.
+    std::fs::write(&stored, b"not a stored record").unwrap();
+    let audit = world.audit_log();
+    answered_as_stored(&world.put("terms.yaml", "-", b"third\n"));
+    assert_eq!(std::fs::read(&stored).unwrap(), b"not a stored record");
+    assert_eq!(world.audit_log(), audit);
+    assert_eq!(world.live_areas(), 0);
+}
+
+// inotify reports opens even when a caller reads valid ciphertext and discards it;
+// permission-only checks would let a privileged CLI process bypass the proof.
+#[cfg(target_os = "linux")]
+#[test]
+fn put_never_opens_an_existing_valid_stored_version() {
+    use std::ffi::CString;
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let world = World::new("put-no-open");
+    answered_as_stored(&world.put("terms.yaml", "-", b"first\n"));
+    assert_eq!(world.read_bytes(), b"first\n");
+    let stored = world.root().join("files/terms.yaml");
+    let first = std::fs::read(&stored).unwrap();
+    let path = CString::new(stored.as_os_str().as_bytes()).unwrap();
+    // SAFETY: inotify_init1 takes only the documented flags and no pointers.
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: fd is a newly created descriptor, owned only by this File.
+    let mut watcher = unsafe { std::fs::File::from_raw_fd(fd) };
+    // SAFETY: path is a live, NUL-terminated string; fd remains open above.
+    let watch =
+        unsafe { libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_OPEN | libc::IN_ACCESS) };
+    assert!(watch >= 0, "{}", std::io::Error::last_os_error());
+
+    answered_as_stored(&world.put("terms.yaml", "-", b"replacement\n"));
+    // A completed subprocess leaves its events queued synchronously; checking
+    // before our own read distinguishes its access from the positive control.
+    let mut events = [0_u8; 4096];
+    let error = watcher
+        .read(&mut events)
+        .expect_err("put opened or read the stored version");
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(std::fs::read(&stored).unwrap(), first);
+    assert!(
+        watcher.read(&mut events).unwrap() > 0,
+        "the observer must detect a real read of the valid stored version"
+    );
+    assert_eq!(world.read_bytes(), b"first\n");
+}
+
+#[test]
+fn put_refuses_an_undeclared_name_or_a_missing_source_and_stores_nothing() {
+    let world = World::new("put-refused");
+    let source = world.path("terms-source");
+    std::fs::write(&source, CANARY).unwrap();
+    for (label, file, from) in [
+        ("undeclared", "other.yaml", source.display().to_string()),
+        ("traversal", "../terms.yaml", source.display().to_string()),
+        (
+            "missing source",
+            "terms.yaml",
+            world.path("absent").display().to_string(),
+        ),
+    ] {
+        let output = world.put(file, &from, b"");
+        assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+        assert!(output.stdout.is_empty(), "{label}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "{label}: {stderr}");
+        assert!(
+            !stderr.contains(&*world.root().to_string_lossy()),
+            "{label}: {stderr}"
+        );
+        assert!(world.stored().is_empty(), "{label}");
+    }
+    let absent = world.run(r#"test ! -e "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && echo absent"#);
+    assert_eq!(absent.stdout, b"absent\n");
+}
+
+#[test]
+fn put_into_an_uninitialized_domain_is_refused_and_creates_nothing() {
+    let world = World::new("put-uninit");
+    std::fs::remove_dir_all(world.root()).unwrap();
+    let output = world.put("terms.yaml", "-", CANARY.as_bytes());
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not initialized"));
+    assert!(!world.root().exists());
+}
+
+/// Each refusal of a put that reaches the store: exit 2, one line on stderr
+/// naming no path under the root, nothing on stdout.
+fn refused(output: &Output, world: &World, label: &str) {
+    assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+    assert!(output.stdout.is_empty(), "{label}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{label}: {stderr}");
+    assert!(
+        !stderr.contains(&*world.root().to_string_lossy()),
+        "{label}: {stderr}"
+    );
+}
+
+#[test]
+fn put_refuses_an_unreadable_key_or_stdin_and_a_store_it_cannot_place_and_changes_nothing() {
+    // No key: refused before anything is stored.
+    let world = World::new("put-no-key");
+    let key = std::fs::read(world.path("key")).unwrap();
+    std::fs::remove_file(world.path("key")).unwrap();
+    let output = world.put("terms.yaml", "-", CANARY.as_bytes());
+    refused(&output, &world, "no key");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("key cannot be read"));
+    assert!(world.stored().is_empty());
+    std::fs::write(world.path("key"), &key).unwrap();
+    std::fs::set_permissions(world.path("key"), std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Standard input that cannot be read (a directory) is the source's refusal.
+    let output = world
+        .cli()
+        .args([
+            "domain",
+            "put",
+            "phi",
+            "terms.yaml",
+            "--from",
+            "-",
+            "--config",
+        ])
+        .arg(world.config())
+        .stdin(Stdio::from(std::fs::File::open(world.path("tmp")).unwrap()))
+        .output()
+        .unwrap();
+    refused(&output, &world, "unreadable stdin");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("`--from`"));
+    assert!(world.stored().is_empty());
+
+    // A link or a directory where the stored file goes is never followed,
+    // replaced or written through.
+    let files = world.root().join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    let outside = world.path("outside");
+    std::fs::write(&outside, "outside").unwrap();
+    std::os::unix::fs::symlink(&outside, files.join("terms.yaml")).unwrap();
+    refused(
+        &world.put("terms.yaml", "-", CANARY.as_bytes()),
+        &world,
+        "link",
+    );
+    assert!(std::fs::symlink_metadata(files.join("terms.yaml"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"outside");
+    std::fs::remove_file(files.join("terms.yaml")).unwrap();
+    std::fs::create_dir(files.join("terms.yaml")).unwrap();
+    refused(
+        &world.put("terms.yaml", "-", CANARY.as_bytes()),
+        &world,
+        "directory",
+    );
+    assert!(files.join("terms.yaml").is_dir());
+    std::fs::remove_dir(files.join("terms.yaml")).unwrap();
+
+    // A file where the store's history directory goes: the store does not
+    // open, and nothing is stored.
+    let history = world.root().join("history");
+    std::fs::remove_dir_all(&history).unwrap();
+    std::fs::write(&history, "not a directory").unwrap();
+    refused(
+        &world.put("terms.yaml", "-", CANARY.as_bytes()),
+        &world,
+        "history",
+    );
+    assert!(world.stored().is_empty());
+    std::fs::remove_file(&history).unwrap();
+
+    // A file where the store's files directory goes: no lock, nothing stored.
+    std::fs::remove_dir_all(&files).unwrap();
+    std::fs::write(&files, "not a directory").unwrap();
+    refused(
+        &world.put("terms.yaml", "-", CANARY.as_bytes()),
+        &world,
+        "files",
+    );
+    assert_eq!(std::fs::read(&files).unwrap(), b"not a directory");
+}
+
+#[test]
+fn put_into_a_root_that_is_no_directory_is_refused_and_leaves_it() {
+    let world = World::new("put-root-file");
+    std::fs::remove_dir_all(world.root()).unwrap();
+    std::fs::write(world.root(), "not a root").unwrap();
+    refused(
+        &world.put("terms.yaml", "-", CANARY.as_bytes()),
+        &world,
+        "root",
+    );
+    assert_eq!(std::fs::read(world.root()).unwrap(), b"not a root");
+}
+
+#[test]
+fn both_documents_state_the_put_surface_the_binary_parses() {
+    // Every argument and option `domain put --help` lists is in each
+    // document's synopsis, and the synopsis names nothing else.
+    let world = World::new("put-docs");
+    let help = world
+        .cli()
+        .args(["domain", "put", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success(), "{help:?}");
+    let help = String::from_utf8(help.stdout).unwrap();
+    let mut parsed: Vec<String> = Vec::new();
+    for line in help.lines().map(str::trim_start) {
+        let word = line.split("  ").next().unwrap_or_default().trim();
+        if word.starts_with('<') || (word.starts_with("--") && word != "--help") {
+            parsed.push(word.to_string());
+        }
+    }
+    assert_eq!(
+        parsed,
+        ["<DOMAIN>", "<FILE>", "--from <PATH|->", "--config <PATH>"],
+        "{help}"
+    );
+    for (doc, text) in [
+        (
+            "docs/contract.md",
+            include_str!("../../../docs/contract.md"),
+        ),
+        (
+            "docs/confidentiality-domains.md",
+            include_str!("../../../docs/confidentiality-domains.md"),
+        ),
+    ] {
+        let synopsis = text
+            .lines()
+            .find(|line| line.starts_with("oneharness domain put "))
+            .unwrap_or_else(|| panic!("{doc} has no `domain put` synopsis line"));
+        let mut rest = synopsis
+            .trim_start_matches("oneharness domain put ")
+            .to_string();
+        for word in &parsed {
+            assert!(
+                rest.contains(word.as_str()),
+                "{doc}: {synopsis} lacks {word}"
+            );
+            rest = rest.replacen(word.as_str(), "", 1);
+        }
+        assert!(
+            rest.chars().all(|c| " []".contains(c) || c == '.'),
+            "{doc}: {synopsis} names more than the binary parses: {rest}"
+        );
+    }
+}

@@ -20,7 +20,7 @@ pub(crate) use boundary::sealed_codex_guard;
 pub use boundary::{guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
-pub use files::{CloseOutcome, SharedFileName};
+pub use files::{CloseOutcome, PutError, PutSource, SharedFileName};
 const LIVE_ENV: &str = "_ONEHARNESS_DOMAIN_LIVE";
 
 /// Errors deliberately carry no underlying filesystem or provider diagnostics.
@@ -393,6 +393,18 @@ impl Domain {
     pub fn init(&self) -> Result<()> {
         if self.root.exists() {
             return Err(DomainError::Invalid);
+        }
+        // A fresh host has no directory above the root yet: each missing one
+        // is created owner-only; one that exists is left exactly as it is.
+        if let Some(parent) = self.root.parent() {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(parent).map_err(|_| DomainError::Io)?;
         }
         fs::create_dir(&self.root).map_err(|_| DomainError::Io)?;
         directory(&self.root)?;

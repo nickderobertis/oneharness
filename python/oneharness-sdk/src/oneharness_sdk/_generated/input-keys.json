@@ -42,6 +42,13 @@
     "config": "config",
     "name": "name"
   },
+  "domain_put_options": {
+    "config": "config",
+    "file": "file",
+    "input": "input",
+    "name": "name",
+    "source": "source"
+  },
   "gate_options": {
     "deny_if_contains": "denyIfContains",
     "event": "event",

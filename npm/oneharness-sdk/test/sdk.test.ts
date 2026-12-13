@@ -506,6 +506,86 @@ describe("OneHarness", () => {
 		});
 	});
 
+	test("domain put is write-only for path and stdin and refuses invalid input", async () => {
+		const directory = await scratch("domain-put-sdk");
+		const root = resolve(directory, "sealed");
+		const config = resolve(directory, "domain.toml");
+		await writeFile(
+			config,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\nfiles = ['path.txt', 'stdin.txt']\n`,
+		);
+		const client = new OneHarness({
+			executable: binary,
+			env: { ONEHARNESS_NO_CONFIG: "0", ONEHARNESS_DOMAIN: "" },
+		});
+		const options = { name: "hidden", config: [config] };
+		await client.domainInit(options);
+		const source = resolve(directory, "input");
+		await writeFile(source, Buffer.from([0, 255, 10, 42]));
+		expect(
+			await client.domainPut({ ...options, file: "path.txt", source }),
+		).toBeUndefined();
+		const stored = resolve(root, "files", "path.txt");
+		const earlier = await readFile(stored);
+		await writeFile(source, "different");
+		expect(
+			await client.domainPut({ ...options, file: "path.txt", source }),
+		).toBeUndefined();
+		expect(await readFile(stored)).toEqual(earlier);
+		expect(
+			await client.domainPut({
+				...options,
+				file: "stdin.txt",
+				source: "-",
+				input: "synthetic\n",
+			}),
+		).toBeUndefined();
+		const materialized = execFileSync(
+			binary,
+			[
+				"domain",
+				"exec",
+				"hidden",
+				"--config",
+				config,
+				"--",
+				process.execPath,
+				"-e",
+				"const fs=require('node:fs'),p=require('node:path');process.stdout.write(JSON.stringify(['path.txt','stdin.txt'].map(n=>fs.readFileSync(p.join(process.env.ONEHARNESS_DOMAIN_FILES,n)).toString('hex'))))",
+			],
+			{
+				env: {
+					...process.env,
+					ONEHARNESS_NO_CONFIG: "0",
+					ONEHARNESS_DOMAIN: "",
+				},
+			},
+		);
+		expect(JSON.parse(materialized.toString())).toEqual([
+			"00ff0a2a",
+			Buffer.from("synthetic\n").toString("hex"),
+		]);
+		await writeFile(stored, "undecryptable");
+		expect(
+			await client.domainPut({ ...options, file: "path.txt", source }),
+		).toBeUndefined();
+		expect(await readFile(stored, "utf8")).toBe("undecryptable");
+		expect(await client.domainAudit(options)).toEqual([]);
+		await expect(
+			client.domainPut({ ...options, file: "unknown", source }),
+		).rejects.toThrow("not one this domain declares");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				source: resolve(directory, "missing"),
+			}),
+		).rejects.toThrow("source cannot be read");
+		await expect(
+			client.domainPut({ ...options, file: "stdin.txt", source: "" }),
+		).rejects.toThrow("invalid oneharness domain put options");
+	});
+
 	test("domain administration creates, inspects, audits and refuses overwrite", async () => {
 		const directory = await scratch("domain-sdk");
 		const config = resolve(directory, "domain.toml");

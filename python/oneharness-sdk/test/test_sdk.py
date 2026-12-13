@@ -20,6 +20,7 @@ from oneharness_sdk import (
     ContractError,
     DomainHistoryLookup,
     DomainOptions,
+    DomainPutOptions,
     HistoryListOptions,
     HistoryLookup,
     HistoryNotFoundError,
@@ -210,6 +211,67 @@ def python_input(root: str, value: Any) -> Any:
 
 class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
     """Exercise every public method through the built CLI."""
+
+    async def test_domain_put_is_write_only_and_refuses_invalid_input(self) -> None:
+        directory = scratch(self, "domain-put-sdk")
+        with without_ambient_overrides():
+            root = directory / "sealed"
+            config = directory / "domain.toml"
+            config.write_text(
+                f"[domains.hidden]\nroot = '{root}'\nkey = {{file = '{directory / 'key'}'}}\n"
+                "files = ['path.txt', 'stdin.txt']\n",
+                encoding="utf-8",
+            )
+            client = OneHarness(executable=str(BINARY))
+            domain: DomainOptions = {"name": "hidden", "config": [str(config)]}
+            await client.domain_init(domain)
+            source = directory / "input"
+            source.write_bytes(bytes([0, 255, 10, 42]))
+            options: DomainPutOptions = {
+                "name": "hidden",
+                "config": [str(config)],
+                "file": "path.txt",
+                "source": str(source),
+            }
+            self.assertIsNone(await client.domain_put(options))
+            stored = root / "files" / "path.txt"
+            earlier = stored.read_bytes()
+            source.write_text("different", encoding="utf-8")
+            self.assertIsNone(await client.domain_put(options))
+            self.assertEqual(stored.read_bytes(), earlier)
+            self.assertIsNone(
+                await client.domain_put(
+                    {**options, "file": "stdin.txt", "source": "-", "input": "synthetic\n"}
+                )
+            )
+            reader = await asyncio.create_subprocess_exec(
+                str(BINARY),
+                "domain",
+                "exec",
+                "hidden",
+                "--config",
+                str(config),
+                "--",
+                sys.executable,
+                "-c",
+                "import os,json;from pathlib import Path;"
+                "print(json.dumps([(Path(os.environ['ONEHARNESS_DOMAIN_FILES'])/n).read_bytes().hex() "
+                "for n in ['path.txt','stdin.txt']]))",
+                stdout=asyncio.subprocess.PIPE,
+            )
+            materialized, _ = await reader.communicate()
+            self.assertEqual(reader.returncode, 0)
+            self.assertEqual(json.loads(materialized), ["00ff0a2a", b"synthetic\n".hex()])
+            stored.write_text("undecryptable", encoding="utf-8")
+            self.assertIsNone(await client.domain_put(options))
+            self.assertEqual(stored.read_text(encoding="utf-8"), "undecryptable")
+            self.assertEqual(await client.domain_audit(domain), [])
+            with self.assertRaisesRegex(OneHarnessProcessError, "not one this domain declares"):
+                await client.domain_put({**options, "file": "unknown"})
+            with self.assertRaisesRegex(OneHarnessProcessError, "source cannot be read"):
+                await client.domain_put({**options, "source": str(directory / "missing")})
+            with self.assertRaisesRegex(ContractError, "invalid oneharness domain put options"):
+                await client.domain_put({**options, "source": ""})
 
     async def test_domain_administration_round_trip_and_refuses_overwrite(self) -> None:
         directory = scratch(self, "domain-sdk")

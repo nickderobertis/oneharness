@@ -592,6 +592,23 @@ const RUN_STREAM_UNCOVERED: &[UncoveredFlag] = &[
 /// how the SDKs build their argv.
 pub const CAPABILITIES: &[Capability] = &[
     Capability {
+        method: "domainPut",
+        argv: &["domain", "put"],
+        options: Some("domain_put_options"),
+        stdout: StdoutShape::Text,
+        alternate: None,
+        stdin: true,
+        rust: "oneharness_core::io::confidentiality::Domain::put_file",
+        always: &[],
+        bindings: &[
+            bind("name", FlagKind::Positional),
+            bind("file", FlagKind::Positional),
+            bind("source", FlagKind::Value("--from")),
+            bind("config", FlagKind::Repeated("--config")),
+        ],
+        uncovered: &[],
+    },
+    Capability {
         method: "domainInit",
         argv: &["domain", "init"],
         options: Some("domain_options"),

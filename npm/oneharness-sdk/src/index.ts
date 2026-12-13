@@ -24,6 +24,7 @@ import type { DomainDeclaration } from "./generated/domain-declaration.js";
 import type { DomainExportOptions } from "./generated/domain-export-options.js";
 import type { DomainInitReport } from "./generated/domain-init-report.js";
 import type { DomainOptions } from "./generated/domain-options.js";
+import type { DomainPutOptions } from "./generated/domain-put-options.js";
 import type { ExportVerdict } from "./generated/export-verdict.js";
 import type { GateOptions } from "./generated/gate-options.js";
 import type { HistoryRecord } from "./generated/history.js";
@@ -74,6 +75,7 @@ import {
 	DomainHistoryLookupSchema,
 	DomainInitReportSchema,
 	DomainOptionsSchema,
+	DomainPutOptionsSchema,
 	ExportVerdictSchema,
 	GateOptionsSchema,
 	HistoryClearOptionsSchema,
@@ -140,6 +142,7 @@ export type { DomainDeclaration } from "./generated/domain-declaration.js";
 export type { DomainExportOptions } from "./generated/domain-export-options.js";
 export type { DomainInitReport } from "./generated/domain-init-report.js";
 export type { DomainOptions } from "./generated/domain-options.js";
+export type { DomainPutOptions } from "./generated/domain-put-options.js";
 export type {
 	CheckOutcome,
 	CheckVerdict,
@@ -887,6 +890,20 @@ export class OneHarness {
 			},
 		);
 		return report.detected;
+	}
+
+	/** Store input without reading or replacing any stored version. */
+	async domainPut(options: DomainPutOptions): Promise<void> {
+		const input = parseContract(
+			DomainPutOptionsSchema,
+			options,
+			"invalid oneharness domain put options",
+		);
+		await invokeText(
+			this.options,
+			capabilityArguments("domainPut", input),
+			input.input,
+		);
 	}
 
 	async domainInit(options: DomainOptions): Promise<DomainInitReport> {

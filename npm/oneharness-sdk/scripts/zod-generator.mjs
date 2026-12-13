@@ -52,6 +52,11 @@ export const SDK_SCHEMA_ROOTS = Object.freeze([
 		key: "domain_history_lookup",
 		type: "DomainHistoryLookup",
 	},
+	{
+		module: "domain-put-options",
+		key: "domain_put_options",
+		type: "DomainPutOptions",
+	},
 	{ module: "domain-options", key: "domain_options", type: "DomainOptions" },
 	{
 		module: "domain-init-report",

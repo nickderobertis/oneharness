@@ -6,6 +6,17 @@ from collections.abc import Sequence
 from typing import Any, Literal, TypedDict, Union
 
 
+class _DomainPutOptionsOptional(TypedDict, total=False):
+    config: Sequence[str]
+    input: str
+
+
+class DomainPutOptions(_DomainPutOptionsOptional):
+    file: str
+    name: str
+    source: str
+
+
 class _DomainOptionsOptional(TypedDict, total=False):
     config: Sequence[str]
 

@@ -78,6 +78,43 @@ export type Capability = {
  * widening the literals an annotation would.
  */
 export const CAPABILITIES = {
+	domainPut: {
+		method: "domainPut",
+		argv: ["domain", "put"],
+		options: "domain_put_options",
+		output: null,
+		stdout: "text",
+		stdin: true,
+		rust: "oneharness_core::io::confidentiality::Domain::put_file",
+		always: [],
+		bindings: [
+			{
+				option: "name",
+				flag: "",
+				kind: "positional",
+				unless: null,
+			},
+			{
+				option: "file",
+				flag: "",
+				kind: "positional",
+				unless: null,
+			},
+			{
+				option: "source",
+				flag: "--from",
+				kind: "value",
+				unless: null,
+			},
+			{
+				option: "config",
+				flag: "--config",
+				kind: "repeated",
+				unless: null,
+			},
+		],
+		uncovered: [],
+	},
 	domainInit: {
 		method: "domainInit",
 		argv: ["domain", "init"],

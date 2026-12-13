@@ -1561,6 +1561,25 @@ pub struct DomainOptions {
     pub config: Option<Vec<String>>,
 }
 
+/// Write a declared shared file without reading or replacing a stored version.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainPutOptions {
+    pub name: crate::domain::config::DomainName,
+    /// A declared filename; the CLI validates it against the domain declaration.
+    pub file: NonEmptyString,
+    /// Source path, or `-` to send `input` on standard input.
+    pub source: NonEmptyString,
+    /// Text sent verbatim on stdin. Use a source path for arbitrary bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub input: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub config: Option<Vec<String>>,
+}
+
 /// Content asking to leave a domain through the checks of one export kind.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -176,6 +176,27 @@ LLVM_PROFILE_FILE = '{profile}'
         String::from_utf8(output.stdout).unwrap()
     }
 
+    /// Whether an unsealed `harness` run applies a run-level allowlist on
+    /// this platform, as `oneharness list` reports it: the runtime's own
+    /// answer (`grant::platform_withheld_reason_for`), never a `cfg!` guess.
+    fn run_grant_applies(&self, harness: &str) -> bool {
+        let output = self
+            .cli()
+            .args(["list", "--format", "json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["id"] == harness)
+            .unwrap_or_else(|| panic!("{harness} missing from list"))["supports_run_allowed_tools"]
+            .as_bool()
+            .unwrap()
+    }
+
     /// `oneharness run` of `harness`, the mock standing in for its process.
     fn run(&self, harness: &str, envs: &[(&str, &str)], extra: &[&str]) -> Output {
         let mut command = self.cli();
@@ -951,7 +972,9 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     assert!(argv_guard(&argv).is_some(), "{argv}");
 
     // A run-level grant needs an overlay for its rules: the isolation's rules
-    // and the guard join it there, over the home's own hooks.
+    // and the guard join it there, over the home's own hooks. Where the
+    // runtime withholds an unsealed grant, the run makes no overlay and the
+    // guard rides the argv as it does with no grant at all.
     std::fs::write(world.path("codex-home/hooks.json"), user_hooks).unwrap();
     std::fs::create_dir_all(world.path("bin")).unwrap();
     std::fs::write(world.path("bin/granted"), "#!/bin/sh\n").unwrap();
@@ -965,100 +988,135 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     )
     .unwrap();
     let snapshot = world.path("home-snapshot");
-    let granted = world.run(
-        "codex",
-        &[
-            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
-            ("MOCK_ARGV_FILE", &world.s("argv")),
-        ],
-        &[],
-    );
-    assert!(granted.status.success(), "{granted:?}");
-    let home: Value = std::fs::read_to_string(&snapshot)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .find(|taken| taken["home"].as_str().unwrap().contains("run-overlay"))
-        .expect("a granted run runs on a run overlay");
-    let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
-        .as_str()
-        .unwrap();
-    assert!(
-        rules.contains(&format!(
-            "{}], decision=\"allow\"",
-            quoted(&world.s("bin/granted"))
-        )),
-        "{rules}"
-    );
-    for name in ["alpha", "beta"] {
-        for suffix in ["", ".key", "-protected"] {
-            let path = quoted(&world.s(&format!("{name}{suffix}")));
+    if world.run_grant_applies("codex") {
+        let granted = world.run(
+            "codex",
+            &[
+                ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+                ("MOCK_ARGV_FILE", &world.s("argv")),
+            ],
+            &[],
+        );
+        assert!(granted.status.success(), "{granted:?}");
+        let home: Value = std::fs::read_to_string(&snapshot)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|taken| taken["home"].as_str().unwrap().contains("run-overlay"))
+            .expect("a granted run runs on a run overlay");
+        let rules = home["entries"]["rules"]["dir"]["oneharness-run.rules"]["file"]
+            .as_str()
+            .unwrap();
+        assert!(
+            rules.contains(&format!(
+                "{}], decision=\"allow\"",
+                quoted(&world.s("bin/granted"))
+            )),
+            "{rules}"
+        );
+        for name in ["alpha", "beta"] {
+            for suffix in ["", ".key", "-protected"] {
+                let path = quoted(&world.s(&format!("{name}{suffix}")));
+                assert!(
+                    rules.contains(&format!("{path}], decision=\"forbidden\")")),
+                    "{path} is not forbidden in:\n{rules}"
+                );
+            }
+        }
+        let hooks: Value =
+            serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
+        let commands: Vec<&str> = hooks["hooks"]["PreToolUse"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| group["hooks"][0]["command"].as_str().unwrap())
+            .collect();
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert_eq!(commands[0], "users-own-hook");
+        assert!(commands[1].contains("domain guard") && commands[1].ends_with("--format codex"));
+        let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+        assert!(
+            argv_guard(&argv).is_none(),
+            "the guard rides the overlay: {argv}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
+            user_hooks
+        );
+
+        // A hooks file of the home's own that cannot be read stops a granted run
+        // before anything spawns: the overlay would otherwise drop the user's
+        // hooks. The last case is one the filesystem refuses to read at all (a
+        // directory where the file belongs), which is a different failure from
+        // text that is not a hooks document.
+        for unreadable in [
+            "not a hooks file",
+            "[]",
+            r#"{"hooks":{"PreToolUse":{}}}"#,
+            "a directory",
+        ] {
+            let hooks = world.path("codex-home/hooks.json");
+            if unreadable == "a directory" {
+                std::fs::remove_file(&hooks).unwrap();
+                std::fs::create_dir(&hooks).unwrap();
+            } else {
+                std::fs::write(&hooks, unreadable).unwrap();
+            }
+            let _ = std::fs::remove_file(world.path("argv"));
+            let refused = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
+            assert_eq!(refused.status.code(), Some(2), "{unreadable}: {refused:?}");
             assert!(
-                rules.contains(&format!("{path}], decision=\"forbidden\")")),
-                "{path} is not forbidden in:\n{rules}"
+                String::from_utf8_lossy(&refused.stderr)
+                    .contains("hooks.json` could not be read as JSON"),
+                "{unreadable}: {refused:?}"
+            );
+            // The only Codex process there was is the version probe that precedes
+            // every overlay: no turn (`codex exec`) was started.
+            let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
+            assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+        }
+        std::fs::remove_dir(world.path("codex-home/hooks.json")).unwrap();
+    } else {
+        let _ = std::fs::remove_file(world.path("argv"));
+        let withheld = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
+        assert!(withheld.status.success(), "{withheld:?}");
+        let argv = std::fs::read_to_string(world.path("argv")).unwrap();
+        let guard = argv_guard(&argv).unwrap_or_else(|| panic!("no guard on {argv}"));
+        assert!(
+            guard.contains("domain guard") && guard.ends_with("--format codex"),
+            "{guard}"
+        );
+        assert_eq!(
+            std::fs::read_dir(world.path("state/oneharness/run-overlays"))
+                .map_or(0, Iterator::count),
+            0
+        );
+        // That guard reads the run's config, so it denies every declared
+        // domain to a process inside none of them.
+        for name in ["alpha", "beta"] {
+            let reach = shell_call(&format!("cat {}", world.s(&format!("{name}/x"))));
+            assert!(
+                denied(
+                    &world.guard("oneharness.toml", "codex", None, &reach),
+                    &world
+                ),
+                "{name}"
             );
         }
-    }
-    let hooks: Value =
-        serde_json::from_str(home["entries"]["hooks.json"]["file"].as_str().unwrap()).unwrap();
-    let commands: Vec<&str> = hooks["hooks"]["PreToolUse"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|group| group["hooks"][0]["command"].as_str().unwrap())
-        .collect();
-    assert_eq!(commands.len(), 2, "{commands:?}");
-    assert_eq!(commands[0], "users-own-hook");
-    assert!(commands[1].contains("domain guard") && commands[1].ends_with("--format codex"));
-    let argv = std::fs::read_to_string(world.path("argv")).unwrap();
-    assert!(
-        argv_guard(&argv).is_none(),
-        "the guard rides the overlay: {argv}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
-        user_hooks
-    );
-
-    // A hooks file of the home's own that cannot be read stops a granted run
-    // before anything spawns: the overlay would otherwise drop the user's
-    // hooks. The last case is one the filesystem refuses to read at all (a
-    // directory where the file belongs), which is a different failure from
-    // text that is not a hooks document.
-    for unreadable in [
-        "not a hooks file",
-        "[]",
-        r#"{"hooks":{"PreToolUse":{}}}"#,
-        "a directory",
-    ] {
-        let hooks = world.path("codex-home/hooks.json");
-        if unreadable == "a directory" {
-            std::fs::remove_file(&hooks).unwrap();
-            std::fs::create_dir(&hooks).unwrap();
-        } else {
-            std::fs::write(&hooks, unreadable).unwrap();
-        }
-        let _ = std::fs::remove_file(world.path("argv"));
-        let refused = world.run("codex", &[("MOCK_ARGV_FILE", &world.s("argv"))], &[]);
-        assert_eq!(refused.status.code(), Some(2), "{unreadable}: {refused:?}");
-        assert!(
-            String::from_utf8_lossy(&refused.stderr)
-                .contains("hooks.json` could not be read as JSON"),
-            "{unreadable}: {refused:?}"
+        assert_eq!(
+            std::fs::read_to_string(world.path("codex-home/hooks.json")).unwrap(),
+            user_hooks
         );
-        // The only Codex process there was is the version probe that precedes
-        // every overlay: no turn (`codex exec`) was started.
-        let spawned = std::fs::read_to_string(world.path("argv")).unwrap_or_default();
-        assert!(!spawned.lines().any(|arg| arg == "exec"), "{spawned}");
+        std::fs::remove_file(world.path("codex-home/hooks.json")).unwrap();
     }
-    std::fs::remove_dir(world.path("codex-home/hooks.json")).unwrap();
     std::fs::write(world.config(), &declared).unwrap();
 
     // Sealed in alpha, a Codex run whose key check passes runs on an overlay
     // of its own sealed home, handed the deny rules and the guard for beta's
     // root, key and protect paths and none for alpha's.
     let (url, served) = key_check_answering_200();
-    std::fs::remove_file(&snapshot).unwrap();
+    // Only a granted unsealed run above took a snapshot.
+    let _ = std::fs::remove_file(&snapshot);
     let _ = std::fs::remove_file(world.path("argv"));
     let sealed = world.sealed_run(
         "codex:cleared",

@@ -736,6 +736,48 @@ fn put_keeps_a_stored_version_and_answers_as_a_store_does_without_decrypting_it(
     assert_eq!(world.live_areas(), 0);
 }
 
+// inotify reports opens even when a caller reads valid ciphertext and discards it;
+// permission-only checks would let a privileged CLI process bypass the proof.
+#[cfg(target_os = "linux")]
+#[test]
+fn put_never_opens_an_existing_valid_stored_version() {
+    use std::ffi::CString;
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let world = World::new("put-no-open");
+    answered_as_stored(&world.put("terms.yaml", "-", b"first\n"));
+    assert_eq!(world.read_bytes(), b"first\n");
+    let stored = world.root().join("files/terms.yaml");
+    let first = std::fs::read(&stored).unwrap();
+    let path = CString::new(stored.as_os_str().as_bytes()).unwrap();
+    // SAFETY: inotify_init1 takes only the documented flags and no pointers.
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: fd is a newly created descriptor, owned only by this File.
+    let mut watcher = unsafe { std::fs::File::from_raw_fd(fd) };
+    // SAFETY: path is a live, NUL-terminated string; fd remains open above.
+    let watch =
+        unsafe { libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_OPEN | libc::IN_ACCESS) };
+    assert!(watch >= 0, "{}", std::io::Error::last_os_error());
+
+    answered_as_stored(&world.put("terms.yaml", "-", b"replacement\n"));
+    // A completed subprocess leaves its events queued synchronously; checking
+    // before our own read distinguishes its access from the positive control.
+    let mut events = [0_u8; 4096];
+    let error = watcher
+        .read(&mut events)
+        .expect_err("put opened or read the stored version");
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(std::fs::read(&stored).unwrap(), first);
+    assert!(
+        watcher.read(&mut events).unwrap() > 0,
+        "the observer must detect a real read of the valid stored version"
+    );
+    assert_eq!(world.read_bytes(), b"first\n");
+}
+
 #[test]
 fn put_refuses_an_undeclared_name_or_a_missing_source_and_stores_nothing() {
     let world = World::new("put-refused");

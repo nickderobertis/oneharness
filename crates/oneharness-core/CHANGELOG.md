@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.42.0...oneharness-core-v0.42.1) - 2026-12-13
+
+### Fixed
+
+- *(domain)* let a sealed run resume a session an earlier run in its live area started ([#1747](https://github.com/nickderobertis/oneharness/pull/1747))
+
 ## [0.42.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.41.2...oneharness-core-v0.42.0) - 2026-12-12
 
 ### Added

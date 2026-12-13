@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// control character is refused: a path the guard cannot place is a domain it
 /// would silently leave open.
 pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
-    let home = home_dir();
+    let homes = Homes::from_env();
     config
         .domains
         .iter()
@@ -47,7 +47,7 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
                 if !path.is_absolute() {
                     return Err(DomainError::Invalid);
                 }
-                for spelling in spellings(&path, home.as_deref())? {
+                for spelling in spellings(&path, &homes)? {
                     let spelling = GuardedPath::new(&spelling).ok_or(DomainError::Invalid)?;
                     if !paths.contains(&spelling) {
                         paths.push(spelling);
@@ -64,10 +64,10 @@ pub fn guarded(config: &FileConfig) -> Result<Vec<Guarded>> {
 }
 
 /// `path` as declared, as the filesystem resolves it, and as a shell spells
-/// it under the home directory. A path that is not Unicode has no spelling a
+/// it under each home directory. A path that is not Unicode has no spelling a
 /// tool input could be matched against, so it is refused rather than guarded
 /// under a different one.
-fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
+fn spellings(path: &Path, homes: &Homes) -> Result<Vec<String>> {
     // The same resolution a domain's root gets, so the guard and the paths a
     // sealed run is handed spell one location alike.
     let mut found = vec![path.to_path_buf()];
@@ -78,65 +78,116 @@ fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
     let mut spelled = Vec::new();
     for path in found {
         spelled.push(path.to_str().ok_or(DomainError::Invalid)?.to_string());
-        if let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) {
-            let rest = rest.to_str().ok_or(DomainError::Invalid)?;
-            for prefix in HOME_PREFIXES {
-                spelled.push(format!("{prefix}/{rest}"));
+        for (prefix, variables) in HOME_PREFIXES {
+            for home in homes.of(variables) {
+                if let Ok(rest) = path.strip_prefix(home) {
+                    let rest = rest.to_str().ok_or(DomainError::Invalid)?;
+                    let spelling = format!("{prefix}/{rest}");
+                    if !spelled.contains(&spelling) {
+                        spelled.push(spelling);
+                    }
+                }
             }
         }
     }
     Ok(spelled)
 }
 
-/// How a shell spells the home directory at the head of a path: a POSIX
-/// shell's `~` and `$HOME` everywhere, and on Windows also `cmd`'s
-/// `%USERPROFILE%` and PowerShell's `$env:USERPROFILE` (in either of its
-/// spellings). Windows matches each in any letter case and with either
-/// separator after it (`domain::boundary::PathCase::Windows`).
-const HOME_PREFIXES: &[&str] = if cfg!(windows) {
-    &[
-        "~",
-        "$HOME",
-        "${HOME}",
-        "%USERPROFILE%",
-        "$env:USERPROFILE",
-        "${env:USERPROFILE}",
-    ]
-} else {
-    &["~", "$HOME", "${HOME}"]
+/// The variable a home spelling reads.
+#[derive(Clone, Copy)]
+enum HomeVariable {
+    Home,
+    UserProfile,
+}
+
+/// How a shell spells the home directory at the head of a path, and which
+/// variables it may name: a POSIX shell's `~` and `$HOME` everywhere (`HOME`),
+/// and on Windows also `cmd`'s `%USERPROFILE%` and PowerShell's
+/// `$env:USERPROFILE` in either of its spellings (`USERPROFILE`). On Windows
+/// `~` and `$HOME` name `USERPROFILE` too, since PowerShell resolves both to
+/// the profile while Git Bash reads `HOME`, so each is guarded under both.
+/// Windows matches each in any letter case and with either separator after it
+/// (`domain::boundary::PathCase::Windows`).
+const HOME_PREFIXES: &[(&str, &[HomeVariable])] = {
+    use HomeVariable::{Home, UserProfile};
+    if cfg!(windows) {
+        &[
+            ("~", &[Home, UserProfile]),
+            ("$HOME", &[Home, UserProfile]),
+            ("${HOME}", &[Home, UserProfile]),
+            ("%USERPROFILE%", &[UserProfile]),
+            ("$env:USERPROFILE", &[UserProfile]),
+            ("${env:USERPROFILE}", &[UserProfile]),
+        ]
+    } else {
+        &[("~", &[Home]), ("$HOME", &[Home]), ("${HOME}", &[Home])]
+    }
 };
 
-/// The home directory a tool input's home spellings name: `HOME`, else on
-/// Windows `USERPROFILE`, the profile Windows itself names.
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .or_else(|| {
-            cfg!(windows)
-                .then(|| std::env::var_os("USERPROFILE"))
-                .flatten()
-                .filter(|home| !home.is_empty())
-        })
-        .map(PathBuf::from)
+/// The home directories a tool input's home spellings name, each read from
+/// its own variable: `HOME`, and on Windows `USERPROFILE`, the profile Windows
+/// itself names. The two may differ, so neither stands in for the other.
+struct Homes {
+    home: Option<PathBuf>,
+    profile: Option<PathBuf>,
+}
+
+impl Homes {
+    fn from_env() -> Self {
+        let read = |name: &str| {
+            std::env::var_os(name)
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from)
+        };
+        Self {
+            home: read("HOME"),
+            profile: cfg!(windows).then(|| read("USERPROFILE")).flatten(),
+        }
+    }
+
+    /// The set directories `variables` name, without repeats.
+    fn of(&self, variables: &[HomeVariable]) -> Vec<&Path> {
+        let mut dirs: Vec<&Path> = Vec::new();
+        for variable in variables {
+            let dir = match variable {
+                HomeVariable::Home => self.home.as_deref(),
+                HomeVariable::UserProfile => self.profile.as_deref(),
+            };
+            if let Some(dir) = dir.filter(|dir| !dirs.contains(dir)) {
+                dirs.push(dir);
+            }
+        }
+        dirs
+    }
 }
 
 /// `word` with a leading home spelling ([`HOME_PREFIXES`], then `/`, or on
-/// Windows `\\` and in any letter case) replaced by `home`.
-fn homed(word: &str, home: &Path) -> Option<PathBuf> {
-    HOME_PREFIXES.iter().find_map(|prefix| {
-        let head = word.get(..prefix.len())?;
-        let same = if cfg!(windows) {
-            head.eq_ignore_ascii_case(prefix)
-        } else {
-            head == *prefix
-        };
-        let rest = word[prefix.len()..].strip_prefix('/').or_else(|| {
-            cfg!(windows)
-                .then(|| word[prefix.len()..].strip_prefix('\\'))
-                .flatten()
-        })?;
-        same.then(|| home.join(rest))
-    })
+/// Windows `\\` and in any letter case) replaced by each directory that
+/// spelling may name.
+fn homed(word: &str, homes: &Homes) -> Vec<PathBuf> {
+    HOME_PREFIXES
+        .iter()
+        .find_map(|(prefix, variables)| {
+            let head = word.get(..prefix.len())?;
+            let same = if cfg!(windows) {
+                head.eq_ignore_ascii_case(prefix)
+            } else {
+                head == *prefix
+            };
+            let rest = word[prefix.len()..].strip_prefix('/').or_else(|| {
+                cfg!(windows)
+                    .then(|| word[prefix.len()..].strip_prefix('\\'))
+                    .flatten()
+            })?;
+            same.then(|| {
+                homes
+                    .of(variables)
+                    .into_iter()
+                    .map(|home| home.join(rest))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// `tool_input` beside the resolved spelling of each absolute path it names,
@@ -157,7 +208,7 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
             _ => {}
         }
     }
-    let home = home_dir();
+    let homes = Homes::from_env();
     let mut found = Vec::new();
     texts(tool_input, &mut found);
     let mut resolved = Vec::new();
@@ -166,15 +217,16 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
             .split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c))
             .chain([text]);
         for word in words {
-            let homed = home.as_deref().and_then(|home| homed(word, home));
-            let path = homed.unwrap_or_else(|| PathBuf::from(word));
-            if !path.is_absolute() {
-                continue;
+            let mut paths = homed(word, &homes);
+            if paths.is_empty() {
+                paths.push(PathBuf::from(word));
             }
-            let spelled = super::resolved(&path);
-            if spelled != Path::new(word) {
-                if let Some(spelled) = spelled.to_str() {
-                    resolved.push(serde_json::Value::String(spelled.to_string()));
+            for path in paths.into_iter().filter(|path| path.is_absolute()) {
+                let spelled = super::resolved(&path);
+                if spelled != Path::new(word) {
+                    if let Some(spelled) = spelled.to_str() {
+                        resolved.push(serde_json::Value::String(spelled.to_string()));
+                    }
                 }
             }
         }

@@ -1158,16 +1158,21 @@ fn on_windows_the_guard_reads_the_profile_and_its_hook_survives_cmd() {
         ),
     )
     .unwrap();
-    let asked = |command: &str| {
+    // `home`: the `HOME` the guard runs under, absent outside Git Bash.
+    let asked_under = |home: Option<&Path>, command: &str| {
         let mut guard = world.cli();
+        match home {
+            Some(home) => guard.env("HOME", home),
+            None => guard.env_remove("HOME"),
+        };
         guard
-            .env_remove("HOME")
             .env("USERPROFILE", world.path("home"))
             .args(["domain", "guard", "--format", "codex", "--config"])
             .arg(world.path("profile.toml"));
         let output = piped(&mut guard, &shell_call(command).to_string());
         denied(&String::from_utf8(output.stdout).unwrap(), &world)
     };
+    let asked = |command: &str| asked_under(None, command);
     for command in [
         r"type %USERPROFILE%\vault\key",
         r"type %userprofile%/VAULT/key",
@@ -1179,6 +1184,19 @@ fn on_windows_the_guard_reads_the_profile_and_its_hook_survives_cmd() {
         assert!(asked(command), "{command}");
     }
     assert!(!asked(&format!("dir {}", world.s("project"))));
+    // A `HOME` naming another directory than the profile (Git Bash's own, or
+    // one a caller set) never stands in for `USERPROFILE`: each profile
+    // spelling still reaches the profile, and `~`, which PowerShell reads as
+    // the profile, is guarded there too.
+    let elsewhere = world.path("elsewhere");
+    for command in [
+        r"type %USERPROFILE%\vault\key",
+        r"Get-Content $env:USERPROFILE\vault\key",
+        r"Get-Content ${env:USERPROFILE}/vault/key",
+        r"type ~\vault\key",
+    ] {
+        assert!(asked_under(Some(&elsewhere), command), "{command}");
+    }
 
     // The guard an unsealed Codex run is handed, from a config path holding a
     // space, `&` and parentheses.

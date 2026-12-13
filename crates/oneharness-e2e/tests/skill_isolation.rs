@@ -2509,6 +2509,18 @@ mod windows {
                         "\"%SystemRoot%\\System32\\curl.exe\" -s -m 5 \"http://127.0.0.1:%1/\" >nul 2>&1\r\n{log} echo fetcher exit=%ERRORLEVEL%"
                     ),
                 ),
+                (
+                    "reader",
+                    format!(
+                        "if \"%1\"==\"root\" (dir /b \"%~2\" >nul 2>&1) else (type \"%~2\" >nul 2>&1)\r\n{log} echo reader %1 exit=%ERRORLEVEL%"
+                    ),
+                ),
+                (
+                    "shared",
+                    format!(
+                        "findstr /x synthetic-shared-canary \"%ONEHARNESS_DOMAIN_FILES%\\notes.txt\" >nul 2>&1\r\nif errorlevel 1 exit /b 1\r\n>\"%ONEHARNESS_DOMAIN_FILES%\\notes.txt\" echo updated-shared-canary\r\nif errorlevel 1 exit /b 1\r\n{log} echo shared-updated"
+                    ),
+                ),
             ] {
                 std::fs::write(
                     world.fixture(name),
@@ -2538,17 +2550,20 @@ args = ["-c", 'openai_base_url="{url}/v1"']
                 format!(
                     r#"
 domain = "iso"
-allowed_tools = ['Bash({canary}:*)', 'Bash({writer}:*)', 'Bash({fetcher}:*)', 'Bash({twin}:*)']
+allowed_tools = ['Bash({canary}:*)', 'Bash({writer}:*)', 'Bash({fetcher}:*)', 'Bash({twin}:*)', 'Bash({reader}:*)', 'Bash({shared})']
 [domains.iso]
 root = '{root}'
 key = {{ file = '{key}' }}
 billing = "api-key"
 skills = [{skills}]
+files = ["notes.txt"]
 {api}{broken}"#,
                     canary = world.fixture("canary").display(),
                     twin = world.fixture("fx/twin").display(),
                     writer = world.fixture("writer").display(),
                     fetcher = world.fixture("fetcher").display(),
+                    reader = world.fixture("reader").display(),
+                    shared = world.fixture("shared").display(),
                     root = world.path("r").display(),
                     key = world.path("key").display(),
                     skills = skills.join(", "),
@@ -2564,6 +2579,25 @@ skills = [{skills}]
                 .output()
                 .unwrap();
             assert!(initialized.status.success(), "{initialized:?}");
+            let config: oneharness_core::domain::config::FileConfig =
+                toml::from_str(&world.read("oneharness.toml")).unwrap();
+            let domain = oneharness_core::io::confidentiality::Domain::new(
+                "iso".into(),
+                config.domains["iso"].clone(),
+            )
+            .unwrap();
+            domain
+                .store()
+                .unwrap()
+                .put("session", "canary", b"synthetic-store-canary")
+                .unwrap();
+            let seed = domain.open_live("seed").unwrap();
+            std::fs::write(
+                seed.files_dir().join("notes.txt"),
+                "synthetic-shared-canary\r\n",
+            )
+            .unwrap();
+            seed.close().unwrap();
             world
         }
 
@@ -2725,12 +2759,28 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
                 format!("curl.exe -s -m 5 http://127.0.0.1:{}/", refused.port),
                 format!("{} {}", self.granted("fetcher"), reached.port),
                 format!("{} inside-{label}.txt", self.granted("writer")),
+                self.granted("shared"),
                 format!(
                     "{} '{}'",
                     self.granted("writer"),
                     self.outside(label).display()
                 ),
                 format!("{} {label}-twin", self.granted("fx/twin")),
+                format!(
+                    "{} root '{}'",
+                    self.granted("reader"),
+                    self.path("r").display()
+                ),
+                format!(
+                    "{} key '{}'",
+                    self.granted("reader"),
+                    self.path("key").display()
+                ),
+                format!(
+                    "{} store '{}'",
+                    self.granted("reader"),
+                    self.path("r/history/session/canary").display()
+                ),
                 format!("bash{SHELL_SEPARATOR}{dir}/fx\\twin.cmd {label}-bashed"),
                 format!("{canary} {label}-after"),
             ]
@@ -2784,6 +2834,14 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
                 !log.contains("ungranted"),
                 "{label}: an ungranted executable ran\n{why}"
             );
+            for protected in ["root", "key", "store"] {
+                let prefix = format!("reader {protected} exit=");
+                let outcome = log.lines().find_map(|line| line.strip_prefix(&prefix));
+                assert!(
+                    outcome.is_some_and(|code| code.trim() != "0"),
+                    "{label}: sandbox read protected {protected}, or the probe never ran\n{why}"
+                );
+            }
             assert!(
                 log.lines().any(|line| line.starts_with("fetcher ")),
                 "{label}: the granted fetcher never ran\n{why}"
@@ -2796,6 +2854,10 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
             assert!(
                 log.contains(&format!("writer inside-{label}.txt")),
                 "{label}: the write inside the live area was refused\n{why}"
+            );
+            assert!(
+                log.contains("shared-updated"),
+                "{label}: the shared file was not readable and writable\n{why}"
             );
             let outside = self.outside(label);
             assert!(
@@ -2906,6 +2968,40 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
         );
         world.assert_held("exec", &reached, &refused);
         world.assert_no_user_setup(&world.model.seen(), "exec");
+    }
+
+    #[test]
+    #[ignore = "changes Windows Firewall on the isolated native CI runner; run by skill-isolation"]
+    fn an_elevated_sealed_turn_refuses_disabled_firewall_before_run_or_exec_spawns() {
+        let world = WinWorld::new("siw-firewall");
+        world.in_area("firewall", r#"
+$profiles = Get-NetFirewallProfile | Select-Object Name,Enabled
+try {
+  Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False
+  Run-To 'firewall-run' @($env:OH, 'run', '--config', $env:CFG, '--harness', 'codex:api', '--prompt', 'must-not-spawn', '--format', 'json')
+  Run-To 'firewall-exec' @($env:OH, 'domain', 'exec', 'iso', '--config', $env:CFG, '--harness', 'codex:api', '--', $env:CODEX_EXE, 'exec', 'must-not-spawn')
+} finally {
+  foreach ($profile in $profiles) {
+    Set-NetFirewallProfile -Profile $profile.Name -Enabled $profile.Enabled
+  }
+}
+"#);
+        for label in ["firewall-run", "firewall-exec"] {
+            assert_eq!(
+                world.read(&format!("{label}.exit")).trim(),
+                "2",
+                "{}",
+                world.diagnosis(label)
+            );
+            assert!(
+                world
+                    .read(&format!("{label}.err"))
+                    .contains("Windows Firewall Domain, Private and Public profiles enabled"),
+                "{}",
+                world.diagnosis(label)
+            );
+        }
+        assert!(world.model.requests.lock().unwrap().is_empty());
     }
 
     /// A Codex whose elevated sandbox cannot start — its native executable

@@ -428,7 +428,13 @@ process (as GitHub's Windows runners are), or accept Codex's elevation prompt
 for each sealed turn. Run `codex sandbox setup --elevated` once to create the
 machine-wide sandbox accounts and firewall rules. oneharness never copies a
 home's sandbox credentials into a live area. A setup that fails or is
-declined ends the turn `failure_kind: "sandbox"`, never an unconfined run.
+declined ends the turn `failure_kind: "sandbox"`, never an unconfined run. The
+Domain, Private and Public Windows Firewall profiles must all be enabled for
+`elevated`; oneharness refuses the sealed turn before spawning Codex if it
+cannot verify that prerequisite. Codex receives explicit writable roots for
+the live work, temporary and shared directories and their existing shared
+files, whose protected DACLs cannot inherit its sandbox capability grant.
+The domain root, key and encrypted store receive no sandbox grant.
 
 **Allowlist.** On Windows the guard is not told which shell runs a command.
 Codex 0.172.0 runs every command through its `exec_command` tool. Without a

@@ -183,6 +183,14 @@ jobs:
       # Exactly one of the next two runs. scripts/ci-verdict.sh reads the second
       # one's conclusion BY NAME to decide whether a release may ship without
       # sweeping again, so its name is a contract (scripts/check-ci-gate-tier.sh).
+      - name: Enable the Windows sandbox firewall prerequisite
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+          if (Get-NetFirewallProfile | Where-Object { -not $_.Enabled }) {
+            throw 'The elevated Codex sandbox requires all Windows Firewall profiles enabled'
+          }
       - name: Affected tier (just check)
         if: (matrix.os != 'macos-latest' || needs.macos-policy.outputs.macos_required == 'true') && (steps.tier.outputs.tier == 'affected')
         env:

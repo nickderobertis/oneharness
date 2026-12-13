@@ -1072,6 +1072,8 @@ fn run_inner(
             ) {
                 return Err(sealed_refusal(&why));
             }
+            crate::io::billing::sealed_platform_preflight(&identity, &role_args)
+                .map_err(|why| sealed_refusal(&why))?;
         }
     }
     // Whether the run asks to replace, decided from the request's shape before

@@ -493,10 +493,29 @@ fn assert_codex_sealed_home(record: &Value) {
     );
     assert_eq!(config["approval_policy"].as_str(), Some("never"));
     let write = config["sandbox_workspace_write"].as_table().unwrap();
-    assert_eq!(
-        write["writable_roots"],
-        toml::Value::Array(vec![toml::Value::String(area.display().to_string())])
-    );
+    let roots = write["writable_roots"].as_array().unwrap();
+    assert_eq!(roots[0].as_str(), Some(area.to_str().unwrap()));
+    if NATIVE_WINDOWS {
+        // The live area has closed; compare canonical Windows spellings
+        // captured by the harness without trying to reopen its removed files.
+        let spelling = |path: &Path| {
+            path.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+        };
+        for child in ["work", "tmp", "files"] {
+            let path = spelling(&area.join(child));
+            assert!(
+                roots.iter().any(|root| root
+                    .as_str()
+                    .is_some_and(|root| spelling(Path::new(root)) == path)),
+                "{roots:?}"
+            );
+        }
+    } else {
+        assert_eq!(roots.len(), 1);
+    }
     assert_eq!(write["network_access"].as_bool(), Some(false));
     assert_eq!(write["exclude_slash_tmp"].as_bool(), Some(true));
     assert_eq!(write["exclude_tmpdir_env_var"].as_bool(), Some(true));

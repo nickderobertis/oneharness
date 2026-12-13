@@ -878,6 +878,12 @@ allowed_tools = ["Bash(git log:*)"]  # what `sync` writes; never applied to a ru
   "allowed_tools"`, naming the harness and the withheld rules). `oneharness
   list` reports `supports_run_allowed_tools` per harness, for the platform it
   runs on.
+- **Sealed Codex on Windows requires Windows Firewall enabled** for all three
+  profiles (Domain, Private, Public) when using the default `elevated` backend.
+  A disabled or unverifiable firewall is refused before Codex starts. The
+  explicit `mxc` backend supplies its own network confinement; `unelevated`
+  is refused. Sealed Claude Code requires Linux, macOS or WSL2 because it
+  has no released native Windows sandbox.
 - **It applies on Linux and macOS, and for sealed Codex on Windows; on Windows
   every other run withholds it, and on every other platform every harness
   does.** The real Claude Code and Codex CLIs are driven under a grant on

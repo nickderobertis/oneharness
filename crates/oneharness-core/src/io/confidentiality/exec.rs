@@ -123,6 +123,11 @@ impl Domain {
             ) {
                 return Err(ExecError::Refused(why));
             }
+            crate::io::billing::sealed_platform_preflight(
+                harness,
+                self.environment().args_for(harness.as_str()),
+            )
+            .map_err(ExecError::Refused)?;
         }
         // The key is needed by everything a sealed command records; without
         // it nothing is opened.

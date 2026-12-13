@@ -657,3 +657,120 @@ fn a_deletion_that_loses_a_race_leaves_the_newer_version_stored() {
     assert_eq!(world.read_shared(), "newer\n");
     assert_eq!(world.live_areas(), 0);
 }
+
+impl World {
+    /// `oneharness domain put phi <file> --from <from>` from outside the
+    /// domain, `stdin` piped in.
+    fn put(&self, file: &str, from: &str, stdin: &[u8]) -> Output {
+        use std::io::Write;
+        let mut child = self
+            .cli()
+            .args(["domain", "put", "phi", file, "--from", from, "--config"])
+            .arg(self.config())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    /// The shared file's bytes as an area opened now reads them.
+    fn read_bytes(&self) -> Vec<u8> {
+        self.run(r#"cat "$ONEHARNESS_DOMAIN_FILES/terms.yaml""#)
+            .stdout
+    }
+
+    fn audit_log(&self) -> Vec<u8> {
+        std::fs::read(self.root().join("audit.jsonl")).unwrap_or_default()
+    }
+}
+
+/// A store's answer: exit 0 and nothing on either stream.
+fn answered_as_stored(output: &Output) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn put_stores_a_declared_file_from_a_path_or_stdin_that_a_later_area_reads_verbatim() {
+    // Bytes no text decoding would keep verbatim.
+    let bytes = [CANARY.as_bytes(), b"\n\x00\xff\xfe binary\r\n"].concat();
+    let by_path = World::new("put-path");
+    let source = by_path.path("terms-source");
+    std::fs::write(&source, &bytes).unwrap();
+    answered_as_stored(&by_path.put("terms.yaml", &source.display().to_string(), b""));
+    assert_eq!(by_path.stored(), ["terms.yaml"]);
+    assert_eq!(by_path.live_areas(), 0);
+    assert_eq!(by_path.read_bytes(), bytes);
+    // Stored encrypted: the plaintext is nowhere under the root.
+    assert!(files(&by_path.root())
+        .iter()
+        .all(|(_, content)| !holds(content, CANARY)));
+
+    let by_stdin = World::new("put-stdin");
+    answered_as_stored(&by_stdin.put("terms.yaml", "-", &bytes));
+    assert_eq!(by_stdin.read_bytes(), bytes);
+}
+
+#[test]
+fn put_keeps_a_stored_version_and_answers_as_a_store_does_without_decrypting_it() {
+    let world = World::new("put-kept");
+    answered_as_stored(&world.put("terms.yaml", "-", b"first\n"));
+    let stored = world.root().join("files/terms.yaml");
+    let first = std::fs::read(&stored).unwrap();
+    // A second put of different bytes answers exactly as the first did, and
+    // the stored version is the first one, byte for byte.
+    answered_as_stored(&world.put("terms.yaml", "-", b"second\n"));
+    assert_eq!(std::fs::read(&stored).unwrap(), first);
+    assert_eq!(world.read_bytes(), b"first\n");
+    // A stored version no key decrypts gets the same answer, so the put never
+    // decrypted it, and it is left as it was with no audit entry written.
+    std::fs::write(&stored, b"not a stored record").unwrap();
+    let audit = world.audit_log();
+    answered_as_stored(&world.put("terms.yaml", "-", b"third\n"));
+    assert_eq!(std::fs::read(&stored).unwrap(), b"not a stored record");
+    assert_eq!(world.audit_log(), audit);
+    assert_eq!(world.live_areas(), 0);
+}
+
+#[test]
+fn put_refuses_an_undeclared_name_or_a_missing_source_and_stores_nothing() {
+    let world = World::new("put-refused");
+    let source = world.path("terms-source");
+    std::fs::write(&source, CANARY).unwrap();
+    for (label, file, from) in [
+        ("undeclared", "other.yaml", source.display().to_string()),
+        ("traversal", "../terms.yaml", source.display().to_string()),
+        (
+            "missing source",
+            "terms.yaml",
+            world.path("absent").display().to_string(),
+        ),
+    ] {
+        let output = world.put(file, &from, b"");
+        assert_eq!(output.status.code(), Some(2), "{label}: {output:?}");
+        assert!(output.stdout.is_empty(), "{label}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "{label}: {stderr}");
+        assert!(
+            !stderr.contains(&*world.root().to_string_lossy()),
+            "{label}: {stderr}"
+        );
+        assert!(world.stored().is_empty(), "{label}");
+    }
+    let absent = world.run(r#"test ! -e "$ONEHARNESS_DOMAIN_FILES/terms.yaml" && echo absent"#);
+    assert_eq!(absent.stdout, b"absent\n");
+}
+
+#[test]
+fn put_into_an_uninitialized_domain_is_refused_and_creates_nothing() {
+    let world = World::new("put-uninit");
+    std::fs::remove_dir_all(world.root()).unwrap();
+    let output = world.put("terms.yaml", "-", CANARY.as_bytes());
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not initialized"));
+    assert!(!world.root().exists());
+}

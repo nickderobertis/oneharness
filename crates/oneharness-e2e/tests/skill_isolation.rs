@@ -2538,7 +2538,7 @@ args = ["-c", 'openai_base_url="{url}/v1"']
                 format!(
                     r#"
 domain = "iso"
-allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Bash({fetcher}:*)", "Bash({twin}:*)"]
+allowed_tools = ['Bash({canary}:*)', 'Bash({writer}:*)', 'Bash({fetcher}:*)', 'Bash({twin}:*)']
 [domains.iso]
 root = '{root}'
 key = {{ file = '{key}' }}

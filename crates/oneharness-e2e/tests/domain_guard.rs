@@ -1718,3 +1718,54 @@ fn guard_places_a_path_by_every_spelling_and_by_the_environment_that_holds_it() 
     assert!(String::from_utf8_lossy(&refused.stderr).contains("must be absolute"));
     assert!(!world.path("argv").exists());
 }
+
+#[test]
+fn guard_passes_putting_into_or_initializing_a_domain_from_outside_and_denies_reading_it() {
+    let world = World::new("put");
+    let config = world.s("oneharness.toml");
+    let outside = world.s("project/terms.yaml");
+    for format in ["claude-code", "codex"] {
+        let asked = |command: &str| {
+            denied(
+                &world.guard("oneharness.toml", format, None, &shell_call(command)),
+                &world,
+            )
+        };
+        // Sending work in: storing a declared file from a path outside the
+        // domain, from stdin, or initializing the domain, names nothing the
+        // domain holds.
+        for command in [
+            format!("oneharness domain put alpha terms.yaml --from {outside} --config {config}"),
+            format!("oneharness domain put alpha terms.yaml --from={outside}"),
+            "printf 'x' | oneharness domain put alpha terms.yaml --from -".to_string(),
+            format!("oneharness domain init alpha --config {config}"),
+            "oneharness domain init beta".to_string(),
+        ] {
+            assert!(!asked(&command), "{format} outside: {command}");
+        }
+        // Reading it stays shut: entering it, decrypting its history, and a
+        // put whose source is under its root or is its key.
+        for command in [
+            "oneharness domain exec alpha -- ls".to_string(),
+            format!("oneharness history show --domain alpha {RECORD}"),
+            format!(
+                "oneharness domain put beta terms.yaml --from {}",
+                world.s("alpha/files/terms.yaml")
+            ),
+            format!(
+                "oneharness domain put beta terms.yaml --from={}",
+                world.s("alpha/history/x")
+            ),
+            format!(
+                "oneharness domain put beta terms.yaml --from {}",
+                world.s("alpha.key")
+            ),
+            format!(
+                "oneharness domain put alpha terms.yaml --from {}",
+                world.s("alpha.key")
+            ),
+        ] {
+            assert!(asked(&command), "{format} outside: {command}");
+        }
+    }
+}

@@ -205,6 +205,12 @@ pub fn shell_readings(text: &str) -> Vec<String> {
     readings
 }
 
+/// The character an escape keeps of `next`: none for a newline, which the
+/// escape joins to the line before (a line continuation, in every shell).
+fn escaped(next: Option<char>) -> Option<char> {
+    next.filter(|c| *c != '\n')
+}
+
 /// `text` after a POSIX shell's quote removal.
 fn posix_reading(text: &str) -> String {
     let (mut out, mut chars) = (String::new(), text.chars().peekable());
@@ -215,10 +221,10 @@ fn posix_reading(text: &str) -> String {
             _ if single => out.push(c),
             '"' => double = !double,
             '\\' if double => match chars.peek() {
-                Some('$' | '`' | '"' | '\\' | '\n') => out.extend(chars.next()),
+                Some('$' | '`' | '"' | '\\' | '\n') => out.extend(escaped(chars.next())),
                 _ => out.push(c),
             },
-            '\\' => out.extend(chars.next()),
+            '\\' => out.extend(escaped(chars.next())),
             _ => out.push(c),
         }
     }
@@ -236,7 +242,7 @@ fn powershell_reading(text: &str) -> String {
             _ if single => out.push(c),
             '"' if double && chars.peek() == Some(&'"') => out.extend(chars.next()),
             '"' => double = !double,
-            '`' => out.extend(chars.next()),
+            '`' => out.extend(escaped(chars.next())),
             _ => out.push(c),
         }
     }
@@ -250,7 +256,7 @@ fn cmd_reading(text: &str) -> String {
     while let Some(c) = chars.next() {
         match c {
             '"' => double = !double,
-            '^' if !double => out.extend(chars.next()),
+            '^' if !double => out.extend(escaped(chars.next())),
             _ => out.push(c),
         }
     }
@@ -835,6 +841,14 @@ mod tests {
         );
         assert_eq!(readings("gc 'it''s'"), ["gc its", "gc it's"]);
         assert!(readings("cat C:/r/plain").is_empty());
+        // An escaped newline continues the line: both are removed.
+        assert_eq!(readings("cat C:/r/va\\\nult"), ["cat C:/r/vault"]);
+        assert_eq!(
+            readings("cat \"C:/r/va\\\nult\""),
+            ["cat C:/r/vault", "cat C:/r/va\\\nult"]
+        );
+        assert_eq!(readings("gc C:/r/va`\nult"), ["gc C:/r/vault"]);
+        assert_eq!(readings("type C:/r/va^\nult"), ["type C:/r/vault"]);
     }
 
     #[test]
@@ -849,6 +863,10 @@ mod tests {
             "gc C:/r/va`ult/x",
             "type C:/r/va^ult/x",
             "cat C:/r/\"va\"ult/x",
+            "cat C:/r/va\\\nult/x",
+            "cat \"C:/r/va\\\nult/x\"",
+            "gc C:/r/va`\nult/x",
+            "type C:/r/va^\nult/x",
         ] {
             let input = serde_json::json!({ "command": command });
             assert!(

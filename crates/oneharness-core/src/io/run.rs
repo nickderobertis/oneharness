@@ -6181,7 +6181,20 @@ fn executed_result(
         ),
         (None, None, _) => None,
     };
-    let failure = if capture.error.as_deref() == Some("billing") {
+    // A harness that refused a resume target it does not hold before it
+    // answered the billing gate sent no prompt and verified no credential
+    // either way: the session is what is missing, not the billing.
+    let missing_session = capture.error.as_deref() == Some("billing")
+        && failure
+            .as_ref()
+            .is_some_and(|f| f.kind == signals::FailureKind::SessionNotFound)
+        && !crate::domain::billing::claude_billing_answered(&capture.stdout);
+    let billing_error = if missing_session {
+        None
+    } else {
+        capture.error.clone()
+    };
+    let failure = if billing_error.as_deref() == Some("billing") {
         Some(signals::FailureReading {
             kind: signals::FailureKind::Billing,
             source: "billing".to_string(),
@@ -6210,7 +6223,7 @@ fn executed_result(
         None => failure_detail
             .as_ref()
             .map(|detail| refusal_error(spec.id, detail))
-            .or_else(|| capture.error.clone()),
+            .or(billing_error),
     };
     RunResult {
         domain: None,
@@ -7967,6 +7980,56 @@ mod tests {
         assert_eq!(r.failure_kind, Some(signals::FailureKind::ToolDeferred));
         assert_eq!(r.failure_kind_source.as_deref(), Some("stdout"));
         assert!(r.error.as_deref().unwrap().contains("`Read`"));
+    }
+
+    /// A resume target the harness does not hold is a missing session, sealed
+    /// or not: a sealed Claude Code that refuses it exits before it answers
+    /// the billing gate's `initialize`, and that is no billing failure. A
+    /// harness that ends with the gate unanswered without saying so, or
+    /// refuses the resume only after the gate passed, still is one.
+    #[test]
+    fn executed_result_reads_a_missing_resume_target_as_a_missing_session_never_billing() {
+        let spec = harness::by_id("claude-code").unwrap();
+        let refusal = "No conversation found with session ID: 0199a1b2-0000-7000-8000-000000000000";
+        let answered = format!(
+            "{}\n",
+            serde_json::json!({"type": "control_response", "response": {
+                "request_id": crate::domain::billing::CLAUDE_BILLING_REQUEST_ID,
+                "subtype": "success"}})
+        );
+        let classify = |stderr: &str, stdout: &str, gate: Option<&str>| {
+            let mut cap = capture(Status::Nonzero, stdout);
+            cap.exit_code = Some(1);
+            cap.stderr = stderr.into();
+            cap.error = gate.map(Into::into);
+            let r = executed_result(
+                spec,
+                "claude".into(),
+                vec!["claude".into()],
+                OutputFormat::Json,
+                &cap,
+                None,
+                1,
+                None,
+                None,
+            );
+            (r.status, r.failure_kind, r.error)
+        };
+        // Sealed: the gate never answered because the session was missing.
+        let (status, kind, error) = classify(refusal, "", Some("billing"));
+        assert_eq!(status, Status::Nonzero);
+        assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
+        assert_ne!(error.as_deref(), Some("billing"));
+        // Unsealed: no gate at all, the same refusal reads the same way.
+        let (_, kind, _) = classify(refusal, "", None);
+        assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
+        // The gate unanswered with no refusal is still billing.
+        let (_, kind, error) = classify("the harness ended", "", Some("billing"));
+        assert_eq!(kind, Some(signals::FailureKind::Billing));
+        assert_eq!(error.as_deref(), Some("billing"));
+        // A gate that answered and then failed is billing, refusal or not.
+        let (_, kind, _) = classify(refusal, &answered, Some("billing"));
+        assert_eq!(kind, Some(signals::FailureKind::Billing));
     }
 
     #[test]

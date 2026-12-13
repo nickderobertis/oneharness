@@ -828,7 +828,8 @@ where
                 }
                 if !billing_passed.get()
                     && event["type"] == "control_response"
-                    && event["response"]["request_id"] == "oneharness-billing"
+                    && event["response"]["request_id"]
+                        == crate::domain::billing::CLAUDE_BILLING_REQUEST_ID
                 {
                     if !billing_policy.is_some_and(|policy| policy.accepts_account(&event)) {
                         billing_failed = true;

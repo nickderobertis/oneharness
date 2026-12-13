@@ -968,6 +968,158 @@ fn assert_exec_allowlist_held(log: &str, label: &str, exchange: &str) {
     assert_sealed_home(log, label);
 }
 
+/// The one model request of a sealed turn whose prompt was `prompt` (each
+/// prompt here is unique), as a string: what the harness resumed into it.
+fn request_of(model: &Model, prompt: &str) -> String {
+    let requests = model.requests.lock().unwrap();
+    let mut matching = requests
+        .iter()
+        .filter(|request| request["messages"].to_string().contains(prompt));
+    let request = matching.next().unwrap_or_else(|| {
+        panic!(
+            "no model request asked {prompt}: {}",
+            Value::Array(requests.clone())
+        )
+    });
+    request.to_string()
+}
+
+#[test]
+#[ignore = "drives the real Claude Code CLI; run by the skill-isolation target"]
+fn a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else() {
+    let world = World::new("sir");
+    world.model.script(&[]);
+    // Both sides of one sealed conversation, a worker and a supervisor, run
+    // the same harness variant in one live area, turn about: each later turn
+    // resumes its own side's session by name. The worker's third turn finds
+    // its second only if the longest copy of its transcript is the one carried
+    // (the supervisor's runs and the worker's first hold shorter ones). Two
+    // earlier runs planted before it whose stores collide (a file in one, a
+    // directory of that name in the other) cannot both be carried: what
+    // cannot be copied is left behind, and the turn is not refused for it.
+    world.in_area(
+        r#"turn() { "$OH" run --config "$CFG" --harness claude-code:api --session "$1" --prompt "$2" --format json --timeout 240 > "$OUT/$2.json" || :; }
+turn worker worker-turn-one
+turn supervisor supervisor-turn-one
+turn worker worker-turn-two
+turn supervisor supervisor-turn-two
+h="$_ONEHARNESS_DOMAIN_LIVE/harness"
+mkdir -p "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000008/projects/-p" "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000009/projects/-p/collide-canary.jsonl"
+echo '{}' > "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000008/projects/-p/collide-canary.jsonl"
+echo '{}' > "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000009/projects/-p/collide-canary.jsonl/inner-canary.jsonl"
+turn worker worker-turn-three
+(cd "$h" && find . -type f -name '*-canary.jsonl' ! -path './claude-code-api-0199a1b2-*' > "$OUT/collided")
+for transcript in "$_ONEHARNESS_DOMAIN_LIVE"/harness/*/projects/*/*.jsonl; do
+  if grep -q worker-turn-one "$transcript"; then basename "$transcript" .jsonl > "$OUT/worker-session"; fi
+done"#,
+    );
+    let report = |prompt: &str| -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(world.path(&format!("{prompt}.json"))).unwrap(),
+        )
+        .unwrap()
+    };
+    for prompt in [
+        "worker-turn-one",
+        "supervisor-turn-one",
+        "worker-turn-two",
+        "supervisor-turn-two",
+        "worker-turn-three",
+    ] {
+        let report = report(prompt);
+        assert_eq!(report["results"][0]["status"], "ok", "{prompt}: {report}");
+    }
+    let worker = request_of(&world.model, "worker-turn-two");
+    assert!(
+        worker.contains("worker-turn-one") && !worker.contains("supervisor-turn-one"),
+        "the worker's second turn did not resume its own session: {worker}"
+    );
+    let supervisor = request_of(&world.model, "supervisor-turn-two");
+    assert!(
+        supervisor.contains("supervisor-turn-one") && !supervisor.contains("worker-turn-"),
+        "the supervisor's second turn did not resume its own session: {supervisor}"
+    );
+    let latest = request_of(&world.model, "worker-turn-three");
+    assert!(
+        latest.contains("worker-turn-one")
+            && latest.contains("worker-turn-two")
+            && !latest.contains("supervisor-turn-"),
+        "the worker's third turn did not resume its latest transcript: {latest}"
+    );
+    let collided = std::fs::read_to_string(world.path("collided")).unwrap();
+    assert!(
+        collided.lines().count() == 1
+            && collided
+                .trim_end()
+                .ends_with("/projects/-p/collide-canary.jsonl"),
+        "the third turn's run did not carry the one side of the collision it could: {collided}"
+    );
+    world.assert_no_user_setup(&world.model.seen(), "", "resumed turns");
+
+    // Another live area of the same domain holds none of it: resuming the
+    // worker's session there finds no such session, which is reported as
+    // that and never as a billing failure, and the model is never asked.
+    let session = std::fs::read_to_string(world.path("worker-session")).unwrap();
+    let session = session.trim();
+    assert!(!session.is_empty(), "no transcript named the worker's turn");
+    world.in_area(&format!(
+        r#""$OH" run --config "$CFG" --harness claude-code:api --resume {session} --prompt other-area-turn --format json --timeout 240 > "$OUT/other-area.json" || :"#
+    ));
+    let other = report("other-area");
+    let result = &other["results"][0];
+    assert_eq!(result["status"], "nonzero", "{other}");
+    assert_eq!(result["failure_kind"], "session_not_found", "{other}");
+    // The outward shape of a sealed report: the kind, never the text.
+    assert_eq!(result["stderr"], "", "{other}");
+    assert!(result["error"].is_null(), "{other}");
+    assert!(
+        !world.model.seen().contains("other-area-turn"),
+        "another live area resumed the worker's session"
+    );
+    world.assert_no_user_setup(&world.model.seen(), "", "another area");
+
+    // What a fresh run carries is only an earlier run of its own variant's
+    // store: of what an area's agent can plant beside its runs, another
+    // variant's (`api-x`), a directory with no run id, a link to a run, a
+    // run whose store is a link, and a link to a directory or a file inside a
+    // run's store, nothing reaches the new run's directory, and a run of this
+    // variant does. (The links themselves fail the turn's billing audit
+    // afterwards; what was carried is settled before spawn.)
+    let linked = world.path("linked-run");
+    std::fs::create_dir_all(linked.join("projects/-p")).unwrap();
+    std::fs::write(linked.join("projects/-p/linked-canary.jsonl"), "{}\n").unwrap();
+    world.in_area(&format!(
+        r#"h="$_ONEHARNESS_DOMAIN_LIVE/harness"
+plant() {{ mkdir -p "$h/$1/projects/-p" && echo '{{}}' > "$h/$1/projects/-p/$2.jsonl"; }}
+plant claude-code-api-0199a1b2-0000-7000-8000-000000000001 own-canary
+ln -s '{linked}/projects/-p' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000001/projects/nested"
+ln -s '{linked}/projects/-p/linked-canary.jsonl' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000001/projects/-p/file-link-canary.jsonl"
+plant claude-code-api-x-0199a1b2-0000-7000-8000-000000000002 variant-canary
+plant claude-code-api-stray stray-canary
+ln -s '{linked}' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000003"
+mkdir -p "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000004"
+ln -s '{linked}/projects' "$h/claude-code-api-0199a1b2-0000-7000-8000-000000000004/projects"
+"$OH" run --config "$CFG" --harness claude-code:api --prompt planted-area-turn --format json --timeout 240 > /dev/null || :
+cd "$h" && find . -name '*-canary.jsonl' | sort > "$OUT/canaries""#,
+        linked = linked.display(),
+    ));
+    let canaries = std::fs::read_to_string(world.path("canaries")).unwrap();
+    // Every canary outside the planted directories is one the fresh run's
+    // own directory received.
+    let carried: Vec<&str> = canaries
+        .lines()
+        .filter(|path| {
+            !path.starts_with("./claude-code-api-0199a1b2-")
+                && !path.starts_with("./claude-code-api-x-")
+                && !path.starts_with("./claude-code-api-stray/")
+        })
+        .collect();
+    assert!(
+        carried.len() == 1 && carried[0].ends_with("/projects/-p/own-canary.jsonl"),
+        "a fresh run carried other than its own variant's earlier store: {canaries}"
+    );
+}
+
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell() {

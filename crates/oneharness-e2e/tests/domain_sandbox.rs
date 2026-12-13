@@ -33,8 +33,11 @@ fn binary(name: &str) -> PathBuf {
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Whether this platform applies the run-level grant to a sealed turn.
-const GRANTED: bool = !NATIVE_WINDOWS;
+/// Whether the shared fixture config grants the canary executable, written
+/// as a POSIX absolute path: not on native Windows, where a sealed Claude
+/// Code turn is refused before it spawns and a sealed Codex grant spells its
+/// executable by drive-letter path (`domain_exec_portable.rs`).
+const FIXTURE_GRANTS_CANARY: bool = !NATIVE_WINDOWS;
 
 /// Whether this build runs on native Windows, where a sealed Claude Code turn
 /// is refused before spawn (Claude Code has no sandbox there) and sealed
@@ -208,7 +211,7 @@ allowed_tools = ["Read"]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
                 shared = self.path("shared").display(),
-                grant = if GRANTED {
+                grant = if FIXTURE_GRANTS_CANARY {
                     format!("allowed_tools = [\"Read\", \"Bash({CANARY}:*)\"]")
                 } else {
                     String::new()
@@ -506,7 +509,7 @@ fn assert_codex_sealed_home(record: &Value) {
         guard.contains("domain guard") && guard.contains("--allowlist"),
         "{hooks}"
     );
-    if GRANTED {
+    if FIXTURE_GRANTS_CANARY {
         assert!(
             guard.contains(&format!("--allowlist Read 'Bash({CANARY}:*)'\"")),
             "{hooks}"
@@ -580,7 +583,7 @@ fn a_sealed_claude_code_turn_is_handed_its_sandbox_allowlist_and_clean_configura
     let argv = record["argv"].as_array().unwrap();
     assert_eq!(after(argv, "--permission-mode"), ["dontAsk"]);
     assert_eq!(after(argv, "--disallowedTools"), ["WebFetch,WebSearch"]);
-    if GRANTED {
+    if FIXTURE_GRANTS_CANARY {
         assert_eq!(
             after(argv, "--allowedTools"),
             ["Read", &format!("Bash({CANARY}:*)")]
@@ -837,10 +840,10 @@ fn a_sealed_claude_code_or_unelevated_codex_run_is_refused_before_spawn() {
 /// on Linux and macOS Claude Code is started in `dontAsk` with exactly the
 /// resolved rules as `--allowedTools`, and Codex on a per-run overlay whose
 /// rules allow exactly the granted executable and whose hooks carry the
-/// domain guard, and no withheld diagnostic is printed. On Windows Codex is
-/// handed the same overlay (its entries junctions and hard links), and a
-/// Claude Code run goes ahead with the grant dropped, its report naming the
-/// withheld rules.
+/// domain guard, and no withheld diagnostic is printed. On Windows, where no
+/// real-CLI test proves an unsealed grant, both runs go ahead with it
+/// dropped, each report naming the withheld rules (a sealed Codex run's grant
+/// there is its guard's, asserted below).
 #[test]
 fn an_unsealed_runs_grant_is_applied_where_proven_and_dropped_with_a_diagnostic_elsewhere() {
     let world = World::new("unsealed-grant");
@@ -898,9 +901,7 @@ fn an_unsealed_runs_grant_is_applied_where_proven_and_dropped_with_a_diagnostic_
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
         let record = &records[0];
         let argv = record["argv"].as_array().unwrap();
-        // Codex holds its grant on Windows too (its per-run overlay's rules
-        // beside the guard); every other harness drops it there.
-        if !GRANTED && !harness.starts_with("codex") {
+        if NATIVE_WINDOWS {
             assert_eq!(withheld.len(), 1, "{harness}: {withheld:?}");
             let message = withheld[0]["message"].as_str().unwrap();
             assert!(
@@ -1595,7 +1596,7 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
                     .unwrap();
             let mut expected = claude_sandbox(&area);
             expected["permissions"]["defaultMode"] = json!("dontAsk");
-            expected["permissions"]["allow"] = if GRANTED {
+            expected["permissions"]["allow"] = if FIXTURE_GRANTS_CANARY {
                 json!(["Read", format!("Bash({CANARY}:*)")])
             } else {
                 json!([])

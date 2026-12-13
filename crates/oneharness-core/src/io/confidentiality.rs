@@ -18,7 +18,7 @@ mod export;
 mod files;
 #[cfg(windows)]
 mod owner_only;
-pub(crate) use boundary::{guard_command, sealed_codex_guard, HookShell};
+pub(crate) use boundary::{guard_command, sealed_codex_guard, GuardedHarness, HookShell};
 pub use boundary::{guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};

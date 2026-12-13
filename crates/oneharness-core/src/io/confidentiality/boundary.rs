@@ -261,13 +261,29 @@ pub(crate) enum HookShell {
     Cmd,
 }
 
+/// A harness the domain guard registers a hook on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuardedHarness {
+    ClaudeCode,
+    Codex,
+}
+
+impl GuardedHarness {
+    /// Its base id, as the guard's command line names it.
+    fn id(self) -> &'static str {
+        match self {
+            GuardedHarness::ClaudeCode => "claude-code",
+            GuardedHarness::Codex => "codex",
+        }
+    }
+}
+
 impl HookShell {
-    /// The shell harness `harness` (a base id) runs a hook command in here.
-    pub(crate) fn of(harness: &str) -> HookShell {
-        if cfg!(windows) && harness == "codex" {
-            HookShell::Cmd
-        } else {
-            HookShell::Posix
+    /// The shell `harness` runs a hook command in here.
+    pub(crate) fn of(harness: GuardedHarness) -> HookShell {
+        match harness {
+            GuardedHarness::Codex if cfg!(windows) => HookShell::Cmd,
+            GuardedHarness::Codex | GuardedHarness::ClaudeCode => HookShell::Posix,
         }
     }
 
@@ -369,7 +385,7 @@ pub(crate) fn sealed_codex_guard(
     config_files: &[PathBuf],
     rules: &[crate::domain::grant::ResolvedRule],
 ) -> std::result::Result<String, Unquotable> {
-    let shell = HookShell::of("codex");
+    let shell = HookShell::of(GuardedHarness::Codex);
     let mut guard = format!("{} codex --allowlist", guard_command(config_files, shell)?);
     for rule in rules {
         guard.push_str(&format!(" {}", shell.word(&rule.resolved())?));
@@ -412,25 +428,24 @@ impl RunIsolation {
         {
             return Ok(None);
         }
-        let guard = |harness: &str| {
+        let guard = |harness: GuardedHarness| {
             guard_command(config_files, HookShell::of(harness))
-                .map(|command| format!("{command} {harness}"))
+                .map(|command| format!("{command} {}", harness.id()))
                 .map_err(|_| DomainError::Invalid)
         };
         Ok(Some(Self {
             domains,
             own: own.cloned(),
-            claude_guard: guard("claude-code")?,
-            codex_guard: guard("codex")?,
+            claude_guard: guard(GuardedHarness::ClaudeCode)?,
+            codex_guard: guard(GuardedHarness::Codex)?,
         }))
     }
 
-    /// The guard's command line for harness `harness` (a base id).
-    fn guard(&self, harness: &str) -> &str {
-        if harness == "codex" {
-            &self.codex_guard
-        } else {
-            &self.claude_guard
+    /// The guard's command line for `harness`.
+    fn guard(&self, harness: GuardedHarness) -> &str {
+        match harness {
+            GuardedHarness::Codex => &self.codex_guard,
+            GuardedHarness::ClaudeCode => &self.claude_guard,
         }
     }
 
@@ -440,7 +455,7 @@ impl RunIsolation {
         crate::domain::boundary::claude_settings(
             &self.domains,
             self.own.as_ref(),
-            self.guard("claude-code"),
+            self.guard(GuardedHarness::ClaudeCode),
         )
     }
 
@@ -456,14 +471,14 @@ impl RunIsolation {
     pub fn codex_hook_args(&self) -> [String; 2] {
         [
             "-c".to_string(),
-            crate::domain::boundary::codex_hook_override(self.guard("codex")),
+            crate::domain::boundary::codex_hook_override(self.guard(GuardedHarness::Codex)),
         ]
     }
 
     /// The overlay home's `hooks.json`, over the real home's own (`existing`).
     #[must_use]
     pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {
-        crate::domain::boundary::codex_hooks(existing, self.guard("codex"))
+        crate::domain::boundary::codex_hooks(existing, self.guard(GuardedHarness::Codex))
     }
 }
 
@@ -546,9 +561,9 @@ mod tests {
         assert_eq!(cmd_word_ok("a & b"), "\"a & b\"");
         assert_eq!(cmd_word_ok("a dir\\"), "\"a dir\\\\\"");
         assert_eq!(cmd_word_ok(""), "\"\"");
-        assert_eq!(HookShell::of("claude-code"), HookShell::Posix);
+        assert_eq!(HookShell::of(GuardedHarness::ClaudeCode), HookShell::Posix);
         assert_eq!(
-            HookShell::of("codex"),
+            HookShell::of(GuardedHarness::Codex),
             if cfg!(windows) {
                 HookShell::Cmd
             } else {

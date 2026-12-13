@@ -586,9 +586,18 @@ pub fn platform_withheld_reason() -> Option<String> {
     None
 }
 
-/// Why harness `id` (a base id) withholds the run-level allowlist on this
-/// platform for a `sealed` run or an unsealed one, or `None` where it
-/// applies: [`platform_withheld_reason`]'s answer, but for a sealed Codex run
+/// How a run's run-level allowlist may be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantPolicy {
+    /// An ordinary run: a withheld grant is reported and the run goes on.
+    Ordinary,
+    /// A sealed run: the grant applies or the run is refused, and a Codex
+    /// grant is its guard's to enforce, never a rules file.
+    Sealed,
+}
+
+/// Why harness `spec` withholds the run-level allowlist on this platform from
+/// a run under `policy`, or `None` where it applies: [`platform_withheld_reason`]'s answer, but for a sealed Codex run
 /// on Windows. There a sealed Codex turn's grant is its domain guard's, which
 /// reads Windows commands in their own grammar
 /// (`sandbox::CommandShell::Windows`), and the `skill-isolation` journeys
@@ -598,8 +607,11 @@ pub fn platform_withheld_reason() -> Option<String> {
 /// withheld there. This is the one answer `run`, `domain exec --harness` and
 /// `oneharness list` (an unsealed run's) read.
 #[must_use]
-pub fn platform_withheld_reason_for(id: &str, sealed: bool) -> Option<String> {
-    if cfg!(windows) && sealed && id == CODEX {
+pub fn platform_withheld_reason_for(
+    spec: &crate::domain::harness::HarnessSpec,
+    policy: GrantPolicy,
+) -> Option<String> {
+    if cfg!(windows) && policy == GrantPolicy::Sealed && spec.id == CODEX {
         return None;
     }
     platform_withheld_reason()
@@ -1067,20 +1079,24 @@ mod tests {
 
     #[test]
     fn a_codex_grant_applies_wherever_its_guard_is_proven() {
-        assert_eq!(platform_withheld_reason_for(CODEX, true), None);
+        let spec = |id| crate::domain::harness::by_id(id).unwrap();
+        assert_eq!(
+            platform_withheld_reason_for(spec(CODEX), GrantPolicy::Sealed),
+            None
+        );
         // An unsealed Codex grant is the overlay's rules file, proven on
         // Linux and macOS alone.
         assert_eq!(
-            platform_withheld_reason_for(CODEX, false),
+            platform_withheld_reason_for(spec(CODEX), GrantPolicy::Ordinary),
             platform_withheld_reason()
         );
-        for sealed in [true, false] {
+        for policy in [GrantPolicy::Sealed, GrantPolicy::Ordinary] {
             assert_eq!(
-                platform_withheld_reason_for(CLAUDE, sealed),
+                platform_withheld_reason_for(spec(CLAUDE), policy),
                 platform_withheld_reason()
             );
             assert_eq!(
-                platform_withheld_reason_for("opencode", sealed),
+                platform_withheld_reason_for(spec("opencode"), policy),
                 platform_withheld_reason()
             );
         }

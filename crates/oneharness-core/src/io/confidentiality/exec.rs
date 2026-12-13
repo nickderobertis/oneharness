@@ -117,7 +117,7 @@ impl Domain {
             // Refused where `run` refuses the same variant sealed: a harness
             // with no sandbox here, or a variant argument escaping it.
             if let Some(why) = crate::domain::sandbox::sealed_refusal(
-                harness.as_str(),
+                harness,
                 self.environment().args_for(harness.as_str()),
                 crate::domain::sandbox::SealedPlatform::current(),
             ) {
@@ -219,6 +219,7 @@ impl Domain {
         harness: &HarnessIdentity,
     ) -> Result<Vec<crate::domain::grant::ResolvedRule>, ExecError> {
         let base = harness.base();
+        let spec = harness.spec();
         let harness = harness.as_str();
         let rules = self.environment().allowed_tools_for(harness);
         if rules.is_empty() {
@@ -249,7 +250,10 @@ impl Domain {
         .map_err(|_| ExecError::Allowlist)?;
         // The session applies the allowlist exactly where `run` would for
         // the same harness, and, being sealed, refuses where `run` refuses.
-        let platform = crate::domain::grant::platform_withheld_reason_for(base, true);
+        let platform = crate::domain::grant::platform_withheld_reason_for(
+            spec,
+            crate::domain::grant::GrantPolicy::Sealed,
+        );
         if let crate::domain::grant::GrantPlan::Withheld(diagnostic) =
             crate::domain::grant::plan(base, &resolved, platform.as_deref())
         {

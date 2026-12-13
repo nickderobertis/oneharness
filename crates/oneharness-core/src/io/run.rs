@@ -42,6 +42,7 @@ use crate::domain::dialogue::{Dialogue, DialogueConfig, DialogueResume};
 use crate::domain::events::ActionEvent;
 use crate::domain::fallback::{self, RunMode};
 use crate::domain::grant;
+use crate::domain::grant::GrantPolicy;
 use crate::domain::harness::{
     self, BuildCtx, HarnessIdentity, HarnessSpec, NativeSchemaArg, PromptDelivery, SystemFile,
 };
@@ -861,7 +862,9 @@ fn run_inner(
     .map_err(|_| {
         // A plan is refused for a domain path it cannot guard, or for a path
         // Codex's hook shell cannot carry: name whichever it was.
-        let codex_shell = crate::io::confidentiality::HookShell::of("codex");
+        let codex_shell = crate::io::confidentiality::HookShell::of(
+            crate::io::confidentiality::GuardedHarness::Codex,
+        );
         OneharnessError::EnvConfigInvalid(
             match crate::io::confidentiality::guard_command(&config_files, codex_shell) {
                 Err(unquotable) => unquotable.to_string(),
@@ -1057,8 +1060,13 @@ fn run_inner(
         for id in &selected_ids {
             let mut role_args = cfg.args_for(id).to_vec();
             role_args.extend(args.passthrough.iter().cloned());
+            let identity: crate::domain::harness::HarnessIdentity =
+                id.parse().map_err(|_| OneharnessError::UnknownHarness {
+                    id: id.clone(),
+                    valid: crate::domain::harness::valid_ids(),
+                })?;
             if let Some(why) = crate::domain::sandbox::sealed_refusal(
-                id,
+                &identity,
                 &role_args,
                 crate::domain::sandbox::SealedPlatform::current(),
             ) {
@@ -7116,16 +7124,6 @@ impl UnitGrant {
     }
 }
 
-/// How a unit's run-level allowlist may be applied.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GrantPolicy {
-    /// An ordinary run: a withheld grant is reported and the run goes on.
-    Ordinary,
-    /// A sealed run: the grant applies or the run is refused, and a Codex
-    /// grant is its guard's to enforce, never a rules file.
-    Sealed,
-}
-
 /// Resolve and plan the run-level allowlist for one unit, before anything is
 /// spawned. Empty when the config sets none for the unit's selector — then
 /// nothing is read and the plan is empty.
@@ -7176,8 +7174,7 @@ fn plan_unit_grant(
             refusal,
         }
     })?;
-    let platform_reason =
-        grant::platform_withheld_reason_for(spec.id, policy == GrantPolicy::Sealed);
+    let platform_reason = grant::platform_withheld_reason_for(spec, policy);
     let planned = grant::plan(spec.id, &resolved, platform_reason.as_deref());
     // A sealed run applies its allowlist or does not run: a withheld grant is
     // refused, and a Codex grant is the guard's to enforce, never a rules file

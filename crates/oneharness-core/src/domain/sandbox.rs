@@ -219,9 +219,13 @@ impl SealedPlatform {
 /// refused, naming it. `run` and `domain exec --harness` both refuse by this,
 /// so a person's session and a run say the same thing.
 #[must_use]
-pub fn sealed_refusal(id: &str, args: &[String], platform: SealedPlatform) -> Option<String> {
+pub fn sealed_refusal(
+    id: &crate::domain::harness::HarnessIdentity,
+    args: &[String],
+    platform: SealedPlatform,
+) -> Option<String> {
     let windows = platform == SealedPlatform::NativeWindows;
-    if windows && id.split(':').next() == Some("claude-code") {
+    if windows && id.base() == "claude-code" {
         return Some(format!("`{id}`: {CLAUDE_WINDOWS_REFUSAL}"));
     }
     let login_shell = || {
@@ -1108,6 +1112,10 @@ fn simple_commands(command: &str) -> Option<Vec<Vec<String>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ident(id: &str) -> crate::domain::harness::HarnessIdentity {
+        id.parse().unwrap()
+    }
     use crate::domain::grant::resolve;
     use crate::domain::mode::PermissionMode;
 
@@ -1714,12 +1722,12 @@ mod tests {
             assert_eq!(escape(&args(named)).as_deref(), Some(escaped), "{named:?}");
         }
         assert_eq!(
-            sealed_refusal("codex:api", &args(&["-c", "windows.sandbox=unelevated"]), SealedPlatform::NativeWindows).as_deref(),
+            sealed_refusal(&ident("codex:api"), &args(&["-c", "windows.sandbox=unelevated"]), SealedPlatform::NativeWindows).as_deref(),
             Some("`codex:api` carries `windows.sandbox=unelevated`, which escapes the harness sandbox a sealed turn runs in")
         );
         assert_eq!(
             sealed_refusal(
-                "codex:api",
+                &ident("codex:api"),
                 &args(&["-c", "windows.sandbox=mxc"]),
                 SealedPlatform::NativeWindows
             ),
@@ -1733,17 +1741,21 @@ mod tests {
             &["--config=allow_login_shell=true"],
             &["-callow_login_shell=yes"],
         ] {
-            let refusal = sealed_refusal("codex:api", &args(named), SealedPlatform::NativeWindows)
-                .unwrap_or_else(|| panic!("{named:?} was not refused"));
+            let refusal = sealed_refusal(
+                &ident("codex:api"),
+                &args(named),
+                SealedPlatform::NativeWindows,
+            )
+            .unwrap_or_else(|| panic!("{named:?} was not refused"));
             assert!(refusal.contains("allow_login_shell"), "{refusal}");
             assert_eq!(
-                sealed_refusal("codex:api", &args(named), SealedPlatform::Other),
+                sealed_refusal(&ident("codex:api"), &args(named), SealedPlatform::Other),
                 None
             );
         }
         assert_eq!(
             sealed_refusal(
-                "codex:api",
+                &ident("codex:api"),
                 &args(&["-c", "allow_login_shell=false"]),
                 SealedPlatform::NativeWindows
             ),
@@ -1753,16 +1765,20 @@ mod tests {
 
     #[test]
     fn a_sealed_claude_code_turn_is_refused_on_windows_alone() {
-        let refusal =
-            sealed_refusal("claude-code:api", &[], SealedPlatform::NativeWindows).unwrap();
+        let refusal = sealed_refusal(
+            &ident("claude-code:api"),
+            &[],
+            SealedPlatform::NativeWindows,
+        )
+        .unwrap();
         assert!(refusal.starts_with("`claude-code:api`: Claude Code offers no released sandbox"));
         assert!(refusal.contains("sealed Codex profile") && refusal.contains("WSL2"));
         assert_eq!(
-            sealed_refusal("claude-code:api", &[], SealedPlatform::Other),
+            sealed_refusal(&ident("claude-code:api"), &[], SealedPlatform::Other),
             None
         );
         assert_eq!(
-            sealed_refusal("codex", &[], SealedPlatform::NativeWindows),
+            sealed_refusal(&ident("codex"), &[], SealedPlatform::NativeWindows),
             None
         );
     }

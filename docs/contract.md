@@ -15,6 +15,19 @@ key; individual fields do not inherit. Variant `cleared_domains` inherits when
 absent and replaces when present, including `[]`, which revokes inherited
 clearance. An absent value resolves to an empty list.
 
+```sh
+oneharness domain put <DOMAIN> <FILE> --from <PATH|-> [--config <PATH>]...
+```
+
+is write-only: it stores a declared shared file's bytes in the domain's encrypted
+store when no version is stored yet, and never replaces a stored version.
+Stored or kept, it answers the same — exit 0, empty stdout and stderr — and it
+never reads, decrypts or prints anything the domain holds. An undeclared FILE,
+an unreadable `--from`, an uninitialized domain or an unreadable key is exit 2
+with a one-line reason and nothing stored. `domain init` creates the root's
+missing parent directories (0700) before the root.
+[Details](confidentiality-domains.md#shared-domain-files).
+
 ## Answer settings
 
 `oneharness config --format json` reports `answer_settings`: the resolved

@@ -1,6 +1,46 @@
 {
   "capabilities": [
     {
+      "method": "domainPut",
+      "argv": [
+        "domain",
+        "put"
+      ],
+      "options": "domain_put_options",
+      "output": null,
+      "stdout": "text",
+      "stdin": true,
+      "rust": "oneharness_core::io::confidentiality::Domain::put_file",
+      "always": [],
+      "bindings": [
+        {
+          "option": "name",
+          "flag": "",
+          "kind": "positional",
+          "unless": null
+        },
+        {
+          "option": "file",
+          "flag": "",
+          "kind": "positional",
+          "unless": null
+        },
+        {
+          "option": "source",
+          "flag": "--from",
+          "kind": "value",
+          "unless": null
+        },
+        {
+          "option": "config",
+          "flag": "--config",
+          "kind": "repeated",
+          "unless": null
+        }
+      ],
+      "uncovered": []
+    },
+    {
       "method": "domainInit",
       "argv": [
         "domain",
@@ -25808,6 +25848,82 @@
       "UtcInstant": {
         "description": "An RFC 3339 timestamp in UTC (`Z`), in oneharness's canonical spelling.",
         "type": "string"
+      }
+    }
+  },
+  "domain_put_options": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "DomainPutOptions",
+    "description": "Write a declared shared file without reading or replacing a stored version.",
+    "type": "object",
+    "properties": {
+      "config": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "file": {
+        "description": "A declared filename; the CLI validates it against the domain declaration.",
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])"
+      },
+      "source": {
+        "$ref": "#/$defs/DomainPutSource"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "name",
+      "file",
+      "source"
+    ],
+    "$defs": {
+      "DomainPutSource": {
+        "description": "Input to a write-only store operation; path input never carries stdin text.",
+        "oneOf": [
+          {
+            "description": "File bytes, including non-text input.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "path"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "path"
+            ]
+          },
+          {
+            "description": "UTF-8 text sent verbatim on standard input.",
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "stdin"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "input"
+            ]
+          }
+        ]
       }
     }
   },

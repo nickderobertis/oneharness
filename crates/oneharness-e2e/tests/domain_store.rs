@@ -551,3 +551,74 @@ fn sealed_hook_failures_are_sanitized_and_retry_recovers() {
     assert!(shown.status.success(), "{shown:?}");
     assert!(String::from_utf8_lossy(&shown.stdout).contains("hook-prompt-canary"));
 }
+#[test]
+fn init_creates_a_roots_missing_parents_owner_only_and_still_refuses_an_existing_root() {
+    // A fresh host has no `domains` directory yet: init creates each missing
+    // directory above the root, owner-only, and the root itself.
+    let scratch = ScratchDir::new("domain-cli-init-parents").unwrap();
+    // A directory that already exists above the root keeps its own mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&*scratch, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let domains = scratch.join("state").join("oneharness").join("domains");
+    let root = domains.join("hidden");
+    let config_path = scratch.join("oneharness.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+            root.to_string_lossy(),
+            scratch.join("hidden.key").to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let initialized = cli(&config_path, &["domain", "init", "hidden", "--json"]);
+    assert!(initialized.status.success(), "{initialized:?}");
+    assert!(root.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for created in [
+            scratch.join("state"),
+            scratch.join("state").join("oneharness"),
+            domains.clone(),
+            root.clone(),
+        ] {
+            let mode = std::fs::metadata(&created).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", created.display());
+        }
+        let kept = std::fs::metadata(&*scratch).unwrap().permissions().mode() & 0o777;
+        assert_eq!(kept, 0o755);
+    }
+    // An existing root is refused, and the domain it holds is left as it was.
+    let key = std::fs::read(scratch.join("hidden.key")).unwrap();
+    let again = cli(&config_path, &["domain", "init", "hidden", "--json"]);
+    assert_eq!(again.status.code(), Some(2), "{again:?}");
+    assert!(again.stdout.is_empty());
+    assert!(root.is_dir());
+    assert_eq!(std::fs::read(scratch.join("hidden.key")).unwrap(), key);
+}
+#[test]
+fn init_under_an_ancestor_that_is_a_file_is_refused_and_creates_nothing() {
+    let scratch = ScratchDir::new("domain-cli-init-blocked").unwrap();
+    let blocker = scratch.join("blocker");
+    std::fs::write(&blocker, "a file").unwrap();
+    let key = scratch.join("hidden.key");
+    let config_path = scratch.join("oneharness.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "[domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+            blocker.join("domains").join("hidden").to_string_lossy(),
+            key.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let refused = cli(&config_path, &["domain", "init", "hidden", "--json"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty());
+    assert_eq!(std::fs::read(&blocker).unwrap(), b"a file");
+    assert!(!key.exists());
+}

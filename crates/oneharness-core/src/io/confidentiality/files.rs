@@ -285,6 +285,85 @@ impl DomainStore {
     }
 }
 
+/// Where `oneharness domain put` reads the bytes it stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PutSource {
+    /// Standard input, read to its end.
+    Stdin,
+    /// The file at this path.
+    Path(PathBuf),
+}
+
+/// Why a put stored nothing. Each reason names the caller's own argument or
+/// the domain's configuration, never a path under its root or anything it holds.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PutError {
+    #[error("the file is not one this domain declares in `files`")]
+    Undeclared,
+    #[error("the `--from` source cannot be read")]
+    Source,
+    #[error("the domain is not initialized; run `oneharness domain init` first")]
+    Uninitialized,
+    #[error("the domain's key cannot be read")]
+    Key,
+    #[error("confidentiality domain operation failed")]
+    Store,
+}
+
+impl super::Domain {
+    /// Store `source`'s bytes as shared file `name` when the store holds no
+    /// version of it yet, and do nothing when it does: the answer is the same
+    /// either way, so a caller outside the domain learns nothing about what it
+    /// holds. Only whether the stored file exists is checked, under the files
+    /// lock; nothing stored is opened, decrypted or read, and no live area
+    /// opens.
+    pub fn put_file(&self, name: &str, source: &PutSource) -> std::result::Result<(), PutError> {
+        let declared = self
+            .declaration()
+            .files
+            .iter()
+            .any(|file| file == name)
+            .then(|| DeclaredFile::new(name))
+            .flatten()
+            .ok_or(PutError::Undeclared)?;
+        match fs::symlink_metadata(self.root()) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => return Err(PutError::Store),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(PutError::Uninitialized)
+            }
+            // llmlint: ignore[changed_behavior_has_e2e] An error other than absence on the root's own metadata needs an unreadable ancestor, which also hides the configuration and key the test must reach; it is the same opaque `Store` refusal domain_files.rs drives through a root that is no directory.
+            Err(_) => return Err(PutError::Store),
+        }
+        let mut bytes = Vec::new();
+        match source {
+            PutSource::Stdin => std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes),
+            // llmlint: ignore[boundary_inputs_validated] The caller's own source file, outside the domain: its bytes are stored verbatim and never interpreted, and the guard denies a `--from` naming the domain's root or key.
+            PutSource::Path(path) => fs::File::open(path)
+                .and_then(|mut file| std::io::Read::read_to_end(&mut file, &mut bytes)),
+        }
+        .map_err(|_| PutError::Source)?;
+        let store = self.store().map_err(|error| match error {
+            DomainError::Key => PutError::Key,
+            _ => PutError::Store,
+        })?;
+        let name = StoredName::Declared(declared);
+        let _lock = store.lock_files().map_err(|_| PutError::Store)?;
+        let path = store.files_dir().join(name.component());
+        owned_file(&self.root, &path).map_err(|_| PutError::Store)?;
+        // llmlint: ignore-block[changed_behavior_has_e2e] A metadata error other than absence, and a failed encrypted write, come only from a filesystem fault: the lock step re-applies 0700 to the files directory, so a same-owner test cannot make it unwritable without fault injection. Both map to the opaque `Store` refusal domain_files.rs drives through a link, a directory and a file in the store's place; the write itself is the existing `write_file` a live area's close is tested through.
+        match fs::symlink_metadata(&path) {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                store.write_file(&name, &bytes).map_err(|_| PutError::Store)
+            }
+            Err(_) => Err(PutError::Store),
+        }
+        // llmlint: ignore-end[changed_behavior_has_e2e]
+    }
+}
+
 impl LiveArea {
     /// Where this area's shared domain files are: `ONEHARNESS_DOMAIN_FILES`.
     #[must_use]

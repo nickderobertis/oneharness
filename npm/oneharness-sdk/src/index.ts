@@ -4,6 +4,7 @@ export type { DomainHistoryLookup } from "./generated/domain-history-lookup.js";
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { ZodType } from "zod";
 import {
@@ -24,6 +25,7 @@ import type { DomainDeclaration } from "./generated/domain-declaration.js";
 import type { DomainExportOptions } from "./generated/domain-export-options.js";
 import type { DomainInitReport } from "./generated/domain-init-report.js";
 import type { DomainOptions } from "./generated/domain-options.js";
+import type { DomainPutOptions } from "./generated/domain-put-options.js";
 import type { ExportVerdict } from "./generated/export-verdict.js";
 import type { GateOptions } from "./generated/gate-options.js";
 import type { HistoryRecord } from "./generated/history.js";
@@ -74,6 +76,7 @@ import {
 	DomainHistoryLookupSchema,
 	DomainInitReportSchema,
 	DomainOptionsSchema,
+	DomainPutOptionsSchema,
 	ExportVerdictSchema,
 	GateOptionsSchema,
 	HistoryClearOptionsSchema,
@@ -140,6 +143,7 @@ export type { DomainDeclaration } from "./generated/domain-declaration.js";
 export type { DomainExportOptions } from "./generated/domain-export-options.js";
 export type { DomainInitReport } from "./generated/domain-init-report.js";
 export type { DomainOptions } from "./generated/domain-options.js";
+export type { DomainPutOptions } from "./generated/domain-put-options.js";
 export type {
 	CheckOutcome,
 	CheckVerdict,
@@ -887,6 +891,24 @@ export class OneHarness {
 			},
 		);
 		return report.detected;
+	}
+
+	/** Store input without reading or replacing any stored version. */
+	async domainPut(options: DomainPutOptions): Promise<void> {
+		const input = parseContract(
+			DomainPutOptionsSchema,
+			options,
+			"invalid oneharness domain put options",
+		);
+		const source = input.source;
+		await invokeText(
+			this.options,
+			capabilityArguments("domainPut", {
+				...input,
+				source: source.kind === "stdin" ? "-" : resolve(source.path),
+			}),
+			source.kind === "stdin" ? source.input : undefined,
+		);
 	}
 
 	async domainInit(options: DomainOptions): Promise<DomainInitReport> {

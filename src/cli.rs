@@ -1742,6 +1742,10 @@ pub enum DomainCommand {
     /// Run a command inside the domain: a live area of its own, the sealed
     /// environment, and the area removed when the command exits.
     Exec(DomainExecArgs),
+    /// Store a file the domain declares in `files` into its encrypted store,
+    /// write-only: a version already stored is kept, and the answer is the
+    /// same either way (exit 0, no output). Nothing stored is ever read.
+    Put(DomainPutArgs),
 }
 #[derive(Debug, Args)]
 pub struct DomainExportArgs {
@@ -1828,6 +1832,20 @@ pub struct DomainExecArgs {
     /// The command and its arguments, after `--`.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     pub command: Vec<String>,
+}
+#[derive(Debug, Args)]
+pub struct DomainPutArgs {
+    #[arg(value_name = "DOMAIN", value_parser = domain_name_parser)]
+    pub name: DomainName,
+    /// The shared file's name, one the domain's `files` declares.
+    #[arg(value_name = "FILE")]
+    // llmlint: ignore[invalid_states_unrepresentable] An undeclared name is a refusal naming the declaration (exit 2), decided against the loaded domain, not at parse time.
+    pub file: String,
+    /// The file whose bytes are stored verbatim (`-` reads stdin).
+    #[arg(long, value_name = "PATH|-")]
+    pub from: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    pub config: Vec<PathBuf>,
 }
 #[derive(Debug, Args)]
 pub struct DomainNamedArgs {

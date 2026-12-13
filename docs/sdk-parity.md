@@ -148,6 +148,7 @@ entry point a consumer calls instead of spawning the binary; **Python** and
 
 | Capability | CLI | Rust core | Python | TypeScript | Output |
 | --- | --- | --- | --- | --- | --- |
+| `domainPut` | `oneharness domain put` | `oneharness_core::io::confidentiality::Domain::put_file` | yes | yes | text (see notes) |
 | `domainInit` | `oneharness domain init` | `oneharness_core::io::confidentiality::Domain::init` | yes | yes | `domain_init_report` |
 | `domainShow` | `oneharness domain show` | `oneharness_core::io::confidentiality::Domain::declaration` | yes | yes | `domain_declaration` |
 | `domainAudit` | `oneharness domain audit` | `oneharness_core::io::confidentiality::Domain::store` | yes | yes | `domain_audit` |
@@ -180,6 +181,15 @@ is the **declared binding** — what a method must send once it exists — not a
 claim that a client implements it; the capability table above is what says
 which clients do. `tests/capability.rs` fails if a flag appears in
 `src/cli.rs` and in neither column here.
+
+#### `domainPut` — `oneharness domain put`
+
+| CLI flag | SDK option | How it is sent |
+| --- | --- | --- |
+| _(positional)_ | `name` | positional argument |
+| _(positional)_ | `file` | positional argument |
+| `--from` | `source` | `--flag VALUE` |
+| `--config` | `config` | `--flag VALUE` per element |
 
 #### `domainInit` — `oneharness domain init`
 

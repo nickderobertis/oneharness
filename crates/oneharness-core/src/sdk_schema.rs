@@ -126,7 +126,7 @@ impl Serialize for SdkSchemaBundle {
             history_pointers_options,
             history_pointers,
         } = self;
-        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 9)?;
+        let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 10)?;
         out.serialize_field("capabilities", capabilities)?;
         out.serialize_field("run_report", run_report)?;
         out.serialize_field("run_stream_envelope", run_stream_envelope)?;
@@ -172,6 +172,12 @@ impl Serialize for SdkSchemaBundle {
         out.serialize_field("history_reindex_report", history_reindex_report)?;
         out.serialize_field("history_pointers_options", history_pointers_options)?;
         out.serialize_field("history_pointers", history_pointers)?;
+        // llmlint: ignore-block[code_lands_in_the_domain_that_owns_it] This bundle is the engine-owned SDK schema wire inventory, not an application-domain registry. Confidentiality is implemented in the same core project; registering its schema here is required for both SDK generators and their drift checks.
+        out.serialize_field(
+            "domain_put_options",
+            &schema_for!(crate::domain::sdk::DomainPutOptions),
+        )?;
+        // llmlint: ignore-end[code_lands_in_the_domain_that_owns_it]
         out.serialize_field(
             "domain_options",
             &schema_for!(crate::domain::sdk::DomainOptions),

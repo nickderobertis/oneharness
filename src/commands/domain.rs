@@ -1,12 +1,14 @@
 //! Administrative operations over a configured confidentiality domain, and
 //! its boundary: export checks, the guard hook, and `exec`.
-use crate::cli::{DomainArgs, DomainCommand, DomainExecArgs, DomainExportArgs, DomainGuardArgs};
+use crate::cli::{
+    DomainArgs, DomainCommand, DomainExecArgs, DomainExportArgs, DomainGuardArgs, DomainPutArgs,
+};
 use crate::commands::{print_json, print_text};
 use oneharness_core::domain::config::{DomainName, FileConfig, SealedId};
 use oneharness_core::domain::{boundary, gate, harness};
 use oneharness_core::errors::OneharnessError;
 use oneharness_core::io::confidentiality::{
-    self, Domain, ExecError, ExecOutcome, ExportOutcome, ExportRequest,
+    self, Domain, ExecError, ExecOutcome, ExportOutcome, ExportRequest, PutError, PutSource,
 };
 use oneharness_core::io::config;
 use std::io::Read;
@@ -43,6 +45,7 @@ pub fn run(args: &DomainArgs) -> Result<i32, OneharnessError> {
         DomainCommand::Export(args) => return export(args),
         DomainCommand::Guard(args) => return guard(args),
         DomainCommand::Exec(args) => return exec(args),
+        DomainCommand::Put(args) => return put(args),
     };
     let domain = load(&named.name, &named.config, false)?;
     let value = match &args.command {
@@ -279,5 +282,22 @@ fn exec(args: &DomainExecArgs) -> Result<i32, OneharnessError> {
             eprintln!("oneharness: billing: the command was not started");
             Ok(1)
         }
+    }
+}
+
+/// Write-only: success is exit 0 and no output whether or not a version was
+/// already stored, and a refusal names the caller's argument or the
+/// configuration, never the domain's root or anything it holds.
+fn put(args: &DomainPutArgs) -> Result<i32, OneharnessError> {
+    let domain = load(&args.name, &args.config, false)?;
+    let source = if args.from == Path::new("-") {
+        PutSource::Stdin
+    } else {
+        PutSource::Path(args.from.clone())
+    };
+    match domain.put_file(&args.file, &source) {
+        Ok(()) => Ok(0),
+        Err(PutError::Store) => Err(error()),
+        Err(refused) => Err(OneharnessError::DomainRefused(refused.to_string())),
     }
 }

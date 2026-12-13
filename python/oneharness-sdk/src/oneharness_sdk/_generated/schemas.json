@@ -2168,6 +2168,82 @@
     "title": "DomainOptions",
     "type": "object"
   },
+  "domain_put_options": {
+    "$defs": {
+      "DomainPutSource": {
+        "description": "Input to a write-only store operation; path input never carries stdin text.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "File bytes, including non-text input.",
+            "properties": {
+              "kind": {
+                "const": "path",
+                "type": "string"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "UTF-8 text sent verbatim on standard input.",
+            "properties": {
+              "input": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "stdin",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "input"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Write a declared shared file without reading or replacing a stored version.",
+    "properties": {
+      "config": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "file": {
+        "description": "A declared filename; the CLI validates it against the domain declaration.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "name": {
+        "pattern": "^[a-z0-9-]+(?![\\s\\S])",
+        "type": "string"
+      },
+      "source": {
+        "$ref": "#/$defs/DomainPutSource"
+      }
+    },
+    "required": [
+      "name",
+      "file",
+      "source"
+    ],
+    "title": "DomainPutOptions",
+    "type": "object"
+  },
   "export_verdict": {
     "$defs": {
       "CheckOutcome": {

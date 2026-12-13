@@ -1272,6 +1272,44 @@ fn a_consumer_follows_the_history_store_as_records_land() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+// capability: domainPut
+#[test]
+fn a_consumer_puts_a_file_without_reading_or_replacing_it() {
+    use oneharness_core::io::confidentiality::{Domain, PutSource};
+    let dir = scratch("domain-put");
+    let config = config::parse(&format!(
+        "[domains.hidden]\nroot = '{}'\nkey = {{file = '{}'}}\nfiles = ['terms.yaml']\n",
+        dir.join("sealed").display(),
+        dir.join("key").display()
+    ))
+    .unwrap();
+    let domain = Domain::new("hidden".into(), config.domains["hidden"].clone()).unwrap();
+    domain.init().unwrap();
+    let source = dir.join("input");
+    let bytes = [0, 255, 10, 42];
+    std::fs::write(&source, bytes).unwrap();
+    domain
+        .put_file("terms.yaml", &PutSource::Path(source.clone()))
+        .unwrap();
+    std::fs::write(&source, "different").unwrap();
+    domain
+        .put_file("terms.yaml", &PutSource::Path(source.clone()))
+        .unwrap();
+    let live = domain.open_live("put-reader").unwrap();
+    assert_eq!(
+        std::fs::read(live.files_dir().join("terms.yaml")).unwrap(),
+        bytes
+    );
+    live.close().unwrap();
+    assert!(domain
+        .put_file("unknown", &PutSource::Path(source))
+        .is_err());
+    assert!(domain
+        .put_file("terms.yaml", &PutSource::Path(dir.join("missing")))
+        .is_err());
+    assert!(domain.store().unwrap().audit().unwrap().is_empty());
+}
+
 // capability: domainInit
 // capability: domainShow
 // capability: domainAudit

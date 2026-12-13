@@ -1561,6 +1561,32 @@ pub struct DomainOptions {
     pub config: Option<Vec<String>>,
 }
 
+/// Write a declared shared file without reading or replacing a stored version.
+// llmlint: ignore-block[code_lands_in_the_domain_that_owns_it] oneharness-core owns both confidentiality and this SDK wire contract. SDK types live here so the Rust schema generates both clients and their validators; a separate project would split the engine's existing public contract without changing ownership.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DomainPutOptions {
+    pub name: crate::domain::config::DomainName,
+    /// A declared filename; the CLI validates it against the domain declaration.
+    pub file: NonEmptyString,
+    pub source: DomainPutSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub config: Option<Vec<String>>,
+}
+/// Input to a write-only store operation; path input never carries stdin text.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[non_exhaustive]
+pub enum DomainPutSource {
+    /// File bytes, including non-text input.
+    Path { path: NonEmptyString },
+    /// UTF-8 text sent verbatim on standard input.
+    Stdin { input: String },
+}
+// llmlint: ignore-end[code_lands_in_the_domain_that_owns_it]
+
 /// Content asking to leave a domain through the checks of one export kind.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

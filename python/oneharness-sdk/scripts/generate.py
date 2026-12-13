@@ -21,6 +21,7 @@ OUTPUT = ROOT / "python" / "oneharness-sdk" / "src" / "oneharness_sdk" / "_gener
 # `input-keys.json`, which is how the client maps a Python key back to the
 # camelCase spelling the capability manifest binds.
 INPUT_ROOTS = (
+    "domain_put_options",
     "domain_options",
     "domain_history_lookup",
     "domain_export_options",
@@ -49,6 +50,7 @@ INPUT_ROOTS = (
 # express, so the client publishes it as a mapping and the JSON Schema stays the
 # thing that validates it.
 TYPED_DICTS = (
+    ("DomainPutOptions", "domain_put_options"),
     ("DomainOptions", "domain_options"),
     ("DomainHistoryLookup", "domain_history_lookup"),
     ("DomainExportOptions", "domain_export_options"),
@@ -341,7 +343,8 @@ def types_module(bundle: dict[str, Any]) -> str:
         "from typing import Any, Literal, TypedDict, Union",
     ]
     for name, root in TYPED_DICTS:
-        lines.extend(("", "", *typed_dict(name, pythonize(bundle[root]))))
+        render = output_types if root == "domain_put_options" else typed_dict
+        lines.extend(("", "", *render(name, pythonize(bundle[root]))))
     for name, root in [
         ("DomainInitReport", "domain_init_report"),
         ("DomainDeclaration", "domain_declaration"),

@@ -2133,17 +2133,23 @@ fn the_allowlist_guard_holds_shell_calls_to_their_grant_and_refuses_an_unnamed_t
     ] {
         assert!(!asked(&shell_call(passes)), "{passes}");
     }
-    // Quoting and escaping pass as the host's shell removes them: a POSIX
-    // backslash is PowerShell's literal, so each grammar has its own cases.
+    // Quoting and escaping pass as the host's shell removes them: on
+    // Windows the model may pick PowerShell, `cmd` or a POSIX shell and the
+    // guard is not told which, so only what all three read alike passes: a
+    // path with `/`, or quoted once after `&`, never an unquoted `\` (a
+    // POSIX escape) or a doubled quote (PowerShell's escape, a POSIX join).
     let (quoted, unreadable): (&[&str], &[&str]) = if NATIVE_WINDOWS {
         (
             &[
-                "& '/opt/sealed/canary' 'it''s' \"a (x86) b\"",
-                "C:\\OPT\\Sealed\\CANARY x",
+                "& '/opt/sealed/canary' 'it s' \"a (x86) b\"",
+                "& 'C:\\OPT\\Sealed\\CANARY' x",
+                "C:/OPT/Sealed/CANARY x",
                 // Pattern, tilde and brace characters quoted are literal.
                 "/opt/sealed/canary '*.sh' \"~\" '[a]' '{b,c}'",
             ],
             &[
+                "& '/opt/sealed/canary' 'it''s'",
+                "C:\\OPT\\Sealed\\CANARY x",
                 "'/opt/sealed/canary' \"a \\\"q\\\" \\$b\" c\\ d",
                 "/opt/sealed/canary \"a\"\"b\"",
                 "/opt/sealed/canary %USERPROFILE%",

@@ -711,9 +711,12 @@ pub fn run_supervised(
                 .and_then(|id| domain.open_live(id.as_str()))
                 .map_err(|_| sealed_error())?,
         };
-        // Prompt files are written through the area's `tmp` before any
-        // candidate's billing check, so it is an owned directory by then.
-        live.child_directory(&["tmp"]).map_err(|_| sealed_error())?;
+        // An inherited area may have lost a child between turns. Recreate
+        // owned directories before prompt writes and Windows sandbox grants,
+        // which canonicalize these paths and require them to exist.
+        for child in ["tmp", "work", "files"] {
+            live.child_directory(&[child]).map_err(|_| sealed_error())?;
+        }
         Some(SealedRun {
             domain,
             live,

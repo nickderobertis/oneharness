@@ -1714,10 +1714,10 @@ fn inherited_live_rejects_child_home_links(harness: &str) {
         assert!(turn_spawned(), "{harness} {name}");
         std::fs::remove_file(&spawned).unwrap();
     }
-    // The area's own `tmp` and `work` are refused before the run plans
-    // anything: a prompt file is written through `tmp` ahead of the billing
-    // check, so the whole sealed operation fails rather than one candidate.
-    for name in ["tmp", "work"] {
+    // Links in the area's writable directories are refused before planning:
+    // prompt writes and sandbox grants must never follow them. Removing a
+    // link lets the next turn recreate an owner-only directory and recover.
+    for name in ["tmp", "work", "files"] {
         let path = live.path().join(name);
         std::fs::remove_dir_all(&path).unwrap();
         link_dir(&outside, &path);
@@ -1744,6 +1744,10 @@ fn inherited_live_rejects_child_home_links(harness: &str) {
             "{harness} {name}: {recovered:?}"
         );
         assert!(turn_spawned(), "{harness} {name}");
+        for directory in [live.tmp(), live.work_dir(), live.files_dir()] {
+            let metadata = std::fs::symlink_metadata(&directory).unwrap();
+            assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
+        }
         std::fs::remove_file(&spawned).unwrap();
     }
     live.close().unwrap();

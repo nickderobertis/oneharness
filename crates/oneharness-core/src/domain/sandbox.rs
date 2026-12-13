@@ -792,9 +792,12 @@ fn text_of(content: Option<&Value>) -> String {
 pub enum CommandShell {
     /// A POSIX shell, as Codex runs commands on Linux and macOS.
     Posix,
-    /// Native Windows, where Codex runs a command in PowerShell by default
-    /// and the model may name `cmd` or a POSIX shell instead: a command is
-    /// read in a grammar every one of the three reads the same way.
+    /// Native Windows, where Codex runs a model's command text in
+    /// PowerShell, or in `cmd` where PowerShell is absent: a command is read
+    /// in a grammar both read the same way. A POSIX shell reads the text only
+    /// when the command names one, and is then a string runner
+    /// (`is_string_runner`) unless given a literal script file, so an
+    /// unquoted `\` is a path separator here, as both readers take it.
     Windows,
 }
 
@@ -834,8 +837,9 @@ pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
 /// [`CommandShell::Windows`]: the same, with a granted path matched in any
 /// letter case and with `\` and `/` alike (`C:\Tools\x` is `c:/tools/x`),
 /// PowerShell's call operator `&` allowed before a literal executable, and
-/// anything PowerShell, `cmd` or a POSIX shell would read as more than
-/// literal words denied: a variable or substitution in any spelling (`$`,
+/// anything PowerShell or `cmd` would read as more than literal words denied
+/// (and the quotings a POSIX shell reads another way, though none reads the
+/// text unless named, [`CommandShell::Windows`]): a variable or substitution in any spelling (`$`,
 /// `%`, `!`, a backquote), a script block, subexpression, splat, array, type
 /// or redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a
 /// typographic quote PowerShell reads as a quote, `cmd`'s and PowerShell's

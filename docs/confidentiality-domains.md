@@ -430,9 +430,12 @@ machine-wide sandbox accounts and firewall rules. oneharness never copies a
 home's sandbox credentials into a live area. A setup that fails or is
 declined ends the turn `failure_kind: "sandbox"`, never an unconfined run.
 
-**Allowlist.** Codex runs a model's command in PowerShell by default and may
-be asked for `cmd` or a POSIX shell, so the guard reads a Windows command in
-a grammar all three read alike: a granted executable's absolute path matched
+**Allowlist.** Codex runs a model's command text in PowerShell on Windows,
+or in `cmd` where PowerShell is absent; a POSIX shell (Git Bash) reads it
+only when the command itself names one, which the guard refuses unless it is
+given a literal script file. So the guard reads a Windows command in a
+grammar PowerShell and `cmd` read alike, refusing besides the quotings a
+POSIX shell reads another way (`\"`, a leading `~`): a granted executable's absolute path matched
 in any letter case and with `\` or `/` (a grant may be written either way,
 and a `Bash($NAME)` grant resolves a Windows path per run), PowerShell's call
 operator `&` before a literal path, and single or double quotes holding

@@ -435,8 +435,8 @@ or in `cmd` where PowerShell is absent; a POSIX shell (Git Bash) reads it
 only when the command itself names one, which the guard refuses unless it is
 given a literal script file. So the guard reads a Windows command in a
 grammar PowerShell and `cmd` read alike, refusing besides the quotings a
-POSIX shell reads another way (`\"`, a leading `~`): a granted executable's absolute path matched
-in any letter case and with `\` or `/` (a grant may be written either way,
+POSIX shell reads another way (`\"`, a leading `~`): a granted
+executable's absolute path matched in any letter case and with `\` or `/` (a grant may be written either way,
 and a `Bash($NAME)` grant resolves a Windows path per run), PowerShell's call
 operator `&` before a literal path, and single or double quotes holding
 nothing `cmd` acts on. Anything else is denied with the same reply: a

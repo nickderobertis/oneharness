@@ -4979,8 +4979,26 @@ mod sealed_interrupt_tests {
                     stream
                         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                         .unwrap();
-                    let mut request = [0; 8192];
-                    assert!(stream.read(&mut request).unwrap() > 0);
+                    // Read the whole request, head and body, before
+                    // answering: closing a socket with unread bytes resets it
+                    // (macOS does it at once), and the client then never reads
+                    // the answer.
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut length = 0;
+                    loop {
+                        let mut line = String::new();
+                        assert!(std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some(value) =
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut request = vec![0; length];
+                    reader.read_exact(&mut request).unwrap();
                     write!(stream, "HTTP/1.1 {code} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
                 }
             });

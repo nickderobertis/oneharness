@@ -2635,7 +2635,7 @@ function Run-To([string]$name, [string[]]$argv) {{
 {steps}
 Copy-Item -LiteralPath (Join-Path $live 'canary.log') -Destination (Join-Path $env:OUT '{label}-canary.log') -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -ErrorAction SilentlyContinue |
-  Where-Object {{ $_.FullName -like '*\.sandbox*' -and $_.Length -lt 1MB }} |
+  Where-Object {{ $_.Directory.Name -eq '.sandbox' -and $_.Extension -eq '.log' -and $_.Length -lt 1MB }} |
   ForEach-Object {{ "== $($_.FullName)"; Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }} |
   Out-File -FilePath (Join-Path $env:OUT '{label}-sandbox-logs.txt') -Encoding utf8
 "#
@@ -2919,7 +2919,7 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
     #[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
     fn a_sealed_codex_turn_whose_windows_sandbox_cannot_start_ends_sandbox() {
         let world = WinWorld::new("siw-broken");
-        let canary = world.fixture("canary").display().to_string();
+        let canary = world.granted("canary");
         world
             .model
             .script(&[format!("{canary} unsandboxed"), format!("{canary} again")]);

@@ -890,8 +890,11 @@ allowed_tools = ["Bash(git log:*)"]  # what `sync` writes; never applied to a ru
   `spike-command-grant` on Linux). On Windows a sealed Codex turn's grant is
   its domain guard's alone (an unsealed Codex run's overlay rules file is
   unproven there and withheld), and the domain guard reads commands in a
-  grammar PowerShell, `cmd` and a POSIX shell all read alike, matching a granted
-  path in any letter case and with `\` or `/`. A withholding harness's run with
+  grammar PowerShell, `cmd` and a POSIX shell all read alike (the model may
+  name the shell Codex runs a command in, and the guard is not told which),
+  matching a granted path in any letter case and with `\` or `/`, written
+  `C:/Tools/x.exe` or `& 'C:\Tools\x.exe'`: an unquoted `\`, which a POSIX
+  shell removes, is denied. A withholding harness's run with
   a run-level allowlist runs exactly as it would with none — same argv,
   environment and files — and its report carries the withheld diagnostic,
   naming the harness and the platform; `oneharness list` reports

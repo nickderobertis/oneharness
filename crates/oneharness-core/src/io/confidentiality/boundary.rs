@@ -196,6 +196,11 @@ fn homed(word: &str, homes: &Homes) -> Vec<PathBuf> {
 /// ancestor of the root) names it by a spelling no declaration holds, and
 /// resolves to the one the guard does. A path is a whole string or one
 /// shell word of it, under the home directory when spelled `~/` or `$HOME/`.
+///
+/// On Windows each string also stands beside every reading a shell Codex
+/// may run it in gives it ([`crate::domain::boundary::shell_readings`]),
+/// since the guard is not told which shell that is, and each reading's paths
+/// are resolved too.
 #[must_use]
 pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
     fn texts<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
@@ -211,8 +216,19 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
     let homes = Homes::from_env();
     let mut found = Vec::new();
     texts(tool_input, &mut found);
-    let mut resolved = Vec::new();
-    for text in found {
+    let readings: Vec<String> = if cfg!(windows) {
+        found
+            .iter()
+            .flat_map(|text| crate::domain::boundary::shell_readings(text))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut resolved: Vec<serde_json::Value> = readings
+        .iter()
+        .map(|reading| serde_json::Value::String(reading.clone()))
+        .collect();
+    for text in found.into_iter().chain(readings.iter().map(String::as_str)) {
         let words = text
             .split(|c: char| c.is_whitespace() || "\"'`;|&()<>=,".contains(c))
             .chain([text]);

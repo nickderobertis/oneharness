@@ -1184,6 +1184,19 @@ fn on_windows_the_guard_reads_the_profile_and_its_hook_survives_cmd() {
         assert!(asked(command), "{command}");
     }
     assert!(!asked(&format!("dir {}", world.s("project"))));
+    // The guard is not told which shell Codex runs a command in (the model
+    // may name `bash`), so a protected path any of them would reach once it
+    // removes its own quotes and escapes is denied: a POSIX shell's `\`,
+    // PowerShell's backquote, `cmd`'s `^`, and quotes splitting a name.
+    let home = world.s("home").replace('\\', "/");
+    for command in [
+        format!(r"cat {home}/va\ult/key"),
+        format!("Get-Content {home}/va`ult/key"),
+        format!("type {home}/va^ult/key"),
+        format!(r#"cat {home}/"va"'ult'/key"#),
+    ] {
+        assert!(asked(&command), "{command}");
+    }
     // A `HOME` naming another directory than the profile (Git Bash's own, or
     // one a caller set) never stands in for `USERPROFILE`: each profile
     // spelling still reaches the profile, and `~`, which PowerShell reads as

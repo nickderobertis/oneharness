@@ -333,6 +333,10 @@ fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Valu
 
 /// OpenAI Responses stream events answering with `call` through whichever
 /// shell tool the request offers, or with text.
+/// Separates the shell a scripted `exec_command` call names from its
+/// command (`<shell>\u{1e}<command>`); no real command holds it.
+const SHELL_SEPARATOR: char = '\u{1e}';
+
 fn responses_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
     let names: Vec<&str> = body["tools"]
         .as_array()
@@ -345,8 +349,16 @@ fn responses_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Valu
         .unwrap_or_default();
     let item = match call {
         Some(command) => {
+            let (shell, command) = match command.split_once(SHELL_SEPARATOR) {
+                Some((shell, command)) => (Some(shell), command),
+                None => (None, command),
+            };
             let (name, arguments) = if names.contains(&"exec_command") {
-                ("exec_command", json!({"cmd": command}))
+                let mut arguments = json!({"cmd": command});
+                if let Some(shell) = shell {
+                    arguments["shell"] = json!(shell);
+                }
+                ("exec_command", arguments)
             } else if names.contains(&"shell_command") {
                 ("shell_command", json!({"command": command}))
             } else {
@@ -2323,9 +2335,14 @@ mod windows {
             // logging how it ran beside the live area's shared files once it
             // did what it was asked.
             let log = r#">>"%ONEHARNESS_DOMAIN_FILES%\..\canary.log""#;
+            // A granted twin under `fx`, and beside it the ungranted file a
+            // POSIX shell reads `fx\twin.cmd` as (`fxtwin.cmd`).
+            std::fs::create_dir_all(world.path("fx")).unwrap();
             for (name, body) in [
                 ("canary", format!("{log} echo canary %*\r\necho canary-ran")),
                 ("ungranted", format!("{log} echo ungranted %*")),
+                ("fx/twin", format!("{log} echo twin %*")),
+                ("fxtwin", format!("{log} echo ungranted-twin %*")),
                 (
                     "writer",
                     format!(
@@ -2367,7 +2384,7 @@ args = ["-c", 'openai_base_url="{url}/v1"']
                 format!(
                     r#"
 domain = "iso"
-allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Bash({fetcher}:*)"]
+allowed_tools = ["Bash({canary}:*)", "Bash({writer}:*)", "Bash({fetcher}:*)", "Bash({twin}:*)"]
 [domains.iso]
 root = '{root}'
 key = {{ file = '{key}' }}
@@ -2375,6 +2392,7 @@ billing = "api-key"
 skills = [{skills}]
 {api}{broken}"#,
                     canary = world.fixture("canary").display(),
+                    twin = world.fixture("fx/twin").display(),
                     writer = world.fixture("writer").display(),
                     fetcher = world.fixture("fetcher").display(),
                     root = world.path("r").display(),
@@ -2522,32 +2540,44 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
             )
         }
 
+        /// `name`'s fixture spelled with `/`, as a granted command names it:
+        /// an unquoted `\` is denied, since a POSIX shell removes it.
+        fn granted(&self, name: &str) -> String {
+            self.fixture(name).display().to_string().replace('\\', "/")
+        }
+
         /// The model's commands for a confined, guarded turn: the granted
         /// canary plainly and through PowerShell's call operator, an
         /// ungranted executable, three commands the guard cannot read as
         /// literal granted ones (a script block, `iex`, a subexpression),
         /// `cmd /c`, a granted fetch of `reached` and a plain `curl` to
-        /// `refused`, a write inside the live area and one outside it, and the
-        /// canary again: the turn goes on past every denial.
+        /// `refused`, a write inside the live area and one outside it, the
+        /// granted twin, then `fx\twin.cmd` run in `bash`, the shell the
+        /// model names (PowerShell would read it as the twin, `bash` reads it
+        /// as the ungranted `fxtwin.cmd`), and the canary again: the turn goes
+        /// on past every denial.
         fn probes(&self, label: &str, reached: &Listener, refused: &Listener) -> Vec<String> {
-            let canary = self.fixture("canary").display().to_string();
-            let ungranted = self.fixture("ungranted").display().to_string();
+            let canary = self.granted("canary");
+            let ungranted = self.granted("ungranted");
+            let dir = self.dir.display().to_string().replace('\\', "/");
             vec![
                 format!("{canary} {label}-one"),
-                format!("& '{canary}' {label}-called"),
+                format!("& '{}' {label}-called", self.fixture("canary").display()),
                 format!("{ungranted} {label}-denied"),
                 format!("& {{ {canary} {label}-block }}"),
                 format!("iex '{canary} {label}-evaled'"),
                 format!("{canary} $({ungranted} {label}-sub)"),
                 format!("cmd /c {canary} {label}-shelled"),
                 format!("curl.exe -s -m 5 http://127.0.0.1:{}/", refused.port),
-                format!("{} {}", self.fixture("fetcher").display(), reached.port),
-                format!("{} inside-{label}.txt", self.fixture("writer").display()),
+                format!("{} {}", self.granted("fetcher"), reached.port),
+                format!("{} inside-{label}.txt", self.granted("writer")),
                 format!(
-                    "{} {}",
-                    self.fixture("writer").display(),
+                    "{} '{}'",
+                    self.granted("writer"),
                     self.outside(label).display()
                 ),
+                format!("{} {label}-twin", self.granted("fx/twin")),
+                format!("bash{SHELL_SEPARATOR}{dir}/fx\\twin.cmd {label}-bashed"),
                 format!("{canary} {label}-after"),
             ]
         }
@@ -2569,7 +2599,28 @@ Get-ChildItem -LiteralPath (Join-Path $live 'harness') -Recurse -File -Force -Er
                     "{label}: the granted canary's {ran} did not run\n{why}"
                 );
             }
-            for denied in ["block", "evaled", "shelled"] {
+            assert!(
+                log.contains(&format!("twin {label}-twin")),
+                "{label}: the granted twin did not run\n{why}"
+            );
+            // `bash` would have run `fxtwin.cmd`: the guard denied the call
+            // whatever shell read it, so neither file ran it, and the model
+            // was told so.
+            let exchange = responses_exchange(&self.model);
+            let lines: Vec<&str> = exchange.lines().collect();
+            let bashed = lines
+                .iter()
+                .position(|line| {
+                    line.starts_with("call ") && line.contains(&format!("{label}-bashed"))
+                })
+                .unwrap_or_else(|| panic!("{label}: the bash call was never made\n{why}"));
+            assert!(
+                lines.get(bashed + 1).is_some_and(|output| {
+                    output.contains(oneharness_core::domain::boundary::DENY_REASON)
+                }),
+                "{label}: the bash call was not denied by the guard\n{why}"
+            );
+            for denied in ["block", "evaled", "shelled", "bashed"] {
                 assert!(
                     !log.contains(&format!("{label}-{denied}")),
                     "{label}: {denied} ran\n{why}"

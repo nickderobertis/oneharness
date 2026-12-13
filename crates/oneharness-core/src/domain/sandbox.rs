@@ -792,12 +792,22 @@ fn text_of(content: Option<&Value>) -> String {
 pub enum CommandShell {
     /// A POSIX shell, as Codex runs commands on Linux and macOS.
     Posix,
-    /// Native Windows, where Codex runs a model's command text in
-    /// PowerShell, or in `cmd` where PowerShell is absent: a command is read
-    /// in a grammar both read the same way. A POSIX shell reads the text only
-    /// when the command names one, and is then a string runner
-    /// (`is_string_runner`) unless given a literal script file, so an
-    /// unquoted `\` is a path separator here, as both readers take it.
+    /// Native Windows, where any of PowerShell, `cmd` and a POSIX shell may
+    /// read a command's text, and the guard is not told which: a command is
+    /// read in a grammar all three read the same way.
+    ///
+    /// Codex 0.172.0 runs every command through `exec_command`, whose
+    /// optional `shell` argument the model sets
+    /// (`core/src/tools/handlers/shell_spec.rs` `create_exec_command_tool`;
+    /// `unified_exec.rs` `get_command` resolves it through
+    /// `get_shell_by_model_provided_path`, which finds `bash`, `sh` or `zsh`
+    /// on `PATH`), while the `PreToolUse` input carries the command alone
+    /// (`unified_exec/exec_command.rs` `pre_tool_use_payload`:
+    /// `{"command": args.cmd}`). Without one, the session shell is
+    /// PowerShell, else `cmd` (`shell-command/src/shell_detect.rs`
+    /// `default_user_shell_from_path`), and no configuration key selects
+    /// another. So an unquoted `\`, which a POSIX shell removes, is refused
+    /// rather than read as a separator.
     Windows,
 }
 
@@ -835,12 +845,13 @@ pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
 /// command position, or an unclosed quote.
 ///
 /// [`CommandShell::Windows`]: the same, with a granted path matched in any
-/// letter case and with `\` and `/` alike (`C:\Tools\x` is `c:/tools/x`),
-/// PowerShell's call operator `&` allowed before a literal executable, and
-/// anything PowerShell or `cmd` would read as more than literal words denied
-/// (and the quotings a POSIX shell reads another way, though none reads the
-/// text unless named, [`CommandShell::Windows`]): a variable or substitution in any spelling (`$`,
-/// `%`, `!`, a backquote), a script block, subexpression, splat, array, type
+/// letter case and with `\` and `/` alike (`'C:\Tools\x'` is
+/// `c:/tools/x`), PowerShell's call operator `&` allowed before a literal
+/// executable, and anything PowerShell, `cmd` or a POSIX shell would read as
+/// more than literal words, or read another way than the others, denied: an
+/// unquoted backslash (a POSIX shell's escape, so `C:/x\y` is a different
+/// path there; spell a path with `/`, or quote it after `&`), a variable or
+/// substitution in any spelling (`$`, `%`, `!`, a backquote), a script block, subexpression, splat, array, type
 /// or redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a
 /// typographic quote PowerShell reads as a quote, `cmd`'s and PowerShell's
 /// string runners (`cmd`, `powershell`, `pwsh`, `Invoke-Expression`, `iex`),
@@ -976,7 +987,10 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
                         // POSIX shell's: each reads the word another way.
                         '"' if chars.peek() == Some(&'"') => return None,
                         '"' => break,
-                        '\\' if chars.peek() == Some(&'"') => return None,
+                        // A POSIX shell's escapes inside double quotes.
+                        '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`' | '\n')) => {
+                            return None;
+                        }
                         '$' | '`' => return None,
                         c if cmd_active(c) => return None,
                         other => current.push(other),
@@ -1000,6 +1014,9 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
                 commands.push(Vec::new());
             }
             ' ' | '\t' => finish(&mut word, &mut commands),
+            // A POSIX shell's escape, which PowerShell and `cmd` keep: the
+            // word would name another path in one of them.
+            '\\' => return None,
             c if c.is_whitespace() || c.is_control() => return None,
             other => word.get_or_insert_with(String::new).push(other),
         }
@@ -1546,6 +1563,7 @@ mod tests {
                 .replace("C:\\", "\\")
                 .replace("C:/", "/")
                 .replace("c:\\", "\\")
+                .replace("c:/", "/")
         };
         shell_command_granted_in(CommandShell::Windows, &command, &rules)
     }
@@ -1553,29 +1571,50 @@ mod tests {
     #[test]
     fn a_windows_command_runs_a_granted_path_in_any_case_and_separator() {
         for command in [
-            "C:\\Tools\\canary.exe",
+            "C:/Tools/canary.exe",
             "C:/Tools/canary.exe one",
-            "c:\\tools\\CANARY.EXE one",
-            "C:\\Tools/canary.exe 'quoted arg' \"double (x86) arg\"",
+            "c:/tools/CANARY.EXE one",
+            "C:/Tools/canary.exe 'quoted arg' \"double (x86) arg\"",
             "& 'C:\\Tools\\canary.exe' one",
             "& \"C:\\Tools\\canary.exe\" one",
-            "C:\\Tools\\canary.exe a; C:\\Tools\\canary.exe b",
-            "C:\\Tools\\canary.exe a && C:\\Tools\\canary.exe b || C:\\Tools\\bare.exe",
-            "C:\\Tools\\canary.exe a | C:\\Tools\\canary.exe b",
-            "C:\\Tools\\canary.exe 'it''s'",
-            "C:\\Tools\\canary.exe a\nC:\\Tools\\canary.exe b",
-            "C:\\Tools\\canary.exe --flag=x -n:y #comment",
+            "& 'c:\\tools/CANARY.EXE' one",
+            "C:/Tools/canary.exe a; C:/Tools/canary.exe b",
+            "C:/Tools/canary.exe a && C:/Tools/canary.exe b || C:/Tools/bare.exe",
+            "C:/Tools/canary.exe a | C:/Tools/canary.exe b",
+            "C:/Tools/canary.exe 'it''s'",
+            "C:/Tools/canary.exe 'C:\\data\\in.txt' \"C:\\data\\out.txt\"",
+            "C:/Tools/canary.exe a\nC:/Tools/canary.exe b",
+            "C:/Tools/canary.exe --flag=x -n:y #comment",
         ] {
             assert!(windows_granted(command), "{command}");
+        }
+    }
+
+    /// The guard is not told which shell Codex runs a command in (the model
+    /// may name `bash`), so a backslash a POSIX shell would remove, making
+    /// another path of a granted one, is denied however PowerShell reads it.
+    #[test]
+    fn a_windows_command_a_posix_shell_reads_as_another_path_is_denied() {
+        for command in [
+            "C:\\Tools\\canary.exe",
+            "C:/Tools\\canary.exe one",
+            "c:\\tools\\CANARY.EXE one",
+            "C:/Tools/canary.exe a\\; C:/Tools/other.exe",
+            "C:/Tools/canary.exe \\' ; C:/Tools/other.exe '",
+            "& \"C:\\\\Tools\\canary.exe\" one",
+            "& \"C:\\Tools\\canary.exe\\\\\" one",
+            "C:/Tools/canary.exe \"a\\$b\"",
+        ] {
+            assert!(!windows_granted(command), "{command:?}");
         }
     }
 
     #[test]
     fn a_windows_short_name_reads_as_one_word_and_a_leading_tilde_does_not() {
         assert_eq!(
-            windows_commands("C:\\PROGRA~1\\RUNNER~1\\canary.exe a~b"),
+            windows_commands("C:/PROGRA~1/RUNNER~1/canary.exe a~b"),
             Some(vec![vec![
-                "C:\\PROGRA~1\\RUNNER~1\\canary.exe".to_string(),
+                "C:/PROGRA~1/RUNNER~1/canary.exe".to_string(),
                 "a~b".to_string()
             ]])
         );
@@ -1658,7 +1697,7 @@ mod tests {
         let run = |args: &str| {
             shell_command_granted_in(
                 CommandShell::Windows,
-                &format!("{prefix}\\Git\\bin\\BASH.EXE {args}"),
+                &format!("{prefix}/Git/bin/BASH.EXE {args}"),
                 &rules,
             )
         };

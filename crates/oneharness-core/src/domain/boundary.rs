@@ -183,6 +183,80 @@ fn keyring_lookup(text: &str) -> bool {
                 .any(|subcommand| names_word(text, subcommand)))
 }
 
+/// `text` as each shell a Windows command may run in reads it once its quotes
+/// and escapes are removed — a POSIX shell's `\\`, PowerShell's backquote and
+/// `cmd`'s `^` — each reading that differs from `text`, without repeats. The
+/// guard is not told which shell runs a command (Codex lets the model name
+/// one), so a path or lookup command it would deny in any of them is denied:
+/// `C:/r/va\\ult` is `C:/r/vault` to a POSIX shell. A reading only adds text
+/// to match, so the guard only ever denies more by it.
+#[must_use]
+pub fn shell_readings(text: &str) -> Vec<String> {
+    let mut readings: Vec<String> = Vec::new();
+    for reading in [
+        posix_reading(text),
+        powershell_reading(text),
+        cmd_reading(text),
+    ] {
+        if reading != text && !readings.contains(&reading) {
+            readings.push(reading);
+        }
+    }
+    readings
+}
+
+/// `text` after a POSIX shell's quote removal.
+fn posix_reading(text: &str) -> String {
+    let (mut out, mut chars) = (String::new(), text.chars().peekable());
+    let (mut single, mut double) = (false, false);
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if !double => single = !single,
+            _ if single => out.push(c),
+            '"' => double = !double,
+            '\\' if double => match chars.peek() {
+                Some('$' | '`' | '"' | '\\' | '\n') => out.extend(chars.next()),
+                _ => out.push(c),
+            },
+            '\\' => out.extend(chars.next()),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `text` after PowerShell's quote removal.
+fn powershell_reading(text: &str) -> String {
+    let (mut out, mut chars) = (String::new(), text.chars().peekable());
+    let (mut single, mut double) = (false, false);
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if single && chars.peek() == Some(&'\'') => out.extend(chars.next()),
+            '\'' if !double => single = !single,
+            _ if single => out.push(c),
+            '"' if double && chars.peek() == Some(&'"') => out.extend(chars.next()),
+            '"' => double = !double,
+            '`' => out.extend(chars.next()),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `text` after `cmd`'s quote and escape removal.
+fn cmd_reading(text: &str) -> String {
+    let (mut out, mut chars) = (String::new(), text.chars());
+    let mut double = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => double = !double,
+            '^' if !double => out.extend(chars.next()),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
     match value {
         Value::String(text) => found.push(text),
@@ -746,6 +820,49 @@ fn sorted_json(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_windows_shell_reading_of_a_command_is_named() {
+        let readings = |text: &str| shell_readings(text);
+        assert_eq!(readings("cat C:/r/va\\ult"), ["cat C:/r/vault"]);
+        assert_eq!(
+            readings("type C:\\r\\va^ult"),
+            ["type C:rva^ult", "type C:\\r\\vault"]
+        );
+        assert_eq!(readings("gc C:/r/va`ult"), ["gc C:/r/vault"]);
+        assert_eq!(
+            readings("cat C:/r/\"va\"'ult'"),
+            ["cat C:/r/vault", "cat C:/r/va'ult'"]
+        );
+        assert_eq!(readings("gc 'it''s'"), ["gc its", "gc it's"]);
+        assert!(readings("cat C:/r/plain").is_empty());
+    }
+
+    #[test]
+    fn a_domain_path_any_windows_shell_reaches_is_denied() {
+        let domains = vec![Guarded {
+            name: DomainName::try_from("beta".to_string()).unwrap(),
+            paths: vec![GuardedPath::new("C:/r/vault").unwrap()],
+            keyring_service: None,
+        }];
+        for command in [
+            "cat C:/r/va\\ult/x",
+            "gc C:/r/va`ult/x",
+            "type C:/r/va^ult/x",
+            "cat C:/r/\"va\"ult/x",
+        ] {
+            let input = serde_json::json!({ "command": command });
+            assert!(
+                !denies_matching(&input, &domains, None, PathCase::Windows),
+                "{command}"
+            );
+            let read = serde_json::json!([input, shell_readings(command)]);
+            assert!(
+                denies_matching(&read, &domains, None, PathCase::Windows),
+                "{command}"
+            );
+        }
+    }
+
     use super::*;
 
     /// The trust entry matches what codex-cli 0.172.0's `hooks/list` reported

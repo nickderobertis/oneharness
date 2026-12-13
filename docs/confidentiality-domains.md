@@ -430,21 +430,29 @@ machine-wide sandbox accounts and firewall rules. oneharness never copies a
 home's sandbox credentials into a live area. A setup that fails or is
 declined ends the turn `failure_kind: "sandbox"`, never an unconfined run.
 
-**Allowlist.** Codex runs a model's command text in PowerShell on Windows,
-or in `cmd` where PowerShell is absent; a POSIX shell (Git Bash) reads it
-only when the command itself names one, which the guard refuses unless it is
-given a literal script file. So the guard reads a Windows command in a
-grammar PowerShell and `cmd` read alike, refusing besides the quotings a
-POSIX shell reads another way (`\"`, a leading `~`): a granted
-executable's absolute path matched in any letter case and with `\` or `/` (a grant may be written either way,
-and a `Bash($NAME)` grant resolves a Windows path per run), PowerShell's call
-operator `&` before a literal path, and single or double quotes holding
+**Allowlist.** On Windows the guard is not told which shell runs a command.
+Codex 0.172.0 runs every command through its `exec_command` tool. Without a
+`shell` argument that is PowerShell (`pwsh`, else `powershell`), or `cmd`
+where neither is found, and no configuration key selects another. But the
+model may pass `shell` itself, and `bash`, `sh` or `zsh` on `PATH` (Git
+Bash's, on GitHub's runners) then run the text, while the `PreToolUse` input
+carries the command alone. So the guard admits only commands PowerShell,
+`cmd` and a POSIX shell all read the same way: a granted executable's
+absolute path matched in any letter case and with `\` or `/` (a grant may be
+written either way, and a `Bash($NAME)` grant resolves a Windows path per
+run), written with `/` (`C:/Tools/x.exe`) or quoted after PowerShell's call
+operator (`& 'C:\Tools\x.exe'`); single or double quotes holding
 nothing `cmd` acts on. Anything else is denied with the same reply: a
 variable or substitution in any shell's spelling (`$x`, `$env:X`, `%X%`,
 `!X!`, `` `…` ``), a script block, subexpression, splat, array, type or
 redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a
 typographic quote, and the string runners `cmd`, `powershell`, `pwsh`,
-`Invoke-Expression` and `iex` (so `cmd /c` and `-EncodedCommand`).
+`Invoke-Expression` and `iex` (so `cmd /c` and `-EncodedCommand`), an
+unquoted `\` (a POSIX shell's escape: `C:/x\y` names `C:/xy` there), and
+inside double quotes a `\` before `\`, `"`, `$` or a backquote. The domain
+and keyring checks read each command as all three shells read it once their
+quotes and escapes are removed, so `C:/r/va\ult`, ``C:/r/va`ult``,
+`C:/r/va^ult` and `C:/r/"va"ult` each name `C:/r/vault`.
 
 **Owner-only files.** Where Unix sets mode 0700 or 0600 — the domain root,
 each live area, the store, shared files, a created key file and a run

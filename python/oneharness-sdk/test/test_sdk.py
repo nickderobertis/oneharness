@@ -113,6 +113,7 @@ POPULATED: dict[str, Any] = {
     "cwd": "/nowhere",
     "denyIfContains": "rm -rf",
     "domain": "sealed",
+    "source": {"kind": "path", "path": "/nowhere/input.txt"},
     "env": {"MOCK_STDOUT": "hi"},
     "event": "{}",
     "events": True,

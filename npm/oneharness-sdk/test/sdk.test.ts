@@ -16,6 +16,7 @@ import {
 	DetectReportSchema,
 	DomainAuditSchema,
 	DomainExportOptionsSchema,
+	DomainPutOptionsSchema,
 	ExportVerdictSchema,
 	FallbackReportSchema,
 	GateOptionsSchema,
@@ -2851,6 +2852,21 @@ describe("OneHarness", () => {
 		// absent from `HistoryListOptions`: a populated object naming them would
 		// have been rejected as an unknown field.
 		const populated: Array<[string, ZodType<unknown>, unknown]> = [
+			...(["path", "stdin"] as const).map(
+				(kind): [string, ZodType<unknown>, unknown] => [
+					`DomainPutOptions (${kind})`,
+					DomainPutOptionsSchema,
+					{
+						name: "sealed",
+						file: "input.txt",
+						source:
+							kind === "path"
+								? { kind, path: "/nowhere/input.txt" }
+								: { kind, input: "synthetic\n" },
+						config: ["/nowhere/oneharness.toml"],
+					},
+				],
+			),
 			[
 				"DetectOptions",
 				DetectOptionsSchema,

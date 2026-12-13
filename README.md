@@ -2573,10 +2573,15 @@ have their own `auth` fall-through.
 **A limit — or a `429` — only falls through when the run did no work.** `quota`
 means the candidate could not run the task *at all*, so the discriminator is the
 harness's own accounting, not the error text: a record reporting any non-zero
-token count, any non-zero cost, or a non-empty `modelUsage` map describes a run
-that got somewhere, and falling through it would burn the next candidate's quota
-re-running work already paid for. So the same limit message with tokens spent is
-an ordinary run — with the embedded `429` it lands as `rate_limit`, without one it
+invocation token count, tool/delegation activity, or current-turn cost describes
+work, and falling through it would burn the next candidate's quota re-running it.
+Claude can report historical session dollars and `modelUsage` on a refused resume:
+a recognized subscription refusal with complete explicit-zero invocation tokens
+and a zero-usage assistant frame or zero per-result delta can exclude those
+historical totals from work evidence, while retaining them in reported billing.
+Positive assistant usage, tool/delegation activity, or a positive delta vetoes
+handoff. Missing, malformed, truncated or inconsistent cost-bearing evidence stays
+conservative. So the same limit message with tokens spent is an ordinary run — with the embedded `429` it lands as `rate_limit`, without one it
 stays unclassified, and either way the chain stops. A limit with **no** accounting
 at all (a bare `You've hit your session limit` line on stderr) still falls
 through: absent accounting is not evidence of work.

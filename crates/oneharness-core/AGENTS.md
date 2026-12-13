@@ -723,9 +723,11 @@ shape. When you add one:
   stdout must never be committed
   to a candidate the chain then discards. So a fall-through is decided by
   `fallback::RunWork` first — a candidate whose result carries a tool call or
-  billed usage (`signals::Usage::reports_billed_work`, the one definition
-  `record_work_evidence` also reads a raw record with) ran the task and never
-  falls through, whatever its terminal record then says.
+  invocation usage ran the task and never falls through, whatever its terminal
+  record then says. `signals::invocation_work` is the shared adapter reading for
+  raw classification and normalized fallback: a complete zero-token Claude
+  subscription refusal can exclude historical session dollars/model totals,
+  while preserving those totals in reported billing.
   Both drivers read that evidence from the same normalized result, so **streamed
   and buffered chains always select the same candidate**; there is no
   streaming-only rule, and a published line is never retracted (a consumer acts

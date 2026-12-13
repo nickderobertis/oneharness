@@ -25868,18 +25868,12 @@
         "type": "string",
         "minLength": 1
       },
-      "input": {
-        "description": "Text sent verbatim on stdin. Use a source path for arbitrary bytes.",
-        "type": "string"
-      },
       "name": {
         "type": "string",
         "pattern": "^[a-z0-9-]+(?![\\s\\S])"
       },
       "source": {
-        "description": "Source path, or `-` to send `input` on standard input.",
-        "type": "string",
-        "minLength": 1
+        "$ref": "#/$defs/DomainPutSource"
       }
     },
     "additionalProperties": false,
@@ -25887,7 +25881,51 @@
       "name",
       "file",
       "source"
-    ]
+    ],
+    "$defs": {
+      "DomainPutSource": {
+        "description": "Input to a write-only store operation; path input never carries stdin text.",
+        "oneOf": [
+          {
+            "description": "File bytes, including non-text input.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "path"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "path"
+            ]
+          },
+          {
+            "description": "UTF-8 text sent verbatim on standard input.",
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "stdin"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "input"
+            ]
+          }
+        ]
+      }
+    }
   },
   "domain_options": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

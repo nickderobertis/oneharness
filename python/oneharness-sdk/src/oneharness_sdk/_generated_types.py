@@ -6,15 +6,37 @@ from collections.abc import Sequence
 from typing import Any, Literal, TypedDict, Union
 
 
-class _DomainPutOptionsOptional(TypedDict, total=False):
-    config: Sequence[str]
+class _DomainPutOptionsDomainPutSourceCase0Optional(TypedDict, total=False):
+    pass
+
+
+class DomainPutOptionsDomainPutSourceCase0(_DomainPutOptionsDomainPutSourceCase0Optional):
+    kind: Literal["path"]
+    path: str
+
+
+class _DomainPutOptionsDomainPutSourceCase1Optional(TypedDict, total=False):
+    pass
+
+
+class DomainPutOptionsDomainPutSourceCase1(_DomainPutOptionsDomainPutSourceCase1Optional):
     input: str
+    kind: Literal["stdin"]
+
+
+DomainPutOptionsDomainPutSource = Union[
+    DomainPutOptionsDomainPutSourceCase0, DomainPutOptionsDomainPutSourceCase1
+]
+
+
+class _DomainPutOptionsOptional(TypedDict, total=False):
+    config: list[str]
 
 
 class DomainPutOptions(_DomainPutOptionsOptional):
     file: str
     name: str
-    source: str
+    source: DomainPutOptionsDomainPutSource
 
 
 class _DomainOptionsOptional(TypedDict, total=False):

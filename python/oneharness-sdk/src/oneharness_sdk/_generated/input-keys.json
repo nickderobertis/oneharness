@@ -46,7 +46,9 @@
     "config": "config",
     "file": "file",
     "input": "input",
+    "kind": "kind",
     "name": "name",
+    "path": "path",
     "source": "source"
   },
   "gate_options": {

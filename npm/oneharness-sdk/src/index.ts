@@ -4,6 +4,7 @@ export type { DomainHistoryLookup } from "./generated/domain-history-lookup.js";
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { ZodType } from "zod";
 import {
@@ -899,10 +900,14 @@ export class OneHarness {
 			options,
 			"invalid oneharness domain put options",
 		);
+		const source = input.source;
 		await invokeText(
 			this.options,
-			capabilityArguments("domainPut", input),
-			input.input,
+			capabilityArguments("domainPut", {
+				...input,
+				source: source.kind === "stdin" ? "-" : resolve(source.path),
+			}),
+			source.kind === "stdin" ? source.input : undefined,
 		);
 	}
 

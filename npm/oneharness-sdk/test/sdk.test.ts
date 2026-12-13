@@ -512,7 +512,7 @@ describe("OneHarness", () => {
 		const config = resolve(directory, "domain.toml");
 		await writeFile(
 			config,
-			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\nfiles = ['path.txt', 'stdin.txt']\n`,
+			`[domains.hidden]\nroot = '${root}'\nkey = { file = '${resolve(directory, "key")}' }\nfiles = ['path.txt', 'stdin.txt', 'dash.txt']\n`,
 		);
 		const client = new OneHarness({
 			executable: binary,
@@ -523,21 +523,40 @@ describe("OneHarness", () => {
 		const source = resolve(directory, "input");
 		await writeFile(source, Buffer.from([0, 255, 10, 42]));
 		expect(
-			await client.domainPut({ ...options, file: "path.txt", source }),
+			await client.domainPut({
+				...options,
+				file: "path.txt",
+				source: { kind: "path", path: source },
+			}),
 		).toBeUndefined();
+		await writeFile(resolve(directory, "-"), "literal dash");
+		const previousCwd = process.cwd();
+		try {
+			process.chdir(directory);
+			await client.domainPut({
+				...options,
+				file: "dash.txt",
+				source: { kind: "path", path: "-" },
+			});
+		} finally {
+			process.chdir(previousCwd);
+		}
 		const stored = resolve(root, "files", "path.txt");
 		const earlier = await readFile(stored);
 		await writeFile(source, "different");
 		expect(
-			await client.domainPut({ ...options, file: "path.txt", source }),
+			await client.domainPut({
+				...options,
+				file: "path.txt",
+				source: { kind: "path", path: source },
+			}),
 		).toBeUndefined();
 		expect(await readFile(stored)).toEqual(earlier);
 		expect(
 			await client.domainPut({
 				...options,
 				file: "stdin.txt",
-				source: "-",
-				input: "synthetic\n",
+				source: { kind: "stdin", input: "synthetic\n" },
 			}),
 		).toBeUndefined();
 		const materialized = execFileSync(
@@ -551,7 +570,7 @@ describe("OneHarness", () => {
 				"--",
 				process.execPath,
 				"-e",
-				"const fs=require('node:fs'),p=require('node:path');process.stdout.write(JSON.stringify(['path.txt','stdin.txt'].map(n=>fs.readFileSync(p.join(process.env.ONEHARNESS_DOMAIN_FILES,n)).toString('hex'))))",
+				"const fs=require('node:fs'),p=require('node:path');process.stdout.write(JSON.stringify(['path.txt','stdin.txt','dash.txt'].map(n=>fs.readFileSync(p.join(process.env.ONEHARNESS_DOMAIN_FILES,n)).toString('hex'))))",
 			],
 			{
 				env: {
@@ -564,25 +583,54 @@ describe("OneHarness", () => {
 		expect(JSON.parse(materialized.toString())).toEqual([
 			"00ff0a2a",
 			Buffer.from("synthetic\n").toString("hex"),
+			Buffer.from("literal dash").toString("hex"),
 		]);
 		await writeFile(stored, "undecryptable");
 		expect(
-			await client.domainPut({ ...options, file: "path.txt", source }),
+			await client.domainPut({
+				...options,
+				file: "path.txt",
+				source: { kind: "path", path: source },
+			}),
 		).toBeUndefined();
 		expect(await readFile(stored, "utf8")).toBe("undecryptable");
 		expect(await client.domainAudit(options)).toEqual([]);
 		await expect(
-			client.domainPut({ ...options, file: "unknown", source }),
+			client.domainPut({
+				...options,
+				file: "unknown",
+				source: { kind: "path", path: source },
+			}),
 		).rejects.toThrow("not one this domain declares");
 		await expect(
 			client.domainPut({
 				...options,
 				file: "stdin.txt",
-				source: resolve(directory, "missing"),
+				source: { kind: "path", path: resolve(directory, "missing") },
 			}),
 		).rejects.toThrow("source cannot be read");
 		await expect(
-			client.domainPut({ ...options, file: "stdin.txt", source: "" }),
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				source: { kind: "path", path: "" },
+			}),
+		).rejects.toThrow("invalid oneharness domain put options");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				// @ts-expect-error Deliberately exercise runtime refusal of text paired with a path.
+				source: { kind: "path", path: source, input: "ignored" },
+			}),
+		).rejects.toThrow("invalid oneharness domain put options");
+		await expect(
+			client.domainPut({
+				...options,
+				file: "stdin.txt",
+				// @ts-expect-error Deliberately exercise runtime refusal of stdin without text.
+				source: { kind: "stdin" },
+			}),
 		).rejects.toThrow("invalid oneharness domain put options");
 	});
 

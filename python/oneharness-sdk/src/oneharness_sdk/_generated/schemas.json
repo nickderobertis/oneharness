@@ -2169,6 +2169,50 @@
     "type": "object"
   },
   "domain_put_options": {
+    "$defs": {
+      "DomainPutSource": {
+        "description": "Input to a write-only store operation; path input never carries stdin text.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "File bytes, including non-text input.",
+            "properties": {
+              "kind": {
+                "const": "path",
+                "type": "string"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "UTF-8 text sent verbatim on standard input.",
+            "properties": {
+              "input": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "stdin",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "input"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "description": "Write a declared shared file without reading or replacing a stored version.",
@@ -2184,18 +2228,12 @@
         "minLength": 1,
         "type": "string"
       },
-      "input": {
-        "description": "Text sent verbatim on stdin. Use a source path for arbitrary bytes.",
-        "type": "string"
-      },
       "name": {
         "pattern": "^[a-z0-9-]+(?![\\s\\S])",
         "type": "string"
       },
       "source": {
-        "description": "Source path, or `-` to send `input` on standard input.",
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/DomainPutSource"
       }
     },
     "required": [

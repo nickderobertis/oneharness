@@ -219,7 +219,7 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             config = directory / "domain.toml"
             config.write_text(
                 f"[domains.hidden]\nroot = '{root}'\nkey = {{file = '{directory / 'key'}'}}\n"
-                "files = ['path.txt', 'stdin.txt']\n",
+                "files = ['path.txt', 'stdin.txt', 'dash.txt']\n",
                 encoding="utf-8",
             )
             client = OneHarness(executable=str(BINARY))
@@ -231,9 +231,18 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 "name": "hidden",
                 "config": [str(config)],
                 "file": "path.txt",
-                "source": str(source),
+                "source": {"kind": "path", "path": str(source)},
             }
             self.assertIsNone(await client.domain_put(options))
+            (directory / "-").write_text("literal dash", encoding="utf-8")
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(directory)
+                await client.domain_put(
+                    {**options, "file": "dash.txt", "source": {"kind": "path", "path": "-"}}
+                )
+            finally:
+                os.chdir(previous_cwd)
             stored = root / "files" / "path.txt"
             earlier = stored.read_bytes()
             source.write_text("different", encoding="utf-8")
@@ -241,7 +250,11 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stored.read_bytes(), earlier)
             self.assertIsNone(
                 await client.domain_put(
-                    {**options, "file": "stdin.txt", "source": "-", "input": "synthetic\n"}
+                    {
+                        **options,
+                        "file": "stdin.txt",
+                        "source": {"kind": "stdin", "input": "synthetic\n"},
+                    }
                 )
             )
             reader = await asyncio.create_subprocess_exec(
@@ -256,12 +269,14 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
                 "-c",
                 "import os,json;from pathlib import Path;"
                 "print(json.dumps([(Path(os.environ['ONEHARNESS_DOMAIN_FILES'])/n).read_bytes().hex() "
-                "for n in ['path.txt','stdin.txt']]))",
+                "for n in ['path.txt','stdin.txt','dash.txt']]))",
                 stdout=asyncio.subprocess.PIPE,
             )
             materialized, _ = await reader.communicate()
             self.assertEqual(reader.returncode, 0)
-            self.assertEqual(json.loads(materialized), ["00ff0a2a", b"synthetic\n".hex()])
+            self.assertEqual(
+                json.loads(materialized), ["00ff0a2a", b"synthetic\n".hex(), b"literal dash".hex()]
+            )
             stored.write_text("undecryptable", encoding="utf-8")
             self.assertIsNone(await client.domain_put(options))
             self.assertEqual(stored.read_text(encoding="utf-8"), "undecryptable")
@@ -269,9 +284,20 @@ class OneHarnessTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(OneHarnessProcessError, "not one this domain declares"):
                 await client.domain_put({**options, "file": "unknown"})
             with self.assertRaisesRegex(OneHarnessProcessError, "source cannot be read"):
-                await client.domain_put({**options, "source": str(directory / "missing")})
+                await client.domain_put(
+                    {**options, "source": {"kind": "path", "path": str(directory / "missing")}}
+                )
             with self.assertRaisesRegex(ContractError, "invalid oneharness domain put options"):
-                await client.domain_put({**options, "source": ""})
+                await client.domain_put({**options, "source": {"kind": "path", "path": ""}})
+            for source_value in [
+                {"kind": "path", "path": str(source), "input": "ignored"},
+                {"kind": "stdin"},
+            ]:
+                with self.assertRaisesRegex(ContractError, "invalid oneharness domain put options"):
+                    # cast: deliberately bypass static checks to test invalid external options.
+                    await client.domain_put(
+                        cast("DomainPutOptions", {**options, "source": source_value})
+                    )
 
     async def test_domain_administration_round_trip_and_refuses_overwrite(self) -> None:
         directory = scratch(self, "domain-sdk")

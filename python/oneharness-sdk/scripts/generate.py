@@ -343,7 +343,8 @@ def types_module(bundle: dict[str, Any]) -> str:
         "from typing import Any, Literal, TypedDict, Union",
     ]
     for name, root in TYPED_DICTS:
-        lines.extend(("", "", *typed_dict(name, pythonize(bundle[root]))))
+        render = output_types if root == "domain_put_options" else typed_dict
+        lines.extend(("", "", *render(name, pythonize(bundle[root]))))
     for name, root in [
         ("DomainInitReport", "domain_init_report"),
         ("DomainDeclaration", "domain_declaration"),

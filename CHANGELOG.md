@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.1](https://github.com/nickderobertis/oneharness/compare/v0.40.0...v0.40.1) - 2026-12-13
+
+### Fixed
+
+- *(claude)* fall through spent subscriptions on resumed turns ([#1772](https://github.com/nickderobertis/oneharness/pull/1772))
+
 ## [0.40.0](https://github.com/nickderobertis/oneharness/compare/v0.39.1...v0.40.0) - 2026-12-13
 
 ### Added

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.0...oneharness-core-v0.43.1) - 2026-12-13
+
+### Fixed
+
+- *(claude)* fall through spent subscriptions on resumed turns ([#1772](https://github.com/nickderobertis/oneharness/pull/1772))
+
 ## [0.43.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.42.1...oneharness-core-v0.43.0) - 2026-12-13
 
 ### Added

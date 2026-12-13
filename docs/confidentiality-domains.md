@@ -442,7 +442,9 @@ absolute path matched in any letter case and with `\` or `/` (a grant may be
 written either way, and a `Bash($NAME)` grant resolves a Windows path per
 run), written with `/` (`C:/Tools/x.exe`) or quoted after PowerShell's call
 operator (`& 'C:\Tools\x.exe'`); single or double quotes holding
-nothing `cmd` acts on. Anything else is denied with the same reply: a
+nothing `cmd` acts on, each quoted segment standing alone (`''` is an
+escaped quote to PowerShell but a join to a POSIX shell, so a doubled or
+joined quote, or a quote inside the executable's word, is denied). Anything else is denied with the same reply: a
 variable or substitution in any shell's spelling (`$x`, `$env:X`, `%X%`,
 `!X!`, `` `…` ``), a script block, subexpression, splat, array, type or
 redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a

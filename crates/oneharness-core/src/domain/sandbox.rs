@@ -855,7 +855,9 @@ pub fn shell_command_granted(command: &str, rules: &[ResolvedRule]) -> bool {
 /// or redirection (`{`, `(`, `@`, `,`, `[`, `<`, `>`), `cmd`'s escape `^`, a
 /// typographic quote PowerShell reads as a quote, `cmd`'s and PowerShell's
 /// string runners (`cmd`, `powershell`, `pwsh`, `Invoke-Expression`, `iex`),
-/// and inside a quoted word any character `cmd` would act on there.
+/// inside a quoted word any character `cmd` would act on there, and a quoted
+/// segment doubled or joined to another (`''`, `'a'"b"`) or to the text of
+/// the executable's word.
 #[must_use]
 pub fn shell_command_granted_in(
     shell: CommandShell,
@@ -963,29 +965,32 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
                 return None;
             }
             c if typographic_quote(c) => return None,
+            // A quoted segment is read alike only standing alone: `''` is
+            // PowerShell's escaped quote but a POSIX shell's empty
+            // concatenation (`'a''b'` is `a'b` to one and `ab` to the
+            // other), and the shells join a quoted segment to the text
+            // around it differently, which matters in the executable's word.
+            '\'' | '"' if word.is_some() && commands.last().is_some_and(Vec::is_empty) => {
+                return None;
+            }
             '\'' => {
                 let current = word.get_or_insert_with(String::new);
                 loop {
                     match chars.next()? {
-                        // PowerShell's escaped quote inside a quoted word.
-                        '\'' if chars.peek() == Some(&'\'') => {
-                            chars.next();
-                            current.push('\'');
-                        }
                         '\'' => break,
                         '"' => return None,
                         c if cmd_active(c) => return None,
                         other => current.push(other),
                     }
                 }
+                if quoted_segment_joins(chars.peek().copied(), commands.last()) {
+                    return None;
+                }
             }
             '"' => {
                 let current = word.get_or_insert_with(String::new);
                 loop {
                     match chars.next()? {
-                        // `""` is PowerShell's escaped quote and `\"` a
-                        // POSIX shell's: each reads the word another way.
-                        '"' if chars.peek() == Some(&'"') => return None,
                         '"' => break,
                         // A POSIX shell's escapes inside double quotes.
                         '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`' | '\n')) => {
@@ -995,6 +1000,9 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
                         c if cmd_active(c) => return None,
                         other => current.push(other),
                     }
+                }
+                if quoted_segment_joins(chars.peek().copied(), commands.last()) {
+                    return None;
                 }
             }
             // PowerShell's call operator, once, before a command's first word.
@@ -1029,6 +1037,19 @@ fn windows_commands(command: &str) -> Option<Vec<Vec<String>>> {
         return None;
     }
     Some(commands)
+}
+
+/// Whether the character after a closing quote (`next`) joins that quoted
+/// segment to more of its word in a way the shells read apart: another
+/// quote anywhere (`''`, `""`, `'a'"b"`), or any text in the executable's
+/// word (`command` still empty).
+fn quoted_segment_joins(next: Option<char>, command: Option<&Vec<String>>) -> bool {
+    let ends = |c: char| matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&');
+    match next {
+        None => false,
+        Some('\'' | '"') => true,
+        Some(c) => !ends(c) && command.is_some_and(Vec::is_empty),
+    }
 }
 
 /// `eval`, or a shell given anything but a literal script to run: text the
@@ -1581,13 +1602,70 @@ mod tests {
             "C:/Tools/canary.exe a; C:/Tools/canary.exe b",
             "C:/Tools/canary.exe a && C:/Tools/canary.exe b || C:/Tools/bare.exe",
             "C:/Tools/canary.exe a | C:/Tools/canary.exe b",
-            "C:/Tools/canary.exe 'it''s'",
+            "C:/Tools/canary.exe 'it s'",
+            "C:/Tools/canary.exe -n:'x y'",
             "C:/Tools/canary.exe 'C:\\data\\in.txt' \"C:\\data\\out.txt\"",
             "C:/Tools/canary.exe a\nC:/Tools/canary.exe b",
             "C:/Tools/canary.exe --flag=x -n:y #comment",
         ] {
             assert!(windows_granted(command), "{command}");
         }
+    }
+
+    /// `''` inside single quotes is PowerShell's escaped quote and a POSIX
+    /// shell's concatenation, so `'C:/Tools/a''b.cmd'` is `a'b.cmd` to one and
+    /// its twin `ab.cmd` to the other: the parser reads no word from it, nor
+    /// from any quoted segment joined to another or to the executable's text,
+    /// while a path quoted once reads as itself. (A grant cannot name `a'b.cmd`
+    /// either: `ExecutablePath` refuses a quote, so that rule grants nothing.)
+    #[test]
+    fn a_doubled_or_joined_quote_reading_another_executable_is_denied() {
+        let words = |command: &str| windows_commands(command);
+        assert_eq!(
+            words("& \"C:/Tools/a'b.cmd\" 'arg one' \"arg two\""),
+            Some(vec![vec![
+                "C:/Tools/a'b.cmd".to_string(),
+                "arg one".to_string(),
+                "arg two".to_string()
+            ]])
+        );
+        assert_eq!(
+            words("& 'C:\\Tools\\ab.cmd' -n:'x y'"),
+            Some(vec![vec![
+                "C:\\Tools\\ab.cmd".to_string(),
+                "-n:x y".to_string()
+            ]])
+        );
+        for command in [
+            "& 'C:/Tools/a''b.cmd' x",
+            "'C:/Tools/a''b.cmd'",
+            "& 'C:/Tools/a'\"'b.cmd\"",
+            "& \"C:/Tools/a\"\"'b.cmd\"",
+            "& 'C:/Tools/a'b.cmd",
+            "C:/Tools/a'b'.cmd",
+            "C:/Tools/'a'b.cmd",
+            "C:/Tools/ab.cmd 'it''s'",
+        ] {
+            assert_eq!(words(command), None, "{command}");
+        }
+
+        let prefix = if cfg!(windows) { "C:" } else { "" };
+        let twin = windows_rules(&[&format!("Bash({prefix}/Tools/ab.cmd:*)")]);
+        let doubled = format!("& '{prefix}/Tools/a''b.cmd' x");
+        assert!(!shell_command_granted_in(
+            CommandShell::Windows,
+            &doubled,
+            &twin
+        ));
+        assert!(shell_command_granted_in(
+            CommandShell::Windows,
+            &format!("& '{prefix}/Tools/ab.cmd' x"),
+            &twin
+        ));
+        let apostrophe = windows_rules(&[&format!("Bash({prefix}/Tools/a'b.cmd:*)")]);
+        assert!(apostrophe
+            .iter()
+            .all(|rule| !matches!(rule.kind(), RuleKind::Executable { .. })));
     }
 
     /// The guard is not told which shell Codex runs a command in (the model

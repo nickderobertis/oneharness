@@ -2500,6 +2500,69 @@ fn a_resume_the_identity_cannot_resolve_falls_through_to_the_next_candidate() {
     let _ = std::fs::remove_file(&argv_file);
 }
 
+// llmlint: ignore-block[e2e_not_mocked] Only the external Claude executable is doubled to replay its observed 2.1.331 missing-session result with deterministic UUID digits. The real CLI, parser, buffered/streamed drivers and history writer remain under test; the unchanged skill_isolation journey additionally drives real Claude with only the model doubled.
+#[test]
+fn a_structured_missing_claude_session_outranks_status_digits_in_its_id() {
+    // Claude 2.1.331 emits this terminal shape before answering initialize.
+    // UUID digits must not turn its missing-session error into a billing error.
+    for status in ["401", "403", "429"] {
+        for stream in [false, true] {
+            let session = format!("0199a1b2-0{status}-7000-8000-000000000000");
+            let refusal = format!("No conversation found with session ID: {session}");
+            let stdout = serde_json::json!({
+                "type": "result", "subtype": "error_during_execution",
+                "is_error": true, "num_turns": 0, "session_id": session,
+                "total_cost_usd": 0, "modelUsage": {},
+                "usage": {"input_tokens": 0, "output_tokens": 0,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+                "errors": [refusal], "result_index": 0
+            })
+            .to_string();
+            let history = hist_dir("missing-session-digits");
+            let history_arg = history.display().to_string();
+            let mock = format!("claude-code={}", mock_bin().display());
+            let mut args = vec![
+                "run",
+                "--harness",
+                "claude-code",
+                "--bin",
+                &mock,
+                "--resume",
+                &session,
+                "--prompt",
+                "hi",
+                "--history",
+                "--history-dir",
+                &history_arg,
+            ];
+            if stream {
+                args.push("--stream");
+            }
+            let output = run(
+                &args,
+                &[
+                    ("MOCK_EXIT", "1"),
+                    ("MOCK_STDOUT", &stdout),
+                    ("MOCK_STDERR", &refusal),
+                ],
+            );
+            let report = if stream {
+                stream_envelopes(&output).last().unwrap()["report"].clone()
+            } else {
+                json_stdout(&output)
+            };
+            assert_eq!(
+                report["results"][0]["failure_kind"], "session_not_found",
+                "{report}"
+            );
+            assert_eq!(report["results"][0]["failure_kind_source"], "stdout");
+            let record = first_history_run(Path::new(report["history_file"].as_str().unwrap()));
+            assert_eq!(record["failure_kind"], "session_not_found");
+        }
+    }
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
 #[test]
 fn every_sourced_unknown_session_refusal_falls_through_its_own_chain() {
     // One case per CLI whose refusal was captured from a real invocation (a bogus

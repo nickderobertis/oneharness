@@ -985,6 +985,8 @@ fn error_record_failure(
         .or_else(|| harness_auth_refusal(dialect, &serialized, work))
         .or_else(|| zero_work_rate_limit_rejection(value, work))
         .or_else(|| provider_auth_rejection(value))
+        // Session UUIDs can contain the HTTP digits the generic matcher reads.
+        .or_else(|| unknown_session_rejection(&serialized))
         .or_else(|| match_failure(&serialized))
 }
 

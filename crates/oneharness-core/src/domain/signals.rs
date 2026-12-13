@@ -25,6 +25,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::domain::compact::{CLAUDE_MODEL_COST_FIELD, CLAUDE_MODEL_TOKEN_FIELDS};
 use crate::domain::fallback::RunWork;
 
 /// Normalized token/cost accounting. Every field is best-effort and independently
@@ -57,15 +58,9 @@ impl Usage {
             && self.cost_usd.is_none()
     }
 
-    /// Whether this accounting says the provider **billed real work**: any
-    /// non-zero token count (prompt-cache counts included) or a non-zero dollar
-    /// cost. Absent accounting is deliberately not work — see the private
-    /// `record_work_evidence` reader, which reads this off a raw harness
-    /// record, and [`RunWork::from_result`], which reads it off a normalized
-    /// result. Both share this one definition — and answer in the one
-    /// [`RunWork`] type — so the quota classifier and a fallback chain's
-    /// stop/fall-through verdict can never disagree about what counts as
-    /// billed.
+    /// Whether these reported totals contain positive tokens (including cache)
+    /// or dollars. Invocation work additionally needs the adapter's interpretation:
+    /// Claude can report historical conversation dollars on a refused resume.
     pub fn reports_billed_work(&self) -> bool {
         [
             self.input_tokens,
@@ -515,7 +510,7 @@ pub fn classify_harness_failure(
     // The harness's own accounting for the whole run: a limit message printed on
     // stderr says nothing about whether the run got anywhere, so the work
     // evidence has to come from the transcript, not from the matched text.
-    let work = stdout_work_evidence(stdout);
+    let work = invocation_work(dialect, stdout, &Usage::default());
     scan_failure(stdout, stderr, |text| {
         harness_quota_failure(dialect, text, work).map(Refusal::plain)
     })
@@ -741,12 +736,19 @@ fn claude_login_refusal(text: &str) -> bool {
     text.contains("not logged in") || text.contains("please run /login")
 }
 
-/// The run-level [`RunWork`] evidence in `stdout` — [`RunWork::Done`] as soon as
-/// any one record in it reports work, on [`record_work_evidence`]'s reading.
-fn stdout_work_evidence(stdout: &str) -> RunWork {
-    if json_candidates(stdout)
-        .iter()
-        .any(|record| record_work_evidence(record) == RunWork::Done)
+/// Adapter interpretation shared by raw failure classification and normalized
+/// fallback. Billing is retained in `Usage`; only a fully evidenced Claude
+/// subscription refusal can exclude historical conversation accounting.
+pub(crate) fn invocation_work(dialect: FailureDialect, stdout: &str, usage: &Usage) -> RunWork {
+    let records = json_candidates(stdout);
+    if dialect == FailureDialect::ClaudeCode && claude_refused_without_work(stdout, &records) {
+        return RunWork::None;
+    }
+    if usage.reports_billed_work()
+        || records.iter().any(|record| {
+            record_work_evidence(record) == RunWork::Done
+                || (dialect == FailureDialect::ClaudeCode && claude_activity(record))
+        })
     {
         RunWork::Done
     } else {
@@ -754,20 +756,138 @@ fn stdout_work_evidence(stdout: &str) -> RunWork {
     }
 }
 
-/// This record's own accounting as [`RunWork`] evidence — the raw-record
-/// counterpart of [`RunWork::from_result`], answering in the same type so a
-/// classifier here and a fall-through verdict there read one value rather than
-/// two spellings of it. [`RunWork::Done`] on billed usage
-/// ([`Usage::reports_billed_work`], the shared definition) or a non-empty
-/// per-model usage map (Claude Code's `modelUsage`, which is `{}` when no model
-/// was ever reached — a raw-record witness with no counterpart in the normalized
-/// [`Usage`]).
-///
-/// Absent accounting is deliberately **not** work. A bare `You've hit your
-/// session limit` line on stderr carries no usage block at all, and it is still
-/// a zero-work rejection; requiring positive proof of zero would strand exactly
-/// the callers this rule exists to serve. Only a harness that says it spent
-/// something counts as having run.
+const CLAUDE_TOKEN_FIELDS: [&str; 4] = [
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+];
+
+fn explicit_zero_tokens(value: &Value) -> bool {
+    CLAUDE_TOKEN_FIELDS
+        .iter()
+        .all(|field| value.get(field).and_then(Value::as_u64) == Some(0))
+}
+
+/// Main-loop totals cannot rule out delegated work. Inspect assistant and
+/// partial-message usage as well as tool/task lifecycle records before trusting
+/// the terminal zeros. Unknown or malformed usage prevents the exception.
+fn claude_activity(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            let tool = matches!(
+                object.get("type").and_then(Value::as_str),
+                Some("tool_use" | "server_tool_use" | "tool_result")
+            ) || object
+                .get("subtype")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.starts_with("task_"))
+                || object
+                    .get("parent_tool_use_id")
+                    .is_some_and(|v| !v.is_null());
+            let usage = object.get("usage").is_some_and(|u| {
+                !u.is_object()
+                    || CLAUDE_TOKEN_FIELDS
+                        .iter()
+                        .any(|field| u.get(field).is_some_and(|v| v.as_u64() != Some(0)))
+            });
+            let assistant = object.get("type").and_then(Value::as_str) == Some("assistant")
+                && !object
+                    .get("message")
+                    .and_then(|m| m.get("usage"))
+                    .is_some_and(explicit_zero_tokens);
+            tool || usage
+                || assistant
+                || crate::domain::compact::claude_compaction_usage(value).reports_billed_work()
+                || object.values().any(claude_activity)
+        }
+        Value::Array(values) => values.iter().any(claude_activity),
+        _ => false,
+    }
+}
+
+fn claude_refused_without_work(stdout: &str, records: &[Value]) -> bool {
+    let Some(result) = records.last() else {
+        return false;
+    };
+    // Do not let the permissive JSONL reader hide a truncated or malformed frame.
+    let complete = serde_json::from_str::<Value>(stdout.trim()).is_ok()
+        || stdout
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .all(|line| serde_json::from_str::<Value>(line).is_ok());
+    if !complete
+        || records.iter().filter(|r| r["type"] == "result").count() != 1
+        || result["type"] != "result"
+        || !is_provider_failure_envelope(result)
+        || !result
+            .get("result")
+            .and_then(Value::as_str)
+            .is_some_and(claude_subscription_limit)
+        || !result.get("usage").is_some_and(explicit_zero_tokens)
+        || records.iter().any(claude_activity)
+    {
+        return false;
+    }
+    // Without a delta or an invocation assistant frame, terminal main-loop
+    // zeros alone cannot exclude work done by subagents.
+    if result.get("model_usage_since_last_result").is_none()
+        && !records.iter().any(|record| record["type"] == "assistant")
+    {
+        return false;
+    }
+    let Some(models) = result.get("modelUsage").and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(cost) = result
+        .get("total_cost_usd")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+    else {
+        return false;
+    };
+    let mut model_cost = 0.0;
+    for model in models.values() {
+        if !CLAUDE_MODEL_TOKEN_FIELDS
+            .iter()
+            .all(|field| model.get(field).and_then(Value::as_u64).is_some())
+        {
+            return false;
+        }
+        let Some(cost) = model
+            .get(CLAUDE_MODEL_COST_FIELD)
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+        else {
+            return false;
+        };
+        model_cost += cost;
+    }
+    if !model_cost.is_finite() || (model_cost - cost).abs() > 1e-9 {
+        return false;
+    }
+    // Reuse compaction's per-result delta interpretation, but do not treat a
+    // malformed map or poisoned field as evidence of zero.
+    if let Some(delta) = result.get("model_usage_since_last_result") {
+        let Some(models) = delta.as_object() else {
+            return false;
+        };
+        if models.values().any(|model| {
+            !CLAUDE_MODEL_TOKEN_FIELDS
+                .iter()
+                .all(|field| model.get(field).and_then(Value::as_u64) == Some(0))
+                || model.get(CLAUDE_MODEL_COST_FIELD).and_then(Value::as_f64) != Some(0.0)
+        }) || crate::domain::compact::claude_compaction_usage(result).reports_billed_work()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Conservative raw accounting witness. `invocation_work` excludes Claude's
+/// historical totals only after validating the complete refusal transcript.
+/// Absent accounting still permits bare-text startup refusals to fall through.
 fn record_work_evidence(value: &Value) -> RunWork {
     let witnessed = single_object_usage(value)
         .is_some_and(|reading| reading.usage.reports_billed_work())
@@ -816,8 +936,14 @@ pub fn detect_harness_provider_failure(
 /// [`detect_harness_provider_failure`] and [`model_refused_for_account`] read,
 /// so a run's kind and its account-refusal verdict come from the same record.
 fn terminal_provider_refusal(dialect: FailureDialect, stdout: &str) -> Option<(Refusal, Value)> {
+    let work = invocation_work(dialect, stdout, &Usage::default());
     json_candidates(stdout).into_iter().rev().find_map(|value| {
-        let refusal = error_record_failure(dialect, &value)
+        let record_work = if dialect == FailureDialect::ClaudeCode {
+            work
+        } else {
+            record_work_evidence(&value)
+        };
+        let refusal = error_record_failure(dialect, &value, record_work)
             .map(Refusal::plain)
             .or_else(|| codex_turn_failure(dialect, &value))?;
         Some((refusal, value))
@@ -847,13 +973,14 @@ pub fn model_refused_for_account(dialect: FailureDialect, stdout: &str) -> bool 
         })
 }
 
-fn error_record_failure(dialect: FailureDialect, value: &Value) -> Option<FailureKind> {
+fn error_record_failure(
+    dialect: FailureDialect,
+    value: &Value,
+    work: RunWork,
+) -> Option<FailureKind> {
     is_provider_failure_envelope(value).then_some(())?;
     let serialized = value.to_string();
-    // Adapter signal first, and only when this record did no work: see
-    // `harness_quota_failure` for both rules. Claude's terminal record carries
-    // whole-run totals, so its own accounting is the run's accounting.
-    let work = record_work_evidence(value);
+    // The whole invocation includes activity before this terminal refusal.
     harness_quota_failure(dialect, &serialized, work)
         .or_else(|| harness_auth_refusal(dialect, &serialized, work))
         .or_else(|| zero_work_rate_limit_rejection(value, work))

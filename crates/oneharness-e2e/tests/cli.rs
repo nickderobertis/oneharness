@@ -45510,3 +45510,430 @@ fn each_parallel_or_fallback_candidate_is_handed_its_own_history_id() {
         assert!(!handed.iter().any(|id| id == OUTER_RUN_ID), "{mode}");
     }
 }
+// llmlint: ignore-block[e2e_not_mocked] These journeys drive the real oneharness binary, session store, parsers, both fallback drivers, stream and history. Only the external paid provider executables are doubled, as this task requires: a spent Claude subscription with synthetic historical billing and controlled tool/token variants cannot be reproduced safely or deterministically with real accounts. Native fixture provenance is recorded in tests/fixtures/claude-resumed-accounting.md.
+#[test]
+fn resumed_claude_accounting_falls_through_historical_billing() {
+    let seed = include_str!("../../../tests/fixtures/claude-resumed-accounting-seed.json");
+    let refused = include_str!("../../../tests/fixtures/claude-resumed-weekly-limit.jsonl");
+    let fresh = include_str!("../../../tests/fixtures/claude-weekly-limit-api-error.json");
+    let served = serde_json::to_string(concat!(
+        "{\"type\":\"thread.started\",\"thread_id\":\"synthetic-codex\"}\n",
+        "{\"type\":\"turn.started\"}\n",
+        "{\"type\":\"item.completed\",\"item\":{\"id\":\"answer\",\"type\":\"agent_message\",\"text\":\"served-by-codex\"}}\n",
+        "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}\n",
+    )).unwrap();
+    for stream in [false, true] {
+        for exit in ["1", "0"] {
+            let store = session_store_dir("resumed-billing");
+            let history = hist_dir("resumed-billing");
+            let mock = mock_bin().display().to_string();
+            let fx = ConfigFixture::new("resumed-billing", "", "");
+            let argv = PathBuf::from(fx.cwd()).join("resumed-argv");
+            let fresh_argv = PathBuf::from(fx.cwd()).join("fresh-argv");
+            let project = |second: &str, second_exit: &str| {
+                // The double's chunked-output mode always exits zero.
+                let chunking = if second_exit == "0" {
+                    r#", MOCK_STREAM_CHUNK_BYTES = "13""#
+                } else {
+                    ""
+                };
+                format!(
+                    r#"
+                harnesses = ["claude-code:fresh", "claude-code:resumed", "codex"]
+                run_mode = "fallback"
+                [harness.claude-code.variant.fresh]
+                bin = '{mock}'
+                env = {{ MOCK_EXIT = "{exit}", MOCK_ARGV_FILE = '{}', MOCK_STDOUT = {} }}
+                [harness.claude-code.variant.resumed]
+                bin = '{mock}'
+                env = {{ MOCK_EXIT = "{second_exit}", MOCK_ARGV_FILE = '{}', MOCK_STDOUT = {}{chunking} }}
+                [harness.codex]
+                bin = '{mock}'
+                env = {{ MOCK_STDOUT = {served} }}
+                "#,
+                    fresh_argv.display(),
+                    serde_json::to_string(fresh).unwrap(),
+                    argv.display(),
+                    serde_json::to_string(second).unwrap()
+                )
+            };
+            let config = PathBuf::from(fx.cwd()).join("oneharness.toml");
+            // Bind the named conversation to the second candidate on turn one.
+            std::fs::write(&config, project(seed, "0")).unwrap();
+            let cwd = fx.cwd();
+            let store_arg = store.display().to_string();
+            let history_arg = history.display().to_string();
+            let mut args = vec![
+                "run",
+                "--prompt",
+                "hi",
+                "--cwd",
+                &cwd,
+                "--session",
+                "billing",
+                "--session-dir",
+                &store_arg,
+                "--history",
+                "--history-dir",
+                &history_arg,
+                "--compact",
+            ];
+            let first = run_with_config(&args, &[], &fx.user_config());
+            assert!(first.status.success(), "{first:?}");
+            assert_eq!(
+                json_stdout(&first)["session"]["token"],
+                "synthetic-resumed-session"
+            );
+            std::fs::write(&config, project(refused, exit)).unwrap();
+            if stream {
+                args.push("--stream");
+            }
+            let output = run_with_config(&args, &[], &fx.user_config());
+            assert!(output.status.success(), "{output:?}");
+            let report = if stream {
+                let envelopes = stream_envelopes(&output);
+                assert!(
+                    envelopes
+                        .iter()
+                        .any(|e| e["event"]["output"] == "served-by-codex"),
+                    "{envelopes:?}"
+                );
+                envelopes.last().unwrap()["report"].clone()
+            } else {
+                json_stdout(&output)
+            };
+            assert_eq!(report["fallback"]["ran"], "codex", "{report}");
+            assert_eq!(report["results"].as_array().unwrap().len(), 3);
+            for index in [0, 1] {
+                assert_eq!(report["fallback"]["fell_through"][index]["reason"], "quota");
+                assert_eq!(report["results"][index]["failure_kind"], "quota");
+                assert_eq!(
+                    report["results"][index]["exit_code"].as_i64(),
+                    Some(exit.parse().unwrap())
+                );
+                let result: oneharness_core::domain::report::RunResult =
+                    serde_json::from_value(report["results"][index].clone()).unwrap();
+                assert_eq!(
+                    oneharness_core::domain::fallback::RunWork::from_result(&result),
+                    oneharness_core::domain::fallback::RunWork::None
+                );
+                assert!(report["results"][index]["work"].is_null());
+            }
+            assert_eq!(report["results"][1]["usage"]["cost_usd"], 0.000012);
+            assert_eq!(report["results"][2]["text"], "served-by-codex");
+            let resumed_argv = std::fs::read_to_string(&argv).unwrap();
+            assert!(
+                resumed_argv
+                    .lines()
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .any(|pair| pair == ["--resume", "synthetic-resumed-session"]),
+                "{resumed_argv}"
+            );
+            assert!(!std::fs::read_to_string(&fresh_argv)
+                .unwrap()
+                .contains("--resume"));
+            let records = materialized_history(Path::new(report["history_file"].as_str().unwrap()));
+            assert_eq!(records.len(), 3, "{records:?}");
+            for record in &records[..2] {
+                assert_eq!(record["failure_kind"], "quota");
+                assert!(record["work"].is_null());
+            }
+            assert_eq!(records[1]["usage"]["cost_usd"], 0.000012);
+        }
+    }
+}
+
+#[test]
+fn resumed_claude_accounting_keeps_uncertain_and_current_work() {
+    let base: Vec<Value> =
+        include_str!("../../../tests/fixtures/claude-resumed-weekly-limit.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    let mut cases: Vec<(&str, Vec<Value>, &str, bool)> = Vec::new();
+    let mut add =
+        |name, frames, suffix, fallthrough| cases.push((name, frames, suffix, fallthrough));
+    add("historical", base.clone(), "", true);
+    let mut frames = base.clone();
+    frames[1]
+        .as_object_mut()
+        .unwrap()
+        .remove("model_usage_since_last_result");
+    add("no-delta", frames, "", true);
+    for field in [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ] {
+        let mut frames = base.clone();
+        frames[1]["usage"][field] = 1.into();
+        add(field, frames, "", false);
+    }
+    let mut frames = base.clone();
+    frames[0]["message"]["usage"]["input_tokens"] = 1.into();
+    add("assistant", frames, "", false);
+    let mut frames = base.clone();
+    frames.insert(0, serde_json::json!({"type":"stream_event", "event":{"type":"message_delta","usage":{"output_tokens":1}}}));
+    add("partial-message", frames, "", false);
+    for name in ["Bash", "Agent"] {
+        let mut frames = base.clone();
+        frames[0]["message"]["content"] =
+            serde_json::json!([{"type":"tool_use","id":"tool-1","name":name,"input":{}}]);
+        add(name, frames, "", false);
+    }
+    let mut frames = base.clone();
+    frames.insert(
+        0,
+        serde_json::json!({"type":"system","subtype":"task_started","task_id":"delegated"}),
+    );
+    add("delegation", frames, "", false);
+    let mut frames = base.clone();
+    frames[1]["model_usage_since_last_result"] = serde_json::json!({"synthetic-sonnet":{"inputTokens":1,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.000001}});
+    add("delta", frames, "", false);
+    for replacement in [
+        Value::Null,
+        serde_json::json!({"input_tokens":"0"}),
+        serde_json::json!({"input_tokens":0,"output_tokens":0}),
+    ] {
+        let mut frames = base.clone();
+        frames[1]["usage"] = replacement;
+        add("incomplete", frames, "", false);
+    }
+    for field in ["modelUsage", "model_usage_since_last_result"] {
+        let mut frames = base.clone();
+        frames[1][field] = serde_json::json!([]);
+        add(field, frames, "", false);
+    }
+    let mut frames = base.clone();
+    frames[1]["total_cost_usd"] = 1.into();
+    add("inconsistent", frames, "", false);
+    add(
+        "truncated",
+        base.clone(),
+        "\n{\"type\":\"assistant\"",
+        false,
+    );
+    add("malformed", base.clone(), "\nnot-json", false);
+    let mut frames = base.clone();
+    frames[1].as_object_mut().unwrap().remove("usage");
+    add("missing-usage", frames, "", false);
+    let mut frames = base.clone();
+    frames[0]["message"]["usage"] = Value::Null;
+    add("malformed-assistant", frames, "", false);
+    let mut frames = base.clone();
+    frames[1]["model_usage_since_last_result"] =
+        serde_json::json!({"synthetic-sonnet": {"costUSD": -1}});
+    add("malformed-delta", frames, "", false);
+    let mut frames = base.clone();
+    frames[1].as_object_mut().unwrap().remove("usage");
+    frames[1]["modelUsage"] = serde_json::json!({});
+    add("other-adapter", vec![frames[1].clone()], "", false);
+
+    for kind in ["server_tool_use", "tool_result"] {
+        let mut frames = base.clone();
+        frames[0]["message"]["content"] =
+            serde_json::json!([{"type":kind,"tool_use_id":"tool-1","content":"done"}]);
+        add(kind, frames, "", false);
+    }
+    let mut frames = base.clone();
+    frames[0]["parent_tool_use_id"] = "delegated-tool".into();
+    add("parent-tool", frames, "", false);
+    let mut frames = base.clone();
+    frames.insert(0, base[1].clone());
+    add("multiple-results", frames, "", false);
+    add(
+        "after-result",
+        base.clone(),
+        "\n{\"type\":\"system\",\"subtype\":\"status\"}",
+        false,
+    );
+    for field in ["modelUsage", "total_cost_usd"] {
+        let mut frames = base.clone();
+        frames[1].as_object_mut().unwrap().remove(field);
+        add(field, frames, "", false);
+    }
+    for cost in [
+        serde_json::json!("0.000012"),
+        Value::Null,
+        serde_json::json!(-1),
+    ] {
+        let mut frames = base.clone();
+        frames[1]["total_cost_usd"] = cost;
+        add("invalid-total-cost", frames, "", false);
+    }
+    for field in [
+        "inputTokens",
+        "outputTokens",
+        "cacheReadInputTokens",
+        "cacheCreationInputTokens",
+        "costUSD",
+    ] {
+        for invalid in [
+            None,
+            Some(serde_json::json!("0")),
+            Some(serde_json::json!(-1)),
+        ] {
+            let mut frames = base.clone();
+            if let Some(invalid) = invalid {
+                frames[1]["modelUsage"]["synthetic-sonnet"][field] = invalid;
+            } else {
+                frames[1]["modelUsage"]["synthetic-sonnet"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(field);
+            }
+            add(field, frames, "", false);
+        }
+    }
+    let mut frames = base.clone();
+    let mut huge = frames[1]["modelUsage"]["synthetic-sonnet"].clone();
+    huge["costUSD"] = serde_json::json!(1e308);
+    frames[1]["modelUsage"] = serde_json::json!({"one":huge,"two":huge});
+    add("overflowed-cost", frames, "", false);
+    let zero_model = serde_json::json!({"inputTokens":0,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.0});
+    let mut frames = base.clone();
+    frames[1]["model_usage_since_last_result"] = serde_json::json!({"synthetic-sonnet":zero_model});
+    add("zero-delta-map", frames, "", true);
+    for field in [
+        "inputTokens",
+        "outputTokens",
+        "cacheReadInputTokens",
+        "cacheCreationInputTokens",
+        "costUSD",
+    ] {
+        let mut frames = base.clone();
+        frames[1]["model_usage_since_last_result"] =
+            serde_json::json!({"synthetic-sonnet":zero_model});
+        frames[1]["model_usage_since_last_result"]["synthetic-sonnet"][field] = 1.into();
+        add(field, frames, "", false);
+    }
+    for invalid in [
+        None,
+        Some(serde_json::json!("0")),
+        Some(serde_json::json!(-1)),
+    ] {
+        let mut frames = base.clone();
+        frames[1]["model_usage_since_last_result"] =
+            serde_json::json!({"synthetic-sonnet":zero_model});
+        if let Some(invalid) = invalid {
+            frames[1]["model_usage_since_last_result"]["synthetic-sonnet"]["costUSD"] = invalid;
+        } else {
+            frames[1]["model_usage_since_last_result"]["synthetic-sonnet"]
+                .as_object_mut()
+                .unwrap()
+                .remove("costUSD");
+        }
+        add("invalid-delta-cost", frames, "", false);
+    }
+    let mut frames = base.clone();
+    frames[1]["result"] = "unrecognized task failure".into();
+    add("unknown-failure", frames, "", false);
+    let mut frames = base.clone();
+    frames[1]["is_error"] = false.into();
+    frames[1]["terminal_reason"] = "completed".into();
+    frames[1]["result"] = "ordinary answer".into();
+    frames[1]
+        .as_object_mut()
+        .unwrap()
+        .remove("api_error_status");
+    add("ordinary-success", frames, "", false);
+    let mut frames = vec![base[1].clone()];
+    add("terminal-with-delta", frames.clone(), "", true);
+    frames[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("model_usage_since_last_result");
+    add("main-loop-zeros-alone", frames, "", false);
+    for stream in [false, true] {
+        for exit in ["1", "0"] {
+            for (tag, frames, suffix, fallthrough) in &cases {
+                let stdout = frames
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + suffix;
+                let mock = mock_bin().display().to_string();
+                let first = if *tag == "other-adapter" {
+                    "opencode"
+                } else {
+                    "claude-code"
+                };
+                let chunking = if exit == "0" {
+                    r#", MOCK_STREAM_CHUNK_BYTES = "11""#
+                } else {
+                    ""
+                };
+                let project = format!(
+                    r#"
+                    harnesses = ["{first}", "codex"]
+                    [harness.{first}]
+                    bin = '{mock}'
+                    env = {{ MOCK_EXIT = "{exit}", MOCK_STDOUT = {}{chunking} }}
+                    [harness.codex]
+                    bin = '{mock}'
+                    env = {{ MOCK_STDOUT = '{{"type":"item.completed","item":{{"type":"agent_message","text":"served-by-codex"}}}}' }}
+                    "#,
+                    serde_json::to_string(&stdout).unwrap()
+                );
+                let fx = ConfigFixture::new("resumed-evidence", &project, "");
+                let cwd = fx.cwd();
+                let mut args = vec![
+                    "run",
+                    "--prompt",
+                    "hi",
+                    "--cwd",
+                    &cwd,
+                    "--compact",
+                    "--events",
+                ];
+                if stream {
+                    args.push("--stream");
+                }
+                let output = run_with_config(&args, &[], &fx.user_config());
+                let report = if stream {
+                    stream_envelopes(&output).last().unwrap()["report"].clone()
+                } else {
+                    json_stdout(&output)
+                };
+                assert_eq!(
+                    report["fallback"]["ran"],
+                    if *fallthrough { "codex" } else { first },
+                    "{tag}/{stream}/{exit}: {report}"
+                );
+                let result: oneharness_core::domain::report::RunResult =
+                    serde_json::from_value(report["results"][0].clone()).unwrap();
+                assert_eq!(
+                    result.exit_code,
+                    Some(exit.parse().unwrap()),
+                    "{tag}/{stream}/{exit}"
+                );
+                assert_eq!(
+                    oneharness_core::domain::fallback::RunWork::from_result(&result).as_str(),
+                    if *fallthrough { "none" } else { "done" },
+                    "{tag}/{stream}/{exit}: {report}"
+                );
+                if *fallthrough {
+                    assert_eq!(
+                        result.failure_kind,
+                        Some(oneharness_core::domain::signals::FailureKind::Quota),
+                        "{tag}"
+                    );
+                    assert!(report["results"][0]["work"].is_null());
+                }
+                assert_eq!(
+                    report["results"].as_array().unwrap().len(),
+                    if *fallthrough { 2 } else { 1 }
+                );
+                assert_eq!(
+                    report["results"][0]["usage"]["cost_usd"].as_f64(),
+                    frames.last().unwrap()["total_cost_usd"].as_f64(),
+                    "{tag}"
+                );
+            }
+        }
+    }
+}
+// llmlint: ignore-end[e2e_not_mocked]

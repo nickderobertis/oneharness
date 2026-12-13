@@ -103,9 +103,17 @@ pub struct ClaudeCompaction {
     pub answer: Option<String>,
 }
 
+pub(crate) const CLAUDE_MODEL_TOKEN_FIELDS: [&str; 4] = [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadInputTokens",
+    "cacheCreationInputTokens",
+];
+pub(crate) const CLAUDE_MODEL_COST_FIELD: &str = "costUSD";
+
 /// The compaction's own usage from a `/compact` result line's
 /// `model_usage_since_last_result`; every field `None` when it is absent.
-fn claude_compaction_usage(result: &Value) -> Usage {
+pub(crate) fn claude_compaction_usage(result: &Value) -> Usage {
     let mut usage = Usage::default();
     let Some(models) = result
         .get("model_usage_since_last_result")
@@ -128,22 +136,18 @@ fn claude_compaction_usage(result: &Value) -> Usage {
             }
         }
     };
+    let [input_field, output_field, read_field, write_field] = CLAUDE_MODEL_TOKEN_FIELDS;
     for model in models.values() {
         let field = |name: &str| model.get(name).and_then(Value::as_u64);
         let [input, output, read, write, cost] = &mut overflowed;
-        add(&mut usage.input_tokens, input, field("inputTokens"));
-        add(&mut usage.output_tokens, output, field("outputTokens"));
-        add(
-            &mut usage.cache_read_tokens,
-            read,
-            field("cacheReadInputTokens"),
-        );
-        add(
-            &mut usage.cache_write_tokens,
-            write,
-            field("cacheCreationInputTokens"),
-        );
-        if let (Some(value), false) = (model.get("costUSD").and_then(Value::as_f64), *cost) {
+        add(&mut usage.input_tokens, input, field(input_field));
+        add(&mut usage.output_tokens, output, field(output_field));
+        add(&mut usage.cache_read_tokens, read, field(read_field));
+        add(&mut usage.cache_write_tokens, write, field(write_field));
+        if let (Some(value), false) = (
+            model.get(CLAUDE_MODEL_COST_FIELD).and_then(Value::as_f64),
+            *cost,
+        ) {
             let sum = usage.cost_usd.unwrap_or(0.0) + value;
             if sum.is_finite() && value.is_finite() && value >= 0.0 {
                 usage.cost_usd = Some(sum);

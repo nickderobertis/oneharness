@@ -130,7 +130,16 @@ impl RunWork {
         // terminal overload object itself is not normalized as answer text.
         let overloaded_after_answer = result.failure_kind == Some(FailureKind::ServerOverloaded)
             && result.text.as_ref().is_some_and(|text| !text.is_empty());
-        if used_tools || result.usage.reports_billed_work() || overloaded_after_answer {
+        let billed_work = if result.harness == "claude-code" {
+            crate::domain::signals::invocation_work(
+                crate::domain::signals::FailureDialect::ClaudeCode,
+                &result.stdout,
+                &result.usage,
+            ) == RunWork::Done
+        } else {
+            result.usage.reports_billed_work()
+        };
+        if used_tools || billed_work || overloaded_after_answer {
             RunWork::Done
         } else {
             RunWork::None

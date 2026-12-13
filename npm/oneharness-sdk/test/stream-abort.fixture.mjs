@@ -105,8 +105,25 @@ for (const [method, start] of Object.entries(streams)) {
 	const controller = new AbortController();
 	const stream = start(controller.signal);
 	const pending = stream.next();
-	// Long enough for the child to be up and blocked on its quiet source.
-	await sleep(500);
+	if (method === "runStream") {
+		// CLI startup can exceed a fixed delay on Windows CI; cancellation must
+		// happen after the harness starts to prove the CLI tears it down.
+		const deadline = performance.now() + 10_000;
+		while (true) {
+			let log = "";
+			try {
+				log = readFileSync(harnessLog, "utf8");
+			} catch (error) {
+				if (error.code !== "ENOENT") throw error;
+			}
+			if (log === "S\n") break;
+			if (log !== "" || performance.now() >= deadline)
+				throw new Error(`harness did not become ready for abort: ${JSON.stringify(log)}`);
+			await sleep(20);
+		}
+	} else {
+		await sleep(500);
+	}
 	const startedBeforeAbort = spawned.length;
 	controller.abort();
 	const guard = sleep(10_000).then(() => "pending");

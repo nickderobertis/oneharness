@@ -730,6 +730,81 @@ fn granted_words(canary: &str) -> String {
     }
 }
 
+/// If Windows cannot launch the firewall verifier, a sealed Codex session
+/// is refused before opening an area or starting even a harness login.
+#[test]
+#[cfg(windows)]
+fn a_sealed_codex_refuses_when_firewall_verification_cannot_start() {
+    const CHILD: &str = "ONEHARNESS_TEST_FIREWALL_PROCESS_LIMIT";
+    if std::env::var_os(CHILD).is_none() {
+        // Confine only this invocation's helper, never the nextest worker or
+        // another journey. The helper and CLI fill the job's two slots, so
+        // Windows itself refuses the CLI's real PowerShell verification.
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_sealed_codex_refuses_when_firewall_verification_cannot_start",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let world = World::new("firewall-unavailable");
+    world.initialize();
+    // SAFETY: the job is unnamed, the information buffer has the declared
+    // size, and the process pseudo-handle names this disposable helper only.
+    let job = unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        assert!(!job.is_null());
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = 2;
+        assert_ne!(
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            ),
+            0
+        );
+        assert_ne!(AssignProcessToJobObject(job, GetCurrentProcess()), 0);
+        job
+    };
+    let output = world
+        .cli()
+        .args(["domain", "exec", "phi", "--config"])
+        .arg(world.config())
+        .args(["--harness", "codex:api-key", "--"])
+        .arg(binary("oneharness-mock-harness"))
+        .output()
+        .unwrap();
+    // SAFETY: this helper owns the job handle and every child has exited.
+    unsafe { CloseHandle(job) };
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("requires Windows Firewall Domain, Private and Public profiles enabled"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("before starting the turn"), "{stderr}");
+    assert!(world.records().is_empty(), "a harness started: {output:?}");
+    assert!(!world.record().exists(), "even a harness login started");
+    assert_eq!(world.live_areas(), 0);
+}
+
 /// On native Windows a sealed Claude Code run is refused before any harness
 /// process starts, naming the sealed Codex profile and WSL2 it may use
 /// instead, while an unsealed Claude Code run there runs as it always has.

@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.39.1](https://github.com/nickderobertis/oneharness/compare/v0.39.0...v0.39.1) - 2026-12-13
+
+### Fixed
+
+- *(domain)* let a sealed run resume a session an earlier run in its live area started ([#1747](https://github.com/nickderobertis/oneharness/pull/1747))
+
 ## [0.39.0](https://github.com/nickderobertis/oneharness/compare/v0.38.2...v0.39.0) - 2026-12-12
 
 ### Added

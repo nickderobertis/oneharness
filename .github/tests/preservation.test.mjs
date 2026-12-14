@@ -40,7 +40,7 @@ const retirements = { "e2e-control.yml": { triggers: ["schedule"], jobs: ["repor
 // oneharness now prepares OPENAI_API_KEY itself. Retire only these caller-side
 // Codex login commands; install steps and live assertions remain required.
 const codexLoginRetirements = {
-  "ci.yml": ["check", "llmlint"],
+  "ci.yml": ["check"],
   "e2e-codex.yml": ["live"],
   "e2e-control.yml": ["live"],
   "explore-events.yml": ["explore"],

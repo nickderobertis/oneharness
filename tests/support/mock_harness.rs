@@ -3690,9 +3690,10 @@ pub fn run() -> ! {
     }
     if argv.iter().any(|arg| arg == "exec" || arg == "app-server") {
         if let Ok(expected) = std::env::var("MOCK_CODEX_REQUIRE_LOGIN") {
-            let home = std::env::var_os("CODEX_HOME")
-                .map(std::path::PathBuf::from)
-                .unwrap();
+            let Some(home) = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from) else {
+                eprintln!("Not logged in: CODEX_HOME is missing; select a Codex home before exec.");
+                std::process::exit(1);
+            };
             let auth = std::fs::read(home.join("auth.json"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());

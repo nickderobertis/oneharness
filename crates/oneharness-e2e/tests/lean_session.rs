@@ -1262,6 +1262,7 @@ impl Sessions {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] The real oneharness CLI manages credentials, sessions, inspection and compaction; only the paid external Codex subprocess is doubled, with live-codex proving the pinned CLI separately.
 #[test]
 fn an_api_key_codex_session_can_be_inspected_compacted_and_resumed_in_its_own_home() {
     let s = Sessions::new("codex-api-key-consumers");
@@ -1365,6 +1366,37 @@ fn an_api_key_codex_session_can_be_inspected_compacted_and_resumed_in_its_own_ho
         json(&resumed)["results"][0]["text"],
         "context: [summary of: alpha, beta]"
     );
+    for (name, value, expected) in [
+        ("OPENAI_API_KEY", "sk-invalid\nsecond", "preparation failed"),
+        ("MOCK_CODEX_LOGIN_EXIT", "1", "login failed"),
+    ] {
+        let mut refused_env: Vec<_> = env
+            .iter()
+            .copied()
+            .filter(|(key, _)| *key != name)
+            .collect();
+        refused_env.push((name, value));
+        let refused = oh(&compact_args, &refused_env, None);
+        assert!(!refused.status.success(), "{refused:?}");
+        let report = json(&refused);
+        assert_eq!(report["status"], "failed");
+        assert!(report.to_string().contains(expected), "{report}");
+        assert_eq!(report["token"], fork);
+    }
+    let mut invalid_context_env: Vec<_> = env
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENAI_API_KEY")
+        .collect();
+    invalid_context_env.push(("OPENAI_API_KEY", "sk-invalid\nsecond"));
+    let invalid = oh(&context_args, &invalid_context_env, None);
+    assert_eq!(json(&invalid)["status"], "not-resumable");
+    assert!(
+        json(&invalid)
+            .to_string()
+            .contains("cannot locate the Codex API-key identity"),
+        "{invalid:?}"
+    );
     let other: Vec<_> = env
         .iter()
         .map(|&(name, value)| {
@@ -1386,6 +1418,8 @@ fn an_api_key_codex_session_can_be_inspected_compacted_and_resumed_in_its_own_ho
     assert_eq!(json(&refused)["token"], fork);
     assert_eq!(std::fs::read_dir(&caller).unwrap().count(), 0);
 }
+
+// llmlint: ignore-end[e2e_not_mocked]
 
 // llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its translation run; only the harness process (claude-code, codex) is the mock harness, held to its real CLI by the capture it cites and `live-claude`, `live-codex` (module doc).
 #[test]

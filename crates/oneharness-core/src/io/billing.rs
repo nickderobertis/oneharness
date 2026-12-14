@@ -816,6 +816,17 @@ fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
     if !home.join("config.toml").exists() {
         std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY)?;
     }
+    let config = std::fs::read_to_string(home.join("config.toml"))?;
+    if !config
+        .parse::<toml::Table>()
+        .ok()
+        .is_some_and(|config| crate::domain::billing::codex_overlay_is_api_key_only(&config))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Codex API-key config must force API-key login and the private file credential store; remove the invalid oneharness-owned config.toml and retry",
+        ));
+    }
     private_codex_file(&home.join("config.toml"))?;
     Ok(home)
 }

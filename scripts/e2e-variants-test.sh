@@ -8,10 +8,16 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 mkdir -p "$tmp/live"
-mkdir -p "$tmp/state"
+mkdir -p "$tmp/state" || {
+  echo "e2e-variants-test: cannot create $tmp/state; check temporary-directory permissions and free disk space" >&2
+  exit 1
+}
 state="$tmp/state"
 if [ "${OS:-}" = Windows_NT ]; then
-  state="$(cygpath -m "$state")"
+  state="$(cygpath -m "$state")" || {
+    echo "e2e-variants-test: cannot convert $tmp/state; verify Git Bash cygpath is installed and accepts that path" >&2
+    exit 1
+  }
 fi
 
 fail() {

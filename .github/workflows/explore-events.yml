@@ -50,6 +50,10 @@ jobs:
           curl -fsSL https://github.com/block/goose/releases/download/v1.60.2/download_cli.sh | GOOSE_VERSION=1.60.2 CONFIGURE=false bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # These probes invoke Codex directly, outside oneharness credential preparation.
+      - name: Authenticate Codex for direct probes
+        run: printenv OPENAI_API_KEY | codex login --with-api-key
+
       - name: Probe claude-code
         continue-on-error: true
         env:

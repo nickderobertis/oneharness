@@ -181,8 +181,44 @@ assert_no_leftovers "a failed compaction"
   if bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout missing-thread' _ "$root/scripts/e2e-lib.sh" >"$tmp/missing-rollout.out" 2>"$tmp/missing-rollout.err"; then
     fail "a missing rollout unexpectedly succeeded"
   fi
-  case "$(cat "$tmp/missing-rollout.err")" in
+  missing_error="$(cat "$tmp/missing-rollout.err")" || fail "cannot read $tmp/missing-rollout.err; check scratch-directory permissions"
+  case "$missing_error" in
     *"under $codex_run_home/sessions"*) ;;
-    *) fail "a missing rollout did not name the identity the run used" ;;
+    *) fail "a missing rollout did not name the identity the run used: $missing_error" ;;
   esac
+  cat >"$tmp/bin/oneharness-rollout-refusal" <<'USAGE' || fail "cannot write usage refusal; check scratch permissions"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$ROLLOUT_FAILURE" = probe-failed ]; then
+  exit 1
+fi
+printf '{}\n'
+USAGE
+  chmod +x "$tmp/bin/oneharness-rollout-refusal" || fail "cannot make usage refusal executable; check scratch permissions"
+  for mode in probe-failed selector-missing conversion-failed; do
+    export ROLLOUT_FAILURE="$mode"
+    case "$mode" in
+      probe-failed) export ONEHARNESS_BIN="$tmp/bin/oneharness-rollout-refusal" ;;
+      selector-missing)
+        export ONEHARNESS_BIN="$tmp/bin/oneharness-rollout-refusal"
+        ;;
+      conversion-failed)
+        unset CODEX_API_KEY
+        printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/bin/cygpath" || fail "cannot write converter; check scratch permissions"
+        chmod +x "$tmp/bin/cygpath" || fail "cannot make converter executable; check scratch permissions"
+        export PATH="$tmp/bin:$PATH"
+        ;;
+    esac
+    if bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout lookup-thread' _ "$root/scripts/e2e-lib.sh" >"$tmp/refused.out" 2>"$tmp/refused.err"; then
+      fail "$mode unexpectedly resolved a rollout"
+    fi
+    error="$(cat "$tmp/refused.err")" || fail "cannot read rollout failure; check scratch permissions"
+    case "$mode:$error" in
+      probe-failed:*"cannot resolve"* | selector-missing:*"did not name"* | conversion-failed:*"cannot convert"*) ;;
+      *) fail "$mode failed for the wrong reason: $error" ;;
+    esac
+    export LEAN_TEST_HARNESS_BIN="$mock" LEAN_TEST_ONEHARNESS="$oh" ONEHARNESS_BIN="$tmp/bin/oneharness"
+    unset CODEX_API_KEY
+  done
+
 )

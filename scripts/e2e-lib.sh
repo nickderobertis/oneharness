@@ -2742,7 +2742,7 @@ oh_codex_rules_enforce() {
   proj="$scratch/project"
   mkdir -p "$home" "$proj"
   if [ -z "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ]; then
-    cp "$auth" "$home/auth.json"
+    cp "$auth" "$home/auth.json" || fail "codex: cannot copy stored login $auth to $home/auth.json; check source readability and destination permissions"
   fi
   _oh_codex_trust_config "$proj" "$home/config.toml"
   dir="rules-deny-${RANDOM}${RANDOM}"
@@ -5499,12 +5499,12 @@ _oh_codex_rollout() {
     bin="$(oh_bin)"
     _oh_expect codex app-server
     probe="$(ONEHARNESS_NO_CONFIG=1 "$bin" usage --harness codex --timeout "${OH_TIMEOUT:-120}" --compact)" ||
-      fail "codex: cannot resolve the run's API-key identity through oneharness usage (its error is above)"
+      fail "codex: cannot resolve the run's API-key identity through oneharness usage (its error is above); run oneharness usage --harness codex --compact and repair the reported credential or state-directory error"
     codex_home="$(printf '%s' "$probe" | jq -er '.identities[0].selector | select(.kind == "env_path" and .env == "CODEX_HOME") | .path | select(type == "string" and length > 0)')" ||
-      fail "codex: the usage identity did not name its prepared CODEX_HOME"
+      fail "codex: the usage identity did not name its prepared CODEX_HOME: $probe; run oneharness usage --harness codex --compact and check identities[0].selector"
     codex_home="${codex_home//$'\r'/}"
     if command -v cygpath >/dev/null 2>&1; then
-      codex_home="$(cygpath -u "$codex_home")" || fail "codex: cannot convert the prepared CODEX_HOME to a shell path"
+      codex_home="$(cygpath -u "$codex_home")" || fail "codex: cannot convert prepared CODEX_HOME $codex_home to a shell path; verify cygpath -u accepts this path in Git Bash"
       codex_home="${codex_home//$'\r'/}"
     fi
   fi

@@ -2621,6 +2621,7 @@ _oh_codex_direct() {
   local model_args=()
   [ -n "${OH_MODEL:-}" ] && model_args=(-m "$OH_MODEL")
   _OH_CODEX_OUT="$(cd "$proj" && CODEX_HOME="$native_home" \
+    CODEX_API_KEY="${CODEX_API_KEY:-${OPENAI_API_KEY:-}}" \
     oh_deadline "${OH_TIMEOUT:-300}" codex exec --skip-git-repo-check "${_OH_CODEX_DEFAULTS[@]}" \
     "${model_args[@]+"${model_args[@]}"}" "$@" "$prompt" </dev/null 2>&1)" || true
   local refusal
@@ -2734,13 +2735,15 @@ oh_codex_rules_enforce() {
   [ -n "$bin" ] || skip "oneharness binary not found (build it: \`just build-release\`, or set ONEHARNESS_BIN)"
   command -v codex >/dev/null 2>&1 || skip "codex is not installed; nothing to verify"
   auth="${CODEX_HOME:-$HOME/.codex}/auth.json"
-  [ -f "$auth" ] || skip "no codex login at $auth (run \`codex login\`)"
+  [ -n "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ] || [ -f "$auth" ] || skip "no codex login at $auth or API key"
 
   scratch="$(mktemp -d)"
   home="$scratch/codex-home"
   proj="$scratch/project"
   mkdir -p "$home" "$proj"
-  cp "$auth" "$home/auth.json"
+  if [ -z "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ]; then
+    cp "$auth" "$home/auth.json"
+  fi
   _oh_codex_trust_config "$proj" "$home/config.toml"
   dir="rules-deny-${RANDOM}${RANDOM}"
   file="$(oh_enforce_file rules-allow)"

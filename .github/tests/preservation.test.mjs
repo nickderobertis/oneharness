@@ -37,6 +37,21 @@ const dependencies = job => typeof job.needs === "string" ? [job.needs] : job.ne
 // control's nightly run re-proved what CI's Mac check proves on every trusted
 // PR, and its failure reporter existed only to announce that run.
 const retirements = { "e2e-control.yml": { triggers: ["schedule"], jobs: ["report"] } };
+// oneharness now prepares OPENAI_API_KEY itself. Retire only these caller-side
+// Codex login commands; install steps and live assertions remain required.
+const codexLoginRetirements = {
+  "ci.yml": ["check", "llmlint"],
+  "e2e-codex.yml": ["live"],
+  "e2e-control.yml": ["live"],
+  "explore-events.yml": ["explore"],
+};
+const retiredCodexLogin = (file, job, step) => codexLoginRetirements[file]?.includes(job)
+  && ["Authenticate Codex with the API key (headless)", "Authenticate Codex (headless)"].includes(step.name)
+  && [
+    "printenv OPENAI_API_KEY | codex login --with-api-key",
+    "printenv OPENAI_API_KEY | codex login --with-api-key || true",
+    'if [ -n "${OPENAI_API_KEY:-}" ]; then\n  printenv OPENAI_API_KEY | codex login --with-api-key\nfi',
+  ].includes(step.run?.trim());
 const retired = (file, kind, name) => retirements[file]?.[kind].includes(name) ?? false;
 const laneKey = row => JSON.stringify([row.job, row.name, row.runner, row.target]);
 const retained = rows => rows.filter(row => /^(ubuntu-|windows-)/.test(row.runner));
@@ -113,6 +128,7 @@ function compareSteps(file, before, after, row, scenario) {
     const current = selected(newJob, newContext).map(step => stepSignature(step));
     let offset = 0;
     for (const step of selected(oldJob, oldContext)) {
+      if (retiredCodexLogin(file, row.job, step)) continue;
       const signature = stepSignature(step);
       const index = current.findIndex((candidate, position) => position >= offset && isDeepStrictEqual(candidate, signature));
       assert.ok(index >= 0, `${file}/${row.name}: removed or changed retained assertion/install step ${step.name ?? step.run ?? step.uses}`);
@@ -123,6 +139,12 @@ function compareSteps(file, before, after, row, scenario) {
 function compare(before, after) {
   const visited = new Set();
   let selectedPaths = 0, excludedPaths = 0, outcomeJourneys = 0;
+  for (const [file, jobs] of Object.entries(codexLoginRetirements)) {
+    for (const job of jobs) {
+      assert.ok(!(after[file]?.jobs[job]?.steps ?? []).some(step => retiredCodexLogin(file, job, step)),
+        `${file}/${job}: retired Codex API-key login is still declared`);
+    }
+  }
   for (const [file, { triggers, jobs }] of Object.entries(retirements)) {
     for (const event of triggers) assert.ok(!(event in (after[file]?.on ?? {})), `${file}: retired trigger ${event} is still declared`);
     for (const id of jobs) assert.ok(!(id in (after[file]?.jobs ?? {})), `${file}: retired job ${id} is still declared`);
@@ -203,6 +225,12 @@ test("preservation rejects a removed live assertion, a removed aggregate depende
   assert.ok(missingAssertion["e2e-codex.yml"].jobs.live.steps.some(step => step.run === "just live-codex"));
   missingAssertion["e2e-codex.yml"].jobs.live.steps = missingAssertion["e2e-codex.yml"].jobs.live.steps.filter(step => step.run !== "just live-codex");
   assert.throws(() => compare(original, missingAssertion), /removed or changed retained assertion\/install step Live e2e against the real CLI/);
+  const returnedLogin = structuredClone(current);
+  returnedLogin["e2e-codex.yml"].jobs.live.steps.push({
+    name: "Authenticate Codex with the API key (headless)",
+    run: "printenv OPENAI_API_KEY | codex login --with-api-key",
+  });
+  assert.throws(() => compare(original, returnedLogin), /retired Codex API-key login is still declared/);
   const missingDependency = structuredClone(current);
   assert.equal(missingDependency["release-plz.yml"].jobs["release-plz"].needs, "guard");
   delete missingDependency["release-plz.yml"].jobs["release-plz"].needs;

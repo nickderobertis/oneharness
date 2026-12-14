@@ -8,8 +8,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/e2e-lib.sh"
 
 note "== oneharness live e2e: codex =="
 need jq
-# Codex authenticates from its own login (CI makes one from OPENAI_API_KEY with
-# `codex login --with-api-key`), so an existing login is auth enough.
+# oneharness prepares OPENAI_API_KEY in a private Codex home; a caller with
+# a stored login may use that instead.
 if [ ! -f "${CODEX_HOME:-$HOME/.codex}/auth.json" ]; then
   need_env "OpenAI auth" OPENAI_API_KEY
 fi
@@ -65,7 +65,7 @@ export OH_MODEL="${CODEX_E2E_MODEL:-}"
 oh_telemetry_setup codex
 marker="$(oh_marker)"
 oh_run codex "$(oh_prompt "$marker")"
-oh_assert_echoed codex "$marker"
+oh_assert_echoed codex "$marker" json:codex-agent-message
 
 # The network budget's launch kinds, one phase each, first: the exec turn
 # above, a controlled turn over the stdio app-server, and the usage probe.

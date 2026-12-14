@@ -35,7 +35,8 @@
 //!                   MOCK_CODEX_LOGIN_STDERR, append the argv as one JSON line
 //!                   to MOCK_CODEX_LOGIN_LOG, and exit MOCK_CODEX_LOGIN_EXIT
 //!                   (default 0); with MOCK_CODEX_LOGIN_AUTH_LINK the login is
-//!                   stored beside the home and `auth.json` links to it,
+//!                   stored beside the home (or at MOCK_CODEX_LOGIN_AUTH_FILE)
+//!                   and `auth.json` links to it,
 //!                   and MOCK_CODEX_LOGIN_CONFIG_LINK does the same for
 //!                   `config.toml`; MOCK_CODEX_LOGIN_BREAK, `FILE:HOW`, then
 //!                   leaves that file (`auth.json` or `config.toml`)
@@ -3577,7 +3578,11 @@ fn codex_login() -> ! {
             .open(path)
         {
             let argv: Vec<String> = std::env::args().collect();
-            let _ = writeln!(file, "{}", serde_json::json!({ "argv": argv }));
+            let _ = writeln!(
+                file,
+                "{}",
+                serde_json::json!({ "argv": argv, "home": std::env::var("CODEX_HOME").ok() })
+            );
         }
     }
     let Some(home) = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from) else {
@@ -3600,7 +3605,9 @@ fn codex_login() -> ! {
     // MOCK_CODEX_LOGIN_AUTH_LINK: store the login beside the home and leave
     // `auth.json` a link to it, a file the sealed check must not follow.
     if std::env::var_os("MOCK_CODEX_LOGIN_AUTH_LINK").is_some() {
-        let stored = home.with_extension("auth.json");
+        let stored = std::env::var_os("MOCK_CODEX_LOGIN_AUTH_FILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.with_extension("auth.json"));
         let _ = std::fs::write(&stored, &auth);
         #[cfg(unix)]
         let _ = std::os::unix::fs::symlink(&stored, home.join("auth.json"));
@@ -3681,7 +3688,37 @@ pub fn run() -> ! {
     if argv == ["login", "--with-api-key"] {
         codex_login();
     }
-    if argv.iter().any(|arg| arg == "exec") {
+    if argv.iter().any(|arg| arg == "exec" || arg == "app-server") {
+        if let Ok(expected) = std::env::var("MOCK_CODEX_REQUIRE_LOGIN") {
+            let home = std::env::var_os("CODEX_HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap();
+            let auth = std::fs::read(home.join("auth.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+            if let Ok(path) = std::env::var("MOCK_CODEX_TURN_HOME") {
+                std::fs::write(path, home.to_string_lossy().as_bytes()).unwrap();
+            }
+            if auth
+                .as_ref()
+                .and_then(|auth| auth["OPENAI_API_KEY"].as_str())
+                != Some(expected.as_str())
+            {
+                eprintln!("Not logged in. Run `codex login` or set CODEX_API_KEY.");
+                std::process::exit(1);
+            }
+            if std::env::var_os("MOCK_CODEX_LOGIN_SESSIONS").is_some() {
+                codex_exec_threads(&home.join("sessions"), &argv);
+            }
+            if expected == "sk-rejected" {
+                println!(
+                    "{}",
+                    serde_json::json!({"type":"turn.failed","error":{"message":"401 Unauthorized: Incorrect API key provided", "code":"invalid_api_key"}})
+                );
+                std::process::exit(1);
+            }
+        }
+
         if let Ok(path) = std::env::var("MOCK_CODEX_EXEC_COUNT") {
             if let Ok(mut file) = std::fs::OpenOptions::new()
                 .create(true)

@@ -8,6 +8,11 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 mkdir -p "$tmp/live"
+mkdir -p "$tmp/state"
+state="$tmp/state"
+if [ "${OS:-}" = Windows_NT ]; then
+  state="$(cygpath -m "$state")"
+fi
 
 fail() {
   echo "e2e-variants-test: $1; rerun with 'bash -x scripts/e2e-variants-test.sh' to inspect the failing boundary" >&2
@@ -66,6 +71,8 @@ common_env=(
   ONEHARNESS_BIN="$oh"
   OH_E2E_PROVIDER_DOUBLE="$mock"
   TMPDIR="$tmp/live"
+  XDG_STATE_HOME="$state"
+  LOCALAPPDATA="$state"
   ANTHROPIC_API_KEY="test-anthropic-material"
   OPENAI_API_KEY="test-openai-material"
   OH_E2E_VARIANTS_API_ONLY=1

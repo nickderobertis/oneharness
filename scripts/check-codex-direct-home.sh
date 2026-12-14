@@ -28,12 +28,15 @@ set -euo pipefail
   exit 3
 }
 [ -d "$POSIX_CODEX_HOME" ] || { echo "missing home: $POSIX_CODEX_HOME" >&2; exit 4; }
+[ "${CODEX_API_KEY:-}" = "$EXPECTED_CODEX_KEY" ] || { echo "native API key was not supplied" >&2; exit 5; }
 printf 'direct turn reached its home\n'
 CODEX
 chmod +x "$scratch/bin/codex" || fail "could not make the Codex fixture executable; check $scratch permissions"
 export PATH="$scratch/bin:$PATH"
 export POSIX_CODEX_HOME="$scratch/home with spaces"
 export EXPECTED_CODEX_HOME
+export OPENAI_API_KEY=sk-direct-only EXPECTED_CODEX_KEY=sk-direct-only
+unset CODEX_API_KEY
 # The host's real conversion: identity on Unix, a drive path on Git Bash.
 EXPECTED_CODEX_HOME="$(oh_native_path "$POSIX_CODEX_HOME")" || fail "could not convert $POSIX_CODEX_HOME; check cygpath on this host"
 _oh_codex_direct "$scratch/project" "$POSIX_CODEX_HOME" 'echo marker'

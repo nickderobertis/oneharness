@@ -16,7 +16,7 @@
 # the PR's check jobs (scripts/verify-harness-cli-pins.sh, run on every OS when
 # this file changes) prove each new version installs and reports itself.
 @anthropic-ai/claude-code 2.1.331
-@openai/codex 0.172.0
+@openai/codex 0.177.4
 opencode-ai 1.19.6
 @qwen-code/qwen-code 0.28.4
 @charmland/crush 0.102.0

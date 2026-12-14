@@ -140,7 +140,7 @@ jobs:
 
       - name: Install the npm-distributed harness CLIs
         run: |
-          npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.172.0 opencode-ai@1.19.6 @charmland/crush@0.102.0 @github/copilot@1.0.114
+          npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.177.4 opencode-ai@1.19.6 @charmland/crush@0.102.0 @github/copilot@1.0.114
           claude --version
           codex --version
           opencode --version
@@ -152,14 +152,6 @@ jobs:
           # llmlint: ignore[boundary_inputs_validated] Goose publishes download_cli.sh as its only install artifact — no checksum and no signature asset accompanies it (see the note in e2e-goose.yml), so there is nothing here to verify the download against. This is the vendor's documented path over TLS from its own release host, and the identical line already installs goose in e2e-goose.yml, explore-events.yml and explore-hooks.yml; adding a trust root for it is a repo-wide change, not this workflow's to make.
           curl -fsSL https://github.com/block/goose/releases/download/v1.60.2/download_cli.sh | GOOSE_VERSION=1.60.2 CONFIGURE=false bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # Codex does not read OPENAI_API_KEY for headless work; the documented CI
-      # pattern is to write ~/.codex/auth.json from the key on stdin. Its
-      # app-server (the control mechanism here) authenticates the same way.
-      - name: Authenticate Codex with the API key (headless)
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: printenv OPENAI_API_KEY | codex login --with-api-key
 
       - name: Live turn-control e2e against every controllable harness
         env:

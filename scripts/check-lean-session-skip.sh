@@ -157,3 +157,32 @@ case "$out" in
 $out" ;;
 esac
 assert_no_leftovers "a failed compaction"
+
+# The real CLI's API-key identity owns the rollout, not the caller's CODEX_HOME.
+(
+  export XDG_STATE_HOME="$tmp/rollout-state" CODEX_HOME="$tmp/caller-codex"
+  export OPENAI_API_KEY=sk-rollout-fixture ONEHARNESS_NO_CONFIG=1
+  unset CODEX_API_KEY CODEX_ACCESS_TOKEN
+  export MOCK_CODEX_REQUIRE_LOGIN=sk-rollout-fixture MOCK_CODEX_ROLLOUT_CALLS=1
+  export MOCK_CODEX_TURN_HOME="$tmp/turn-home"
+  export MOCK_STDOUT='{"type":"thread.started","thread_id":"lookup-thread"}
+{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
+  "$oh" run --harness codex --bin "codex=$mock" --prompt hello --format json >"$tmp/turn.json" ||
+    fail "the real CLI could not prepare the rollout fixture's API-key identity"
+  home="$(cat "$tmp/turn-home")" || fail "could not read the home the Codex stand-in used"
+  expected="$home/sessions/rollout-test-lookup-thread.jsonl"
+  mv "$home/sessions/rollout-lookup-thread.jsonl" "$expected" || fail "the turn did not write its rollout"
+  export ONEHARNESS_BIN="$tmp/bin/oneharness" LEAN_TEST_ONEHARNESS="$oh"
+  export LEAN_TEST_HARNESS=codex LEAN_TEST_HARNESS_BIN="$mock" MOCK_REPLY_AFTER_LINES=3
+  export MOCK_STDOUT='{"id":2,"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits"}}'
+  found="$(bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout lookup-thread' _ "$root/scripts/e2e-lib.sh")" ||
+    fail "the rollout reader did not find the run's API-key home"
+  [ "$found" = "$expected" ] || fail "the rollout reader searched a different identity: $found"
+  if bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout missing-thread' _ "$root/scripts/e2e-lib.sh" >"$tmp/missing-rollout.out" 2>"$tmp/missing-rollout.err"; then
+    fail "a missing rollout unexpectedly succeeded"
+  fi
+  case "$(cat "$tmp/missing-rollout.err")" in
+    *"under $home/sessions"*) ;;
+    *) fail "a missing rollout did not name the identity the run used" ;;
+  esac
+)

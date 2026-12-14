@@ -5492,7 +5492,22 @@ oh_lean_session_enforce() {
 # The rollout file of codex thread $1 under the Codex home the harness uses;
 # fails, naming the directory, when the search errors or finds none.
 _oh_codex_rollout() {
-  local home="${CODEX_HOME:-$HOME/.codex}" found
+  local home="${CODEX_HOME:-$HOME/.codex}" found bin probe
+  if [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${CODEX_API_KEY:-}" ]; then
+    # The usage identity exposes the same prepared home run uses, without
+    # duplicating its key digest or platform state-directory rules here.
+    bin="$(oh_bin)"
+    _oh_expect codex app-server
+    probe="$(ONEHARNESS_NO_CONFIG=1 "$bin" usage --harness codex --timeout "${OH_TIMEOUT:-120}" --compact)" ||
+      fail "codex: cannot resolve the run's API-key identity through oneharness usage (its error is above)"
+    home="$(printf '%s' "$probe" | jq -er '.identities[0].selector | select(.kind == "env_path" and .env == "CODEX_HOME") | .path | select(type == "string" and length > 0)')" ||
+      fail "codex: the usage identity did not name its prepared CODEX_HOME"
+    home="${home//$'\r'/}"
+    if command -v cygpath >/dev/null 2>&1; then
+      home="$(cygpath -u "$home")" || fail "codex: cannot convert the prepared CODEX_HOME to a shell path"
+      home="${home//$'\r'/}"
+    fi
+  fi
   found="$(find "$home/sessions" -type f -name "rollout-*-$1.jsonl")" ||
     fail "codex: cannot search $home/sessions for thread '$1' (find's error above) — check that CODEX_HOME points at the Codex home the harness used"
   found="${found%%$'\n'*}"

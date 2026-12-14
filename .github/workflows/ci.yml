@@ -729,7 +729,8 @@ jobs:
       # `oneharness.toml` selects codex (primary) → claude-code (fallback). The
       # runner has neither harness by default, so without this the judge falls
       # through the whole chain and errors ("codex not found on PATH"). Install
-      # the primary (codex); oneharness prepares its API-key login.
+      # the primary (codex); the checkout binary prepares its API-key login.
+      # llmlint bundles a released oneharness that may predate this fix.
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
@@ -737,6 +738,11 @@ jobs:
         run: |
           npm install -g @openai/codex@0.177.4
           codex --version
+
+      - name: Build oneharness for the judge
+        run: |
+          just build
+          echo "LLMLINT_ONEHARNESS_BIN=$GITHUB_WORKSPACE/target/debug/oneharness" >> "$GITHUB_ENV"
 
       - name: Validate llmlint config
         run: just lint-llm-validate --diff-base origin/main

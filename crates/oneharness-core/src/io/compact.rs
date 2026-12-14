@@ -193,9 +193,26 @@ pub fn compact_session(
         .collect();
     env.extend(variant_environment(cfg, identity.as_str(), &project)?);
     env.extend(cli_env);
-    let env_remove = cfg
+    let mut env_remove = cfg
         .variant_for(identity.as_str())
         .map_or_else(Vec::new, |variant| variant.unset_env.clone());
+    if spec.id == "codex" {
+        let login =
+            crate::io::billing::prepare_codex_api_key(&resolved.bin, &mut env, &mut env_remove);
+        let error = match login {
+            Err(error) => Some(format!("Codex API-key preparation failed: {error}")),
+            Ok(Some(capture)) if capture.exit_code != Some(0) => Some(format!(
+                "Codex API-key login failed (exit {:?}): {}{}",
+                capture.exit_code,
+                capture.stderr,
+                capture.error.unwrap_or_default(),
+            )),
+            _ => None,
+        };
+        if error.is_some() {
+            return Ok(outcome(CompactStatus::Failed, error));
+        }
+    }
     let model = request
         .model
         .clone()

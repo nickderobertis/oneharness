@@ -765,7 +765,7 @@ impl LiveArea {
 
 /// An ordinary API-key run keeps its login and sessions in oneharness state,
 /// separate from both the caller's Codex login and every other API key.
-fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
+fn codex_api_key_path(key: &str) -> std::io::Result<std::path::PathBuf> {
     use sha2::{Digest, Sha256};
     if key.is_empty() || key.contains(['\r', '\n']) {
         return Err(std::io::Error::new(
@@ -784,6 +784,11 @@ fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
         .join("oneharness")
         .join("codex-api-keys")
         .join(format!("{:x}", Sha256::digest(key.as_bytes())));
+    Ok(home)
+}
+
+fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
+    let home = codex_api_key_path(key)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -831,18 +836,33 @@ fn private_codex_file(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Prepare an ordinary run or probe's effective OpenAI key. A native Codex key
+fn codex_environment_key(env: &[(String, String)], env_remove: &[String]) -> Option<String> {
+    let view = crate::io::usage::EnvView::new(env, env_remove);
+    if view.get("CODEX_API_KEY").is_some_and(|key| !key.is_empty()) {
+        return None;
+    }
+    view.get("OPENAI_API_KEY").filter(|key| !key.is_empty())
+}
+
+/// Locate an API-key identity without creating a home or logging in. Session
+/// inspection must remain read-only while following the same identity as run.
+pub(crate) fn codex_api_key_identity(
+    env: &[(String, String)],
+    env_remove: &[String],
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    codex_environment_key(env, env_remove)
+        .map(|key| codex_api_key_path(&key))
+        .transpose()
+}
+
+/// Prepare a run, usage probe, or compaction's effective OpenAI key. A native Codex key
 /// retains its own precedence. No key means the caller's stored login is used.
 pub(crate) fn prepare_codex_api_key(
     bin: &str,
     env: &mut Vec<(String, String)>,
     env_remove: &mut Vec<String>,
 ) -> std::io::Result<Option<crate::domain::report::Capture>> {
-    let view = crate::io::usage::EnvView::new(env, env_remove);
-    if view.get("CODEX_API_KEY").is_some_and(|key| !key.is_empty()) {
-        return Ok(None);
-    }
-    let Some(key) = view.get("OPENAI_API_KEY").filter(|key| !key.is_empty()) else {
+    let Some(key) = codex_environment_key(env, env_remove) else {
         return Ok(None);
     };
     let home = codex_api_key_home(&key)?;

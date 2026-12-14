@@ -113,14 +113,15 @@ $ printf 'Reply exactly AUTH_PROBE_OK' |
 ## `codex`
 
 **Ordinary oneharness runs with `OPENAI_API_KEY`.** oneharness supplies the key
-on stdin to `codex login --with-api-key` before dispatch or a usage probe. Login
-and the turn or probe use
+on stdin to `codex login --with-api-key` before dispatch, a usage probe, or
+compaction. These commands use
 the same oneharness-owned `CODEX_HOME`, under the platform state directory at
 `oneharness/codex-api-keys/<SHA-256 of key>`. Different keys have separate
 credentials and sessions; the home persists so a later invocation can resume a
 turn. The file credential store is forced, credential files are private, and the
-caller's Codex home is untouched. Without `OPENAI_API_KEY`, the existing Codex
-login and home continue to be used.
+caller's Codex home is untouched. Session-context inspection resolves the same
+home without logging in or writing anything. Without `OPENAI_API_KEY`, the
+existing Codex login and home continue to be used.
 
 The observed releases `0.145.0` and `0.172.0` ignored `OPENAI_API_KEY` for
 headless `exec`, sending requests without bearer authentication from an empty

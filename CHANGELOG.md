@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.2](https://github.com/nickderobertis/oneharness/compare/v0.40.1...v0.40.2) - 2026-12-14
+
+### Fixed
+
+- *(codex)* supply an environment API key to headless Codex on its latest release ([#1777](https://github.com/nickderobertis/oneharness/pull/1777))
+
 ## [0.40.1](https://github.com/nickderobertis/oneharness/compare/v0.40.0...v0.40.1) - 2026-12-13
 
 ### Fixed

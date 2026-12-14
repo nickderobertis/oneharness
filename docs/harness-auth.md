@@ -112,6 +112,26 @@ $ printf 'Reply exactly AUTH_PROBE_OK' |
 
 ## `codex`
 
+**Ordinary oneharness runs with `OPENAI_API_KEY`.** oneharness supplies the key
+on stdin to `codex login --with-api-key` before dispatch, a usage probe, or
+compaction. These commands use
+the same oneharness-owned `CODEX_HOME`, under the platform state directory at
+`oneharness/codex-api-keys/<SHA-256 of key>`. Different keys have separate
+credentials and sessions; the home persists so a later invocation can resume a
+turn. The file credential store is forced, credential files are private, and the
+caller's Codex home is untouched. Session-context inspection resolves the same
+home without logging in or writing anything. Without `OPENAI_API_KEY`, the
+existing Codex login and home continue to be used.
+
+The observed releases `0.145.0` and `0.172.0` ignored `OPENAI_API_KEY` for
+headless `exec`, sending requests without bearer authentication from an empty
+home. `0.177.4` instead refuses locally with `Not logged in`. All three accept
+stdin-based login; a deliberately invalid key then reaches OpenAI and returns
+`invalid_api_key`. Thus pinning `0.145.0` does not itself enable environment-key
+authentication. The upstream [0.145.0 auth loader](https://github.com/openai/codex/blob/rust-v0.145.0/codex-rs/login/src/auth/manager.rs#L1226)
+and [0.177.4 auth loader](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/login/src/auth/manager.rs#L1660)
+select `CODEX_API_KEY`, not `OPENAI_API_KEY`, for direct environment auth.
+
 **Observed levers and precedence.** Credentials live in
 `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`). `codex login`,
 `login --with-api-key`, `login --with-access-token`, and `logout` mutate that
@@ -126,12 +146,12 @@ that environment variable automatically. A later live run established that
 `CODEX_API_KEY` is the direct per-process API-key selector: with an empty
 `CODEX_HOME`, it completed and echoed the marker while `OPENAI_API_KEY` alone
 under the same condition failed with `401 Unauthorized: Missing bearer or basic
-authentication in header`. oneharness therefore maps externally sourced OpenAI
-API-key material to `CODEX_API_KEY` for only the selected child.
+authentication in header`. Explicit `CODEX_API_KEY` retains its native
+precedence; oneharness prepares `OPENAI_API_KEY` through the saved login above.
 
 Piping a key to `CODEX_HOME=<isolated> codex login --with-api-key` also writes
-the selected home and makes subsequent runs use it, but that mutation is not
-needed for variants and must not happen during dispatch. `--profile` and `-c`
+the selected home and makes subsequent runs use it. oneharness uses that flow
+only in its owned API-key home or a sealed billing home. `--profile` and `-c`
 select configuration, but no tested config key selected a different credential
 inside one home. The installed help only says `--profile` layers a named
 configuration profile; its storage shape/path was not probed, so this document

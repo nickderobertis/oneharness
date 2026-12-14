@@ -1262,6 +1262,165 @@ impl Sessions {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] The real oneharness CLI manages credentials, sessions, inspection and compaction; only the paid external Codex subprocess is doubled, with live-codex proving the pinned CLI separately.
+#[test]
+fn an_api_key_codex_session_can_be_inspected_compacted_and_resumed_in_its_own_home() {
+    let s = Sessions::new("codex-api-key-consumers");
+    let (proj, store, caller, state, b) = (
+        s.path("proj"),
+        s.path("store"),
+        s.path("home"),
+        s.path("state"),
+        bin("codex"),
+    );
+    let logins = s.path("logins.jsonl");
+    let turn_home = s.path("turn-home");
+    let history = s.path("history");
+    let env = [
+        ("OPENAI_API_KEY", "sk-session-consumers"),
+        ("CODEX_API_KEY", ""),
+        ("CODEX_HOME", caller.as_str()),
+        ("XDG_STATE_HOME", state.as_str()),
+        ("LOCALAPPDATA", state.as_str()),
+        ("MOCK_CODEX_SESSIONS", "1"),
+        ("MOCK_CODEX_REQUIRE_LOGIN", "sk-session-consumers"),
+        ("MOCK_CODEX_LOGIN_LOG", logins.as_str()),
+        ("MOCK_CODEX_TURN_HOME", turn_home.as_str()),
+    ];
+    let run = |prompt| {
+        oh(
+            &[
+                "run",
+                "--harness",
+                "codex",
+                "--session",
+                "watch",
+                "--session-dir",
+                &store,
+                "--cwd",
+                &proj,
+                "--bin",
+                &b,
+                "--prompt",
+                prompt,
+                "--history",
+                "--history-dir",
+                &history,
+            ],
+            &env,
+            None,
+        )
+    };
+    let first = run("alpha");
+    assert!(first.status.success(), "{first:?}");
+    let first = json(&first);
+    assert!(!first["results"][0]["calls"].as_array().unwrap().is_empty());
+    assert!(Path::new(first["history_file"].as_str().unwrap()).is_file());
+    let home = std::fs::read_to_string(&turn_home).unwrap();
+    assert_ne!(home, caller);
+    let context_args = [
+        "session",
+        "context",
+        "--session",
+        "watch",
+        "--session-dir",
+        &store,
+        "--cwd",
+        &proj,
+    ];
+    let before = std::fs::read(&logins).unwrap();
+    let inspected = oh(&context_args, &env, None);
+    assert!(inspected.status.success(), "{inspected:?}");
+    assert_eq!(json(&inspected)["status"], "resumable", "{inspected:?}");
+    assert_eq!(json(&inspected)["context_tokens"], 13_180);
+    assert_eq!(
+        std::fs::read(&logins).unwrap(),
+        before,
+        "context must only read, never log in"
+    );
+    let compact_args = [
+        "compact",
+        "--harness",
+        "codex",
+        "--session",
+        "watch",
+        "--session-dir",
+        &store,
+        "--cwd",
+        &proj,
+        "--bin",
+        &b,
+        "--timeout",
+        "10",
+    ];
+    let compacted = oh(&compact_args, &env, None);
+    assert!(compacted.status.success(), "{compacted:?}");
+    let compacted = json(&compacted);
+    assert_eq!(compacted["status"], "completed");
+    let fork = compacted["token"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(&turn_home).unwrap(), home);
+    let resumed = run("beta");
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(json(&resumed)["session"]["token"], fork);
+    assert_eq!(
+        json(&resumed)["results"][0]["text"],
+        "context: [summary of: alpha, beta]"
+    );
+    for (name, value, expected) in [
+        ("OPENAI_API_KEY", "sk-invalid\nsecond", "preparation failed"),
+        ("MOCK_CODEX_LOGIN_EXIT", "1", "login failed"),
+    ] {
+        let mut refused_env: Vec<_> = env
+            .iter()
+            .copied()
+            .filter(|(key, _)| *key != name)
+            .collect();
+        refused_env.push((name, value));
+        let refused = oh(&compact_args, &refused_env, None);
+        assert!(!refused.status.success(), "{refused:?}");
+        let report = json(&refused);
+        assert_eq!(report["status"], "failed");
+        assert!(report.to_string().contains(expected), "{report}");
+        assert_eq!(report["token"], fork);
+    }
+    let mut invalid_context_env: Vec<_> = env
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENAI_API_KEY")
+        .collect();
+    invalid_context_env.push(("OPENAI_API_KEY", "sk-invalid\nsecond"));
+    let invalid = oh(&context_args, &invalid_context_env, None);
+    assert_eq!(json(&invalid)["status"], "not-resumable");
+    assert!(
+        json(&invalid)
+            .to_string()
+            .contains("cannot locate the Codex API-key identity"),
+        "{invalid:?}"
+    );
+    let other: Vec<_> = env
+        .iter()
+        .map(|&(name, value)| {
+            (
+                name,
+                if matches!(name, "OPENAI_API_KEY" | "MOCK_CODEX_REQUIRE_LOGIN") {
+                    "sk-other-session"
+                } else {
+                    value
+                },
+            )
+        })
+        .collect();
+    let missing = oh(&context_args, &other, None);
+    assert_eq!(json(&missing)["status"], "not-resumable");
+    let refused = oh(&compact_args, &other, None);
+    assert!(!refused.status.success());
+    assert_eq!(json(&refused)["status"], "failed");
+    assert_eq!(json(&refused)["token"], fork);
+    assert_eq!(std::fs::read_dir(&caller).unwrap().count(), 0);
+}
+
+// llmlint: ignore-end[e2e_not_mocked]
+
 // llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its translation run; only the harness process (claude-code, codex) is the mock harness, held to its real CLI by the capture it cites and `live-claude`, `live-codex` (module doc).
 #[test]
 fn compact_hands_the_next_turn_the_compacted_context_on_claude_and_codex() {

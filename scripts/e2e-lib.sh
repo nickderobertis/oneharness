@@ -2621,6 +2621,7 @@ _oh_codex_direct() {
   local model_args=()
   [ -n "${OH_MODEL:-}" ] && model_args=(-m "$OH_MODEL")
   _OH_CODEX_OUT="$(cd "$proj" && CODEX_HOME="$native_home" \
+    CODEX_API_KEY="${CODEX_API_KEY:-${OPENAI_API_KEY:-}}" \
     oh_deadline "${OH_TIMEOUT:-300}" codex exec --skip-git-repo-check "${_OH_CODEX_DEFAULTS[@]}" \
     "${model_args[@]+"${model_args[@]}"}" "$@" "$prompt" </dev/null 2>&1)" || true
   local refusal
@@ -2734,13 +2735,15 @@ oh_codex_rules_enforce() {
   [ -n "$bin" ] || skip "oneharness binary not found (build it: \`just build-release\`, or set ONEHARNESS_BIN)"
   command -v codex >/dev/null 2>&1 || skip "codex is not installed; nothing to verify"
   auth="${CODEX_HOME:-$HOME/.codex}/auth.json"
-  [ -f "$auth" ] || skip "no codex login at $auth (run \`codex login\`)"
+  [ -n "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ] || [ -f "$auth" ] || skip "no codex login at $auth or API key"
 
   scratch="$(mktemp -d)"
   home="$scratch/codex-home"
   proj="$scratch/project"
   mkdir -p "$home" "$proj"
-  cp "$auth" "$home/auth.json"
+  if [ -z "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ]; then
+    cp "$auth" "$home/auth.json" || fail "codex: cannot copy stored login $auth to $home/auth.json; check source readability and destination permissions"
+  fi
   _oh_codex_trust_config "$proj" "$home/config.toml"
   dir="rules-deny-${RANDOM}${RANDOM}"
   file="$(oh_enforce_file rules-allow)"
@@ -5489,12 +5492,27 @@ oh_lean_session_enforce() {
 # The rollout file of codex thread $1 under the Codex home the harness uses;
 # fails, naming the directory, when the search errors or finds none.
 _oh_codex_rollout() {
-  local home="${CODEX_HOME:-$HOME/.codex}" found
-  found="$(find "$home/sessions" -type f -name "rollout-*-$1.jsonl")" ||
-    fail "codex: cannot search $home/sessions for thread '$1' (find's error above) — check that CODEX_HOME points at the Codex home the harness used"
+  local codex_home="${CODEX_HOME:-$HOME/.codex}" found bin probe
+  if [ -n "${OPENAI_API_KEY:-}" ] && [ -z "${CODEX_API_KEY:-}" ]; then
+    # The usage identity exposes the same prepared home run uses, without
+    # duplicating its key digest or platform state-directory rules here.
+    bin="$(oh_bin)"
+    _oh_expect codex app-server
+    probe="$(ONEHARNESS_NO_CONFIG=1 "$bin" usage --harness codex --timeout "${OH_TIMEOUT:-120}" --compact)" ||
+      fail "codex: cannot resolve the run's API-key identity through oneharness usage (its error is above); run oneharness usage --harness codex --compact and repair the reported credential or state-directory error"
+    codex_home="$(printf '%s' "$probe" | jq -er '.identities[0].selector | select(.kind == "env_path" and .env == "CODEX_HOME") | .path | select(type == "string" and length > 0)')" ||
+      fail "codex: the usage identity did not name its prepared CODEX_HOME: $probe; run oneharness usage --harness codex --compact and check identities[0].selector"
+    codex_home="${codex_home//$'\r'/}"
+    if command -v cygpath >/dev/null 2>&1; then
+      codex_home="$(cygpath -u "$codex_home")" || fail "codex: cannot convert prepared CODEX_HOME $codex_home to a shell path; verify cygpath -u accepts this path in Git Bash"
+      codex_home="${codex_home//$'\r'/}"
+    fi
+  fi
+  found="$(find "$codex_home/sessions" -type f -name "rollout-*-$1.jsonl")" ||
+    fail "codex: cannot search $codex_home/sessions for thread '$1' (find's error above) — check that CODEX_HOME points at the Codex home the harness used"
   found="${found%%$'\n'*}"
   [ -n "$found" ] ||
-    fail "codex: no rollout file for thread '$1' under $home/sessions — check that CODEX_HOME points at the Codex home the harness used"
+    fail "codex: no rollout file for thread '$1' under $codex_home/sessions — check that CODEX_HOME points at the Codex home the harness used"
   printf '%s\n' "$found"
 }
 

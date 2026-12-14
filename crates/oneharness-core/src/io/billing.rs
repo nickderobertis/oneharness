@@ -519,24 +519,8 @@ fn log_codex_in(
     key: &str,
     evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), BillingFailure> {
-    use crate::io::runner::{run_job, Job};
     std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY).map_err(|_| BillingFailure)?;
-    let job = Job {
-        // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] `codex login --with-api-key` with the key on stdin is the real CLI's own login argv, which no Codex artifact exports for this crate to read; the real CLI is reachable only in the paid live suite, and the mock answers only this exact argv, so any change here fails every domain_codex journey.
-        argv: vec![bin.into(), "login".into(), "--with-api-key".into()],
-        cwd: Some(home.to_path_buf()),
-        env: env.to_vec(),
-        env_remove: SCRUBBED_ENV
-            .iter()
-            .chain(&UNSET_HOME_ENV)
-            .chain(&["OPENAI_API_KEY"])
-            .map(|name| name.to_string())
-            .collect(),
-        // llmlint: ignore[changed_behavior_has_e2e] A hung login is proven only by waiting out this 30-second deadline in the gate; a timed-out capture has no exit code, so it takes the same `exit_code != Some(0)` refusal the domain_codex "failed login" journey drives through the built binary.
-        timeout: std::time::Duration::from_secs(30),
-        stdin: Some(format!("{key}\n")),
-    };
-    let capture = run_job(&job);
+    let capture = codex_api_key_login(bin, home, env, key);
     seal_evidence(domain, PreflightStep::Login, &capture, evidence)?;
     if capture.exit_code == Some(0) {
         Ok(())
@@ -777,6 +761,163 @@ impl LiveArea {
         }
         visit(&root, agrees)
     }
+}
+
+/// An ordinary API-key run keeps its login and sessions in oneharness state,
+/// separate from both the caller's Codex login and every other API key.
+fn codex_api_key_path(key: &str) -> std::io::Result<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    if key.is_empty() || key.contains(['\r', '\n']) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "OPENAI_API_KEY must be one nonempty line",
+        ));
+    }
+    let state = crate::io::server_pool::state_dir()
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            std::io::Error::other(
+                "no absolute per-user state directory for Codex API-key authentication",
+            )
+        })?;
+    let home = state
+        .join("oneharness")
+        .join("codex-api-keys")
+        .join(format!("{:x}", Sha256::digest(key.as_bytes())));
+    Ok(home)
+}
+
+fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
+    let home = codex_api_key_path(key)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&home)?;
+    if std::fs::symlink_metadata(&home)?.file_type().is_symlink() {
+        return Err(std::io::Error::other(
+            "Codex API-key home must not be a symlink",
+        ));
+    }
+    for name in ["config.toml", "auth.json"] {
+        match std::fs::symlink_metadata(home.join(name)) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(std::io::Error::other(
+                    "Codex credential files must be regular files",
+                ))
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    if !home.join("config.toml").exists() {
+        std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY)?;
+    }
+    let config = std::fs::read_to_string(home.join("config.toml"))?;
+    if !config
+        .parse::<toml::Table>()
+        .ok()
+        .is_some_and(|config| crate::domain::billing::codex_overlay_is_api_key_only(&config))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Codex API-key config must force API-key login and the private file credential store; remove the invalid oneharness-owned config.toml and retry",
+        ));
+    }
+    private_codex_file(&home.join("config.toml"))?;
+    Ok(home)
+}
+
+fn private_codex_file(path: &std::path::Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::other(
+            "Codex credentials must be a regular file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn codex_environment_key(env: &[(String, String)], env_remove: &[String]) -> Option<String> {
+    let view = crate::io::usage::EnvView::new(env, env_remove);
+    if view.get("CODEX_API_KEY").is_some_and(|key| !key.is_empty()) {
+        return None;
+    }
+    view.get("OPENAI_API_KEY").filter(|key| !key.is_empty())
+}
+
+/// Locate an API-key identity without creating a home or logging in. Session
+/// inspection must remain read-only while following the same identity as run.
+pub(crate) fn codex_api_key_identity(
+    env: &[(String, String)],
+    env_remove: &[String],
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    codex_environment_key(env, env_remove)
+        .map(|key| codex_api_key_path(&key))
+        .transpose()
+}
+
+/// Prepare a run, usage probe, or compaction's effective OpenAI key. A native Codex key
+/// retains its own precedence. No key means the caller's stored login is used.
+pub(crate) fn prepare_codex_api_key(
+    bin: &str,
+    env: &mut Vec<(String, String)>,
+    env_remove: &mut Vec<String>,
+) -> std::io::Result<Option<crate::domain::report::Capture>> {
+    let Some(key) = codex_environment_key(env, env_remove) else {
+        return Ok(None);
+    };
+    let home = codex_api_key_home(&key)?;
+    env.push(("CODEX_HOME".into(), home.display().to_string()));
+    env_remove.retain(|name| name != "CODEX_HOME");
+    Ok(Some(codex_api_key_login(bin, &home, env, &key)))
+}
+
+// llmlint: ignore[contracts_have_one_source_or_a_drift_gate] `codex login --with-api-key` with the key on stdin is the real CLI's own login argv, which no Codex artifact exports for this crate to read; the real CLI is reachable only in the paid live suite, and the mock answers only this exact argv, so any change here fails every domain_codex journey.
+pub(crate) fn codex_login_argv(bin: &str) -> Vec<String> {
+    vec![bin.into(), "login".into(), "--with-api-key".into()]
+}
+
+/// Prepare the same stdin-based API-key login for ordinary and sealed turns.
+fn codex_api_key_login(
+    bin: &str,
+    home: &std::path::Path,
+    env: &[(String, String)],
+    key: &str,
+) -> crate::domain::report::Capture {
+    use crate::io::runner::{run_job, Job};
+    let job = Job {
+        argv: codex_login_argv(bin),
+        cwd: Some(home.to_path_buf()),
+        env: env.to_vec(),
+        env_remove: SCRUBBED_ENV
+            .iter()
+            .chain(&UNSET_HOME_ENV)
+            .chain(&["OPENAI_API_KEY"])
+            .map(|name| name.to_string())
+            .collect(),
+        // llmlint: ignore[changed_behavior_has_e2e] A hung login is proven only by waiting out this 30-second deadline in the gate; a timed-out capture has no exit code, so it takes the same `exit_code != Some(0)` refusal the domain_codex "failed login" journey drives through the built binary.
+        timeout: std::time::Duration::from_secs(30),
+        stdin: Some(format!("{key}\n")),
+    };
+    let mut capture = run_job(&job);
+    if capture.exit_code == Some(0) {
+        if let Err(error) = private_codex_file(&home.join("auth.json")) {
+            capture.status = crate::domain::report::Status::Nonzero;
+            capture.exit_code = Some(1);
+            capture.error = Some(format!("cannot protect Codex credentials: {error}"));
+        }
+    }
+    capture
 }
 
 #[cfg(test)]

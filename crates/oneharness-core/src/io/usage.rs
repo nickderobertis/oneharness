@@ -646,6 +646,36 @@ fn codex_request_lines() -> Vec<String> {
 }
 
 fn probe_codex(request: &UsageProbeRequest) -> ProbedIdentity {
+    let mut prepared = UsageProbeRequest {
+        probe: request.probe,
+        bin: request.bin.clone(),
+        cwd: request.cwd.clone(),
+        env: request.env.clone(),
+        env_remove: request.env_remove.clone(),
+        timeout: request.timeout,
+        model_catalog_refresh_seconds: request.model_catalog_refresh_seconds,
+    };
+    let login = crate::io::billing::prepare_codex_api_key(
+        &prepared.bin,
+        &mut prepared.env,
+        &mut prepared.env_remove,
+    );
+    let error = match login {
+        Err(error) => Some(format!("Codex API-key preparation failed: {error}")),
+        Ok(Some(capture)) if capture.exit_code != Some(0) => Some(format!(
+            "Codex API-key login failed: {}{}",
+            capture.stderr,
+            capture.error.unwrap_or_default(),
+        )),
+        _ => None,
+    };
+    if let Some(message) = error {
+        return ProbedIdentity {
+            selector: env_path_selector(&prepared.env_view(), CODEX_IDENTITY_ENV),
+            parsed: ParsedUsage::unknown(UnknownReason::ProbeFailed { message }),
+        };
+    }
+    let request = &prepared;
     let selector = env_path_selector(&request.env_view(), CODEX_IDENTITY_ENV);
     let catalog = request
         .model_catalog_refresh_seconds

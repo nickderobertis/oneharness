@@ -20,6 +20,427 @@ use oneharness_core::io::history::{read_pointers, HistoryWriter};
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 
+// llmlint: ignore-block[e2e_not_mocked] These acceptance journeys drive the shipped oneharness CLI unmocked; only the external Codex process is the required credential-enforcing stand-in. The paid live-codex journey separately proves the real pinned Codex login and parsed turn.
+fn codex_key_journey(key: Option<&str>, stored: bool, reject_login: bool) -> (Output, Value) {
+    let scratch = ScratchDir::new(&format!("codex-key-{}", uuid::Uuid::now_v7())).unwrap();
+    let home = scratch.join("caller-home");
+    std::fs::create_dir(&home).unwrap();
+    let config = b"# caller configuration\n";
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let auth = br#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-stored"}"#;
+    if stored {
+        std::fs::write(home.join("auth.json"), auth).unwrap();
+    }
+    let log = scratch.join("login.jsonl");
+    let turn_home = scratch.join("turn-home");
+    let mut cmd = Command::new(oneharness_bin());
+    cmd.args(["run", "--harness", "codex", "--prompt", "echo credential ready", "--format", "json", "--bin"])
+        .arg(format!("codex={}", mock_bin().display()))
+        .env("ONEHARNESS_NO_CONFIG", "1")
+        .env("CODEX_HOME", &home)
+        .env("XDG_STATE_HOME", scratch.join("state"))
+        .env("LOCALAPPDATA", scratch.join("state"))
+        .env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY").env_remove("CODEX_ACCESS_TOKEN")
+        .env("MOCK_CODEX_REQUIRE_LOGIN", key.unwrap_or("sk-stored"))
+        .env("MOCK_CODEX_LOGIN_STDERR", if reject_login { "401 Unauthorized: invalid_api_key" } else { "" })
+        .env("MOCK_CODEX_LOGIN_LOG", &log).env("MOCK_CODEX_TURN_HOME", &turn_home)
+        .env("MOCK_STDOUT", "{\"type\":\"thread.started\",\"thread_id\":\"key-session\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"credential ready\"}}\n")
+        .env("MOCK_CODEX_LOGIN_EXIT", if reject_login { "1" } else { "0" });
+    if let Some(key) = key {
+        cmd.env("OPENAI_API_KEY", key)
+            .env("MOCK_CODEX_LOGIN_SESSIONS", "1");
+    }
+    let output = cmd.output().unwrap();
+    let report = json_stdout(&output);
+    let initial_turn_home = std::fs::read_to_string(&turn_home).unwrap_or_default();
+    if key == Some("sk-test-only") {
+        let mut usage = Command::new(oneharness_bin());
+        usage
+            .args(["usage", "--harness", "codex", "--format", "json", "--bin"])
+            .arg(format!("codex={}", mock_bin().display()));
+        for (name, value) in cmd.get_envs() {
+            if let Some(value) = value {
+                usage.env(name, value);
+            } else {
+                usage.env_remove(name);
+            }
+        }
+        usage.env("MOCK_STDOUT", codex_usage_response());
+        let probed = usage.output().unwrap();
+        assert!(probed.status.success(), "{probed:?}");
+        let identity = usage_identity(&json_stdout(&probed), "codex");
+        assert_eq!(
+            identity["availability"]["state"],
+            if reject_login { "unknown" } else { "available" },
+            "{identity}"
+        );
+    }
+
+    assert_eq!(std::fs::read(home.join("config.toml")).unwrap(), config);
+    if stored {
+        assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
+    } else {
+        assert!(!home.join("auth.json").exists());
+    }
+    assert_eq!(
+        std::fs::read_dir(&home).unwrap().count(),
+        if stored { 2 } else { 1 }
+    );
+    let login = std::fs::read_to_string(&log).unwrap_or_default();
+    let used_home = std::fs::read_to_string(&turn_home).unwrap_or_default();
+    assert_eq!(
+        used_home, initial_turn_home,
+        "usage and exec must share the same credential home"
+    );
+    if key.is_some() && !reject_login {
+        let login: Value = serde_json::from_str(login.lines().next().unwrap_or_default())
+            .expect("oneharness must log the environment key in before exec");
+        assert_eq!(login["home"], used_home);
+        assert_ne!(Path::new(&used_home), home);
+        assert_eq!(
+            &login["argv"].as_array().unwrap()[1..],
+            ["login", "--with-api-key"]
+        );
+        assert!(Path::new(&used_home).starts_with(scratch.join("state/oneharness/codex-api-keys")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&used_home).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(Path::new(&used_home).join("config.toml"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(Path::new(&used_home).join("auth.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        if key == Some("sk-test-only") {
+            // A second process must find the first turn's native session.
+            cmd.args(["--resume", "key-session"]);
+            let resumed = cmd.output().unwrap();
+            assert!(
+                resumed.status.success(),
+                "{}",
+                String::from_utf8_lossy(&resumed.stdout)
+            );
+            assert_eq!(
+                json_stdout(&resumed)["results"][0]["text"],
+                "credential ready"
+            );
+            assert_eq!(std::fs::read_to_string(&turn_home).unwrap(), used_home);
+            // Another credential must not find that session or login.
+            cmd.env("OPENAI_API_KEY", "sk-other")
+                .env("MOCK_CODEX_REQUIRE_LOGIN", "sk-other");
+            let different = cmd.output().unwrap();
+            assert!(!different.status.success());
+            assert_eq!(
+                json_stdout(&different)["results"][0]["failure_kind"],
+                "session_not_found"
+            );
+            let different_home = std::fs::read_to_string(&turn_home).unwrap();
+            assert_ne!(different_home, used_home);
+            assert!(!different_home.contains("sk-other"));
+        }
+    } else if key.is_none() {
+        assert!(login.is_empty(), "a stored login must not be rewritten");
+        assert_eq!(resolved(Path::new(&used_home)), resolved(&home));
+    }
+    (output, report)
+}
+
+#[test]
+fn codex_openai_api_key_logs_into_an_isolated_per_key_home() {
+    let (output, report) = codex_key_journey(Some("sk-test-only"), false, false);
+    assert!(output.status.success(), "{report}");
+    assert_eq!(report["results"][0]["text"], "credential ready");
+    assert_eq!(
+        report["results"][0]["text_source"],
+        "json:codex-agent-message"
+    );
+}
+
+#[test]
+fn codex_stored_login_is_used_without_an_environment_key() {
+    let (output, report) = codex_key_journey(None, true, false);
+    assert!(output.status.success(), "{report}");
+    assert_eq!(report["results"][0]["text"], "credential ready");
+}
+
+#[test]
+fn codex_rejected_environment_key_is_classified_as_auth() {
+    let (output, report) = codex_key_journey(Some("sk-rejected"), false, false);
+    assert!(!output.status.success());
+    assert_eq!(report["results"][0]["harness"], "codex");
+    assert_eq!(report["results"][0]["failure_kind"], "auth");
+    assert!(report["results"][0]["text"].is_null());
+}
+
+#[test]
+fn codex_login_failure_is_classified_as_auth() {
+    let (output, report) = codex_key_journey(Some("sk-test-only"), false, true);
+    assert!(!output.status.success());
+    assert_eq!(report["results"][0]["failure_kind"], "auth");
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_login_does_not_follow_an_auth_file_symlink() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = ScratchDir::new(&format!("codex-auth-link-{}", uuid::Uuid::now_v7())).unwrap();
+    let target = scratch.join("outside-auth.json");
+    std::fs::write(&target, "{}").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let output = Command::new(oneharness_bin())
+        .args([
+            "run",
+            "--harness",
+            "codex",
+            "--prompt",
+            "hello",
+            "--format",
+            "json",
+            "--bin",
+        ])
+        .arg(format!("codex={}", mock_bin().display()))
+        .env("ONEHARNESS_NO_CONFIG", "1")
+        .env("XDG_STATE_HOME", scratch.join("state"))
+        .env("OPENAI_API_KEY", "sk-link-test")
+        .env_remove("CODEX_API_KEY")
+        .env("MOCK_CODEX_LOGIN_AUTH_LINK", "1")
+        .env("MOCK_CODEX_LOGIN_AUTH_FILE", &target)
+        .env("MOCK_STDOUT", "{\"result\":\"must not execute\"}")
+        .output()
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o640,
+        "credential preparation followed the auth.json symlink"
+    );
+    assert!(!output.status.success());
+    let report = json_stdout(&output);
+    assert!(report["results"][0]["text"].is_null());
+    assert!(report["results"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("regular file"));
+}
+
+#[test]
+fn codex_unclassified_failure_stops_the_fallback_chain() {
+    let output = run(
+        &[
+            "run",
+            "--harness",
+            "codex",
+            "--harness",
+            "claude-code",
+            "--prompt",
+            "hello",
+            "--bin",
+            &format!("codex={}", mock_bin().display()),
+            "--bin",
+            &format!("claude-code={}", mock_bin().display()),
+        ],
+        &[
+            ("OPENAI_API_KEY", ""),
+            ("MOCK_STDOUT", "unexpected opaque failure"),
+            ("MOCK_EXIT", "1"),
+        ],
+    );
+    let report = json_stdout(&output);
+    assert!(!output.status.success());
+    assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["results"][0]["harness"], "codex");
+    assert_eq!(report["results"][0]["status"], "nonzero");
+    assert!(report["results"][0]["failure_kind"].is_null());
+}
+
+#[test]
+fn codex_preparation_refuses_invalid_keys_and_state_before_login_or_exec() {
+    for (key, state, expected) in [
+        ("sk-one\nsk-two", "absolute", "one nonempty line"),
+        ("sk-one", "relative", "absolute per-user state directory"),
+        ("sk-one", "", "absolute per-user state directory"),
+    ] {
+        let scratch = ScratchDir::new("codex-invalid-preparation").unwrap();
+        let log = scratch.join("login");
+        let turn = scratch.join("turn");
+        for verb in ["run", "usage"] {
+            let mut cmd = Command::new(oneharness_bin());
+            cmd.args([verb, "--harness", "codex", "--format", "json", "--bin"])
+                .arg(format!("codex={}", mock_bin().display()))
+                .env("ONEHARNESS_NO_CONFIG", "1")
+                .env("OPENAI_API_KEY", key)
+                .env_remove("CODEX_API_KEY")
+                .env("HOME", state)
+                .env("USERPROFILE", state)
+                .env(
+                    "XDG_STATE_HOME",
+                    if state == "absolute" {
+                        scratch.path().as_os_str()
+                    } else {
+                        std::ffi::OsStr::new(state)
+                    },
+                )
+                .env(
+                    "LOCALAPPDATA",
+                    if state == "absolute" {
+                        scratch.path().as_os_str()
+                    } else {
+                        std::ffi::OsStr::new(state)
+                    },
+                )
+                .env("MOCK_CODEX_LOGIN_LOG", &log)
+                .env("MOCK_CODEX_TURN_HOME", &turn);
+            if verb == "run" {
+                cmd.args(["--prompt", "hello"]);
+            }
+            let output = cmd.output().unwrap();
+            if verb == "run" {
+                assert_eq!(output.status.code(), Some(2));
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains(expected),
+                    "{output:?}"
+                );
+                assert!(output.stdout.is_empty());
+            } else {
+                let report = json_stdout(&output);
+                assert!(report.to_string().contains(expected), "{report}");
+                assert_eq!(
+                    usage_identity(&report, "codex")["availability"]["state"],
+                    "unknown"
+                );
+            }
+            assert!(!log.exists());
+            assert!(!turn.exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_preparation_refuses_existing_home_links_and_nonregular_credentials() {
+    use sha2::{Digest, Sha256};
+    for entry in ["home-link", "auth.json", "config.toml", "invalid-config"] {
+        let scratch = ScratchDir::new("codex-existing-credential").unwrap();
+        let state = scratch.join("state");
+        let home = state
+            .join("oneharness/codex-api-keys")
+            .join(format!("{:x}", Sha256::digest(b"sk-existing")));
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        let outside = scratch.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        if entry == "home-link" {
+            std::os::unix::fs::symlink(&outside, &home).unwrap();
+        } else {
+            std::fs::create_dir(&home).unwrap();
+            if entry == "invalid-config" {
+                std::fs::write(
+                    home.join("config.toml"),
+                    "forced_login_method = \"chatgpt\"\ncli_auth_credentials_store = \"keyring\"\n",
+                )
+                .unwrap();
+            } else {
+                std::fs::create_dir(home.join(entry)).unwrap();
+            }
+        }
+        let log = scratch.join("login");
+        let output = Command::new(oneharness_bin())
+            .args([
+                "run",
+                "--harness",
+                "codex",
+                "--prompt",
+                "hello",
+                "--format",
+                "json",
+                "--bin",
+            ])
+            .arg(format!("codex={}", mock_bin().display()))
+            .env("ONEHARNESS_NO_CONFIG", "1")
+            .env("OPENAI_API_KEY", "sk-existing")
+            .env_remove("CODEX_API_KEY")
+            .env("XDG_STATE_HOME", &state)
+            .env("MOCK_CODEX_LOGIN_LOG", &log)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(if entry == "home-link" {
+                "symlink"
+            } else if entry == "invalid-config" {
+                "must force API-key login"
+            } else {
+                "regular files"
+            }),
+            "{error}"
+        );
+        assert!(!log.exists());
+        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn codex_native_key_precedes_openai_key_without_preparing_a_login() {
+    let scratch = ScratchDir::new("codex-native-key").unwrap();
+    let home = scratch.join("caller");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("auth.json"), "caller bytes").unwrap();
+    let env_file = scratch.join("env.json");
+    let login = scratch.join("login");
+    let output = Command::new(oneharness_bin())
+        .args(["run", "--harness", "codex", "--prompt", "hello", "--format", "json", "--bin"])
+        .arg(format!("codex={}", mock_bin().display()))
+        .env("ONEHARNESS_NO_CONFIG", "1").env("OPENAI_API_KEY", "sk-ignored\ninvalid")
+        .env("CODEX_API_KEY", "sk-native").env("CODEX_HOME", &home)
+        .env("MOCK_ENV_FILE", &env_file).env("MOCK_CODEX_LOGIN_LOG", &login)
+        .env("MOCK_STDOUT", "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"native ready\"}}\n")
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(json_stdout(&output)["results"][0]["text"], "native ready");
+    let env: Value = serde_json::from_slice(&std::fs::read(env_file).unwrap()).unwrap();
+    assert_eq!(env["CODEX_API_KEY"], "sk-native");
+    assert_eq!(
+        resolved(Path::new(env["CODEX_HOME"].as_str().unwrap())),
+        resolved(&home)
+    );
+    assert!(!login.exists());
+    assert_eq!(
+        std::fs::read(home.join("auth.json")).unwrap(),
+        b"caller bytes"
+    );
+}
+
+#[test]
+fn codex_stand_in_refuses_a_missing_home_with_a_diagnostic() {
+    let output = Command::new(mock_bin())
+        .arg("exec")
+        .env("MOCK_CODEX_REQUIRE_LOGIN", "sk-test")
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("CODEX_HOME is missing"), "{error}");
+    assert!(!error.contains("panicked"), "{error}");
+}
+
+// llmlint: ignore-end[e2e_not_mocked]
+
 #[path = "../../../tests/profile-scratch/profile_scratch.rs"]
 mod profile_scratch;
 #[cfg(unix)]

@@ -96,6 +96,9 @@ if [ -n "${OH_TEST_TRANSFER:-}" ] && { [ "$subcommand" = exec ] || [ "$subcomman
 fi
 case "$subcommand" in
   login)
+    if [ "${2:-}" = --with-api-key ]; then
+      exec "$mock" "$@"
+    fi
     echo "Logged in using ChatGPT"
     exit 0
     ;;

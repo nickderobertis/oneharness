@@ -2129,3 +2129,47 @@ fn every_spelling_of_a_codex_store_override_withholds_the_grant() {
     }
     assert!(world.overlays().is_empty());
 }
+
+// llmlint: ignore-block[e2e_not_mocked] This drives the real oneharness credential and grant orchestration; only the paid Codex subprocess is doubled, as in the module's grant journeys and live/control/run_allowlist_live.py.
+#[test]
+fn a_codex_api_key_grant_links_the_prepared_identity_into_its_overlay() {
+    let world = World::new("api-key-grant");
+    let caller_before = tree(&world.path("codex-home"));
+    let tool = world.tool();
+    let config = world.config(&format!("allowed_tools = [\"Bash({tool})\"]\n"));
+    let snapshot = world.path("snapshot.jsonl");
+    let login = world.path("login.jsonl");
+    let output = world.oh(
+        &["run", "--harness", "codex", "--mode", "read-only", "--prompt", "judge it"],
+        &config,
+        &[
+            ("OPENAI_API_KEY", "sk-granted"), ("CODEX_API_KEY", ""),
+            ("MOCK_CODEX_REQUIRE_LOGIN", "sk-granted"),
+            ("MOCK_CODEX_LOGIN_LOG", login.to_str().unwrap()),
+            ("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap()),
+            ("MOCK_STDOUT", "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"granted ready\"}}\n"),
+        ],
+    );
+    let report = json(&output);
+    assert!(output.status.success(), "{report} {output:?}");
+    assert_eq!(report["results"][0]["text"], "granted ready");
+    let login: Value = serde_json::from_str(
+        std::fs::read_to_string(login)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let identity = Path::new(login["home"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    let snap = overlay_snapshot(&snapshot);
+    assert_eq!(
+        snap["entries"]["auth.json"]["link"],
+        identity.join("auth.json").display().to_string()
+    );
+    assert_eq!(tree(&world.path("codex-home")), caller_before);
+    assert!(world.overlays().is_empty());
+}
+// llmlint: ignore-end[e2e_not_mocked]

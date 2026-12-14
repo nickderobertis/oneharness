@@ -1833,12 +1833,13 @@ fn run_inner(
         // starts its own app-server there: a pooled server's rules are its
         // home's, which would grant every lease or none.
         #[cfg(unix)]
-        let codex_overlay = CodexOverlayPlan::of(&unit_grant, codex_isolation).map(|mut plan| {
-            if let Some(home) = &sealed_codex_home {
-                plan.real_home = home.clone();
-            }
-            plan
-        });
+        let mut codex_overlay =
+            CodexOverlayPlan::of(&unit_grant, codex_isolation).map(|mut plan| {
+                if let Some(home) = &sealed_codex_home {
+                    plan.real_home = home.clone();
+                }
+                plan
+            });
         #[cfg(unix)]
         let unit_app_server = if codex_overlay.is_some() {
             None
@@ -2077,6 +2078,29 @@ fn run_inner(
                     .retain(|(key, _)| !crate::io::billing::SCRUBBED_ENV.contains(&key.as_str()));
                 env_remove.extend(crate::io::billing::unset_git_identity(&job_env));
             }
+            let mut codex_login_failure = None;
+            if spec.id == "codex" && sealed.is_none() {
+                let login = crate::io::billing::prepare_codex_api_key(
+                    &resolved.bin,
+                    &mut job_env,
+                    &mut env_remove,
+                )
+                .map_err(|source| OneharnessError::HarnessConfigWrite {
+                    path: "Codex API-key home".into(),
+                    source,
+                })?;
+                if let Some(capture) = login {
+                    #[cfg(unix)]
+                    if let Some(overlay) = &mut codex_overlay {
+                        overlay.real_home =
+                            lean_io::codex_home(&job_env, &env_remove, args.cwd.as_deref())
+                                .expect("API-key preparation set CODEX_HOME");
+                    }
+                    if capture.exit_code != Some(0) {
+                        codex_login_failure = Some(capture);
+                    }
+                }
+            }
             if shared_model_catalog && sealed.is_none() {
                 let choice = model_catalog::resolve(&model_catalog::CatalogLaunch {
                     bin: &resolved.bin,
@@ -2121,25 +2145,40 @@ fn run_inner(
             if unit_control.is_some() {
                 unit_control_prompt = Some(built.prompt.clone());
             }
-            let mut job = Job {
-                argv: built.argv,
-                cwd: args.cwd.clone(),
-                env: job_env,
-                env_remove,
-                timeout: job_timeout,
-                stdin: built.stdin,
-            };
-            attribute_job(&mut job, args.session.as_deref(), None);
-            jobs.push(job);
-            plan.push(Plan::Pending {
-                spec,
-                bin: resolved.bin,
-                output_format,
-                job_index,
-                prompt: result_prompt,
-                model: unit_model.clone(),
-            });
-            job_plans.push(harness_plan);
+            if let Some(capture) = codex_login_failure {
+                let result = executed_result(
+                    spec,
+                    resolved.bin.clone(),
+                    crate::io::billing::codex_login_argv(&resolved.bin),
+                    OutputFormat::Json,
+                    &capture,
+                    None,
+                    1,
+                    result_prompt,
+                    unit_model.clone(),
+                );
+                plan.push(Plan::Ready(Box::new(result)));
+            } else {
+                let mut job = Job {
+                    argv: built.argv,
+                    cwd: args.cwd.clone(),
+                    env: job_env,
+                    env_remove,
+                    timeout: job_timeout,
+                    stdin: built.stdin,
+                };
+                attribute_job(&mut job, args.session.as_deref(), None);
+                jobs.push(job);
+                plan.push(Plan::Pending {
+                    spec,
+                    bin: resolved.bin,
+                    output_format,
+                    job_index,
+                    prompt: result_prompt,
+                    model: unit_model.clone(),
+                });
+                job_plans.push(harness_plan);
+            }
         }
         let mut diagnostics = lean_delivery.diagnostics;
         diagnostics.extend(unit_grant.diagnostics());

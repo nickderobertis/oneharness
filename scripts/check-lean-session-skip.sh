@@ -157,3 +157,68 @@ case "$out" in
 $out" ;;
 esac
 assert_no_leftovers "a failed compaction"
+
+# The real CLI's API-key identity owns the rollout, not the caller's CODEX_HOME.
+(
+  export XDG_STATE_HOME="$tmp/rollout-state" CODEX_HOME="$tmp/caller-codex"
+  export OPENAI_API_KEY=sk-rollout-fixture ONEHARNESS_NO_CONFIG=1
+  unset CODEX_API_KEY CODEX_ACCESS_TOKEN
+  export MOCK_CODEX_REQUIRE_LOGIN=sk-rollout-fixture MOCK_CODEX_ROLLOUT_CALLS=1
+  export MOCK_CODEX_TURN_HOME="$tmp/turn-home"
+  export MOCK_STDOUT='{"type":"thread.started","thread_id":"lookup-thread"}
+{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
+  "$oh" run --harness codex --bin "codex=$mock" --prompt hello --format json >"$tmp/turn.json" ||
+    fail "the real CLI could not prepare the rollout fixture's API-key identity"
+  codex_run_home="$(cat "$tmp/turn-home")" || fail "could not read the home the Codex stand-in used"
+  expected="$codex_run_home/sessions/rollout-test-lookup-thread.jsonl"
+  mv "$codex_run_home/sessions/rollout-lookup-thread.jsonl" "$expected" || fail "the turn did not write its rollout"
+  export ONEHARNESS_BIN="$tmp/bin/oneharness" LEAN_TEST_ONEHARNESS="$oh"
+  export LEAN_TEST_HARNESS=codex LEAN_TEST_HARNESS_BIN="$mock" MOCK_REPLY_AFTER_LINES=3
+  export MOCK_STDOUT='{"id":2,"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits"}}'
+  found="$(bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout lookup-thread' _ "$root/scripts/e2e-lib.sh")" ||
+    fail "the rollout reader did not find the run's API-key home"
+  [ "$found" = "$expected" ] || fail "the rollout reader searched a different identity: $found"
+  if bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout missing-thread' _ "$root/scripts/e2e-lib.sh" >"$tmp/missing-rollout.out" 2>"$tmp/missing-rollout.err"; then
+    fail "a missing rollout unexpectedly succeeded"
+  fi
+  missing_error="$(cat "$tmp/missing-rollout.err")" || fail "cannot read $tmp/missing-rollout.err; check scratch-directory permissions"
+  case "$missing_error" in
+    *"under $codex_run_home/sessions"*) ;;
+    *) fail "a missing rollout did not name the identity the run used: $missing_error" ;;
+  esac
+  cat >"$tmp/bin/oneharness-rollout-refusal" <<'USAGE' || fail "cannot write usage refusal; check scratch permissions"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$ROLLOUT_FAILURE" = probe-failed ]; then
+  exit 1
+fi
+printf '{}\n'
+USAGE
+  chmod +x "$tmp/bin/oneharness-rollout-refusal" || fail "cannot make usage refusal executable; check scratch permissions"
+  for mode in probe-failed selector-missing conversion-failed; do
+    export ROLLOUT_FAILURE="$mode"
+    case "$mode" in
+      probe-failed) export ONEHARNESS_BIN="$tmp/bin/oneharness-rollout-refusal" ;;
+      selector-missing)
+        export ONEHARNESS_BIN="$tmp/bin/oneharness-rollout-refusal"
+        ;;
+      conversion-failed)
+        unset CODEX_API_KEY
+        printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/bin/cygpath" || fail "cannot write converter; check scratch permissions"
+        chmod +x "$tmp/bin/cygpath" || fail "cannot make converter executable; check scratch permissions"
+        export PATH="$tmp/bin:$PATH"
+        ;;
+    esac
+    if bash -c 'set -euo pipefail; source "$1"; _oh_codex_rollout lookup-thread' _ "$root/scripts/e2e-lib.sh" >"$tmp/refused.out" 2>"$tmp/refused.err"; then
+      fail "$mode unexpectedly resolved a rollout"
+    fi
+    error="$(cat "$tmp/refused.err")" || fail "cannot read rollout failure; check scratch permissions"
+    case "$mode:$error" in
+      probe-failed:*"cannot resolve"* | selector-missing:*"did not name"* | conversion-failed:*"cannot convert"*) ;;
+      *) fail "$mode failed for the wrong reason: $error" ;;
+    esac
+    export LEAN_TEST_HARNESS_BIN="$mock" LEAN_TEST_ONEHARNESS="$oh" ONEHARNESS_BIN="$tmp/bin/oneharness"
+    unset CODEX_API_KEY
+  done
+
+)

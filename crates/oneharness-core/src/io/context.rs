@@ -297,7 +297,9 @@ fn codex_conversation(
     env_remove: &[String],
     cwd: &Path,
 ) -> Result<Conversation, String> {
-    let home = codex_home(env, env_remove, Some(cwd))
+    let home = crate::io::billing::codex_api_key_identity(env, env_remove)
+        .map_err(|error| format!("cannot locate the Codex API-key identity: {error}"))?
+        .or_else(|| codex_home(env, env_remove, Some(cwd)))
         .ok_or("no codex home: neither CODEX_HOME nor a home directory is set")?;
     match find_codex_rollout(&home, &record.token) {
         Some(rollout) => Ok(read_conversation(&rollout, context::codex_context_tokens)),

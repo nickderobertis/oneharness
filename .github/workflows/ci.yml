@@ -207,7 +207,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get install -y -q bubblewrap socat || { sudo apt-get update -q && sudo apt-get install -y -q bubblewrap socat; }
-          npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.172.0
+          npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.177.4
       # Claude Code's sandbox runs its seccomp helper in a user namespace
       # nested inside bubblewrap's. Ubuntu 26.04 loads AppArmor's
       # bwrap-userns-restrict, whose `unpriv_bwrap` confines every bubblewrap
@@ -228,7 +228,7 @@ jobs:
       # llmlint: ignore-end[least_privilege_grants]
       - name: Install the pinned Claude Code and Codex (Seatbelt ships with macOS)
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true'
-        run: npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.172.0
+        run: npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.177.4
       - name: Skill isolation (just skill-isolation)
         if: matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true')
         run: just skill-isolation
@@ -315,17 +315,8 @@ jobs:
       - name: Install Codex CLI
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true' && github.repository == 'nickderobertis/oneharness' && github.event.pull_request.head.repo.full_name == github.repository && steps.live-paths.outputs.codex == 'true'
         run: |
-          npm install -g @openai/codex@0.172.0
+          npm install -g @openai/codex@0.177.4
           codex --version
-
-      # Codex does not pick up OPENAI_API_KEY from the env for headless `exec`;
-      # the documented CI pattern is to write ~/.codex/auth.json from the key on
-      # stdin. Without this, codex hits the Responses API with no bearer (401).
-      - name: Authenticate Codex with the API key (headless)
-        if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true' && github.repository == 'nickderobertis/oneharness' && github.event.pull_request.head.repo.full_name == github.repository && steps.live-paths.outputs.codex == 'true'
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: printenv OPENAI_API_KEY | codex login --with-api-key
 
       - name: Live e2e against the real CLI
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true' && github.repository == 'nickderobertis/oneharness' && github.event.pull_request.head.repo.full_name == github.repository && steps.live-paths.outputs.codex == 'true'
@@ -604,7 +595,7 @@ jobs:
       - name: Install the npm-distributed harness CLIs
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true' && github.repository == 'nickderobertis/oneharness' && github.event.pull_request.head.repo.full_name == github.repository && steps.live-paths.outputs.control == 'true'
         run: |
-          npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.172.0 opencode-ai@1.19.6 @charmland/crush@0.102.0 @github/copilot@1.0.114
+          npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.177.4 opencode-ai@1.19.6 @charmland/crush@0.102.0 @github/copilot@1.0.114
           claude --version
           codex --version
           opencode --version
@@ -617,15 +608,6 @@ jobs:
           # llmlint: ignore[boundary_inputs_validated] Retain Goose's existing vendor TLS installer trust boundary; see e2e-goose.yml.
           curl -fsSL https://github.com/block/goose/releases/download/v1.60.2/download_cli.sh | GOOSE_VERSION=1.60.2 CONFIGURE=false bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # Codex does not read OPENAI_API_KEY for headless work; the documented CI
-      # pattern is to write ~/.codex/auth.json from the key on stdin. Its
-      # app-server (the control mechanism here) authenticates the same way.
-      - name: Authenticate Codex with the API key (headless)
-        if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true' && github.repository == 'nickderobertis/oneharness' && github.event.pull_request.head.repo.full_name == github.repository && steps.live-paths.outputs.control == 'true'
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: printenv OPENAI_API_KEY | codex login --with-api-key
 
       - name: Live turn-control e2e against every controllable harness
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true' && github.repository == 'nickderobertis/oneharness' && github.event.pull_request.head.repo.full_name == github.repository && steps.live-paths.outputs.control == 'true'
@@ -746,19 +728,18 @@ jobs:
       # llmlint runs its LLM judge THROUGH oneharness, whose committed
       # `oneharness.toml` selects codex (primary) → claude-code (fallback). The
       # runner has neither harness by default, so without this the judge falls
-      # through the whole chain and errors ("codex not found on PATH"). Install +
-      # authenticate the primary (codex), mirroring e2e-codex.yml.
+      # through the whole chain and errors ("codex not found on PATH"). Install
+      # the primary (codex).
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
       - name: Install Codex CLI
         run: |
-          npm install -g @openai/codex@0.172.0
+          npm install -g @openai/codex@0.177.4
           codex --version
-      # Codex ignores OPENAI_API_KEY for headless runs; the documented CI pattern
-      # is `codex login --with-api-key` (writes ~/.codex/auth.json). Guarded so a
-      # fork PR — which GitHub withholds the secret from — skips it rather than
-      # failing here (the lint step below still errors loudly on the missing key).
+
+      # Remove this login once llmlint ships a oneharness with isolated
+      # Codex API-key preparation; its bundled release predates that fix.
       - name: Authenticate Codex with the API key (headless)
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -766,6 +747,7 @@ jobs:
           if [ -n "${OPENAI_API_KEY:-}" ]; then
             printenv OPENAI_API_KEY | codex login --with-api-key
           fi
+
       - name: Validate llmlint config
         run: just lint-llm-validate --diff-base origin/main
       - name: Lint changed files

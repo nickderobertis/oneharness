@@ -169,9 +169,9 @@ assert_no_leftovers "a failed compaction"
 {"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
   "$oh" run --harness codex --bin "codex=$mock" --prompt hello --format json >"$tmp/turn.json" ||
     fail "the real CLI could not prepare the rollout fixture's API-key identity"
-  home="$(cat "$tmp/turn-home")" || fail "could not read the home the Codex stand-in used"
-  expected="$home/sessions/rollout-test-lookup-thread.jsonl"
-  mv "$home/sessions/rollout-lookup-thread.jsonl" "$expected" || fail "the turn did not write its rollout"
+  codex_run_home="$(cat "$tmp/turn-home")" || fail "could not read the home the Codex stand-in used"
+  expected="$codex_run_home/sessions/rollout-test-lookup-thread.jsonl"
+  mv "$codex_run_home/sessions/rollout-lookup-thread.jsonl" "$expected" || fail "the turn did not write its rollout"
   export ONEHARNESS_BIN="$tmp/bin/oneharness" LEAN_TEST_ONEHARNESS="$oh"
   export LEAN_TEST_HARNESS=codex LEAN_TEST_HARNESS_BIN="$mock" MOCK_REPLY_AFTER_LINES=3
   export MOCK_STDOUT='{"id":2,"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits"}}'
@@ -182,7 +182,7 @@ assert_no_leftovers "a failed compaction"
     fail "a missing rollout unexpectedly succeeded"
   fi
   case "$(cat "$tmp/missing-rollout.err")" in
-    *"under $home/sessions"*) ;;
+    *"under $codex_run_home/sessions"*) ;;
     *) fail "a missing rollout did not name the identity the run used" ;;
   esac
 )

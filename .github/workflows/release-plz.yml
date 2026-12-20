@@ -87,6 +87,10 @@ jobs:
       group: release-plz
       cancel-in-progress: false
     steps:
+      # First, so it records every later `gh` call the PAT pays for; release-plz
+      # calls GitHub without `gh`, so its requests are not recorded.
+      - uses: nickderobertis/onevcs/actions/github-usage@v0.76.1
+
       - uses: actions/checkout@v5
         with:
           # Full history + tags are required to diff against the last release.

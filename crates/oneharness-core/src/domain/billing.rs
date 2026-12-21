@@ -178,9 +178,11 @@ pub(crate) enum CursorKey {
 /// The login a sealed Cursor run holds, from the key the run would pass and
 /// the login stored in its own scratch configuration (`stored`, Cursor's
 /// `auth.json`): a stored login holding `apiKey` is a key's, one holding only
-/// tokens is a subscription's. A stored document that is not an object, or
-/// whose `apiKey`, `accessToken` or `refreshToken` is not a string, is not a
-/// login whose kind can be proven, so it is [`CursorLogin::Other`].
+/// tokens is a subscription's. A field that is null or empty holds no
+/// credential, as if absent. A stored document that is not an object, or
+/// whose `apiKey`, `accessToken` or `refreshToken` is neither a string nor
+/// null, is not a login whose kind can be proven, so it is
+/// [`CursorLogin::Other`].
 pub(crate) fn cursor_login(
     declared: crate::domain::config::Billing,
     key: CursorKey,

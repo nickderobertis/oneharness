@@ -39,14 +39,20 @@ impl Server {
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
-                    if reader.read_line(&mut line).is_err() {
-                        return;
-                    }
-                    let mut length = Some(0);
-                    loop {
-                        let mut header = String::new();
-                        if reader.read_line(&mut header).unwrap_or(0) == 0 {
+                    // A request line past the bound still reached the server.
+                    let mut length = read_framing_line(&mut reader, &mut line).ok().map(|_| 0);
+                    for _ in 0..MAX_HEADERS {
+                        if length.is_none() {
                             break;
+                        }
+                        let mut header = String::new();
+                        match read_framing_line(&mut reader, &mut header) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(_) => {
+                                length = None;
+                                break;
+                            }
                         }
                         let header = header.trim_end().to_ascii_lowercase();
                         if header.is_empty() {
@@ -107,6 +113,27 @@ impl Server {
 /// The longest request body a journey's server reads: the probes send a few
 /// bytes, so anything longer is malformed.
 const MAX_BODY: usize = 1 << 20;
+
+/// The longest request line, header or chunk-size line a journey's server
+/// reads, and the most headers it reads of one request.
+const MAX_LINE: u64 = 8 << 10;
+pub(super) const MAX_HEADERS: usize = 128;
+
+/// Read one framing line into `line`, refusing one past [`MAX_LINE`] rather
+/// than holding all of it.
+pub(super) fn read_framing_line(
+    reader: &mut impl BufRead,
+    line: &mut String,
+) -> std::io::Result<usize> {
+    let read = reader.by_ref().take(MAX_LINE).read_line(line)?;
+    if read as u64 == MAX_LINE && !line.ends_with('\n') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "framing line past the bound",
+        ));
+    }
+    Ok(read)
+}
 
 /// The executables the network journeys grant, by absolute path.
 const GRANTED: [&str; 4] = [

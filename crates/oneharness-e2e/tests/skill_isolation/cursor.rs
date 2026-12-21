@@ -13,10 +13,10 @@
 
 // llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] A submodule of `skill_isolation.rs`, whose file-level reason holds here too: every journey is `#[ignore]`d out of the offline `test`, and only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
 
-use super::network::Server;
+use super::network::{read_framing_line, Server, MAX_HEADERS};
 use super::World;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -180,7 +180,7 @@ fn read_body(
     let mut body = Vec::new();
     loop {
         let mut size = String::new();
-        reader.read_line(&mut size)?;
+        read_framing_line(reader, &mut size)?;
         // A chunk size may carry extensions after `;`.
         let size = size.trim().split(';').next().unwrap_or("");
         let size = usize::from_str_radix(size, 16).map_err(|_| malformed("chunk size"))?;
@@ -190,14 +190,14 @@ fn read_body(
         }
         if size == 0 {
             let mut end = String::new();
-            reader.read_line(&mut end)?;
+            read_framing_line(reader, &mut end)?;
             return Ok(body);
         }
         let mut chunk = vec![0; size];
         reader.read_exact(&mut chunk)?;
         body.extend(chunk);
         let mut end = String::new();
-        reader.read_line(&mut end)?;
+        read_framing_line(reader, &mut end)?;
     }
 }
 
@@ -210,19 +210,24 @@ fn serve(
     let mut stream = stream;
     loop {
         let mut request_line = String::new();
-        if reader.read_line(&mut request_line)? == 0 {
+        if read_framing_line(&mut reader, &mut request_line)? == 0 {
             return Ok(());
         }
         if request_line.trim().is_empty() {
             continue;
         }
         let (mut length, mut chunked, mut kind) = (0, false, String::new());
+        let mut headers = 0;
         loop {
             let mut header = String::new();
-            reader.read_line(&mut header)?;
+            read_framing_line(&mut reader, &mut header)?;
             let header = header.trim_end().to_ascii_lowercase();
             if header.is_empty() {
                 break;
+            }
+            headers += 1;
+            if headers > MAX_HEADERS {
+                return Err(malformed("too many headers"));
             }
             if let Some(value) = header.strip_prefix("content-length:") {
                 length = value

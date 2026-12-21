@@ -38997,10 +38997,12 @@ fn a_controlled_chain_runs_a_candidate_without_turn_control_and_keeps_it_on_the_
     assert_eq!(report["results"][1]["text"], "cursor-answer", "{report}");
     let line = "`cursor` has no out-of-band turn control; this candidate ran without it";
     assert!(stderr.contains(line), "{stderr}");
-    // After what the harness wrote, unterminated, on a line of its own.
-    assert_eq!(
-        report["results"][1]["stderr"],
-        format!("cursor-own-diagnostic\noneharness: {line}\n"),
+    // After what the harness wrote, unterminated, on a line of its own (an
+    // instrumented build's profile diagnostics may follow the harness's).
+    let own = report["results"][1]["stderr"].as_str().unwrap();
+    assert!(own.starts_with("cursor-own-diagnostic"), "{report}");
+    assert!(
+        own.ends_with(&format!("\noneharness: {line}\n")),
         "{report}"
     );
     assert!(

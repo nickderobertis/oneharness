@@ -626,7 +626,6 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
                 }
             ),
         });
-        // Where its login, settings, session and transcript went.
         let kept = files_under(&area);
         let login_here = kept.iter().any(|file| file == "xdg/cursor/auth.json");
         let transcript_here = kept.iter().any(|file| {

@@ -495,8 +495,8 @@ if ! PATH="$work/fakebin:$PATH" REAL_CAT="$(command -v cat)" FAKE_CAT_RETIRE="$r
   fail "a directory its owner retired between the sweep and the marker read must not fail the gate"
 fi
 [ ! -e "$retired" ] || fail "the cat shim never retired the directory whose marker the gate read"
-rm -f "$work/fakebin/cat"
-rm -rf "$work/fakebin" "$work/ran" "$work/armed"
+rm -f "$work/fakebin/cat" || fixture_failed "remove the retiring cat shim"
+rm -rf "$work/fakebin" "$work/ran" "$work/armed" || fixture_failed "remove the shim directory and its markers"
 
 # A temp dir the gate cannot write its own files into is refused, and said. Both
 # fixtures are ones no user can write through, root included: a path that does

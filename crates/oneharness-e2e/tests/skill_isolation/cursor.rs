@@ -714,53 +714,99 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
         report.join("\n")
     );
 
-    // The login the real command stored after its API-key login is what a
-    // sealed run reads to prove which login it would use: planted as a
-    // sealed variant's own, it is the declared login of a domain billing
-    // Cursor an API key, and another login in one billing a subscription.
-    let stored = world.path("area-none/xdg/cursor/auth.json");
-    let fields: Value = serde_json::from_str(&std::fs::read_to_string(&stored).unwrap()).unwrap();
+    // The logins the real command stores are what a sealed run reads to
+    // prove which login it would use: its API-key login, and its token login
+    // (`--auth-token`, stored before it reaches any service, here a port
+    // nothing listens on). Planted as a sealed variant's own, each is the
+    // declared login of a domain billing Cursor its kind, and another login
+    // in one billing the other kind.
+    let keyed = world.path("area-none/xdg/cursor/auth.json");
+    let token_home = world.path("token-login");
+    let dead = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    for dir in ["home", "xdg", "config", "work"] {
+        std::fs::create_dir_all(token_home.join(dir)).unwrap();
+    }
+    let token_login = Command::new("cursor-agent")
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap())
+        .env("HOME", token_home.join("home"))
+        .env("XDG_CONFIG_HOME", token_home.join("xdg"))
+        .env("CURSOR_CONFIG_DIR", token_home.join("config"))
+        .current_dir(token_home.join("work"))
+        .args(["--endpoint", &format!("http://127.0.0.1:{dead}")])
+        .args([
+            "--auth-token",
+            &synthetic_token(),
+            "-p",
+            "--trust",
+            "login-shape",
+        ])
+        .output()
+        .unwrap();
+    let tokens = token_home.join("xdg/cursor/auth.json");
+    let fields = |path: &Path| -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("{}: {error}; {token_login:?}", path.display())),
+        )
+        .unwrap()
+    };
+    let text = |login: &Value, field: &str| login[field].as_str().is_some_and(|v| !v.is_empty());
+    let (keyed_fields, token_fields) = (fields(&keyed), fields(&tokens));
     assert!(
-        fields["apiKey"].as_str().is_some_and(|key| !key.is_empty()),
-        "the real command's API-key login stores no `apiKey`: {:?}",
-        fields.as_object().map(|o| o.keys().collect::<Vec<_>>())
+        text(&keyed_fields, "apiKey"),
+        "the real command's API-key login stores no `apiKey`: {keyed_fields}"
     );
-    for (billing, ends) in [
-        ("api-key", "domain:unmet:web-tools-off"),
-        ("subscription", "billing"),
+    assert!(
+        text(&token_fields, "accessToken")
+            && text(&token_fields, "refreshToken")
+            && token_fields.get("apiKey").is_none(),
+        "the real command's token login is not tokens without a key: {token_fields}"
+    );
+    for (stored, billing, ends) in [
+        (&keyed, "api-key", "domain:unmet:web-tools-off"),
+        (&keyed, "subscription", "billing"),
+        (&tokens, "subscription", "domain:unmet:web-tools-off"),
+        (&tokens, "api-key", "billing"),
     ] {
+        let kind = if stored == &keyed { "keyed" } else { "tokens" };
+        let label = format!("{kind}-{billing}");
         let config = cursor_config(
             &world,
             &service,
             Some(billing),
-            &format!("cursor-login-{billing}.toml"),
+            &format!("cursor-login-{label}.toml"),
         );
         world.model.script(&[]);
         let before = service.requests().len();
         let output = world.in_area_of(
             &config,
             &format!(
-                r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor" && cp '{}' "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor/auth.json" && {{ "$OH" run --config "$CFG" --harness cursor:sub,claude-code:api --run-mode fallback --prompt 'cursor-login-canary' --format json --timeout 240 > "$OUT/login-{billing}.json" || true; }}"#,
+                r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor" && cp '{}' "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor/auth.json" && {{ "$OH" run --config "$CFG" --harness cursor:sub,claude-code:api --run-mode fallback --prompt 'cursor-login-canary' --format json --timeout 240 > "$OUT/login-{label}.json" || true; }}"#,
                 stored.display()
             ),
         );
         assert!(output.status.success(), "{output:?}");
         let report: Value = serde_json::from_str(
-            &std::fs::read_to_string(world.path(&format!("login-{billing}.json"))).unwrap(),
+            &std::fs::read_to_string(world.path(&format!("login-{label}.json"))).unwrap(),
         )
         .unwrap();
         let first = &report["results"][0];
-        assert_eq!(first["harness_id"], "cursor:sub", "{billing}: {report}");
+        assert_eq!(first["harness_id"], "cursor:sub", "{label}: {report}");
         if ends == "billing" {
-            assert_eq!(first["failure_kind"], "billing", "{billing}: {report}");
+            assert_eq!(first["failure_kind"], "billing", "{label}: {report}");
             assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
         } else {
-            assert_eq!(first["failure_kind_source"], ends, "{billing}: {report}");
+            assert_eq!(first["failure_kind_source"], ends, "{label}: {report}");
         }
         assert_eq!(
             service.requests().len(),
             before,
-            "{billing}: Cursor's service was reached"
+            "{label}: Cursor's service was reached"
         );
     }
     assert_person_untouched(&person);

@@ -179,10 +179,14 @@ pub(crate) enum CursorKey {
 /// the login stored in its own scratch configuration (`stored`, Cursor's
 /// `auth.json`): a stored login holding `apiKey` is a key's, one holding only
 /// tokens is a subscription's. A field that is null or empty holds no
-/// credential, as if absent. A stored document that is not an object, or
-/// whose `apiKey`, `accessToken` or `refreshToken` is neither a string nor
-/// null, is not a login whose kind can be proven, so it is
-/// [`CursorLogin::Other`].
+/// credential, as if absent. A stored document that is not an object, whose
+/// `apiKey`, `accessToken` or `refreshToken` is neither a string nor null, or
+/// that holds something but none of those three, is not a login whose kind
+/// can be proven, so it is [`CursorLogin::Other`]: should Cursor rename its
+/// fields, a stored login ends the turn `billing` rather than passing for no
+/// login at all. Both shapes are the real command's own, recorded by the
+/// `skill_isolation` Cursor journey from an `--api-key` and an
+/// `--auth-token` login.
 pub(crate) fn cursor_login(
     declared: crate::domain::config::Billing,
     key: CursorKey,
@@ -198,7 +202,15 @@ pub(crate) fn cursor_login(
                     .is_none_or(|value| value.is_string() || value.is_null())
             })
         });
-        if !well_formed {
+        let holds_something = login.as_object().is_some_and(|fields| {
+            fields
+                .values()
+                .any(|value| !value.is_null() && value.as_str() != Some(""))
+        });
+        let known = FIELDS
+            .iter()
+            .any(|field| login[*field].as_str().is_some_and(|v| !v.is_empty()));
+        if !well_formed || (holds_something && !known) {
             return CursorLogin::Other;
         }
     }
@@ -230,6 +242,8 @@ mod tests {
         let tokens = json!({"accessToken": "t", "refreshToken": "r"});
         let keyed = json!({"accessToken": "t", "apiKey": "k"});
         let empty = json!({"accessToken": ""});
+        // The real command's `--auth-token` login, beside its tokens.
+        let given = json!({"accessToken": "t", "refreshToken": "t", "givenTokenDigest": "d"});
         assert_eq!(cursor_login(ApiKey, NotPassed, None), CursorLogin::Absent);
         assert_eq!(
             cursor_login(ApiKey, NotPassed, Some(&empty)),
@@ -256,6 +270,14 @@ mod tests {
             cursor_login(Subscription, NotPassed, Some(&keyed)),
             CursorLogin::Other
         );
+        assert_eq!(
+            cursor_login(Subscription, NotPassed, Some(&given)),
+            CursorLogin::Declared
+        );
+        assert_eq!(
+            cursor_login(ApiKey, NotPassed, Some(&json!({"apiKey": null, "x": ""}))),
+            CursorLogin::Absent
+        );
         assert_eq!(cursor_login(Subscription, Passed, None), CursorLogin::Other);
         assert_eq!(
             cursor_login(Subscription, Passed, Some(&tokens)),
@@ -267,6 +289,10 @@ mod tests {
             json!([]),
             json!({"apiKey": 7}),
             json!({"accessToken": {"t": 1}}),
+            // A token login whose fields were renamed, or any login under
+            // names this reader does not know.
+            json!({"sessionToken": "t", "givenTokenDigest": "d"}),
+            json!({"expiresAt": 1}),
         ] {
             assert_eq!(
                 cursor_login(Subscription, NotPassed, Some(&malformed)),

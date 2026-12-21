@@ -2449,6 +2449,7 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         "POST http://localhost/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
         "POST http://localhost/ HTTP/1.1\r\nContent-Length: +1\r\n\r\n",
         "POST http://localhost/ HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nContent-Length: 1\r\nConnection: Content-Length\r\n\r\n",
     ] {
         assert!(
             through_proxy(port, bad.as_bytes()).starts_with(b"HTTP/1.1 400 "),

@@ -66,9 +66,10 @@ pub struct Unforwardable;
 /// its request line is not a token method, a target and `HTTP/1.0` or
 /// `HTTP/1.1`; a header line is not a token name, a colon and a value free
 /// of control characters; its `Content-Length`s disagree, are not numbers,
-/// or come with a `Transfer-Encoding`; a `CONNECT` names no valid
-/// `host:port`; or a plain
-/// request's target is not an absolute `http://` URL with a valid authority.
+/// or come with a `Transfer-Encoding`; its codings do not end in one
+/// `chunked`; its `Connection` names a framing header or `Host`; a
+/// `CONNECT` names no valid `host:port`; or a plain request's target is not
+/// an absolute `http://` URL with a valid authority.
 pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     if head.len() > MAX_HEAD {
         return Err(Unforwardable);
@@ -147,6 +148,15 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         .flat_map(|(_, value)| value.split(','))
         .map(str::trim)
         .collect();
+    // Dropping one of these would leave the relayed body, or the origin,
+    // framed differently from what was validated.
+    if nominated.iter().any(|name| {
+        ["Content-Length", "Transfer-Encoding", "Host"]
+            .iter()
+            .any(|kept| name.eq_ignore_ascii_case(kept))
+    }) {
+        return Err(Unforwardable);
+    }
     let mut rewritten = format!("{method} {path} {version}\r\n");
     for (name, value) in headers {
         let dropped = DROPPED_HEADERS
@@ -310,6 +320,7 @@ mod tests {
             b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: +1",
             b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, ",
             b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, gzip",
+            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nConnection: content-length",
             b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
             b"CONNECT [not-v6]:443 HTTP/1.1",
             b"CONNECT a]b:443 HTTP/1.1",

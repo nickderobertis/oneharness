@@ -2044,7 +2044,7 @@ fn run_inner(
                     result.exit_code = Some(1);
                     result.failure_kind = Some(signals::FailureKind::Billing);
                     result.failure_kind_source = Some("billing".to_string());
-                    result.error = Some("billing verification failed".to_string());
+                    result.error = Some(crate::domain::billing::prepared_billing_error(&result.harness));
                     result
                 }
             })));
@@ -2093,7 +2093,9 @@ fn run_inner(
             result.exit_code = Some(1);
             result.failure_kind = Some(signals::FailureKind::Billing);
             result.failure_kind_source = Some("billing".to_string());
-            result.error = Some("billing verification failed".to_string());
+            result.error = Some(crate::domain::billing::prepared_billing_error(
+                &result.harness,
+            ));
             plan.push(Plan::Ready(Box::new(result)));
         } else if let Some(identity) = sealed
             .is_none()
@@ -5635,7 +5637,11 @@ fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun
         result.status = Status::Nonzero;
         result.failure_kind = Some(signals::FailureKind::Billing);
         result.failure_kind_source = Some("billing".to_string());
-        result.error = Some("billing verification failed".to_string());
+        result.error = Some(format!(
+            "billing: harness `{}` ended because the transcript it left contradicts the \
+             credential its billing handshake reported",
+            result.harness
+        ));
     }
 }
 
@@ -6450,7 +6456,13 @@ fn executed_result(
         None => failure_detail
             .as_ref()
             .map(|detail| refusal_error(spec.id, detail))
-            .or(billing_error),
+            .or(billing_error.map(|error| {
+                if error == "billing" {
+                    crate::domain::billing::started_billing_error(spec.id, &capture.stdout)
+                } else {
+                    error
+                }
+            })),
     };
     RunResult {
         domain: None,
@@ -8248,14 +8260,23 @@ mod tests {
         let (status, kind, error) = classify(refusal, "", Some("billing"));
         assert_eq!(status, Status::Nonzero);
         assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
-        assert_ne!(error.as_deref(), Some("billing"));
+        assert!(
+            !error.as_deref().is_some_and(|e| e.starts_with("billing")),
+            "{error:?}"
+        );
         // Unsealed: no gate at all, the same refusal reads the same way.
         let (_, kind, _) = classify(refusal, "", None);
         assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
         // The gate unanswered with no refusal is still billing.
         let (_, kind, error) = classify("the harness ended", "", Some("billing"));
         assert_eq!(kind, Some(signals::FailureKind::Billing));
-        assert_eq!(error.as_deref(), Some("billing"));
+        assert_eq!(
+            error.as_deref(),
+            Some(
+                "billing: harness `claude-code` ended because it never answered the billing \
+                 handshake sent before the prompt, so no prompt was sent"
+            )
+        );
         // A gate that answered and then failed is billing, refusal or not.
         let (_, kind, _) = classify(refusal, &answered, Some("billing"));
         assert_eq!(kind, Some(signals::FailureKind::Billing));

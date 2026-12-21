@@ -658,6 +658,14 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     assert_eq!(ended["failure_kind"], "billing", "{output:?}");
     assert_eq!(ended["status"], "nonzero");
     assert!(ended["duration_ms"].as_u64().unwrap() < 10_000, "{ended}");
+    // The sealed report says why, naming the harness and what was found,
+    // and quotes nothing of the provider's answer.
+    let why = ended["error"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("`codex`") && why.contains("refused the domain's key"),
+        "{ended}"
+    );
+    assert!(!why.contains("sk-") && !why.contains("cf-ray"), "{ended}");
     let log = std::fs::read_to_string(&streamed).unwrap_or_default();
     assert!(!log.contains("COMPLETE"), "{log}");
     assert_eq!(world.execs(), 1);
@@ -698,6 +706,29 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
         .collect();
     let output = world.run(&passing, &[("MOCK_STDOUT", &benign)], &["--format", "json"]);
     assert_eq!(result(&output)["status"], "ok", "{output:?}");
+}
+
+#[test]
+fn a_transport_retry_naming_a_port_that_holds_401_is_no_billing_refusal() {
+    // Codex 0.179 retries a refused websocket upgrade with an `error` event
+    // naming the model server's URL (these lines are its own, from a real turn
+    // against a server without websockets). Its port is random: one holding the digits 401 once ended
+    // a sealed turn `billing` with no reason given.
+    let world = World::new("port401");
+    let passing = KeyCheck::answering(200, "{}");
+    for port in ["40123", "34015", "54017"] {
+        let retry = format!(
+            r#"{{"type":"error","message":"Reconnecting... 2/5 (unexpected status 404 Not Found: Unknown error, url: ws://127.0.0.1:{port}/v1/responses)"}}"#
+        );
+        let fallback = format!(
+            r#"{{"type":"item.completed","item":{{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport. unexpected status 404 Not Found: Unknown error, url: ws://127.0.0.1:{port}/v1/responses","severity":"warning"}}}}"#
+        );
+        let stream = format!("{retry}\n{fallback}\n{TURN}");
+        let output = world.run(&passing, &[("MOCK_STDOUT", &stream)], &["--format", "json"]);
+        let ran = result(&output);
+        assert_eq!(ran["status"], "ok", "port {port}: {ran}");
+        assert_eq!(ran["failure_kind"], Value::Null, "port {port}: {ran}");
+    }
 }
 
 #[test]

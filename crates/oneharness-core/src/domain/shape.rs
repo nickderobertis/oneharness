@@ -52,7 +52,13 @@ pub fn result(full: &RunResult) -> RunResult {
     shaped.command.clear();
     shaped.stdout.clear();
     shaped.stderr.clear();
-    shaped.error = None;
+    // A `billing` ending's `error` is authored by oneharness alone (the
+    // harness and what was found, never a credential or what was said), and
+    // is the only word a sealed caller gets of why its turn stopped.
+    shaped.error = full
+        .error
+        .clone()
+        .filter(|_| full.failure_kind == Some(super::signals::FailureKind::Billing));
     shaped.schema_error = None;
     shaped.structured = None;
     shaped.session_id = None;

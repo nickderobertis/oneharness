@@ -79,7 +79,21 @@ struct Model {
 
 impl Model {
     fn start() -> Model {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Model::serving(TcpListener::bind("127.0.0.1:0").unwrap())
+    }
+
+    /// [`Model::start`] on a port whose number holds the digits `401`: what
+    /// Codex's transport retries name in the `error` events a sealed turn's
+    /// billing check reads.
+    fn start_on_a_port_holding_401() -> Model {
+        let listener = (40100..=40199)
+            .chain((0..=9).map(|lead| 4010 + lead * 10_000))
+            .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+            .expect("no free local port holding 401");
+        Model::serving(listener)
+    }
+
+    fn serving(listener: TcpListener) -> Model {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(Vec::new()));
@@ -442,18 +456,23 @@ impl World {
         World::rooted(tag, |dir| dir.join("r"))
     }
 
+    /// [`World::new`], its scripted model served by `model`.
+    fn with_model(tag: &str, model: Model) -> World {
+        World::rooted_with(tag, |dir| dir.join("r"), model)
+    }
+
     /// [`World::new`], with the domain root `root` names under the world's
     /// directory (as the engine spells it: macOS resolves `/tmp`).
     fn rooted(tag: &str, root: impl FnOnce(&Path) -> PathBuf) -> World {
+        World::rooted_with(tag, root, Model::start())
+    }
+
+    fn rooted_with(tag: &str, root: impl FnOnce(&Path) -> PathBuf, model: Model) -> World {
         // Under `/tmp`: macOS's own temp directory is too deep for the
         // sandbox socket a live area's `tmp` holds.
         let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), tag).unwrap();
         let root = root(&std::fs::canonicalize(&*dir).unwrap());
-        let world = World {
-            dir,
-            model: Model::start(),
-            root,
-        };
+        let world = World { dir, model, root };
         for name in DOMAIN_SKILLS {
             let skill = world.path(&format!("skills/{name}"));
             std::fs::create_dir_all(&skill).unwrap();
@@ -1147,6 +1166,35 @@ cd "$h" && find . -name '*-canary.jsonl' | sort > "$OUT/canaries""#,
     assert!(
         carried.len() == 1 && carried[0].ends_with("/projects/-p/own-canary.jsonl"),
         "a fresh run carried other than its own variant's earlier store: {canaries}"
+    );
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_sealed_codex_turn_runs_when_its_models_port_holds_401() {
+    // The scripted model refuses Codex's websocket upgrade, so every turn
+    // first retries with an `error` event naming the model's URL. Its port
+    // holding the digits 401 is no refused key: the turn runs to its end.
+    let world = World::with_model("p401", Model::start_on_a_port_holding_401());
+    assert!(world.model.url.contains("401"), "{}", world.model.url);
+    world.model.script(&[]);
+    let output = world.in_area_of(
+        &world.config(),
+        r#""$OH" run --config "$CFG" --harness codex:api --prompt 'a plain turn' --format json --timeout 240 > "$OUT/report.json""#,
+    );
+    let written = std::fs::read_to_string(world.path("report.json")).unwrap_or_default();
+    let report: Value = serde_json::from_str(&written)
+        .unwrap_or_else(|_| panic!("no report: {output:?} {written}"));
+    assert!(output.status.success(), "{output:?} {report}");
+    assert_eq!(report["results"][0]["status"], "ok", "{report}");
+    assert_eq!(
+        report["results"][0]["failure_kind"],
+        Value::Null,
+        "{report}"
+    );
+    assert!(
+        world.model.seen().contains("a plain turn"),
+        "the prompt never reached the model"
     );
 }
 

@@ -102,8 +102,10 @@ Codex start, a run's or `domain exec --harness codex:<variant>`'s, and for
 every Codex entry of a chain before the first one starts; `--print-command`
 runs none of it. A run's Codex turn is read as its `--json` event stream, and a
 key revoked after the check is caught there: the first `error` or
-`turn.failed` event naming `401` or `invalid_api_key` stops the turn, which
-ends `billing`. A sealed Codex turn never leases the shared app-server, which
+`turn.failed` event naming the status `401` or `invalid_api_key` stops the
+turn, which ends `billing`. `401` counts only as a status of its own, never as
+digits of a port, address or identifier: Codex's transport retries name the
+model server's URL, and one at `127.0.0.1:40123` is no refused key. A sealed Codex turn never leases the shared app-server, which
 runs on the user's own home, and a per-run overlay (a grant or another
 domain's guard) links the sealed home, never the user's. The child also gets
 `OPENAI_API_KEY`, for a sealed command that calls the API itself. What the
@@ -158,7 +160,11 @@ one exception is the sandbox socket refusal below, which names the socket's
 path with its random parts masked),
 interrupt output, shared history/index/pointer, result text, failure summaries
 or accounts, report diagnostics, library/CLI errors, or export verdicts.
-`RunResult` carries `domain` and `text_chars`, with empty outward text.
+`RunResult` carries `domain` and `text_chars`, with empty outward text. The
+one `error` it keeps is a `billing` ending's, which oneharness writes itself:
+the harness, and what it found (the credential missing or not the declared
+kind before the start, a handshake never answered, a refused key), never a
+credential or anything the harness said.
 Shared history uses existing line kinds: a domain-labelled `run-started`
 without prompt, events with kind/index/timing/status/category/chars, and a run
 with counts, usage, cost and timing. Tool categories are shell, read, edit,

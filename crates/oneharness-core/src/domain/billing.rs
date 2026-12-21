@@ -143,8 +143,13 @@ pub(crate) fn claude_billing_answered(stdout: &str) -> bool {
 
 /// Whether one line of a Codex turn's stream says the provider refused its
 /// key: an `error` or `turn.failed` event (or the app-server's `error`
-/// notification) naming `401` or `invalid_api_key`. A key revoked after the
-/// pre-spawn check surfaces here first, while Codex is still retrying.
+/// notification) naming the status `401` or `invalid_api_key`. A key revoked
+/// after the pre-spawn check surfaces here first, while Codex is still
+/// retrying.
+///
+/// `401` counts only as a status of its own ([`names_status_401`]): the same
+/// events carry ports, request ids and ray ids, and a retry naming
+/// `ws://127.0.0.1:40123/...` is a refused transport, not a refused key.
 // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] The event shapes are those of a real `codex exec --json` turn on a refused key, which Codex publishes no schema for; that turn is checked in as crates/oneharness-e2e/tests/fixtures/codex-invalid-key.stdout.jsonl, which the domain_codex journey replays through the real runner.
 pub(crate) fn codex_event_rejects_key(event: &Value) -> bool {
     let failure = match (event["type"].as_str(), event["method"].as_str()) {
@@ -154,7 +159,58 @@ pub(crate) fn codex_event_rejects_key(event: &Value) -> bool {
         _ => return false,
     };
     let text = failure.to_string();
-    text.contains("401") || text.contains("invalid_api_key")
+    names_status_401(&text) || text.contains("invalid_api_key")
+}
+
+/// Whether `text` holds `401` as a token of its own: not part of a longer
+/// number or identifier (`40123`, `req_a401b`), and not a port, address or
+/// path component (`:401`, `.401`, `/401`).
+fn names_status_401(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let joins = |byte: u8| byte.is_ascii_alphanumeric() || b"_-.:/".contains(&byte);
+    text.match_indices("401").any(|(at, _)| {
+        let before = at.checked_sub(1).map(|i| bytes[i]);
+        let after = bytes.get(at + 3).copied();
+        !before.is_some_and(joins) && !after.is_some_and(joins)
+    })
+}
+
+/// The `error` a run that ends `billing` after its harness started carries:
+/// which harness, and what in its own output ended it, from `stdout` alone.
+/// Authored here, never quoted from the harness, so it holds no credential and
+/// no content and may stand in a sealed run's outward report.
+#[must_use]
+pub(crate) fn started_billing_error(harness: &str, stdout: &str) -> String {
+    let found = if harness == "codex" {
+        let rejected = stdout.lines().any(|line| {
+            serde_json::from_str::<Value>(line).is_ok_and(|event| codex_event_rejects_key(&event))
+        });
+        if rejected {
+            "its provider refused the domain's key (a stream event stating 401 or \
+             invalid_api_key); the turn was stopped there"
+        } else {
+            "its turn could not be held to the domain's billing"
+        }
+    } else if harness == "claude-code" && !claude_billing_answered(stdout) {
+        "it never answered the billing handshake sent before the prompt, so no prompt was sent"
+    } else if harness == "claude-code" {
+        "its billing handshake or a later event reported an account or route the domain does \
+         not allow"
+    } else {
+        "its turn could not be held to the domain's billing"
+    };
+    format!("billing: harness `{harness}` ended because {found}")
+}
+
+/// The `error` a run that ends `billing` before its harness starts carries:
+/// which harness, and that its credential could not be proven to be the one
+/// the domain declares.
+#[must_use]
+pub(crate) fn prepared_billing_error(harness: &str) -> String {
+    format!(
+        "billing: harness `{harness}` was not run: the credential its domain declares is missing, \
+         is not the declared kind, or was refused by its check; no prompt was sent"
+    )
 }
 
 /// Which login a sealed Cursor run would bill, settled before any prompt
@@ -366,5 +422,37 @@ mod tests {
         assert!(!codex_event_rejects_key(
             &json!({"type": "item.completed", "item": {"type": "error", "message": "401"}})
         ));
+    }
+
+    #[test]
+    fn a_retry_whose_port_or_ids_hold_401_does_not_reject_the_key() {
+        for port in ["40123", "34015", "54017", "401"] {
+            let retry = json!({"type": "error", "message": format!(
+                "Reconnecting... 1/5 (unexpected status 404 Not Found: , url: ws://127.0.0.1:{port}/v1/responses, request id: req_a401b)"
+            )});
+            assert!(!codex_event_rejects_key(&retry), "{retry}");
+        }
+        assert!(codex_event_rejects_key(&json!({"type": "error", "message":
+            "Reconnecting... 1/5 (unexpected status 401 Unauthorized, url: ws://127.0.0.1:40123/v1/responses)"})));
+        assert!(codex_event_rejects_key(
+            &json!({"type": "error", "message": "auth error: 401,"})
+        ));
+    }
+
+    #[test]
+    fn a_billing_error_names_the_harness_and_what_was_found() {
+        let rejected = r#"{"type":"error","message":"unexpected status 401 Unauthorized: sk-***"}"#;
+        let error = started_billing_error("codex", rejected);
+        assert!(
+            error.contains("`codex`") && error.contains("refused the domain's key"),
+            "{error}"
+        );
+        assert!(!error.contains("sk-"), "{error}");
+        assert!(started_billing_error("claude-code", "").contains("never answered"));
+        let answered = format!(
+            r#"{{"type":"control_response","response":{{"request_id":"{CLAUDE_BILLING_REQUEST_ID}"}}}}"#
+        );
+        assert!(started_billing_error("claude-code", &answered).contains("account or route"));
+        assert!(prepared_billing_error("codex").contains("`codex` was not run"));
     }
 }

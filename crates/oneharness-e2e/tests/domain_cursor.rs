@@ -280,10 +280,14 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
         ("not json", stored_login("not-json"), vec![]),
         ("not an object", stored_login(r#""a-token""#), vec![]),
         ("mistyped field", stored_login(r#"{"apiKey":7}"#), vec![]),
+        // Git Bash's `ln -s` copies unless `MSYS` asks for a native link, and
+        // a copy is an ordinary valid login; `nativestrict` fails rather than
+        // copy (Windows runners hold the symbolic-link privilege), and `-L`
+        // refuses the case unless a real link stands there.
         (
             "a link",
             format!(
-                "{} cd \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor\" && mv auth.json target.json && ln -s target.json auth.json && cd - >/dev/null &&",
+                "{} cd \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor\" && mv auth.json target.json && MSYS=winsymlinks:nativestrict ln -s target.json auth.json && {{ [ -L auth.json ] || {{ echo 'auth.json is not a link' >&2; exit 97; }}; }} && cd - >/dev/null &&",
                 stored_login(r#"{"accessToken":"t","refreshToken":"r"}"#)
             ),
             vec![],

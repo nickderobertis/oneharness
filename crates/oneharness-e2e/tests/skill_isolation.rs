@@ -1165,7 +1165,8 @@ fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell
     world.in_area(&format!(
         r#"{mcp} && "$OH" run --config "$CFG" --harness codex:api --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
 cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log"
-find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
+find "$_ONEHARNESS_DOMAIN_LIVE/.codex" -name '*.rules' > "$OUT/rules-files"
+test -n "$(find "$_ONEHARNESS_DOMAIN_LIVE/.codex" -name config.toml)" || echo 'no Codex home under .codex' >> "$OUT/rules-files""#
     ));
     let report: Value =
         serde_json::from_str(&std::fs::read_to_string(world.path("report.json")).unwrap()).unwrap();

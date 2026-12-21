@@ -2,7 +2,9 @@
 //! `CONNECT host:port` tunnel, or a plain HTTP request naming its whole URL,
 //! whose head is rewritten for the origin server. Pure: no socket is touched
 //! here, and nothing is filtered by host — every host and port is forwarded.
-//! What is refused is a head that is not well-formed HTTP/1.x.
+//! What is refused is a head that is not well-formed HTTP/1.x, or that a
+//! forwarding proxy may not pass on as it stands (RFC 9112 §§3, 5, 6 and
+//! RFC 9110 §7.6).
 
 use std::num::NonZeroU16;
 
@@ -40,8 +42,9 @@ pub enum Forward {
     Tunnel(Origin),
     /// A plain HTTP request, whose rewritten `head` (origin-form request line,
     /// [`DROPPED_HEADERS`] and every header `Connection` names left out,
-    /// `Connection: close` added) is sent before the rest of the client's
-    /// bytes.
+    /// `Host` taken from the target's authority, a TRACE or OPTIONS
+    /// request's `Max-Forwards` lowered by one, `Connection: close` added) is
+    /// sent before the rest of the client's bytes.
     Request { origin: Origin, head: Vec<u8> },
 }
 
@@ -63,13 +66,18 @@ pub struct Unforwardable;
 ///
 /// # Errors
 /// [`Unforwardable`] when the head is longer than [`MAX_HEAD`] or not UTF-8;
-/// its request line is not a token method, a target and `HTTP/1.0` or
-/// `HTTP/1.1`; a header line is not a token name, a colon and a value free
-/// of control characters; its `Content-Length`s disagree, are not numbers,
-/// or come with a `Transfer-Encoding`; its codings do not end in one
-/// `chunked`; its `Connection` names a framing header or `Host`; a
-/// `CONNECT` names no valid `host:port`; or a plain request's target is not
-/// an absolute `http://` URL with a valid authority.
+/// its request line is not a token method, a target of visible ASCII
+/// without a `#` fragment, and `HTTP/1.0` or `HTTP/1.1`; a header line is
+/// not a token name, a colon and a value free of control characters; it
+/// carries more than one `Host`, or one that is not a valid authority; it
+/// is a plain HTTP/1.1 request without a `Host`; its `Content-Length`s
+/// disagree, are not numbers, or come with a `Transfer-Encoding`; it is an
+/// HTTP/1.0 request with a `Transfer-Encoding`; its codings do not end in
+/// one `chunked`; its `Connection` names something that is not a token, a
+/// framing header or `Host`; a TRACE or OPTIONS request's `Max-Forwards` is
+/// not one number, or is zero; a `CONNECT` names no valid `host:port`; or a
+/// plain request's target is not an absolute `http://` URL with a valid
+/// authority.
 pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     if head.len() > MAX_HEAD {
         return Err(Unforwardable);
@@ -85,7 +93,9 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     if !is_token(method)
         || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
         || target.is_empty()
-        || target.chars().any(|c| c.is_control())
+        // RFC 9112 §3.2: a request target is visible ASCII, and a fragment
+        // (RFC 3986 §3.5) is never part of one.
+        || !target.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
     {
         return Err(Unforwardable);
     }
@@ -105,6 +115,21 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
             .map(|(_, value)| value.trim())
             .collect::<Vec<_>>()
     };
+    // RFC 9112 §3.2: one `Host` at most, an authority; an HTTP/1.1 request
+    // must carry one. A `CONNECT` without one is still placed, by its target
+    // alone, which is all a tunnel reads: Python's `http.client` before 3.12
+    // sends its tunnel request with no `Host`, and a script an agent writes
+    // must reach HTTPS through it.
+    let hosts = framing("Host");
+    let connect = method.eq_ignore_ascii_case("CONNECT");
+    if hosts.len() > 1
+        || hosts
+            .iter()
+            .any(|host| authority(host, NonZeroU16::new(80)).is_err())
+        || (hosts.is_empty() && version == "HTTP/1.1" && !connect)
+    {
+        return Err(Unforwardable);
+    }
     let lengths = framing("Content-Length");
     let codings: Vec<&str> = framing("Transfer-Encoding")
         .into_iter()
@@ -122,11 +147,14 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         .iter()
         .any(|length| *length != lengths[0] || !digits(length))
         || (!lengths.is_empty() && !codings.is_empty())
+        // RFC 9112 §6.1: an HTTP/1.0 message's `Transfer-Encoding` leaves
+        // its framing faulty.
+        || (version == "HTTP/1.0" && !codings.is_empty())
         || !codings_valid
     {
         return Err(Unforwardable);
     }
-    if method.eq_ignore_ascii_case("CONNECT") {
+    if connect {
         return Ok(Forward::Tunnel(authority(target, None)?));
     }
     let rest = target
@@ -135,7 +163,8 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         .map(|_| &target[7..])
         .ok_or(Unforwardable)?;
     let at = rest.find(['/', '?']).unwrap_or(rest.len());
-    let origin = authority(&rest[..at], NonZeroU16::new(80))?;
+    let named = &rest[..at];
+    let origin = authority(named, NonZeroU16::new(80))?;
     let path = match &rest[at..] {
         "" => "/".to_string(),
         query if query.starts_with('?') => format!("/{query}"),
@@ -147,7 +176,25 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         .filter(|(name, _)| name.eq_ignore_ascii_case("Connection"))
         .flat_map(|(_, value)| value.split(','))
         .map(str::trim)
+        // RFC 9110 §5.6.1.2: an empty list element is accepted and ignored.
+        .filter(|option| !option.is_empty())
         .collect();
+    // RFC 9110 §7.6.1: every connection option is a token.
+    if !nominated.iter().all(|option| is_token(option)) {
+        return Err(Unforwardable);
+    }
+    // RFC 9110 §7.6.2: a TRACE or OPTIONS request is forwarded with its
+    // `Max-Forwards` lowered by one, and never once it reaches zero.
+    let hops = matches!(method, "TRACE" | "OPTIONS");
+    let max_forwards = match framing("Max-Forwards").as_slice() {
+        _ if !hops => None,
+        [] => None,
+        [value] if digits(value) => match value.parse::<u64>() {
+            Ok(left @ 1..) => Some(left - 1),
+            _ => return Err(Unforwardable),
+        },
+        _ => return Err(Unforwardable),
+    };
     // Dropping one of these would leave the relayed body, or the origin,
     // framed differently from what was validated.
     if nominated.iter().any(|name| {
@@ -157,13 +204,18 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     }) {
         return Err(Unforwardable);
     }
-    let mut rewritten = format!("{method} {path} {version}\r\n");
+    // RFC 9112 §3.2.2: the origin is told the target's authority, whatever
+    // `Host` the client sent.
+    let mut rewritten = format!("{method} {path} {version}\r\nHost: {named}\r\n");
     for (name, value) in headers {
         let dropped = DROPPED_HEADERS
             .iter()
+            .chain(&["Host"])
             .chain(&nominated)
             .any(|hop| name.eq_ignore_ascii_case(hop));
-        if !dropped {
+        if let (Some(left), true) = (max_forwards, name.eq_ignore_ascii_case("Max-Forwards")) {
+            rewritten.push_str(&format!("{name}: {left}\r\n"));
+        } else if !dropped {
             rewritten.push_str(&format!("{name}:{value}\r\n"));
         }
     }
@@ -178,12 +230,15 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
 /// names: the ones addressed to the proxy hop. `Transfer-Encoding` is kept,
 /// since the body is relayed as the client framed it. A forwarded request
 /// carries `Connection: close` instead, so each client connection serves one
-/// request to one origin.
-const DROPPED_HEADERS: [&str; 4] = [
+/// request to one origin; with no `Connection: upgrade` beside it, an
+/// `Upgrade` or `TE` would be addressed to no one (RFC 9110 §7.6.1).
+const DROPPED_HEADERS: [&str; 6] = [
     "Connection",
     "Keep-Alive",
     "Proxy-Connection",
     "Proxy-Authorization",
+    "TE",
+    "Upgrade",
 ];
 
 /// An HTTP token (RFC 9110 §5.6.2): a method or a header name.
@@ -267,7 +322,7 @@ mod tests {
     #[test]
     fn a_plain_request_is_rewritten_to_origin_form_without_hop_headers() {
         let request = forward(&head(
-            "POST http://remote.test:8080/a/b?c=d HTTP/1.1\nHost: remote.test:8080\nProxy-Connection: keep-alive\nconnection: keep-alive, X-Hop\nX-Hop: 1\nProxy-Authorization: Basic x\nContent-Length: 2",
+            "POST http://remote.test:8080/a/b?c=d HTTP/1.1\nHost: elsewhere.test\nProxy-Connection: keep-alive\nconnection: keep-alive, , X-Hop\nX-Hop: 1\nProxy-Authorization: Basic x\nTE: trailers\nUpgrade: websocket\nContent-Length: 2",
         ))
         .unwrap();
         assert_eq!(origin(&request), ("remote.test", 8080));
@@ -278,16 +333,49 @@ mod tests {
             String::from_utf8(head).unwrap(),
             "POST /a/b?c=d HTTP/1.1\r\nHost: remote.test:8080\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
         );
-        assert!(
-            forward(b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: gzip, chunked")
-                .is_ok()
-        );
+        assert!(forward(
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked"
+        )
+        .is_ok());
         let request = forward(b"GET http://[::1]?q HTTP/1.0").unwrap();
         assert_eq!(origin(&request), ("::1", 80));
         let Forward::Request { head, .. } = request else {
             panic!("not a request");
         };
-        assert!(head.starts_with(b"GET /?q HTTP/1.0\r\n"));
+        assert_eq!(
+            head,
+            b"GET /?q HTTP/1.0\r\nHost: [::1]\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn a_trace_or_options_request_is_forwarded_one_hop_fewer() {
+        let rewritten = |text: &str| match forward(text.as_bytes()).unwrap() {
+            Forward::Request { head, .. } => String::from_utf8(head).unwrap(),
+            Forward::Tunnel(_) => panic!("not a request"),
+        };
+        assert_eq!(
+            rewritten("OPTIONS http://remote.test/ HTTP/1.1\r\nHost: x\r\nMax-Forwards: 3"),
+            "OPTIONS / HTTP/1.1\r\nHost: remote.test\r\nMax-Forwards: 2\r\nConnection: close\r\n\r\n"
+        );
+        // Another method's `Max-Forwards` means nothing to a proxy, and is
+        // passed on as sent.
+        assert_eq!(
+            rewritten("GET http://remote.test/ HTTP/1.1\r\nHost: x\r\nMax-Forwards: 0"),
+            "GET / HTTP/1.1\r\nHost: remote.test\r\nMax-Forwards: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn a_connect_needs_no_host_but_refuses_a_bad_or_second_one() {
+        assert!(forward(b"CONNECT remote.test:443 HTTP/1.1").is_ok());
+        assert!(forward(b"CONNECT remote.test:443 HTTP/1.1\r\nHost: remote.test:443").is_ok());
+        for bad in [
+            &b"CONNECT remote.test:443 HTTP/1.1\r\nHost: a\r\nHost: a"[..],
+            b"CONNECT remote.test:443 HTTP/1.1\r\nHost: user@a",
+        ] {
+            assert_eq!(forward(bad), Err(Unforwardable), "{bad:?}");
+        }
     }
 
     #[test]
@@ -297,37 +385,57 @@ mod tests {
             "a".repeat(MAX_HEAD)
         );
         for bad in [
-            &b"GET /relative HTTP/1.1"[..],
-            b"GET https://remote.test/ HTTP/1.1",
+            &b"GET /relative HTTP/1.1\r\nHost: a"[..],
+            b"GET https://remote.test/ HTTP/1.1\r\nHost: a",
             b"CONNECT remote.test HTTP/1.1",
             b"CONNECT remote.test:0 HTTP/1.1",
             b"CONNECT remote.test:99999 HTTP/1.1",
             b"CONNECT user@remote.test:443 HTTP/1.1",
             b"CONNECT [::1 HTTP/1.1",
             b"CONNECT [::1]junk HTTP/1.1",
-            b"GET http://[::1]junk/ HTTP/1.1",
-            b"GET http://:80/ HTTP/1.1",
-            b"GET http://remote.test/ HTTP/1.1 extra",
+            b"GET http://[::1]junk/ HTTP/1.1\r\nHost: a",
+            b"GET http://:80/ HTTP/1.1\r\nHost: a",
+            b"GET http://remote.test/ HTTP/1.1 extra\r\nHost: a",
             b"GET http://remote.test/ SPDY/3",
             b"GET http://remote.test/ HTTP/2.0",
-            b"G(T http://remote.test/ HTTP/1.1",
-            b" http://remote.test/ HTTP/1.1",
-            b"GET http://remote.test/ HTTP/1.1\r\nno colon",
-            b"GET http://remote.test/ HTTP/1.1\r\nBad Name: x",
-            b"GET http://remote.test/ HTTP/1.1\r\nX: a\x01b",
-            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2",
-            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: -1",
-            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: +1",
-            b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, ",
-            b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, gzip",
-            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nConnection: content-length",
-            b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
+            b"G(T http://remote.test/ HTTP/1.1\r\nHost: a",
+            b" http://remote.test/ HTTP/1.1\r\nHost: a",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a\r\nno colon",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a\r\nBad Name: x",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a\r\nX: a\x01b",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 2",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nContent-Length: -1",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nContent-Length: +1",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked, ",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked, gzip",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nConnection: content-length",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
             b"CONNECT [not-v6]:443 HTTP/1.1",
             b"CONNECT a]b:443 HTTP/1.1",
             b"CONNECT ::1:443 HTTP/1.1",
-            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked",
+            b"POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked",
             b"\xff",
             long.as_bytes(),
+            // RFC 9112 §3.2: one `Host`, an authority, required in HTTP/1.1.
+            b"GET http://remote.test/ HTTP/1.1",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a\r\nhost: a",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a b",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a:0",
+            // RFC 9112 §3.2: no fragment, nothing but visible ASCII.
+            b"GET http://remote.test/a#b HTTP/1.1\r\nHost: a",
+            b"GET http://remote.test/\x7f HTTP/1.1\r\nHost: a",
+            "GET http://remote.test/\u{e9} HTTP/1.1\r\nHost: a".as_bytes(),
+            // RFC 9112 §6.1: HTTP/1.0 framing by `Transfer-Encoding`.
+            b"POST http://remote.test/ HTTP/1.0\r\nTransfer-Encoding: chunked",
+            // RFC 9110 §7.6.1: connection options are tokens.
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a\r\nConnection: bad name",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a\r\nConnection: Host",
+            // RFC 9110 §7.6.2: a TRACE or OPTIONS hop count left at zero, or
+            // not one number.
+            b"TRACE http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: 0",
+            b"OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: x",
+            b"OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: 1\r\nMax-Forwards: 1",
+            b"OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: 99999999999999999999",
         ] {
             assert_eq!(forward(bad), Err(Unforwardable), "{bad:?}");
         }

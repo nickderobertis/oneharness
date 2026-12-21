@@ -105,16 +105,23 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
             .collect::<Vec<_>>()
     };
     let lengths = framing("Content-Length");
-    let codings = framing("Transfer-Encoding");
+    let codings: Vec<&str> = framing("Transfer-Encoding")
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .collect();
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    // A request's codings end in exactly one `chunked` (RFC 9112 §6.3).
+    let chunked = |coding: &str| coding.eq_ignore_ascii_case("chunked");
+    let codings_valid = codings.is_empty()
+        || (codings.iter().all(|coding| is_token(coding))
+            && codings.last().is_some_and(|coding| chunked(coding))
+            && codings.iter().filter(|coding| chunked(coding)).count() == 1);
     if lengths
         .iter()
         .any(|length| *length != lengths[0] || !digits(length))
         || (!lengths.is_empty() && !codings.is_empty())
-        || codings
-            .iter()
-            .flat_map(|value| value.split(','))
-            .any(|coding| !is_token(coding.trim()))
+        || !codings_valid
     {
         return Err(Unforwardable);
     }
@@ -261,6 +268,10 @@ mod tests {
             String::from_utf8(head).unwrap(),
             "POST /a/b?c=d HTTP/1.1\r\nHost: remote.test:8080\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
         );
+        assert!(
+            forward(b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: gzip, chunked")
+                .is_ok()
+        );
         let request = forward(b"GET http://[::1]?q HTTP/1.0").unwrap();
         assert_eq!(origin(&request), ("::1", 80));
         let Forward::Request { head, .. } = request else {
@@ -298,6 +309,8 @@ mod tests {
             b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: -1",
             b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: +1",
             b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, ",
+            b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, gzip",
+            b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
             b"CONNECT [not-v6]:443 HTTP/1.1",
             b"CONNECT a]b:443 HTTP/1.1",
             b"CONNECT ::1:443 HTTP/1.1",

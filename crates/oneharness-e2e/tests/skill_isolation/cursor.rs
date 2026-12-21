@@ -11,6 +11,8 @@
 //! a controlled sealed chain passes over Cursor while an interrupt still
 //! reaches Codex.
 
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] A submodule of `skill_isolation.rs`, whose file-level reason holds here too: every journey is `#[ignore]`d out of the offline `test`, and only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
+
 use super::network::Server;
 use super::World;
 use serde_json::{json, Value};
@@ -152,12 +154,25 @@ impl Service {
     }
 }
 
+/// The longest body the scripted service reads: Cursor's requests are a few
+/// kilobytes, so anything longer is malformed.
+const MAX_BODY: usize = 1 << 24;
+
+fn malformed(what: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string())
+}
+
+/// A request's body, by its length or its chunks. A length or chunk size
+/// that does not parse, or passes [`MAX_BODY`], ends the connection.
 fn read_body(
     reader: &mut BufReader<TcpStream>,
     length: usize,
     chunked: bool,
 ) -> std::io::Result<Vec<u8>> {
     if !chunked {
+        if length > MAX_BODY {
+            return Err(malformed("content-length past the bound"));
+        }
         let mut body = vec![0; length];
         reader.read_exact(&mut body)?;
         return Ok(body);
@@ -166,7 +181,12 @@ fn read_body(
     loop {
         let mut size = String::new();
         reader.read_line(&mut size)?;
-        let size = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+        // A chunk size may carry extensions after `;`.
+        let size = size.trim().split(';').next().unwrap_or("");
+        let size = usize::from_str_radix(size, 16).map_err(|_| malformed("chunk size"))?;
+        if body.len() + size > MAX_BODY {
+            return Err(malformed("chunked body past the bound"));
+        }
         if size == 0 {
             let mut end = String::new();
             reader.read_line(&mut end)?;
@@ -204,7 +224,10 @@ fn serve(
                 break;
             }
             if let Some(value) = header.strip_prefix("content-length:") {
-                length = value.trim().parse().unwrap_or(0);
+                length = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| malformed("content-length"))?;
             }
             chunked |= header.starts_with("transfer-encoding:") && header.contains("chunked");
             if let Some(value) = header.strip_prefix("content-type:") {

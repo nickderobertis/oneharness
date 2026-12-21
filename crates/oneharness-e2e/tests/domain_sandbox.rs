@@ -1513,6 +1513,89 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
     }
 }
 
+/// A `domain exec --harness` session of an open domain: Codex's home opens
+/// its network and nothing else, Claude Code's settings stay the closed ones,
+/// and a `harness_billing` entry decides which variant the session may take.
+#[test]
+fn an_open_domains_exec_session_opens_codex_alone_and_harness_billing_decides_its_variant() {
+    let world = World::new("exec-open");
+    let open = std::fs::read_to_string(world.config()).unwrap().replacen(
+        "billing = \"api-key\"\nskills",
+        "billing = \"api-key\"\nnetwork = \"open\"\nskills",
+        1,
+    );
+    assert!(open.contains("network = \"open\""), "{open}");
+    std::fs::write(world.config(), &open).unwrap();
+    world.initialize();
+    let (oh, mock) = (binary("oneharness"), binary("oneharness-mock-harness"));
+    let exec = |harness: &str| {
+        let _ = std::fs::remove_file(world.record());
+        world.in_area(
+            &[
+                oh.to_str().unwrap(),
+                "domain",
+                "exec",
+                "phi",
+                "--config",
+                world.config().to_str().unwrap(),
+                "--harness",
+                harness,
+                "--",
+                mock.to_str().unwrap(),
+                "session",
+            ],
+            &[],
+        )
+    };
+    let output = exec("codex:api-key");
+    assert!(output.status.success(), "{output:?}");
+    let records = world.records();
+    let config: toml::Table = records[0]["config"]["config.toml"]["file"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let write = config["sandbox_workspace_write"].as_table().unwrap();
+    assert_eq!(write["network_access"].as_bool(), Some(true), "{config}");
+    assert_eq!(write["exclude_slash_tmp"].as_bool(), Some(true), "{config}");
+    assert_eq!(config["web_search"].as_str(), Some("disabled"), "{config}");
+    let output = exec("claude-code:api-key");
+    assert!(output.status.success(), "{output:?}");
+    let records = world.records();
+    let settings: Value = serde_json::from_str(
+        records[0]["config"]["settings.json"]["file"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        settings["sandbox"]["network"],
+        claude_sandbox(&area_of(&records[0]))["sandbox"]["network"],
+        "{settings}"
+    );
+
+    // Naming Claude Code a subscription leaves its API-key variant uncleared
+    // for the session; Codex, not named, keeps the domain's billing.
+    std::fs::write(
+        world.config(),
+        open.replacen(
+            "billing = \"api-key\"\nnetwork",
+            "billing = \"api-key\"\nharness_billing = { claude-code = \"subscription\" }\nnetwork",
+            1,
+        ),
+    )
+    .unwrap();
+    let output = exec("claude-code:api-key");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("clears on its billing"),
+        "{output:?}"
+    );
+    assert!(world.records().is_empty());
+    assert!(exec("codex:api-key").status.success());
+    assert_eq!(world.live_areas(), 0);
+}
+
 /// A domain root so deep that Claude Code's sandbox could not bind its
 /// socket under the live area's `tmp` refuses a sealed Claude Code turn
 /// before anything spawns, naming the socket's path, its length and the

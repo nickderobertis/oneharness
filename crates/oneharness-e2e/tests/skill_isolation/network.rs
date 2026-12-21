@@ -6,6 +6,8 @@
 //! key, neither server is reached, whatever a flag, the environment or a
 //! project settings file asks.
 
+// llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] A submodule of `skill_isolation.rs`, whose file-level reason holds here too: every journey is `#[ignore]`d out of the offline `test`, and only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
+
 use super::{Listener, World};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,7 +18,10 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 /// A local HTTP server that records every request it is sent (method, path
-/// and body, one per line) and answers each with `served-<path>`.
+/// and body, one per line) and answers each with `served-<path>`. A request
+/// whose length is malformed, too long or not all sent is still recorded,
+/// with `<malformed>` or `<truncated>` for its body: any connection reaching
+/// it counts, so a closed domain's journey never misses one.
 pub(super) struct Server {
     pub(super) port: u16,
     seen: Arc<Mutex<Vec<String>>>,
@@ -37,7 +42,7 @@ impl Server {
                     if reader.read_line(&mut line).is_err() {
                         return;
                     }
-                    let mut length = 0;
+                    let mut length = Some(0);
                     loop {
                         let mut header = String::new();
                         if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -48,11 +53,23 @@ impl Server {
                             break;
                         }
                         if let Some(value) = header.strip_prefix("content-length:") {
-                            length = value.trim().parse().unwrap_or(0);
+                            length = value
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                                .filter(|length| *length <= MAX_BODY);
                         }
                     }
-                    let mut body = vec![0; length];
-                    let _ = reader.read_exact(&mut body);
+                    let body = match length {
+                        None => "<malformed>".to_string(),
+                        Some(length) => {
+                            let mut body = vec![0; length];
+                            match reader.read_exact(&mut body) {
+                                Ok(()) => String::from_utf8_lossy(&body).into_owned(),
+                                Err(_) => "<truncated>".to_string(),
+                            }
+                        }
+                    };
                     let mut parts = line.split_whitespace();
                     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
                     // A request through a proxy names its whole URL.
@@ -61,10 +78,10 @@ impl Server {
                         .and_then(|(_, rest)| rest.find('/').map(|at| &rest[at..]))
                         .unwrap_or(target)
                         .to_string();
-                    recorded.lock().unwrap().push(format!(
-                        "{method} {path} {}",
-                        String::from_utf8_lossy(&body)
-                    ));
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(format!("{method} {path} {body}"));
                     let answer = format!("served-{}", path.trim_start_matches('/'));
                     let mut stream = stream;
                     let _ = write!(
@@ -86,6 +103,10 @@ impl Server {
         format!("http://127.0.0.1:{}/{path}", self.port)
     }
 }
+
+/// The longest request body a journey's server reads: the probes send a few
+/// bytes, so anything longer is malformed.
+const MAX_BODY: usize = 1 << 20;
 
 /// The executables the network journeys grant, by absolute path.
 const GRANTED: [&str; 4] = [

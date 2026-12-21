@@ -409,7 +409,9 @@ fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone(
         "{report}"
     );
 
-    // A run of it is held to a subscription: an API-key credential ends it
+    // A run of it is held to a subscription, before and after its turn: an
+    // API-key credential at its handshake, or a request its transcript routed
+    // on the key (which the domain's own `api-key` would accept), ends it
     // `billing`; a subscription's runs.
     std::fs::write(scratch.join("key"), [7u8; 32]).unwrap();
     #[cfg(unix)]
@@ -419,12 +421,16 @@ fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone(
             .unwrap();
     }
     let shared = scratch.join("shared");
-    for (account, ends) in [
+    let key_route = r#"{"type":"api-request-route","credential":"key"}"#;
+    let subscription_route = r#"{"type":"api-request-route","credential":"subscription"}"#;
+    for (account, transcript, ends) in [
         (
             r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
+            subscription_route,
             "billing",
         ),
-        (r#"{"apiProvider":"firstParty"}"#, "ok"),
+        (r#"{"apiProvider":"firstParty"}"#, key_route, "billing"),
+        (r#"{"apiProvider":"firstParty"}"#, subscription_route, "ok"),
     ] {
         let output = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)])
             .args(["run", "--config"])
@@ -444,16 +450,20 @@ fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone(
             .env_remove("ONEHARNESS_ALL")
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_BILLING_ACCOUNT", account)
+            .env("MOCK_BILLING_TRANSCRIPT", transcript)
             .env(
                 "MOCK_STDOUT",
                 r#"{"type":"result","result":"synthetic-reply"}"#,
             )
             .output()
             .unwrap();
-        let report: Value =
-            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{ends}: {output:?}"));
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{transcript}: {output:?}"));
         let result = &report["results"][0];
-        assert_eq!(result["harness_id"], "claude-code:s2", "{ends}: {report}");
+        assert_eq!(
+            result["harness_id"], "claude-code:s2",
+            "{transcript}: {report}"
+        );
         if ends == "ok" {
             assert_eq!(result["status"], "ok", "{report}");
         } else {

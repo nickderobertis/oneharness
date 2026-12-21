@@ -114,6 +114,7 @@ impl Exec {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This is the local scripted stand-in for Cursor's paid service, which the real `cursor-agent` is pointed at by its endpoint setting: no login may be used and every request must stay on this host, so only that service is replaced; the real `cursor-agent`, the built `oneharness` and every file and server the agent reaches are real.
 /// A local stand-in for Cursor's service: it records every request (its
 /// path), exchanges any key for tokens, offers one synthetic model, and
 /// answers a turn with its scripted execs, then `reply` as text.
@@ -347,6 +348,7 @@ fn serve(
         }
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// A JWT-shaped token for a synthetic account, expiring far in the future.
 fn synthetic_token() -> String {
@@ -452,6 +454,7 @@ struct Outcome {
 #[ignore = "drives the real cursor-agent; run by the skill-isolation target"]
 fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
     let world = World::new("cursor-g");
+    // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("person"));
     let mut outcomes = Vec::new();
@@ -791,6 +794,7 @@ const AREA_LOGIN: &str = r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-su
 #[ignore = "drives the real cursor-agent and Claude Code; run by the skill-isolation target"]
 fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receives_nothing() {
     let world = World::new("cursor-p");
+    // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("home"));
     for (switched_on, source) in [
@@ -842,6 +846,7 @@ fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receive
 #[ignore = "drives the real cursor-agent; run by the skill-isolation target"]
 fn a_controlled_chain_outside_any_domain_runs_the_real_cursor_without_turn_control() {
     let world = World::new("cursor-c");
+    // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("person"));
     let (home, xdg, config) = (
@@ -941,6 +946,7 @@ env = {{ CURSOR_API_KEY = "synthetic-cursor-key", HOME = '{home}', XDG_CONFIG_HO
 #[ignore = "drives the real cursor-agent and Codex; run by the skill-isolation target"]
 fn a_controlled_sealed_chain_passes_over_cursor_and_an_interrupt_reaches_codex() {
     let world = World::new("cursor-i");
+    // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let config = cursor_config(
         &world,

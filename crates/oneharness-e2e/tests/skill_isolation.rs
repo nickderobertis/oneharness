@@ -135,6 +135,7 @@ impl Model {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This is the local scripted model server the module doc describes: only the paid model API is doubled, since no credential may be used and every request must stay on this host; the real Claude Code and Codex CLIs and the built `oneharness` run unreplaced.
 fn serve(
     stream: TcpStream,
     seen: &Mutex<Vec<Value>>,
@@ -241,6 +242,7 @@ fn serve(
     }
     respond(&mut stream, "200 OK", "text/event-stream", &sse)
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// The live area's `work` directory a sealed turn's request names (its
 /// environment section states the working directory), if any.

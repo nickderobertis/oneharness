@@ -38916,6 +38916,7 @@ fn a_pooled_server_candidate_that_never_comes_up_falls_through_to_the_next() {
     wait_for_pooled_server_to_exit(&pool);
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This drives the real built `oneharness run --control` through a real fallback chain; only the Claude Code and Cursor processes are the repository's mock harness, at the existing `bin` seam, because the gate cannot run the paid, authenticated CLIs and a real Claude Code cannot be made to answer with a session-limit rejection on demand. `skill_isolation/cursor.rs` drives the real `cursor-agent` through a controlled chain without turn control.
 #[cfg(unix)]
 #[test]
 fn a_controlled_chain_runs_a_candidate_without_turn_control_and_keeps_it_on_the_rest() {
@@ -39092,6 +39093,7 @@ fn a_controlled_chain_runs_a_candidate_without_turn_control_and_keeps_it_on_the_
     assert_eq!(report["fallback"]["ran"], "codex", "{report}");
     assert_eq!(report["control"]["interrupts"][0]["outcome"], "served");
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 #[cfg(unix)]
 #[test]

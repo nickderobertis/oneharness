@@ -368,6 +368,7 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
     assert!(call(&path, None, "config").status.success());
 }
 
+// llmlint: ignore-block[e2e_not_mocked] Only Claude Code's process is the mock harness, at its variant's `bin`, scripted to present a subscription or API-key credential at its handshake and to route its transcript on one or the other: the gate cannot run the paid, authenticated CLI, nor make it switch credentials on demand. The built `oneharness`, its config, domain and billing checks are real.
 #[test]
 fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-hb").unwrap();
@@ -471,6 +472,7 @@ fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone(
         }
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 #[test]
 fn a_domain_network_or_harness_billing_entry_it_cannot_read_is_refused_naming_it() {

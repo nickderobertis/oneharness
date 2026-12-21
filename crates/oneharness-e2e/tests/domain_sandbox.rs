@@ -1035,6 +1035,7 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] As in `write_config`: the deterministic gate cannot run the paid, authenticated CLIs, so only the harness subprocess is the repository's mock harness, at each variant's `bin` seam; the built `oneharness`, its config, domain, key and every file are real. The `skill-isolation` target drives the real CLIs in an open domain.
 #[test]
 fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_ends_sandbox() {
     let world = World::new("open");
@@ -1172,6 +1173,7 @@ fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_en
     assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
     assert!(!world.path("later-spawned").exists());
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 #[test]
 fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
@@ -1541,6 +1543,7 @@ fn exec_with_a_harness_seals_its_session_from_inside_the_live_area() {
 /// A `domain exec --harness` session of an open domain: Codex's home opens
 /// its network and nothing else, Claude Code's settings stay the closed ones,
 /// and a `harness_billing` entry decides which variant the session may take.
+// llmlint: ignore-block[e2e_not_mocked] As in `write_config`: the deterministic gate cannot run the paid, authenticated CLIs, so only the harness subprocess is the repository's mock harness, at each variant's `bin` seam; the built `oneharness`, its config, domain, key and every file are real. The `skill-isolation` target drives the real CLIs through the same `domain exec --harness`.
 #[test]
 fn an_open_domains_exec_session_opens_codex_alone_and_harness_billing_decides_its_variant() {
     let world = World::new("exec-open");
@@ -1620,6 +1623,7 @@ fn an_open_domains_exec_session_opens_codex_alone_and_harness_billing_decides_it
     assert!(exec("codex:api-key").status.success());
     assert_eq!(world.live_areas(), 0);
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// A domain root so deep that Claude Code's sandbox could not bind its
 /// socket under the live area's `tmp` refuses a sealed Claude Code turn
@@ -2553,6 +2557,7 @@ fn a_killed_runs_open_network_proxy_is_gone_with_it() {
 /// without it. A network namespace whose loopback is down is a host where
 /// no connection to the proxy can be made; there a closed domain's turn,
 /// which starts no proxy, runs.
+// llmlint: ignore-block[e2e_not_mocked] As in `write_config`: the deterministic gate cannot run the paid, authenticated CLIs, so only the harness subprocess is the repository's mock harness, at each variant's `bin` seam; the built `oneharness`, its config, domain, key and every file are real. The network namespace and its downed loopback are real; the mock is the turn that must never start.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_open_network_proxy_that_cannot_start_ends_the_turn_sandbox_before_any_prompt() {
@@ -2599,3 +2604,4 @@ fn an_open_network_proxy_that_cannot_start_ends_the_turn_sandbox_before_any_prom
     assert_eq!(results[0]["status"], "ok", "{results}");
     assert_eq!(world.records().len(), 1);
 }
+// llmlint: ignore-end[e2e_not_mocked]

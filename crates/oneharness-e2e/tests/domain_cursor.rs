@@ -25,6 +25,7 @@ const VERIFIED_ACCOUNT: &str =
 /// The prompt every journey sends; no Cursor process may ever receive it.
 const PROMPT: &str = "cursor-domain-prompt-canary";
 
+// llmlint: ignore-block[e2e_not_mocked] These journeys drive the real built `oneharness` over a real domain and live area; the deterministic gate cannot run the paid, authenticated CLIs, so only the harness subprocess is the repository's mock harness, at each variant's `bin` seam; the built `oneharness`, its config, domain, key and every file are real. Every Cursor outcome here is settled before any Cursor process starts, which the untouched `MOCK_ARGV_FILE` shows; `skill_isolation/cursor.rs` drives the real `cursor-agent` against a local scripted service.
 /// A domain config whose chain is `chain` and whose declaration carries
 /// `declaration` (extra TOML lines), with a Cursor variant `cursor:sub`
 /// cleared for it billing `subscription`, a plain Cursor (`[harness.cursor]`
@@ -350,3 +351,4 @@ fn a_switched_on_cursor_on_its_declared_login_is_passed_over_naming_the_unmet_gu
         assert!(keyed.join("later-spawned").exists(), "{label}");
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]

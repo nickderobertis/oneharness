@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -450,66 +450,267 @@ struct Outcome {
     evidence: String,
 }
 
-/// Stops, when dropped, what the real `cursor-agent` left running on the
-/// world's directory, then waits until it is gone. `cursor-agent` starts a
-/// per-workspace `worker-server` that outlives it by design, and that server
-/// starts a language server through `npm exec` that goes on writing under the
-/// `HOME` it inherited — so the world's directory is removed while it is
-/// still being written, and what is left behind is a leak the gate reports.
-/// Every such process carries the world's directory in its environment, and
-/// only this journey created that directory, so each one is a process this
-/// journey started. Declared after the [`World`] so it drops first, on a
-/// panic as on a pass.
+/// One process as the kernel names it: its pid, the session it is in, when it
+/// started, and whether it has already exited and only waits to be reaped. A
+/// pid the kernel has since handed to an unrelated process differs from it in
+/// session or start time, so it never reads as the same process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Seen {
+    pid: libc::pid_t,
+    session: libc::pid_t,
+    started: u64,
+    zombie: bool,
+}
+
+/// `pid` as `/proc/<pid>/stat` names it: the fields after the command's
+/// closing parenthesis, from the state (field 3) on.
+#[cfg(target_os = "linux")]
+fn seen(pid: libc::pid_t) -> Option<Seen> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+    Some(Seen {
+        pid,
+        session: fields.get(3)?.parse().ok()?,
+        started: fields.get(19)?.parse().ok()?,
+        zombie: *fields.first()? == "Z",
+    })
+}
+
+/// `pid` as `proc_pidinfo` and `getsid` name it on macOS.
+#[cfg(target_os = "macos")]
+fn seen(pid: libc::pid_t) -> Option<Seen> {
+    // SAFETY: `proc_bsdinfo` is plain old data, and `proc_pidinfo` writes at
+    // most the size it is given.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::addr_of_mut!(info).cast(),
+            size,
+        )
+    };
+    // SAFETY: `getsid` only reads the process table.
+    let session = unsafe { libc::getsid(pid) };
+    (written == size && session != -1).then_some(Seen {
+        pid,
+        session,
+        started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+        // `SZOMB` in `<sys/proc.h>`.
+        zombie: info.pbi_status == 5,
+    })
+}
+
+/// Every pid on the host, from `/proc`.
+#[cfg(target_os = "linux")]
+fn all_pids() -> Vec<libc::pid_t> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect()
+}
+
+/// Every pid on the host, from `proc_listallpids`.
+#[cfg(target_os = "macos")]
+fn all_pids() -> Vec<libc::pid_t> {
+    // SAFETY: a null buffer asks only for the count.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) }.max(0) as usize;
+    let mut pids: Vec<libc::pid_t> = vec![0; count + 256];
+    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // SAFETY: the buffer holds `bytes` bytes of `pid_t`s.
+    let filled = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    pids.truncate(filled.max(0) as usize);
+    pids
+}
+
+/// How `pid`, which has exited, ended — read without reaping it, so its pid,
+/// and with it the id of the session it leads, stays its own.
+fn exited_unreaped(pid: libc::pid_t) -> std::process::ExitStatus {
+    use std::os::unix::process::ExitStatusExt;
+    // SAFETY: `siginfo_t` is plain old data that `waitid` fills.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: `info` outlives the call; `WNOWAIT` leaves the child
+        // waitable, so `Child::wait` still reaps it.
+        let waited = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if waited == 0 {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::Interrupted,
+            "waitid {pid}: {error}"
+        );
+    }
+    // SAFETY: `waitid` reported a child state change, which sets `si_status`.
+    let status = unsafe { info.si_status() };
+    ExitStatus::from_raw(match info.si_code {
+        libc::CLD_EXITED => (status & 0xff) << 8,
+        libc::CLD_DUMPED => status | 0x80,
+        _ => status,
+    })
+}
+
+/// The processes a Cursor journey starts, and everything they leave running:
+/// `cursor-agent` starts a per-workspace `worker-server` that outlives it by
+/// design, and that server starts a language server through `npm exec` that
+/// goes on writing under the `HOME` it inherited — so the world's directory
+/// would be removed while still being written, leaving a leak the gate
+/// reports.
+///
+/// Ownership is tracked, never guessed. Each launch through
+/// [`CursorStopped::output`] leads a session of its own, and its leader is
+/// read once it exits but not reaped until this guard drops, so no other
+/// process can lead a session with that id meanwhile. A process belongs to
+/// the journey when it is in one of those sessions and started no earlier
+/// than its leader; each is identified again, by pid, session and start
+/// time, immediately before it is signalled. When dropped the guard stops
+/// them, waits a bounded time for them to be gone, and fails naming any that
+/// survive. Declared after the [`World`] so it drops first, on a panic as on
+/// a pass.
 struct CursorStopped {
-    root: PathBuf,
+    leaders: Mutex<Vec<(std::process::Child, Seen)>>,
 }
 
 impl CursorStopped {
-    fn new(world: &World) -> Self {
+    fn new() -> Self {
         CursorStopped {
-            root: world.dir.to_path_buf(),
+            leaders: Mutex::new(Vec::new()),
         }
     }
 
-    /// The processes still holding the world, after `limit` for them to go.
-    fn left_after(&self, limit: Duration) -> Vec<String> {
-        let deadline = Instant::now() + limit;
-        let mut holders = super::processes_naming(&self.root);
-        while !holders.is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(200));
-            holders = super::processes_naming(&self.root);
+    /// [`Command::output`], with the command leading a session this guard
+    /// owns.
+    fn output(&self, command: &mut Command) -> Output {
+        use std::os::unix::process::CommandExt;
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: `setsid` is async-signal-safe and captures nothing.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
         }
-        holders
+        let mut child = command.spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        // Read while the child cannot yet have been reaped, so its pid is
+        // still its own. A leader that already exited may be unreadable (macOS
+        // reports nothing for a zombie); its session is held all the same, so
+        // only the start-time check, a second line of defence, loosens.
+        let leader = seen(pid).unwrap_or(Seen {
+            pid,
+            session: pid,
+            started: 0,
+            zombie: true,
+        });
+        let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let stderr = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            err.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        let mut stdout = Vec::new();
+        out.read_to_end(&mut stdout).unwrap();
+        let stderr = stderr.join().unwrap();
+        let status = exited_unreaped(pid);
+        self.leaders.lock().unwrap().push((child, leader));
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+
+    /// Every live process in a session this guard owns, its leaders aside.
+    fn owned(&self) -> Vec<Seen> {
+        let leaders: Vec<Seen> = self
+            .leaders
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, leader)| *leader)
+            .collect();
+        all_pids()
+            .into_iter()
+            .filter_map(seen)
+            .filter(|process| {
+                !process.zombie
+                    && leaders.iter().any(|leader| {
+                        process.session == leader.pid
+                            && process.pid != leader.pid
+                            && process.started >= leader.started
+                    })
+            })
+            .collect()
+    }
+
+    /// The owned processes still running after `limit` for them to go.
+    fn left_after(&self, limit: Duration) -> Vec<Seen> {
+        let deadline = Instant::now() + limit;
+        let mut left = self.owned();
+        while !left.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+            left = self.owned();
+        }
+        left
     }
 }
 
 impl Drop for CursorStopped {
     fn drop(&mut self) {
         let limit = Duration::from_secs(10);
+        let mut left = self.owned();
         for signal in [libc::SIGTERM, libc::SIGKILL] {
-            for pid in super::processes_naming(&self.root) {
-                if let Ok(pid) = pid.parse::<libc::pid_t>() {
-                    // SAFETY: a positive pid addresses that one process, which
-                    // names this journey's own directory; ESRCH (it already
-                    // exited) is expected.
-                    unsafe { libc::kill(pid, signal) };
+            if left.is_empty() {
+                break;
+            }
+            for process in &left {
+                // The same process still: neither gone nor its pid reused.
+                if seen(process.pid).is_some_and(|now| {
+                    now.session == process.session && now.started == process.started
+                }) {
+                    // SAFETY: a positive pid addresses that one process,
+                    // identified just above; ESRCH (it exited since) is
+                    // expected.
+                    unsafe { libc::kill(process.pid, signal) };
                 }
             }
-            if self.left_after(limit).is_empty() {
-                return;
-            }
+            left = self.left_after(limit);
         }
-        let holders = super::processes_naming(&self.root);
-        if !holders.is_empty() && !std::thread::panicking() {
-            let listed = Command::new("ps")
-                .args(["-ww", "-o", "pid=,command=", "-p", &holders.join(",")])
+        let listed = (!left.is_empty()).then(|| {
+            let pids: Vec<String> = left.iter().map(|process| process.pid.to_string()).collect();
+            Command::new("ps")
+                .args(["-ww", "-o", "pid=,command=", "-p", &pids.join(",")])
                 .output()
                 .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-                .unwrap_or_default();
-            panic!(
-                "processes {holders:?} still hold {} {limit:?} after SIGKILL: what cursor-agent left running never stopped\n{listed}",
-                self.root.display()
-            );
+                .unwrap_or_default()
+        });
+        for (mut child, _) in self.leaders.get_mut().unwrap().drain(..) {
+            let _ = child.wait();
+        }
+        if let Some(listed) = listed {
+            if !std::thread::panicking() {
+                panic!(
+                    "processes {left:?} the journey started still run {limit:?} after SIGKILL: what cursor-agent left running never stopped\n{listed}"
+                );
+            }
         }
     }
 }
@@ -528,7 +729,7 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
         return;
     }
     let world = World::new("cursor-g");
-    let _stopped = CursorStopped::new(&world);
+    let stopped = CursorStopped::new();
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("person"));
@@ -615,7 +816,7 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
             if let Some(id) = resume {
                 command.args(["--resume", id]);
             }
-            command.arg(prompt).output().unwrap()
+            stopped.output(command.arg(prompt))
         };
         let first = cursor("the scripted probes", None);
         assert!(first.status.success(), "{first:?}");
@@ -795,23 +996,23 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
     for dir in ["home", "xdg", "config", "work"] {
         std::fs::create_dir_all(token_home.join(dir)).unwrap();
     }
-    let token_login = Command::new("cursor-agent")
-        .env_clear()
-        .env("PATH", std::env::var("PATH").unwrap())
-        .env("HOME", token_home.join("home"))
-        .env("XDG_CONFIG_HOME", token_home.join("xdg"))
-        .env("CURSOR_CONFIG_DIR", token_home.join("config"))
-        .current_dir(token_home.join("work"))
-        .args(["--endpoint", &format!("http://127.0.0.1:{dead}")])
-        .args([
-            "--auth-token",
-            &synthetic_token(),
-            "-p",
-            "--trust",
-            "login-shape",
-        ])
-        .output()
-        .unwrap();
+    let token_login = stopped.output(
+        Command::new("cursor-agent")
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap())
+            .env("HOME", token_home.join("home"))
+            .env("XDG_CONFIG_HOME", token_home.join("xdg"))
+            .env("CURSOR_CONFIG_DIR", token_home.join("config"))
+            .current_dir(token_home.join("work"))
+            .args(["--endpoint", &format!("http://127.0.0.1:{dead}")])
+            .args([
+                "--auth-token",
+                &synthetic_token(),
+                "-p",
+                "--trust",
+                "login-shape",
+            ]),
+    );
     let tokens = token_home.join("xdg/cursor/auth.json");
     let fields = |path: &Path| -> Value {
         serde_json::from_str(
@@ -848,13 +1049,13 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
         );
         world.model.script(&[]);
         let before = service.requests().len();
-        let output = world.in_area_of(
+        let output = stopped.output(&mut world.in_area_command(
             &config,
             &format!(
                 r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor" && cp '{}' "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor/auth.json" && {{ "$OH" run --config "$CFG" --harness cursor:sub,claude-code:api --run-mode fallback --prompt 'cursor-login-canary' --format json --timeout 240 > "$OUT/login-{label}.json" || true; }}"#,
                 stored.display()
             ),
-        );
+        ));
         assert!(output.status.success(), "{output:?}");
         let report: Value = serde_json::from_str(
             &std::fs::read_to_string(world.path(&format!("login-{label}.json"))).unwrap(),
@@ -915,7 +1116,7 @@ const AREA_LOGIN: &str = r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-su
 #[ignore = "drives the real cursor-agent and Claude Code; run by the skill-isolation target"]
 fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receives_nothing() {
     let world = World::new("cursor-p");
-    let _stopped = CursorStopped::new(&world);
+    let stopped = CursorStopped::new();
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("home"));
@@ -930,12 +1131,12 @@ fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receive
             &format!("cursor-{switched_on}.toml"),
         );
         world.model.script(&[]);
-        let output = world.in_area_of(
+        let output = stopped.output(&mut world.in_area_command(
             &config,
             &format!(
                 r#"{AREA_LOGIN} && "$OH" run --config "$CFG" --harness cursor:sub,claude-code:api --run-mode fallback --prompt 'cursor-prompt-canary' --format json --timeout 240 > "$OUT/report-{switched_on}.json""#
             ),
-        );
+        ));
         assert!(output.status.success(), "{output:?}");
         let report: Value = serde_json::from_str(
             &std::fs::read_to_string(world.path(&format!("report-{switched_on}.json"))).unwrap(),
@@ -968,7 +1169,7 @@ fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receive
 #[ignore = "drives the real cursor-agent; run by the skill-isolation target"]
 fn a_controlled_chain_outside_any_domain_runs_the_real_cursor_without_turn_control() {
     let world = World::new("cursor-c");
-    let _stopped = CursorStopped::new(&world);
+    let stopped = CursorStopped::new();
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("person"));
@@ -1019,8 +1220,8 @@ env = {{ CURSOR_API_KEY = "synthetic-cursor-key", HOME = '{home}', XDG_CONFIG_HO
         ),
     )
     .unwrap();
-    let output = world
-        .cli()
+    let mut command = world.cli();
+    command
         .args(["run", "--config"])
         .arg(&path)
         .args(["--control", "--session", "uncontrolled", "--session-dir"])
@@ -1034,9 +1235,8 @@ env = {{ CURSOR_API_KEY = "synthetic-cursor-key", HOME = '{home}', XDG_CONFIG_HO
             "json",
             "--timeout",
             "240",
-        ])
-        .output()
-        .unwrap();
+        ]);
+    let output = stopped.output(&mut command);
     let report: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
     assert!(output.status.success(), "{report}");
@@ -1069,7 +1269,7 @@ env = {{ CURSOR_API_KEY = "synthetic-cursor-key", HOME = '{home}', XDG_CONFIG_HO
 #[ignore = "drives the real cursor-agent and Codex; run by the skill-isolation target"]
 fn a_controlled_sealed_chain_passes_over_cursor_and_an_interrupt_reaches_codex() {
     let world = World::new("cursor-i");
-    let _stopped = CursorStopped::new(&world);
+    let stopped = CursorStopped::new();
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let config = cursor_config(
@@ -1080,7 +1280,7 @@ fn a_controlled_sealed_chain_passes_over_cursor_and_an_interrupt_reaches_codex()
     );
     let held = world.path("held");
     world.model.script(&[format!("HOLD {}", held.display())]);
-    let output = world.in_area_of(
+    let output = stopped.output(&mut world.in_area_command(
         &config,
         &format!(
             r#"{AREA_LOGIN} && ( "$OH" run --config "$CFG" --harness cursor:sub,codex:api --run-mode fallback --control --session held --prompt 'hold the turn' --format json --timeout 240 > "$OUT/report.json" & )
@@ -1090,7 +1290,7 @@ ONEHARNESS_CONFIG="$CFG" "$OH" interrupt --session held --format json > "$OUT/in
 i=0; until [ -s "$OUT/report.json" ] || [ $i -ge 1200 ]; do sleep 0.1; i=$((i+1)); done"#,
             held = held.display()
         ),
-    );
+    ));
     assert!(output.status.success(), "{output:?}");
     let interrupt: Value =
         serde_json::from_str(&std::fs::read_to_string(world.path("interrupt.json")).unwrap())

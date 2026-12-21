@@ -690,7 +690,14 @@ args = ["-c", 'openai_base_url="{url}/v1"']
     /// [`World::in_area`] under the domain config `config` (`$CFG`), its
     /// exit status left to the caller.
     fn in_area_of(&self, config: &Path, script: &str) -> Output {
-        self.cli()
+        self.in_area_command(config, script).output().unwrap()
+    }
+
+    /// The command [`World::in_area_of`] runs, for a journey that launches it
+    /// itself.
+    fn in_area_command(&self, config: &Path, script: &str) -> Command {
+        let mut command = self.cli();
+        command
             .args(["domain", "exec", "iso", "--config"])
             .arg(config)
             .args(["--", "sh", "-c"])
@@ -699,9 +706,8 @@ args = ["-c", 'openai_base_url="{url}/v1"']
             ))
             .env("OUT", &*self.dir)
             .env("OH", binary("oneharness"))
-            .env("CFG", config)
-            .output()
-            .unwrap()
+            .env("CFG", config);
+        command
     }
 
     /// A sealed `oneharness run` of `harness` from inside a live area, its
@@ -1895,53 +1901,51 @@ struct PoolDrained {
 }
 
 impl PoolDrained {
+    /// Every other process whose environment names `root`: read from each
+    /// process's `/proc/<pid>/environ` on Linux.
+    #[cfg(target_os = "linux")]
     fn holders(&self) -> Vec<String> {
-        processes_naming(&self.root)
+        let needle = self.root.to_string_lossy().into_owned();
+        let own = std::process::id().to_string();
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_string_lossy().into_owned();
+                if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let environ = std::fs::read(entry.path().join("environ")).ok()?;
+                String::from_utf8_lossy(&environ)
+                    .contains(&needle)
+                    .then_some(pid)
+            })
+            .collect()
     }
 }
 
-/// Every other process whose environment names `root`: read from each
-/// process's `/proc/<pid>/environ` on Linux.
-#[cfg(target_os = "linux")]
-fn processes_naming(root: &Path) -> Vec<String> {
-    let needle = root.to_string_lossy().into_owned();
-    let own = std::process::id().to_string();
-    std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_string_lossy().into_owned();
-            if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            let environ = std::fs::read(entry.path().join("environ")).ok()?;
-            String::from_utf8_lossy(&environ)
-                .contains(&needle)
-                .then_some(pid)
-        })
-        .collect()
-}
-
-/// Every other process whose environment names `root`: read from `ps -E` on
-/// macOS, which prints this user's processes' environments after their
-/// arguments.
-#[cfg(target_os = "macos")]
-fn processes_naming(root: &Path) -> Vec<String> {
-    let needle = root.to_string_lossy().into_owned();
-    let own = std::process::id().to_string();
-    let listed = Command::new("ps")
-        .args(["-E", "-ww", "-x", "-o", "pid=,command="])
-        .output()
-        .unwrap();
-    assert!(listed.status.success(), "{listed:?}");
-    String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .filter(|line| line.contains(&needle))
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|pid| *pid != own)
-        .map(str::to_string)
-        .collect()
+impl PoolDrained {
+    /// Every other process whose environment names `root`: read from `ps -E`
+    /// on macOS, which prints this user's processes' environments after
+    /// their arguments.
+    #[cfg(target_os = "macos")]
+    fn holders(&self) -> Vec<String> {
+        let needle = self.root.to_string_lossy().into_owned();
+        let own = std::process::id().to_string();
+        let listed = Command::new("ps")
+            .args(["-E", "-ww", "-x", "-o", "pid=,command="])
+            .output()
+            .unwrap();
+        assert!(listed.status.success(), "{listed:?}");
+        String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .filter(|line| line.contains(&needle))
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|pid| *pid != own)
+            .map(str::to_string)
+            .collect()
+    }
 }
 
 impl Drop for PoolDrained {

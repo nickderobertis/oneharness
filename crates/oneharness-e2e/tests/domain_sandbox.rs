@@ -2431,6 +2431,61 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     )
     .starts_with(b"HTTP/1.1 502 "));
 
+    // Every head the proxy refuses as malformed HTTP/1.x, sent to it live:
+    // a bad method, version or header, an authority it cannot place, and a
+    // body framed ambiguously.
+    for bad in [
+        "G(T http://localhost/ HTTP/1.1\r\n\r\n",
+        "GET http://localhost/ HTTP/2.0\r\n\r\n",
+        "GET https://localhost/ HTTP/1.1\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1\r\nBad Name: x\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1\r\nno colon\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1\r\nX: a\x01b\r\n\r\n",
+        "GET http://[not-v6]/ HTTP/1.1\r\n\r\n",
+        "GET http://user@localhost/ HTTP/1.1\r\n\r\n",
+        "CONNECT localhost HTTP/1.1\r\n\r\n",
+        "CONNECT localhost:0 HTTP/1.1\r\n\r\n",
+        "CONNECT [::1]junk HTTP/1.1\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nContent-Length: +1\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n",
+    ] {
+        assert!(
+            through_proxy(port, bad.as_bytes()).starts_with(b"HTTP/1.1 400 "),
+            "{bad:?}"
+        );
+    }
+    // An HTTP/1.0 request with a query and no path, its chunked body
+    // relayed as framed, to an IPv6 origin where this host has one.
+    // (The default port 80 is the same branch with no port named; binding
+    // it needs privileges a test does not have, so the parser's unit test
+    // `a_plain_request_is_rewritten_to_origin_form_without_hop_headers`
+    // proves it.)
+    if let Ok(listener) = std::net::TcpListener::bind("[::1]:0") {
+        let six = listener.local_addr().unwrap().port();
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut received = Vec::new();
+            let mut chunk = [0; 4096];
+            while !received.ends_with(b"0\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => received.extend_from_slice(&chunk[..read]),
+                }
+            }
+            stream.write_all(b"HTTP/1.0 200 OK\r\n\r\nsix").unwrap();
+            received
+        });
+        let request = format!(
+            "POST http://[::1]:{six}?q=1 HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n"
+        );
+        assert!(through_proxy(port, request.as_bytes()).ends_with(b"six"));
+        assert_eq!(
+            served.join().unwrap(),
+            b"POST /?q=1 HTTP/1.0\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nhi\r\n0\r\n\r\n"
+        );
+    }
+
     // Loopback alone: another address of this machine finds no listener.
     #[cfg(target_os = "linux")]
     assert!(std::net::TcpStream::connect(("127.0.0.2", port)).is_err());

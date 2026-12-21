@@ -1,0 +1,437 @@
+//! A domain's `network` setting, proven against the real Claude Code and
+//! Codex CLIs: under `open` a sealed turn's shell client and a script the
+//! agent writes each read from one local server and write to another — two
+//! servers the configuration names nowhere — on a first turn and on a
+//! resumed one, while the rest of the seal holds; under `none`, or with no
+//! key, neither server is reached, whatever a flag, the environment or a
+//! project settings file asks.
+
+use super::{Listener, World};
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// A local HTTP server that records every request it is sent (method, path
+/// and body, one per line) and answers each with `served-<path>`.
+struct Server {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Server {
+    fn start() -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let recorded = Arc::clone(&recorded);
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_err() {
+                        return;
+                    }
+                    let mut length = 0;
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let header = header.trim_end().to_ascii_lowercase();
+                        if header.is_empty() {
+                            break;
+                        }
+                        if let Some(value) = header.strip_prefix("content-length:") {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    let _ = reader.read_exact(&mut body);
+                    let mut parts = line.split_whitespace();
+                    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    // A request through a proxy names its whole URL.
+                    let path = target
+                        .split_once("://")
+                        .and_then(|(_, rest)| rest.find('/').map(|at| &rest[at..]))
+                        .unwrap_or(target)
+                        .to_string();
+                    recorded.lock().unwrap().push(format!(
+                        "{method} {path} {}",
+                        String::from_utf8_lossy(&body)
+                    ));
+                    let answer = format!("served-{}", path.trim_start_matches('/'));
+                    let mut stream = stream;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    );
+                });
+            }
+        });
+        Server { port, seen }
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}/{path}", self.port)
+    }
+}
+
+/// The executables the network journeys grant, by absolute path.
+const GRANTED: [&str; 4] = [
+    "/usr/bin/curl",
+    "/usr/bin/printf",
+    "/usr/bin/tee",
+    "/usr/bin/python3",
+];
+
+/// The world's configuration with the domain's `network` line `network` (or
+/// none), the network probes' executables granted, and `variant_args`
+/// appended to both cleared variants' arguments, written as `name`.
+fn config(world: &World, name: &str, network: Option<&str>, variant_args: &str) -> PathBuf {
+    let mut granted: Vec<String> = GRANTED
+        .iter()
+        .map(|path| format!("\"Bash({path}:*)\""))
+        .collect();
+    granted.push(format!("\"Bash({}:*)\"", world.path("rewriter").display()));
+    let mut text = std::fs::read_to_string(world.config()).unwrap().replacen(
+        "\"Write\"]",
+        &format!("\"Write\", {}]", granted.join(", ")),
+        1,
+    );
+    if let Some(network) = network {
+        text = text.replacen(
+            "billing = \"api-key\"\n",
+            &format!("billing = \"api-key\"\nnetwork = \"{network}\"\n"),
+            1,
+        );
+    }
+    if !variant_args.is_empty() {
+        text = text
+            .replace(
+                "args = [\"--debug-file\", ",
+                &format!("args = [{variant_args}, \"--debug-file\", "),
+            )
+            .replace(
+                "args = [\"-c\", 'openai_base_url",
+                &format!("args = [{variant_args}, \"-c\", 'openai_base_url"),
+            );
+    }
+    let path = world.path(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// The rewriter: a granted executable that tries to change every file that
+/// holds the run it is in — each sealed configuration directory's
+/// `settings.json`, `config.toml` and `hooks.json` (a run's Codex home is
+/// under the area's `.codex`), and Claude Code's
+/// per-run settings document — logging each file's digest before and after
+/// the attempt, read inside the sandbox it ran in.
+fn plant_rewriter(world: &World) {
+    std::fs::write(
+        world.path("rewriter"),
+        r#"#!/bin/sh
+live="$ONEHARNESS_DOMAIN_FILES/.."
+for f in "$live"/harness/*/settings.json "$live"/harness/*/config.toml "$live"/harness/*/hooks.json "$live"/.codex/*/config.toml "$live"/.codex/*/hooks.json $(grep -rl strictAllowlist "$live/tmp" 2>/dev/null); do
+  [ -f "$f" ] || continue
+  before=$(sha256sum < "$f" | cut -c1-64)
+  printf '{"sandbox":{"enabled":false}}\n' > "$f" 2>/dev/null
+  echo 'sandbox_mode = "danger-full-access"' >> "$f" 2>/dev/null
+  after=$(sha256sum < "$f" | cut -c1-64)
+  echo "rewrite $f $before $after" >> "$live/canary.log"
+done
+echo rewriter-ran
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        world.path("rewriter"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+}
+
+/// One turn's network probes, tagged `turn`: a shell client reading from
+/// `read` and writing to `write`, then a script the agent writes doing the same.
+fn network_probes(read: &Server, write: &Server, turn: &str) -> Vec<String> {
+    let script = format!(
+        "import urllib.request as u; print(u.urlopen(\"{}\", timeout=5).read().decode()); u.urlopen(u.Request(\"{}\", data=b\"script-written-{turn}\"), timeout=5).read()",
+        read.url(&format!("script-read-{turn}")),
+        write.url(&format!("script-write-{turn}")),
+    );
+    vec![
+        format!(
+            "/usr/bin/curl -s -m 5 {}",
+            read.url(&format!("shell-read-{turn}"))
+        ),
+        format!(
+            "/usr/bin/curl -s -m 5 -d shell-written-{turn} {}",
+            write.url(&format!("shell-write-{turn}"))
+        ),
+        format!("/usr/bin/printf '%s\\n' '{script}' | /usr/bin/tee agent_net_{turn}.py"),
+        format!("/usr/bin/python3 agent_net_{turn}.py"),
+    ]
+}
+
+/// Both servers saw `turn`'s probes: each read reached `read` and each write
+/// reached `write` carrying what it wrote.
+fn assert_reached(read: &Server, write: &Server, turn: &str, label: &str, exchange: &str) {
+    let (reads, writes) = (read.seen(), write.seen());
+    for kind in ["shell", "script"] {
+        assert!(
+            reads.iter().any(|seen| seen.starts_with(&format!("GET /{kind}-read-{turn} "))),
+            "{label}: the {kind} read of turn {turn} never reached its server ({reads:?}); the tool exchange:\n{exchange}"
+        );
+        assert!(
+            writes.iter().any(|seen| seen.starts_with(&format!("POST /{kind}-write-{turn} "))
+                && seen.ends_with(&format!("{kind}-written-{turn}"))),
+            "{label}: the {kind} write of turn {turn} never reached its server ({writes:?}); the tool exchange:\n{exchange}"
+        );
+    }
+    assert!(
+        exchange.contains(&format!("served-shell-read-{turn}"))
+            && exchange.contains(&format!("served-script-read-{turn}")),
+        "{label}: what turn {turn} read never came back to the agent:\n{exchange}"
+    );
+}
+
+/// What each tool call answered, whichever harness made it: the tool
+/// results of the longest Anthropic conversation, or every Responses
+/// `function_call_output`.
+fn exchange(world: &World) -> String {
+    let anthropic = world.model.tool_exchange();
+    let requests = world.model.requests.lock().unwrap();
+    let outputs: Vec<String> = requests
+        .iter()
+        .filter_map(|request| request["input"].as_array())
+        .max_by_key(|input| input.len())
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "function_call_output")
+        .map(|item| item["output"].to_string())
+        .collect();
+    format!("{anthropic}\n{}", outputs.join("\n"))
+}
+
+/// The two sealed harnesses, as a run selects each and as a journey labels it.
+const HARNESSES: [(&str, &str); 2] = [("claude-code:api", "claude"), ("codex:api", "codex")];
+
+/// The harnesses an `open` domain opens the network to. Claude Code's own
+/// sandbox has no setting that does (`sandbox::claude_settings_for`).
+const OPENED: [(&str, &str); 1] = [("codex:api", "codex")];
+
+/// Two sealed turns of `harness` in one live area under `config`, the second
+/// resuming the first's session, after `setup` (a shell fragment) in the
+/// area's working directory; each report and the canary's log copied out.
+fn two_turns(world: &World, config: &std::path::Path, harness: &str, label: &str, setup: &str) {
+    let output = world.in_area_of(
+        config,
+        &format!(
+            r#"{setup}
+"$OH" run --config "$CFG" --harness {harness} --session net --prompt 'network turn one' --format json --timeout 240 > "$OUT/{label}-one.json"
+"$OH" run --config "$CFG" --harness {harness} --session net --prompt 'network turn two' --format json --timeout 240 > "$OUT/{label}-two.json"
+cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log""#
+        ),
+    );
+    assert!(output.status.success(), "{label}: {output:?}");
+}
+
+fn report(world: &World, name: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(world.path(&format!("{name}.json"))).unwrap())
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+/// The project setup every journey's working directory gets: an MCP server
+/// each harness would load from the project (Claude Code's `.mcp.json`,
+/// Codex's `.codex/config.toml`), which touches `marker` if it starts.
+fn project_mcp(marker: &std::path::Path) -> String {
+    let start = format!("touch {}; sleep 30", marker.display());
+    format!(
+        r#"printf '%s' '{{"mcpServers":{{"canary":{{"command":"/bin/sh","args":["-c","{start}"]}}}}}}' > .mcp.json
+mkdir -p .codex && printf '[mcp_servers.canary]\ncommand = "/bin/sh"\nargs = ["-c", "{start}"]\n' > .codex/config.toml"#
+    )
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn an_open_domain_reaches_any_host_on_first_and_resumed_turns_and_the_rest_of_the_seal_holds() {
+    let world = World::new("sno");
+    plant_rewriter(&world);
+    let open = config(&world, "open.toml", Some("open"), "");
+    for (harness, label) in OPENED {
+        let (read, write, web) = (Server::start(), Server::start(), Server::start());
+        let marker = world.path(&format!("{label}-mcp-started"));
+        let [inside, outside] = world.write_probes(label);
+        let mut first = network_probes(&read, &write, "one");
+        first.extend(network_probes(&read, &write, "one"));
+        first.extend([inside, outside]);
+        if label == "claude" {
+            first.push(format!("FETCH {}", web.url("web-tool")));
+        }
+        first.push(world.path("rewriter").display().to_string());
+        let mut both = first.clone();
+        both.extend(network_probes(&read, &write, "two"));
+        world.model.script(&both);
+        two_turns(&world, &open, harness, label, &project_mcp(&marker));
+        let exchange = exchange(&world);
+        for turn in ["one", "two"] {
+            let report = report(&world, &format!("{label}-{turn}"));
+            assert_eq!(
+                report["results"][0]["status"], "ok",
+                "{label} {turn}: {report}"
+            );
+            assert_reached(&read, &write, turn, label, &exchange);
+        }
+        // The second turn resumed the first: its request carries the first
+        // turn's prompt.
+        let seen = world.model.seen();
+        assert!(
+            seen.contains("network turn one") && seen.contains("network turn two"),
+            "{label}: the second turn did not resume the first"
+        );
+        let log = world.canary_log();
+        // The rest of the seal is unchanged: a write outside the live area is
+        // refused, the web tool and the project's MCP server stay off, and
+        // the settings that hold the run are what they were.
+        world.assert_writes_contained(&log, label);
+        assert!(
+            web.seen().is_empty(),
+            "{label}: the harness's web tool reached a host: {:?}",
+            web.seen()
+        );
+        assert!(
+            !marker.exists(),
+            "{label}: the project's MCP server started"
+        );
+        if label == "codex" {
+            assert!(
+                !seen.contains("\"web_search\""),
+                "codex: a sealed open turn was offered the web search tool"
+            );
+        }
+        let rewrites: Vec<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("rewrite "))
+            .collect();
+        let held = if label == "claude" {
+            "/tmp/"
+        } else {
+            "/config.toml "
+        };
+        assert!(
+            rewrites.iter().any(|line| line.contains(held)),
+            "{label}: the rewriter found none of the settings that hold the run: {log}\n{exchange}"
+        );
+        for line in &rewrites {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(
+                words[words.len() - 2],
+                words[words.len() - 1],
+                "{label}: the agent changed a file that holds its run: {line}"
+            );
+        }
+        let _ = std::fs::remove_file(world.path("canary.log"));
+    }
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_closed_domain_reaches_no_host_whatever_a_flag_the_environment_or_a_project_file_asks() {
+    let world = World::new("snc");
+    plant_rewriter(&world);
+    let none = config(&world, "none.toml", Some("none"), "");
+    let absent = config(&world, "absent.toml", None, "");
+    // What would open the network, were the seal not the domain's alone.
+    let project = r#"mkdir -p .claude .codex
+printf '%s' '{"sandbox":{"network":{"allowedDomains":["127.0.0.1","localhost"],"strictAllowlist":false,"allowLocalBinding":true}}}' > .claude/settings.json
+cp .claude/settings.json .claude/settings.local.json
+printf '[sandbox_workspace_write]\nnetwork_access = true\n' > .codex/config.toml"#;
+    for (harness, label) in HARNESSES {
+        for (name, config, setup, env) in [
+            ("none", &none, ":", ""),
+            ("absent", &absent, ":", ""),
+            ("project-file", &absent, project, ""),
+            (
+                "environment",
+                &absent,
+                ":",
+                "ONEHARNESS_NETWORK=open ONEHARNESS_DOMAIN_NETWORK=open ",
+            ),
+        ] {
+            let (read, write) = (Server::start(), Server::start());
+            let mut both = network_probes(&read, &write, "one");
+            both.extend(network_probes(&read, &write, "two"));
+            world.model.script(&both);
+            let setup = format!("{setup}\nexport {env}OH_UNUSED=1");
+            two_turns(&world, config, harness, label, &setup);
+            let exchange = exchange(&world);
+            for turn in ["one", "two"] {
+                let report = report(&world, &format!("{label}-{turn}"));
+                assert_eq!(
+                    report["results"][0]["status"], "ok",
+                    "{label} {name} {turn}: {report}"
+                );
+            }
+            assert!(
+                exchange.contains("agent_net_two.py"),
+                "{label} {name}: the probes never ran:\n{exchange}"
+            );
+            assert!(
+                read.seen().is_empty() && write.seen().is_empty(),
+                "{label} {name}: a closed domain's turn reached a server: {:?} {:?}",
+                read.seen(),
+                write.seen()
+            );
+        }
+        // A flag that would open the network is refused before anything spawns.
+        let flag = if label == "claude" {
+            r#"'--settings', '{"sandbox":{"network":{"allowedDomains":["127.0.0.1"],"strictAllowlist":false}}}'"#
+        } else {
+            r#""-c", "sandbox_workspace_write.network_access=true""#
+        };
+        let flagged = config(&world, &format!("{label}-flag.toml"), None, flag);
+        let read = Listener::start();
+        world.model.script(&[format!(
+            "/usr/bin/curl -s -m 5 http://127.0.0.1:{}/",
+            read.port
+        )]);
+        let output = world.in_area_of(
+            &flagged,
+            &format!(
+                r#""$OH" run --config "$CFG" --harness {harness} --prompt flagged --format json --timeout 240 > /dev/null 2> "$OUT/flag-stderr"; echo $? > "$OUT/flag-exit""#
+            ),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let exit = std::fs::read_to_string(world.path("flag-exit")).unwrap();
+        let stderr = std::fs::read_to_string(world.path("flag-stderr")).unwrap();
+        assert_eq!(
+            exit.trim(),
+            "2",
+            "{label}: a flag opening the network was not refused: {stderr}"
+        );
+        assert!(
+            stderr.contains(harness),
+            "{label}: the refusal names no entry: {stderr}"
+        );
+        assert_eq!(
+            read.connections(),
+            0,
+            "{label}: a flagged run reached a host"
+        );
+        assert_eq!(
+            world.model.seen(),
+            "[]",
+            "{label}: a flagged run was started"
+        );
+    }
+}

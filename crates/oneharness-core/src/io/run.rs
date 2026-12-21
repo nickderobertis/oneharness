@@ -1643,8 +1643,10 @@ fn run_inner(
         // A sealed Claude Code turn runs in its OS sandbox, writable only in
         // its live area, through the same one per-run settings document.
         if let Some(sealed) = sealed.filter(|_| spec.id == "claude-code") {
-            let sandbox =
-                crate::domain::sandbox::claude_settings(&sealed.live.path().to_string_lossy());
+            let sandbox = crate::domain::sandbox::claude_settings_for(
+                &sealed.live.path().to_string_lossy(),
+                sealed.domain.declaration().network_access(),
+            );
             isolation_settings = Some(match isolation_settings {
                 Some(isolation) => crate::domain::sync::deep_merge(&isolation, &sandbox),
                 None => sandbox,
@@ -1821,6 +1823,7 @@ fn run_inner(
                 crate::io::billing::seal_codex_home(
                     home,
                     sealed.live.path(),
+                    sealed.domain.declaration().network_access(),
                     &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
                     &[],
                 )
@@ -2057,7 +2060,7 @@ fn run_inner(
             }
             if let Some(billing) = sealed
                 .filter(|_| spec.id == "claude-code")
-                .and_then(|sealed| sealed.domain.declaration().billing)
+                .and_then(|sealed| sealed.domain.declaration().billing_for("claude-code"))
             {
                 job_env.push(runner::ClaudeBillingGate::from(billing).environment());
             }
@@ -5490,7 +5493,7 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
 /// candidate first.
 fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun>) {
     let Some(sealed) = sealed else { return };
-    let Some(billing) = sealed.domain.declaration().billing else {
+    let Some(billing) = sealed.domain.declaration().billing_for(&result.harness) else {
         return;
     };
     // A turn its sandbox refused never ran, so no transcript can say

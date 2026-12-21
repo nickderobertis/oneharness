@@ -731,6 +731,20 @@ impl LiveArea {
         directory(&path)?;
         Ok(path)
     }
+    /// A sealed Codex home, `<live>/.codex/<name>`: Codex's own sandbox keeps
+    /// a writable root's `.codex` directory read-only, so the commands of the
+    /// turn it holds cannot rewrite the settings that hold that turn, as they
+    /// could anywhere else in the live area.
+    pub(crate) fn codex_home_dir(&self, name: &str) -> Result<PathBuf> {
+        if !safe(name) {
+            return Err(DomainError::Invalid);
+        }
+        directory(&self.path)?;
+        directory(&self.path.join(".codex"))?;
+        let path = self.path.join(".codex").join(name);
+        directory(&path)?;
+        Ok(path)
+    }
     pub(crate) fn child_directory(&self, components: &[&str]) -> Result<PathBuf> {
         directory(&self.path)?;
         let mut path = self.path.clone();

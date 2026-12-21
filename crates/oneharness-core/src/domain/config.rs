@@ -525,8 +525,60 @@ pub struct DomainDeclaration {
     /// encrypted in the domain store and materialized in each live area.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// How far a sealed run's tool commands reach the network: absent or
+    /// `none`, no host; `open`, any host, as an unsealed run's do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<DomainNetwork>,
+    /// A billing per harness id, beating `billing` for that harness. Naming
+    /// [`HARNESS_BILLING_OPT_IN`] here is what lets it run sealed at all.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub harness_billing: BTreeMap<String, Billing>,
 }
 // llmlint: ignore-end[invalid_states_unrepresentable]
+
+/// The harness a domain runs sealed only when its `harness_billing` names
+/// it: a chain in a domain that does not passes over it.
+pub const HARNESS_BILLING_OPT_IN: &str = "cursor";
+
+/// A domain's `network` setting.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum DomainNetwork {
+    /// A sealed run's tool commands reach no host.
+    #[default]
+    None,
+    /// A sealed run's tool commands make ordinary HTTP and HTTPS requests to
+    /// any host, this machine's servers included. Nothing else about the
+    /// seal changes.
+    Open,
+}
+
+impl DomainDeclaration {
+    /// The network a sealed run of this domain is given: `none` unless the
+    /// domain says `open`.
+    #[must_use]
+    pub fn network_access(&self) -> DomainNetwork {
+        self.network.unwrap_or_default()
+    }
+
+    /// The billing a sealed run of `harness` (a harness id, no variant) must
+    /// use: its `harness_billing` entry, else the domain's `billing`.
+    #[must_use]
+    pub fn billing_for(&self, harness: &str) -> Option<Billing> {
+        self.harness_billing.get(harness).copied().or(self.billing)
+    }
+
+    /// Whether `harness` may run sealed in this domain at all: every harness
+    /// may but [`HARNESS_BILLING_OPT_IN`], which only a `harness_billing`
+    /// entry naming it switches on.
+    #[must_use]
+    pub fn switches_on(&self, harness: &str) -> bool {
+        harness != HARNESS_BILLING_OPT_IN || self.harness_billing.contains_key(harness)
+    }
+}
 
 // llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -1098,6 +1150,16 @@ pub(crate) fn validate(config: &FileConfig) -> Result<(), String> {
         {
             return Err(format!(
                 "domain `{name}` declares two skills with one directory name"
+            ));
+        }
+        if let Some(id) = declaration
+            .harness_billing
+            .keys()
+            .find(|id| harness::by_id(id).is_none())
+        {
+            return Err(format!(
+                "domain `{name}` names unknown harness id `{id}` in `harness_billing`. valid ids: {}",
+                harness::valid_ids()
             ));
         }
         let mut file_names = BTreeSet::new();
@@ -1726,7 +1788,7 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
                 .as_ref()
                 .is_some_and(|domains| domains.contains(&name))
                 && declaration
-                    .billing
+                    .billing_for(base)
                     .is_none_or(|billing| variant.billing == Some(billing))
         };
         if config.variant_for(&original).is_some_and(|variant| {

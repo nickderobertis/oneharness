@@ -100,7 +100,7 @@ impl Domain {
                     .any(|name| name == self.name())
                     && self
                         .declaration()
-                        .billing
+                        .billing_for(harness.base())
                         .is_none_or(|billing| variant.billing == Some(billing))
             });
             if !cleared {
@@ -263,8 +263,13 @@ impl Domain {
         };
         if harness.base() == "claude-code" {
             let config = named("CLAUDE_CONFIG_DIR").ok_or(DomainError::Invalid)?;
-            crate::io::billing::seal_claude_config(&config, live.path(), rules)
-                .map_err(|_| DomainError::Io)?;
+            crate::io::billing::seal_claude_config(
+                &config,
+                live.path(),
+                rules,
+                self.declaration().network_access(),
+            )
+            .map_err(|_| DomainError::Io)?;
         } else if harness.base() == "codex" {
             let home = named("CODEX_HOME").ok_or(DomainError::Invalid)?;
             // The session starts here: this directory and its git worktree
@@ -286,6 +291,7 @@ impl Domain {
             crate::io::billing::seal_codex_home(
                 &home,
                 live.path(),
+                self.declaration().network_access(),
                 &super::sealed_codex_guard(&[], rules),
                 &untrusted,
             )

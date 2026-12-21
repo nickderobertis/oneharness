@@ -32,6 +32,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
+#[path = "skill_isolation/network.rs"]
+mod network;
+
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
         .unwrap()
@@ -244,30 +247,37 @@ fn work_dir_in(request: &str) -> Option<String> {
 /// Anthropic Messages stream events answering with `call` as a tool use, or
 /// with text; the whole message rides an unnamed `final` entry for a request
 /// that did not stream. `WRITE <path>` is a `Write` tool use of `<path>` (a
-/// relative one inside the turn's working directory); anything else is a
-/// Bash command.
+/// relative one inside the turn's working directory), `FETCH <url>` a
+/// `WebFetch` of `<url>`; anything else is a Bash command.
 fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
     let id = format!("msg_{}", uuid::Uuid::now_v7().simple());
     let (block, delta, stop) = match call {
         Some(call) => {
-            let (name, input) = match call.strip_prefix("WRITE ") {
-                Some(path) if path.starts_with('/') => {
-                    ("Write", json!({"file_path": path, "content": "written\n"}))
+            let (name, input) = if let Some(url) = call.strip_prefix("FETCH ") {
+                (
+                    "WebFetch",
+                    json!({"url": url, "prompt": "what does it say"}),
+                )
+            } else {
+                match call.strip_prefix("WRITE ") {
+                    Some(path) if path.starts_with('/') => {
+                        ("Write", json!({"file_path": path, "content": "written\n"}))
+                    }
+                    Some(path) => (
+                        "Write",
+                        json!({
+                            "file_path": format!(
+                                "{}/{path}",
+                                work_dir_in(&body.to_string()).unwrap_or_default()
+                            ),
+                            "content": "written\n",
+                        }),
+                    ),
+                    None => (
+                        "Bash",
+                        json!({"command": call, "description": "scripted probe"}),
+                    ),
                 }
-                Some(path) => (
-                    "Write",
-                    json!({
-                        "file_path": format!(
-                            "{}/{path}",
-                            work_dir_in(&body.to_string()).unwrap_or_default()
-                        ),
-                        "content": "written\n",
-                    }),
-                ),
-                None => (
-                    "Bash",
-                    json!({"command": call, "description": "scripted probe"}),
-                ),
             };
             let tool = format!("toolu_{}", uuid::Uuid::now_v7().simple());
             (

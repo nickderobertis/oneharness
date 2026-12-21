@@ -201,8 +201,9 @@ pub(crate) fn copy_skills(
 /// `harness` variant `name`, with the sessions the earlier runs of that same
 /// variant left in the same live area (`<live>/harness/<harness>-<name>-<id>`,
 /// its siblings), so a resume finds the session an earlier run started. Only
-/// Claude Code's session store, `projects/`, is carried, never a setting, hook
-/// or login; every other harness inherits nothing.
+/// the session store is carried — Claude Code's `projects/`, Codex's
+/// `sessions/` — never a setting, hook or login; every other harness inherits
+/// nothing.
 ///
 /// A transcript is append-only, so of each file the longest copy any earlier
 /// run holds is taken: both sides of one conversation can run the same variant
@@ -216,7 +217,6 @@ pub(crate) fn copy_skills(
 fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    const STORE: &str = "projects";
     // llmlint: ignore[changed_behavior_has_e2e] An entry of an earlier run's store this process cannot read is skipped here, and no journey can reach that: the sealed run that would inherit it already exits 2 ("sealed domain operation failed") after its turn on any unreadable file in its live area, whatever was inherited, so the skip has no observable end-to-end outcome of its own. The best-effort carrying it shares is proven end to end by the colliding-stores turn of `a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else`.
     fn longest(dir: &Path, at: &Path, found: &mut BTreeMap<PathBuf, (u64, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -237,9 +237,13 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
             }
         }
     }
-    if harness != "claude-code" {
-        return;
-    }
+    // Each harness's own session store: Claude Code's transcripts by
+    // project, Codex's rollouts by date.
+    let store_name = match harness {
+        "claude-code" => "projects",
+        "codex" => "sessions",
+        _ => return,
+    };
     let (Some(parent), Some(own)) = (config.parent(), config.file_name()) else {
         return;
     };
@@ -254,7 +258,7 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
             .to_str()
             .and_then(|sibling| sibling.strip_prefix(&prefix))
             .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok());
-        let store = entry.path().join(STORE);
+        let store = entry.path().join(store_name);
         if sibling
             && file_name != own
             && entry.file_type().is_ok_and(|kind| kind.is_dir())
@@ -263,7 +267,7 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
             longest(&store, Path::new(""), &mut found);
         }
     }
-    let into = config.join(STORE);
+    let into = config.join(store_name);
     for (relative, (_, from)) in found {
         let to = into.join(relative);
         if to
@@ -300,6 +304,7 @@ pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathB
 pub(crate) fn seal_codex_home(
     home: &std::path::Path,
     live: &std::path::Path,
+    network: crate::domain::config::DomainNetwork,
     guard: &str,
     untrusted: &[std::path::PathBuf],
 ) -> std::io::Result<()> {
@@ -307,7 +312,7 @@ pub(crate) fn seal_codex_home(
     let mut config: toml::Table = std::fs::read_to_string(&path)?
         .parse()
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-    crate::domain::sandbox::apply_codex_config(&mut config, &live.to_string_lossy());
+    crate::domain::sandbox::apply_codex_config_for(&mut config, &live.to_string_lossy(), network);
     for project in untrusted {
         let projects = config
             .entry("projects")
@@ -361,10 +366,12 @@ pub(crate) fn seal_claude_config(
     config: &std::path::Path,
     live: &std::path::Path,
     rules: &[crate::domain::grant::ResolvedRule],
+    network: crate::domain::config::DomainNetwork,
 ) -> std::io::Result<()> {
     std::fs::write(
         config.join("settings.json"),
-        crate::domain::sandbox::claude_exec_settings(&live.to_string_lossy(), rules).to_string(),
+        crate::domain::sandbox::claude_exec_settings_for(&live.to_string_lossy(), rules, network)
+            .to_string(),
     )
 }
 
@@ -420,20 +427,26 @@ pub(crate) fn prepare_in(
         .any(|name| name == domain.name())
         || domain
             .declaration()
-            .billing
+            .billing_for(harness)
             .is_some_and(|billing| configured.billing != Some(billing))
     {
         return Err(BillingFailure);
     }
-    let api_key = domain.declaration().billing == Some(Billing::ApiKey);
+    let api_key = domain.declaration().billing_for(harness) == Some(Billing::ApiKey);
     let verified = CREDENTIAL_VERIFIED_HARNESSES.contains(&harness)
         || (api_key && harness == CODEX_API_KEY_HARNESS);
     if !verified {
         return Err(BillingFailure);
     }
-    let config = live
-        .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
-        .map_err(|_| BillingFailure)?;
+    let dir_name = format!("{harness}-{name}-{}", uuid::Uuid::now_v7());
+    // A run's Codex home sits where its sandbox keeps it read-only; a
+    // person's `domain exec` session keeps its home beside the others'.
+    let config = if harness == CODEX_API_KEY_HARNESS && check != CredentialCheck::Request {
+        live.codex_home_dir(&dir_name)
+    } else {
+        live.harness_dir(&dir_name)
+    }
+    .map_err(|_| BillingFailure)?;
     copy_skills(domain, &config).map_err(|_| BillingFailure)?;
     inherit_sessions(&config, harness, name);
     let mut env = sealed_environment(live).map_err(|_| BillingFailure)?;
@@ -1052,14 +1065,28 @@ mod tests {
         );
         assert!(!fresh.join("settings.json").exists());
 
-        // Only Claude Code's store is carried: another harness inherits
-        // nothing, even beside its own earlier runs.
+        // Codex carries its own rollouts, and only those.
         let earlier = run(&format!("codex-api-{}", id()));
+        fs::create_dir_all(earlier.join("sessions/2026")).unwrap();
+        fs::write(earlier.join("sessions/2026/rollout.jsonl"), "{}\n").unwrap();
+        fs::write(earlier.join("config.toml"), "x = 1\n").unwrap();
+        let next = harness.join(format!("codex-api-{}", id()));
+        fs::create_dir_all(&next).unwrap();
+        inherit_sessions(&next, "codex", "api");
+        assert_eq!(
+            fs::read_to_string(next.join("sessions/2026/rollout.jsonl")).unwrap(),
+            "{}\n"
+        );
+        assert!(!next.join("config.toml").exists());
+
+        // A harness with no known store inherits nothing, even beside its
+        // own earlier runs.
+        let earlier = run(&format!("opencode-api-{}", id()));
         fs::create_dir_all(earlier.join("sessions")).unwrap();
         fs::write(earlier.join("sessions/rollout.jsonl"), "{}\n").unwrap();
-        let plain = harness.join(format!("codex-api-{}", id()));
+        let plain = harness.join(format!("opencode-api-{}", id()));
         fs::create_dir_all(&plain).unwrap();
-        inherit_sessions(&plain, "codex", "api");
+        inherit_sessions(&plain, "opencode", "api");
         assert_eq!(fs::read_dir(&plain).unwrap().count(), 0);
     }
 }

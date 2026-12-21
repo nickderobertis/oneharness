@@ -2356,6 +2356,19 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         String::from_utf8_lossy(&received)
     );
 
+    // An OPTIONS request reaches its origin one hop fewer, under the
+    // target's `Host` rather than the one the client sent.
+    let (hops, served) = origin(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+    let answer = through_proxy(
+        port,
+        format!("OPTIONS http://127.0.0.1:{hops}/ HTTP/1.1\r\nHost: elsewhere.test\r\nMax-Forwards: 3\r\nX-End: END-OF-REQUEST\r\n\r\n").as_bytes(),
+    );
+    assert!(answer.starts_with(b"HTTP/1.1 204 "), "{answer:?}");
+    assert_eq!(
+        String::from_utf8(served.join().unwrap()).unwrap(),
+        format!("OPTIONS / HTTP/1.1\r\nHost: 127.0.0.1:{hops}\r\nMax-Forwards: 2\r\nX-End: END-OF-REQUEST\r\nConnection: close\r\n\r\n")
+    );
+
     // A tunnel carries bytes it cannot read (a TLS record's header, then
     // the payload) unchanged both ways.
     let sealed: &[u8] = b"\x16\x03\x01\x00\x2a sealed-bytes END-OF-REQUEST";
@@ -2438,7 +2451,8 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     // Every head the proxy refuses as malformed HTTP/1.x, sent to it live:
     // a bad method, version or header, an authority it cannot place, a
     // missing, doubled or bad `Host`, a fragment, a body framed ambiguously,
-    // a connection option that is no token, and a hop count spent.
+    // a connection option that is no token, and a hop count spent,
+    // malformed or doubled.
     for bad in [
         "G(T http://localhost/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
         "GET http://localhost/ HTTP/2.0\r\n\r\n",
@@ -2462,6 +2476,8 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         "POST http://localhost/ HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n",
         "GET http://localhost/ HTTP/1.1\r\nHost: localhost\r\nConnection: bad name\r\n\r\n",
         "TRACE http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: 0\r\n\r\n",
+        "OPTIONS http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: x\r\n\r\n",
+        "OPTIONS http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: 1\r\nMax-Forwards: 1\r\n\r\n",
     ] {
         assert!(
             through_proxy(port, bad.as_bytes()).starts_with(b"HTTP/1.1 400 "),

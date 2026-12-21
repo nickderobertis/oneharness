@@ -44,6 +44,16 @@ struct KeyCheck {
 impl KeyCheck {
     /// `{n}` in `body` is replaced by the request's ordinal, from 1.
     fn answering(status: u16, body: &'static str) -> KeyCheck {
+        KeyCheck::serving(status, body, 0)
+    }
+
+    /// Answers `status`, then closes after promising more body than it sent:
+    /// an answer whose transfer fails.
+    fn cut_short(status: u16) -> KeyCheck {
+        KeyCheck::serving(status, "{}", 64)
+    }
+
+    fn serving(status: u16, body: &'static str, unsent: usize) -> KeyCheck {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -68,7 +78,7 @@ impl KeyCheck {
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
+                    body.len() + unsent
                 );
             }
         });
@@ -716,6 +726,16 @@ fn a_credential_check_that_cannot_complete_is_no_billing_refusal() {
             .starts_with("billing: harness `codex` was not run"),
         "{ended}"
     );
+    // Present, private and readable but not text: malformed evidence,
+    // `billing`, never an incomplete read.
+    std::fs::write(&key_file, [0xff, 0xfe, 0x00]).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let output = world.run(&passing, &[], &["--format", "json"]);
+    assert_eq!(
+        result(&output)["failure_kind"],
+        "billing",
+        "not text: {output:?}"
+    );
     // Readable, the same file runs the turn.
     std::fs::write(&key_file, format!("OPENAI_API_KEY={KEY}\n")).unwrap();
     std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -730,9 +750,23 @@ fn a_credential_check_that_cannot_complete_is_no_billing_refusal() {
         "the provider's key check got no answer",
     );
     assert_eq!(report["results"][1]["status"], "spawn-error", "{report}");
-    // A key check the provider answers 401 is still a refusal.
-    let output = world.run(&KeyCheck::answering(401, "{}"), &[], &["--format", "json"]);
-    assert_eq!(result(&output)["failure_kind"], "billing", "{output:?}");
+    // A key check the provider answers is a refusal unless it is a clean
+    // 200: a 401, and a 200 whose body is cut short, each end `billing`.
+    for (label, check) in [
+        ("answered 401", KeyCheck::answering(401, "{}")),
+        ("200 cut short", KeyCheck::cut_short(200)),
+    ] {
+        let output = world.run(&check, &[], &["--format", "json"]);
+        assert_eq!(
+            result(&output)["failure_kind"],
+            "billing",
+            "{label}: {output:?}"
+        );
+        assert!(
+            !check.served().is_empty(),
+            "{label}: the check was never asked"
+        );
+    }
 
     // The first entry's login binary cannot start at all.
     std::fs::write(world.config(), &unstartable).unwrap();

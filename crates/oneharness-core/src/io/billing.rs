@@ -611,8 +611,9 @@ fn selected_key(
 /// [`selected_key`], telling a key no layer names (`None`) from a failure: a
 /// variant the domain does not declare, an environment source that is
 /// missing, too widely readable or malformed, or a key that is empty or spans
-/// lines, each [`CheckFailure::Refused`]; an `env_file` that exists but cannot
-/// be read is [`IncompleteCheck::KeySource`].
+/// lines, each [`CheckFailure::Refused`] (an `env_file` that is not text is
+/// malformed); one that exists but cannot be read is
+/// [`IncompleteCheck::KeySource`].
 fn find_key(
     domain: &Domain,
     variant: &str,
@@ -625,7 +626,10 @@ fn find_key(
         crate::io::identity::variant_environment(domain.environment(), variant, project).map_err(
             |error| match error {
                 crate::errors::OneharnessError::VariantEnvFile { source, .. }
-                    if source.kind() != std::io::ErrorKind::NotFound =>
+                    if !matches!(
+                        source.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                    ) =>
                 {
                     CheckFailure::Incomplete(IncompleteCheck::KeySource)
                 }
@@ -791,9 +795,10 @@ fn check_openai_key(
 
 /// One prompt-less authenticated GET. curl receives the credential through
 /// stdin, never a process argument, and its whole capture is sealed in the
-/// domain record. A redirect, non-200 answer or malformed URL refuses; a
-/// missing client or a transport error (no answer at all) is a check that
-/// could not complete ([`IncompleteCheck::KeyCheck`]).
+/// domain record. A malformed URL, or any answer but a clean 200 (a redirect,
+/// another status, or a 200 whose body was cut short), refuses; a missing
+/// client or a transport that got no status at all is a check that could not
+/// complete ([`IncompleteCheck::KeyCheck`]).
 fn check_key(
     domain: &Domain,
     url: &str,
@@ -845,10 +850,19 @@ fn check_key(
     };
     let capture = run_job(&job);
     seal_evidence(domain, PreflightStep::KeyCheck, &capture, evidence)?;
-    match capture.exit_code {
-        Some(0) if capture.stdout.ends_with("\n200") => Ok(()),
-        Some(0) => Err(CheckFailure::Refused),
-        _ => Err(CheckFailure::Incomplete(IncompleteCheck::KeyCheck)),
+    // The status curl's `--write-out` printed last: `000`, or nothing at all
+    // when curl never ran, is no answer; any other the provider gave is one,
+    // and only a clean 200 passes.
+    let status = capture
+        .stdout
+        .rsplit_once('\n')
+        .map(|(_, status)| status)
+        .filter(|status| status.len() == 3 && status.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|status| *status != "000");
+    match (capture.exit_code, status) {
+        (Some(0), Some("200")) => Ok(()),
+        (_, Some(_)) => Err(CheckFailure::Refused),
+        (_, None) => Err(CheckFailure::Incomplete(IncompleteCheck::KeyCheck)),
     }
 }
 

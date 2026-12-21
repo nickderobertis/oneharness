@@ -63,8 +63,8 @@ the layers an unsealed child's environment is: `[env]`, then
 ambient variable used only when none does, and never one the variant's
 `unset_env` removes. A relative `env_file`
 resolves against the run's `--cwd` (for `prepare` itself, the process
-directory). One that is absent, readable by others or malformed ends the turn
-`billing`; one that is there but cannot be read is a check that could not
+directory). One that is absent, readable by others, not text or malformed
+ends the turn `billing`; one that is there but cannot be read is a check that could not
 complete (below).
 
 **Codex on an OpenAI API key.** Codex ignores `OPENAI_API_KEY`, so before a
@@ -94,9 +94,9 @@ enabled = false
 - the child environment holds no `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` or
   `OPENAI_BASE_URL`;
 - a prompt-less `GET /v1/models` at `https://api.openai.com` with the stored
-  key as a bearer credential answers 200 (a redirect or another status
-  refuses; no answer at all, or no client to ask with, is a check that could
-  not complete). `ONEHARNESS_CODEX_KEY_CHECK_URL` replaces the full
+  key as a bearer credential answers a clean 200 (a redirect, another status
+  or a 200 whose body is cut short refuses; no status at all, or no client to
+  ask with, is a check that could not complete). `ONEHARNESS_CODEX_KEY_CHECK_URL` replaces the full
   `https://api.openai.com/v1/models` URL as its test seam; like the Anthropic
   seam it accepts `https`, or `http` only on a loopback host and port.
 

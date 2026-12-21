@@ -2368,6 +2368,18 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         String::from_utf8(served.join().unwrap()).unwrap(),
         format!("OPTIONS / HTTP/1.1\r\nHost: 127.0.0.1:{hops}\r\nMax-Forwards: 2\r\nX-End: END-OF-REQUEST\r\nConnection: close\r\n\r\n")
     );
+    // One for the server itself, with no path, reaches it in asterisk form
+    // (RFC 9112 §3.2.4), its tab-padded hop count read as the number.
+    let (whole, served) = origin(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+    let answer = through_proxy(
+        port,
+        format!("OPTIONS http://127.0.0.1:{whole} HTTP/1.1\r\nHost: elsewhere.test\r\nMax-Forwards:\t1 \r\nX-End: END-OF-REQUEST\r\n\r\n").as_bytes(),
+    );
+    assert!(answer.starts_with(b"HTTP/1.1 204 "), "{answer:?}");
+    assert_eq!(
+        String::from_utf8(served.join().unwrap()).unwrap(),
+        format!("OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1:{whole}\r\nMax-Forwards: 0\r\nX-End: END-OF-REQUEST\r\nConnection: close\r\n\r\n")
+    );
 
     // A tunnel carries bytes it cannot read (a TLS record's header, then
     // the payload) unchanged both ways.
@@ -2451,8 +2463,9 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     // Every head the proxy refuses as malformed HTTP/1.x, sent to it live:
     // a bad method, version or header, an authority it cannot place, a
     // missing, doubled or bad `Host`, a fragment, a body framed ambiguously,
-    // a connection option that is no token, and a hop count spent,
-    // malformed or doubled.
+    // a connection option that is no token, a hop count spent, malformed or
+    // doubled, a field padded with other whitespace, a signed port, and a
+    // method in the wrong case.
     for bad in [
         "G(T http://localhost/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
         "GET http://localhost/ HTTP/2.0\r\n\r\n",
@@ -2478,6 +2491,18 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         "TRACE http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: 0\r\n\r\n",
         "OPTIONS http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: x\r\n\r\n",
         "OPTIONS http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: 1\r\nMax-Forwards: 1\r\n\r\n",
+        // A field padded with whitespace other than spaces and tabs.
+        "GET http://localhost/ HTTP/1.1\r\nHost: localhost\u{a0}\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\u{a0}\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: \u{2003}chunked\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1\r\nHost: localhost\r\nConnection: \u{a0}close\r\n\r\n",
+        "OPTIONS http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: \u{a0}1\r\n\r\n",
+        // A port that is not decimal digits alone, and a lowercase `connect`,
+        // which is no tunnel request (methods are case-sensitive).
+        "CONNECT localhost:+443 HTTP/1.1\r\n\r\n",
+        "GET http://localhost:+80/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1\r\nHost: localhost:+80\r\n\r\n",
+        "connect localhost:443 HTTP/1.1\r\nHost: localhost:443\r\n\r\n",
     ] {
         assert!(
             through_proxy(port, bad.as_bytes()).starts_with(b"HTTP/1.1 400 "),

@@ -475,12 +475,15 @@ rm -f "$work/fakebin/find" "$work/armed" || fixture_failed "remove the vanishing
 # owner renames it off the sweep first, so the marker goes with it — was not
 # left behind either: with no marker and, on Windows, no readable maker, the
 # gate would otherwise count a sibling's cleanup as this run's leak. The shim
-# stands in for that owner at the one read the gate makes of the marker.
+# stands in for that owner at the one read the gate makes of the marker. It
+# matches the file rather than its spelling: the gate resolves its root first,
+# so under a symlinked TMPDIR, or Git Bash's /tmp, it names the marker by
+# another path.
 cat >"$work/fakebin/cat" <<'CAT' || fixture_failed "write the retiring cat shim"
 #!/usr/bin/env bash
 set -euo pipefail
 for arg in "$@"; do
-  if [ "$arg" = "$FAKE_CAT_RETIRE/$FAKE_CAT_MARKER" ] && ! rm -rf -- "$FAKE_CAT_RETIRE"; then
+  if [ "$arg" -ef "$FAKE_CAT_RETIRE/$FAKE_CAT_MARKER" ] && ! rm -rf -- "$FAKE_CAT_RETIRE"; then
     echo "cat shim: could not remove $FAKE_CAT_RETIRE before reading its marker (rm's own error is above)." >&2
     echo "  fix: restore write access to $(dirname "$FAKE_CAT_RETIRE"), then rerun 'bash scripts/check-temp-leaks-test.sh'." >&2
     exit 97

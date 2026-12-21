@@ -484,37 +484,38 @@ fn a_wall_clock_stepped_forward_after_a_release_does_not_cut_the_linger_short() 
 fn an_idle_record_without_an_uptime_stamp_lingers_on_the_wall_clock() {
     let root = pool_root("uptime-legacy");
     let key = oneharness_core::domain::control::pool_key("uptime-legacy", &[], &[]);
-    let linger = Duration::from_millis(300);
+    // A linger far longer than any test run, with stamps written outright, so
+    // neither half depends on how fast the runner gets from one line to the next.
+    let linger = Duration::from_secs(3600);
     let lease = server_pool::acquire(&root, &key, &plan(), linger).unwrap();
     let server = lease.record().pid;
     drop(lease);
     let path = root.join(key.as_str()).join("server.json");
-    rewrite_record(&path, |stored| {
-        let record = stored.as_object_mut().unwrap();
-        assert!(
-            record.remove("idle_since_uptime_ms").is_some(),
-            "{record:?}"
-        );
-        // Stamp the idleness from now, so the time the release itself took
-        // (long on a loaded, coverage-instrumented runner) is not counted
-        // against the linger the first sweep must still see running.
-        let now_ms = u64::try_from(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis(),
-        )
-        .unwrap();
-        record.insert("idle_since_ms".into(), now_ms.into());
-        record.insert("idle_since".into(), (now_ms / 1000).into());
-    });
+    let released = std::fs::read_to_string(&path).unwrap();
+    assert!(released.contains("idle_since_uptime_ms"), "{released}");
+    let stamp_idle_since = |ago: Duration| {
+        rewrite_record(&path, |stored| {
+            let record = stored.as_object_mut().unwrap();
+            record.remove("idle_since_uptime_ms");
+            let since_ms = u64::try_from(
+                (std::time::SystemTime::now() - ago)
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap();
+            record.insert("idle_since_ms".into(), since_ms.into());
+            record.insert("idle_since".into(), (since_ms / 1000).into());
+        });
+    };
 
+    stamp_idle_since(Duration::ZERO);
     assert_eq!(
         server_pool::sweep(&root, linger).unwrap(),
         0,
         "a legacy record was reclaimed inside its linger"
     );
-    std::thread::sleep(linger + Duration::from_millis(200));
+    stamp_idle_since(linger * 2);
     assert_eq!(
         server_pool::sweep(&root, linger).unwrap(),
         1,

@@ -43,6 +43,9 @@ pub mod marked_processes;
 // and `usage` launch through it, so no embedder depends on its shape.
 pub(crate) mod model_catalog;
 mod process;
+// The open-network proxy a sealed Claude Code turn of an open domain is
+// pointed at; internal to `run`.
+pub(crate) mod proxy;
 // The registry description `oneharness list` prints, as a call that returns it.
 pub mod registry;
 // The run verb's whole orchestration, behind an API that returns a report

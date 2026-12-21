@@ -263,13 +263,10 @@ impl Domain {
         };
         if harness.base() == "claude-code" {
             let config = named("CLAUDE_CONFIG_DIR").ok_or(DomainError::Invalid)?;
-            crate::io::billing::seal_claude_config(
-                &config,
-                live.path(),
-                rules,
-                self.declaration().network_access(),
-            )
-            .map_err(|_| DomainError::Io)?;
+            // A person's session keeps Claude Code's closed network in every
+            // domain: the open-network proxy lives only as long as a run.
+            crate::io::billing::seal_claude_config(&config, live.path(), rules)
+                .map_err(|_| DomainError::Io)?;
         } else if harness.base() == "codex" {
             let home = named("CODEX_HOME").ok_or(DomainError::Invalid)?;
             // The session starts here: this directory and its git worktree

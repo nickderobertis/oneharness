@@ -366,12 +366,10 @@ pub(crate) fn seal_claude_config(
     config: &std::path::Path,
     live: &std::path::Path,
     rules: &[crate::domain::grant::ResolvedRule],
-    network: crate::domain::config::DomainNetwork,
 ) -> std::io::Result<()> {
     std::fs::write(
         config.join("settings.json"),
-        crate::domain::sandbox::claude_exec_settings_for(&live.to_string_lossy(), rules, network)
-            .to_string(),
+        crate::domain::sandbox::claude_exec_settings(&live.to_string_lossy(), rules).to_string(),
     )
 }
 

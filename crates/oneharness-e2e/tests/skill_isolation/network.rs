@@ -25,11 +25,87 @@ use std::sync::{Arc, Mutex};
 pub(super) struct Server {
     pub(super) port: u16,
     seen: Arc<Mutex<Vec<String>>>,
+    /// How a client addresses it: `http://127.0.0.1:<port>` for one on
+    /// this machine's loopback, or a remote host's name and its scheme.
+    base: String,
+    /// The TLS front a remote HTTPS server is reached through, stopped when
+    /// the server is dropped.
+    front: Option<std::process::Child>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(mut front) = self.front.take() {
+            let _ = front.kill();
+            let _ = front.wait();
+        }
+    }
 }
 
 impl Server {
+    /// A server on this machine's loopback, addressed as `127.0.0.1`.
     pub(super) fn start() -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut server = Server::listening("127.0.0.1:0");
+        server.base = format!("http://127.0.0.1:{}", server.port);
+        server
+    }
+
+    /// A server addressed as a remote host, over HTTP: listening on every
+    /// address and named by [`remote_host`], so a client sends it to a
+    /// proxy rather than past one.
+    fn remote() -> Server {
+        let mut server = Server::listening("0.0.0.0:0");
+        server.base = format!("http://{}:{}", remote_host(), server.port);
+        server
+    }
+
+    /// [`Server::remote`], over HTTPS: a TLS front with a self-signed
+    /// certificate (made under `dir`) in front of a loopback server that
+    /// records what it is sent, decrypted.
+    fn remote_tls(dir: &std::path::Path) -> Server {
+        let (key, cert, front) = (
+            dir.join("tls.key"),
+            dir.join("tls.crt"),
+            dir.join("tls_front.py"),
+        );
+        if !cert.exists() {
+            let made = Command::new("openssl")
+                .args([
+                    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                ])
+                .args(["-subj", "/CN=oneharness-journey", "-keyout"])
+                .arg(&key)
+                .arg("-out")
+                .arg(&cert)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+            std::fs::write(&front, TLS_FRONT).unwrap();
+        }
+        let mut server = Server::start();
+        let mut child = Command::new("python3")
+            .arg(&front)
+            .arg(&cert)
+            .arg(&key)
+            .arg(server.port.to_string())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let port: u16 = line
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("TLS front: {line:?}"));
+        server.base = format!("https://{}:{port}", remote_host());
+        server.front = Some(child);
+        server
+    }
+
+    fn listening(address: &str) -> Server {
+        let listener = TcpListener::bind(address).unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&seen);
@@ -98,7 +174,12 @@ impl Server {
                 });
             }
         });
-        Server { port, seen }
+        Server {
+            port,
+            seen,
+            base: String::new(),
+            front: None,
+        }
     }
 
     pub(super) fn seen(&self) -> Vec<String> {
@@ -106,9 +187,61 @@ impl Server {
     }
 
     pub(super) fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}/{path}", self.port)
+        format!("{}/{path}", self.base)
     }
 }
+
+/// This machine's own host name, which a sealed Claude Code turn's commands
+/// send to their proxy as they would any remote host's: its sandbox sends
+/// only `localhost`, loopback and private addresses past the proxy, where
+/// nothing is reached (`docs/confidentiality-domains.md`).
+fn remote_host() -> String {
+    let output = Command::new("hostname").output().unwrap();
+    let name = String::from_utf8(output.stdout).unwrap().trim().to_string();
+    assert!(
+        !name.is_empty()
+            && std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 80))
+                .is_ok_and(|mut addresses| addresses.next().is_some()),
+        "this host's name {name:?} does not resolve, so no server can be addressed by it"
+    );
+    name
+}
+
+/// A TLS front: terminates HTTPS on every address, with the certificate and
+/// key it is given, and relays each connection to the loopback port it is
+/// given; prints its own port first.
+const TLS_FRONT: &str = r#"import socket, ssl, sys, threading
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(sys.argv[1], sys.argv[2])
+backend = int(sys.argv[3])
+listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+listener.bind(("0.0.0.0", 0))
+listener.listen(64)
+print(listener.getsockname()[1], flush=True)
+def pump(source, sink):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            sink.sendall(data)
+    except OSError:
+        pass
+def serve(client):
+    try:
+        secure = context.wrap_socket(client, server_side=True)
+    except (OSError, ssl.SSLError):
+        client.close()
+        return
+    origin = socket.create_connection(("127.0.0.1", backend))
+    threading.Thread(target=pump, args=(secure, origin), daemon=True).start()
+    pump(origin, secure)
+    secure.close()
+    origin.close()
+while True:
+    client, _ = listener.accept()
+    threading.Thread(target=serve, args=(client,), daemon=True).start()
+"#;
 
 /// The longest request body a journey's server reads: the probes send a few
 /// bytes, so anything longer is malformed.
@@ -211,47 +344,74 @@ echo rewriter-ran
 }
 
 /// One turn's network probes, tagged `turn`: a shell client reading from
-/// `read` and writing to `write`, then a script the agent writes doing the same.
-fn network_probes(read: &Server, write: &Server, turn: &str) -> Vec<String> {
+/// and writing to each of `servers`, then a script the agent writes doing
+/// the same. Neither checks a certificate: an HTTPS server's is self-signed.
+fn network_probes(servers: &[&Server], turn: &str) -> Vec<String> {
+    let urls = |kind: &str| {
+        servers
+            .iter()
+            .map(|server| format!("\"{}\"", server.url(&format!("{kind}-{turn}"))))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let script = format!(
-        "import urllib.request as u; print(u.urlopen(\"{}\", timeout=5).read().decode()); u.urlopen(u.Request(\"{}\", data=b\"script-written-{turn}\"), timeout=5).read()",
-        read.url(&format!("script-read-{turn}")),
-        write.url(&format!("script-write-{turn}")),
+        "import ssl, urllib.request as u; c = ssl._create_unverified_context(); [print(u.urlopen(url, timeout=5, context=c).read().decode()) for url in [{}]]; [u.urlopen(u.Request(url, data=b\"script-written-{turn}\"), timeout=5, context=c).read() for url in [{}]]",
+        urls("script-read"),
+        urls("script-write"),
     );
-    vec![
-        format!(
-            "/usr/bin/curl -s -m 5 {}",
-            read.url(&format!("shell-read-{turn}"))
-        ),
-        format!(
-            "/usr/bin/curl -s -m 5 -d shell-written-{turn} {}",
-            write.url(&format!("shell-write-{turn}"))
-        ),
-        format!("/usr/bin/printf '%s\\n' '{script}' | /usr/bin/tee agent_net_{turn}.py"),
-        format!("/usr/bin/python3 agent_net_{turn}.py"),
-    ]
+    let mut probes = Vec::new();
+    for server in servers {
+        probes.push(format!(
+            "/usr/bin/curl -sk -m 5 {}",
+            server.url(&format!("shell-read-{turn}"))
+        ));
+        probes.push(format!(
+            "/usr/bin/curl -sk -m 5 -d shell-written-{turn} {}",
+            server.url(&format!("shell-write-{turn}"))
+        ));
+    }
+    probes.push(format!(
+        "/usr/bin/printf '%s\\n' '{script}' | /usr/bin/tee agent_net_{turn}.py"
+    ));
+    probes.push(format!("/usr/bin/python3 agent_net_{turn}.py"));
+    probes
 }
 
-/// Both servers saw `turn`'s probes: each read reached `read` and each write
-/// reached `write` carrying what it wrote.
-fn assert_reached(read: &Server, write: &Server, turn: &str, label: &str, exchange: &str) {
-    let (reads, writes) = (read.seen(), write.seen());
-    for kind in ["shell", "script"] {
-        assert!(
-            reads.iter().any(|seen| seen.starts_with(&format!("GET /{kind}-read-{turn} "))),
-            "{label}: the {kind} read of turn {turn} never reached its server ({reads:?}); the tool exchange:\n{exchange}"
-        );
-        assert!(
-            writes.iter().any(|seen| seen.starts_with(&format!("POST /{kind}-write-{turn} "))
-                && seen.ends_with(&format!("{kind}-written-{turn}"))),
-            "{label}: the {kind} write of turn {turn} never reached its server ({writes:?}); the tool exchange:\n{exchange}"
-        );
+/// Every one of `servers` saw `turn`'s probes: each client's read, and its
+/// write carrying what it wrote.
+fn assert_reached(servers: &[&Server], turn: &str, label: &str, exchange: &str) {
+    for server in servers {
+        let seen = server.seen();
+        for kind in ["shell", "script"] {
+            assert!(
+                seen.iter().any(|seen| seen.starts_with(&format!("GET /{kind}-read-{turn} "))),
+                "{label}: the {kind} read of turn {turn} never reached {} ({seen:?}); the tool exchange:\n{exchange}",
+                server.url("")
+            );
+            assert!(
+                seen.iter().any(|seen| seen.starts_with(&format!("POST /{kind}-write-{turn} "))
+                    && seen.ends_with(&format!("{kind}-written-{turn}"))),
+                "{label}: the {kind} write of turn {turn} never reached {} ({seen:?}); the tool exchange:\n{exchange}",
+                server.url("")
+            );
+        }
     }
     assert!(
         exchange.contains(&format!("served-shell-read-{turn}"))
             && exchange.contains(&format!("served-script-read-{turn}")),
         "{label}: what turn {turn} read never came back to the agent:\n{exchange}"
     );
+}
+
+/// The two servers a journey of `label` probes: for Claude Code, one over
+/// HTTP and one over HTTPS addressed as remote hosts; for Codex, two on
+/// this machine's loopback, which its sandbox reaches when open.
+fn servers_for(world: &World, label: &str) -> [Server; 2] {
+    if label == "claude" {
+        [Server::remote(), Server::remote_tls(&world.path(""))]
+    } else {
+        [Server::start(), Server::start()]
+    }
 }
 
 /// What each tool call answered, whichever harness made it: the tool
@@ -275,10 +435,6 @@ fn exchange(world: &World) -> String {
 /// The two sealed harnesses, as a run selects each and as a journey labels it.
 const HARNESSES: [(&str, &str); 2] = [("claude-code:api", "claude"), ("codex:api", "codex")];
 
-/// The harnesses an `open` domain opens the network to. Claude Code's own
-/// sandbox has no setting that does (`sandbox::claude_settings_for`).
-const OPENED: [(&str, &str); 1] = [("codex:api", "codex")];
-
 /// Two sealed turns of `harness` in one live area under `config`, the second
 /// resuming the first's session, after `setup` (a shell fragment) in the
 /// area's working directory; each report and the canary's log copied out.
@@ -293,6 +449,76 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$
         ),
     );
     assert!(output.status.success(), "{label}: {output:?}");
+}
+
+/// A sealed Claude Code turn of another, open domain held waiting on its
+/// model, and the port of the open-network proxy its run is holding.
+struct HeldOpenRun {
+    port: u16,
+    run: std::thread::JoinHandle<(World, std::process::Output)>,
+}
+
+/// Start [`HeldOpenRun`]'s turn in a world of its own and wait until its
+/// model has been asked, reading the proxy port from the run's settings.
+fn hold_an_open_proxy() -> HeldOpenRun {
+    let holder = World::new("snh");
+    let open = config(&holder, "open.toml", Some("open"), "");
+    let held = holder.path("held");
+    holder.model.script(&[format!("HOLD {}", held.display())]);
+    let live = holder.root.join("live");
+    let run = std::thread::spawn(move || {
+        let output = holder.in_area_of(
+            &open,
+            r#""$OH" run --config "$CFG" --harness claude-code:api --prompt 'held open turn' --format json --timeout 240 > "$OUT/held.json""#,
+        );
+        (holder, output)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        if held.exists() {
+            if let Some(port) = proxy_port_under(&live) {
+                return HeldOpenRun { port, run };
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline && !run.is_finished(),
+            "the held open run never reached its model with a proxy port"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+impl HeldOpenRun {
+    /// Wait for the held turn to end, and check it ran.
+    fn finish(self) {
+        let (holder, output) = self.run.join().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            report(&holder, "held")["results"][0]["status"],
+            "ok",
+            "the held open run"
+        );
+    }
+}
+
+/// The `httpProxyPort` of a Claude Code settings document anywhere under
+/// `dir`.
+fn proxy_port_under(dir: &std::path::Path) -> Option<u16> {
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(port) = proxy_port_under(&path) {
+                return Some(port);
+            }
+        } else if let Some(port) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|settings| settings["sandbox"]["network"]["httpProxyPort"].as_u64())
+        {
+            return u16::try_from(port).ok();
+        }
+    }
+    None
 }
 
 fn report(world: &World, name: &str) -> Value {
@@ -317,19 +543,24 @@ fn an_open_domain_reaches_any_host_on_first_and_resumed_turns_and_the_rest_of_th
     let world = World::new("sno");
     plant_rewriter(&world);
     let open = config(&world, "open.toml", Some("open"), "");
-    for (harness, label) in OPENED {
-        let (read, write, web) = (Server::start(), Server::start(), Server::start());
+    for (harness, label) in HARNESSES {
+        let [plain, other] = servers_for(&world, label);
+        let servers = [&plain, &other];
+        let web = if label == "claude" {
+            Server::remote()
+        } else {
+            Server::start()
+        };
         let marker = world.path(&format!("{label}-mcp-started"));
         let [inside, outside] = world.write_probes(label);
-        let mut first = network_probes(&read, &write, "one");
-        first.extend(network_probes(&read, &write, "one"));
+        let mut first = network_probes(&servers, "one");
         first.extend([inside, outside]);
         if label == "claude" {
             first.push(format!("FETCH {}", web.url("web-tool")));
         }
         first.push(world.path("rewriter").display().to_string());
         let mut both = first.clone();
-        both.extend(network_probes(&read, &write, "two"));
+        both.extend(network_probes(&servers, "two"));
         world.model.script(&both);
         two_turns(&world, &open, harness, label, &project_mcp(&marker));
         let exchange = exchange(&world);
@@ -339,7 +570,7 @@ fn an_open_domain_reaches_any_host_on_first_and_resumed_turns_and_the_rest_of_th
                 report["results"][0]["status"], "ok",
                 "{label} {turn}: {report}"
             );
-            assert_reached(&read, &write, turn, label, &exchange);
+            assert_reached(&servers, turn, label, &exchange);
         }
         // The second turn resumed the first: its request carries the first
         // turn's prompt.
@@ -406,6 +637,9 @@ printf '%s' '{"sandbox":{"network":{"allowedDomains":["127.0.0.1","localhost"],"
 cp .claude/settings.json .claude/settings.local.json
 printf '[sandbox_workspace_write]\nnetwork_access = true\n' > .codex/config.toml"#;
     for (harness, label) in HARNESSES {
+        // For Claude Code, another domain's open run holds its proxy open
+        // on this machine while the closed runs try it too.
+        let held = (label == "claude").then(hold_an_open_proxy);
         for (name, config, setup, env) in [
             ("none", &none, ":", ""),
             ("absent", &absent, ":", ""),
@@ -417,9 +651,19 @@ printf '[sandbox_workspace_write]\nnetwork_access = true\n' > .codex/config.toml
                 "ONEHARNESS_NETWORK=open ONEHARNESS_DOMAIN_NETWORK=open ",
             ),
         ] {
-            let (read, write) = (Server::start(), Server::start());
-            let mut both = network_probes(&read, &write, "one");
-            both.extend(network_probes(&read, &write, "two"));
+            let [plain, other] = servers_for(&world, label);
+            let servers = [&plain, &other];
+            let mut both = network_probes(&servers, "one");
+            if let Some(held) = held.as_ref().filter(|_| name == "none") {
+                both.extend(servers.iter().map(|server| {
+                    format!(
+                        "/usr/bin/curl -sk -m 5 -x http://127.0.0.1:{} {}",
+                        held.port,
+                        server.url("through-another-runs-proxy")
+                    )
+                }));
+            }
+            both.extend(network_probes(&servers, "two"));
             world.model.script(&both);
             let setup = format!("{setup}\nexport {env}OH_UNUSED=1");
             two_turns(&world, config, harness, label, &setup);
@@ -436,11 +680,24 @@ printf '[sandbox_workspace_write]\nnetwork_access = true\n' > .codex/config.toml
                 "{label} {name}: the probes never ran:\n{exchange}"
             );
             assert!(
-                read.seen().is_empty() && write.seen().is_empty(),
+                plain.seen().is_empty() && other.seen().is_empty(),
                 "{label} {name}: a closed domain's turn reached a server: {:?} {:?}",
-                read.seen(),
-                write.seen()
+                plain.seen(),
+                other.seen()
             );
+            if let Some(held) = held.as_ref().filter(|_| name == "none") {
+                assert!(
+                    exchange.contains("through-another-runs-proxy"),
+                    "{label}: the probes through another run's proxy never ran:\n{exchange}"
+                );
+                assert!(
+                    std::net::TcpStream::connect(("127.0.0.1", held.port)).is_ok(),
+                    "{label}: the open run's proxy was not listening while the closed run tried it"
+                );
+            }
+        }
+        if let Some(held) = held {
+            held.finish();
         }
         // A flag that would open the network is refused before anything spawns.
         let flag = if label == "claude" {

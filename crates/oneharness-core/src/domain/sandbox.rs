@@ -108,19 +108,23 @@ pub const CODEX_SEATBELT_UNAVAILABLE: [&str; 1] = ["failed to prepare Seatbelt s
 /// held to the working directories.
 #[must_use]
 pub fn claude_settings(live: &str) -> Value {
-    claude_settings_for(live, DomainNetwork::None)
+    claude_settings_for(live, None)
 }
 
-/// [`claude_settings`] for a domain whose `network` is `network`. Claude
-/// Code's own sandbox has no setting that opens every host to its commands
-/// (its host list takes no bare `*`, a headless turn refuses an unlisted
-/// host, and on Linux its commands send loopback and private addresses past
-/// its proxy), so an `open` domain's Claude Code turn keeps the closed
-/// network: it never reaches more than a `none` domain's does.
+/// [`claude_settings`], with every tool command's HTTP and HTTPS request sent
+/// to the open-network proxy on this machine's `proxy_port` when it is
+/// `Some` (an `open` domain's turn). Claude Code's own proxy refuses every
+/// host its settings do not list, and its list takes no wildcard; with
+/// `httpProxyPort` set it starts none and its sandbox sends that traffic to
+/// the given port instead, naming no host anywhere. `None` is the closed
+/// network.
 #[must_use]
-pub fn claude_settings_for(live: &str, network: DomainNetwork) -> Value {
-    let _ = network;
-    claude_closed_settings(live)
+pub fn claude_settings_for(live: &str, proxy_port: Option<u16>) -> Value {
+    let mut settings = claude_closed_settings(live);
+    if let Some(port) = proxy_port {
+        settings["sandbox"]["network"]["httpProxyPort"] = json!(port);
+    }
+    settings
 }
 
 fn claude_closed_settings(live: &str) -> Value {
@@ -158,17 +162,7 @@ pub fn claude_args() -> Vec<String> {
 /// rules allowed and the web tools denied, and no project MCP server enabled.
 #[must_use]
 pub fn claude_exec_settings(live: &str, rules: &[ResolvedRule]) -> Value {
-    claude_exec_settings_for(live, rules, DomainNetwork::None)
-}
-
-/// [`claude_exec_settings`] for a domain whose `network` is `network`.
-#[must_use]
-pub fn claude_exec_settings_for(
-    live: &str,
-    rules: &[ResolvedRule],
-    network: DomainNetwork,
-) -> Value {
-    let mut settings = claude_settings_for(live, network);
+    let mut settings = claude_settings(live);
     settings["permissions"]["defaultMode"] = json!("dontAsk");
     settings["permissions"]["allow"] =
         json!(rules.iter().map(ResolvedRule::resolved).collect::<Vec<_>>());

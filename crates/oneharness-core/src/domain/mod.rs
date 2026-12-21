@@ -34,6 +34,8 @@ pub mod mode;
 // it, so it is no surface of this crate.
 pub(crate) mod model_catalog;
 pub mod normalize;
+// What the open-network proxy (`io::proxy`) makes of a request head.
+pub(crate) mod proxy;
 pub mod recorded;
 pub mod render;
 pub mod report;

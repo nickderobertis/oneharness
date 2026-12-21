@@ -1372,6 +1372,10 @@ fn run_inner(
     // Temp files backing off-argv system prompts, cleaned up on drop (covers every
     // return path below). Never populated under --print-command (nothing spawns).
     let mut temp_files = TempPromptFiles(Vec::new(), sealed.map(|sealed| sealed.live.tmp()));
+    // The open-network proxy every sealed Claude Code turn of an open domain
+    // in this run is pointed at: started for the first such turn and stopped
+    // when the run returns, as `temp_files` is removed.
+    let mut open_proxy: Option<crate::io::proxy::OpenProxy> = None;
     let mut unit_calls: Vec<lean_io::CallsPlan> = Vec::with_capacity(units.len());
     // Per unit beside it: the store a plain `crush run` writes its turn to, read
     // back once the run ends in case crush's stdout cut the reply short.
@@ -1410,6 +1414,29 @@ fn run_inner(
             (sealed.is_some() && spec.id == "codex" && !args.print_command && resolved.available)
                 .then(seatbelt_refusal)
                 .flatten();
+        // A sealed Claude Code turn of an open domain reaches the network
+        // through the run's open-network proxy; one that cannot start ends
+        // the turn `sandbox`, before any prompt leaves.
+        let proxied = sealed.is_some_and(|sealed| {
+            sealed.domain.declaration().network_access()
+                == crate::domain::config::DomainNetwork::Open
+        }) && spec.id == "claude-code"
+            && !args.print_command
+            && resolved.available
+            && !too_old;
+        let proxy_refusal = if proxied && open_proxy.is_none() {
+            match crate::io::proxy::OpenProxy::start() {
+                Ok(proxy) => {
+                    open_proxy = Some(proxy);
+                    None
+                }
+                Err(error) => Some(format!(
+                    "the open domain's network proxy cannot start: {error}"
+                )),
+            }
+        } else {
+            None
+        };
         let sandbox_refusal = if too_old {
             Some(format!(
                 "a sealed Claude Code turn needs release {}.{}.{} or later",
@@ -1418,7 +1445,9 @@ fn run_inner(
                 crate::domain::sandbox::CLAUDE_MIN_VERSION.2
             ))
         } else {
-            seatbelt_refusal.map(|line| format!("the Seatbelt sandbox cannot start: {line}"))
+            proxy_refusal.or_else(|| {
+                seatbelt_refusal.map(|line| format!("the Seatbelt sandbox cannot start: {line}"))
+            })
         };
         let sandbox_refused = sandbox_refusal.is_some();
         let cursor_seal = sealed.filter(|_| spec.id == "cursor").map(cursor_seal);
@@ -1648,7 +1677,10 @@ fn run_inner(
         if let Some(sealed) = sealed.filter(|_| spec.id == "claude-code") {
             let sandbox = crate::domain::sandbox::claude_settings_for(
                 &sealed.live.path().to_string_lossy(),
-                sealed.domain.declaration().network_access(),
+                open_proxy
+                    .as_ref()
+                    .filter(|_| proxied)
+                    .map(crate::io::proxy::OpenProxy::port),
             );
             isolation_settings = Some(match isolation_settings {
                 Some(isolation) => crate::domain::sync::deep_merge(&isolation, &sandbox),

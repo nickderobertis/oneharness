@@ -1099,9 +1099,9 @@ fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_en
         assert!(stderr.contains(named), "{named}: {stderr}");
         assert!(world.records().is_empty(), "{named} spawned a harness");
     }
-    // Claude Code's sandbox has no setting that opens every host, so its
-    // sealed turn keeps exactly the closed settings; a settings document
-    // naming nothing the containment is made of runs beside them.
+    // Claude Code's sealed turn keeps the closed settings but for the one
+    // proxy port its sandbox sends HTTP and HTTPS to, and a settings
+    // document naming nothing the containment is made of runs beside them.
     let harmless = r#"{"includeCoAuthoredBy":false}"#;
     let output = world.sealed_run(
         &["claude-code:api-key"],
@@ -1118,9 +1118,18 @@ fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_en
     assert_eq!(report(&output)["results"][0]["status"], "ok");
     let records = world.records();
     assert_eq!(records.len(), 1, "{records:?}");
-    assert_eq!(
-        records[0]["settings"],
-        claude_sandbox(&area_of(&records[0]))
+    let mut settings = records[0]["settings"].clone();
+    let port = settings["sandbox"]["network"]
+        .as_object_mut()
+        .unwrap()
+        .remove("httpProxyPort")
+        .and_then(|port| port.as_u64())
+        .unwrap_or_else(|| panic!("no proxy port: {}", records[0]["settings"]));
+    assert_eq!(settings, claude_sandbox(&area_of(&records[0])));
+    // The run is over, and its proxy with it.
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap())).is_err(),
+        "the open-network proxy outlived its run"
     );
     assert!(
         records[0]["argv"]
@@ -2154,4 +2163,333 @@ fn an_allowlist_rule_the_grant_does_not_resolve_is_a_usage_error() {
         assert_eq!(output.status.code(), Some(2), "{rule}: {output:?}");
         assert!(output.stdout.is_empty(), "{rule}: {output:?}");
     }
+}
+
+/// A world whose domain declares `network = "open"`, initialized.
+#[cfg(unix)]
+fn open_world(tag: &str) -> World {
+    let world = World::new(tag);
+    let text = std::fs::read_to_string(world.config()).unwrap().replacen(
+        "billing = \"api-key\"\nskills",
+        "billing = \"api-key\"\nnetwork = \"open\"\nskills",
+        1,
+    );
+    assert!(text.contains("network = \"open\""), "{text}");
+    std::fs::write(world.config(), text).unwrap();
+    world.initialize();
+    world
+}
+
+/// A sealed Claude Code run of `world`'s domain, started inside its live area
+/// and left running: the `domain exec` holding the area, the pid of the
+/// `oneharness run` inside it, and the proxy port its turn was handed. The
+/// mock turn answers and then sleeps, so the run (and its proxy) lives on
+/// until the test ends it.
+#[cfg(unix)]
+// The child is handed to the caller, which waits on it; one that never
+// starts its turn is killed and waited on before the panic.
+#[allow(clippy::zombie_processes)]
+fn running_open_turn(world: &World) -> (std::process::Child, String, u16) {
+    let pid_file = world.path("run.pid");
+    let script = format!(
+        "'{oh}' run --config '{config}' --harness claude-code:api-key --prompt synthetic-prompt --timeout 60 --format json > '{out}' 2> '{err}' & echo $! > '{pid}'; wait $!",
+        oh = binary("oneharness").display(),
+        config = world.config().display(),
+        out = world.path("run.json").display(),
+        err = world.path("run.stderr").display(),
+        pid = pid_file.display(),
+    );
+    let mut exec = world
+        .cli()
+        .args(["domain", "exec", "phi", "--config"])
+        .arg(world.config())
+        .arg("--")
+        .arg(binary("oneharness-mock-harness"))
+        .args(["/bin/sh", "-c", &script])
+        .env("MOCK_IN_LIVE_WORK", "{}")
+        .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+        .env(
+            "MOCK_STDOUT",
+            r#"{"type":"result","result":"synthetic-reply"}"#,
+        )
+        .env("MOCK_SLEEP_MS", "20000")
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let port = world
+            .records()
+            .first()
+            .and_then(|record| record["settings"]["sandbox"]["network"]["httpProxyPort"].as_u64());
+        let pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        if let (Some(port), false) = (port, pid.trim().is_empty()) {
+            return (exec, pid.trim().to_string(), u16::try_from(port).unwrap());
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = exec.kill();
+            let _ = exec.wait();
+            panic!(
+                "the sealed turn never started with a proxy port: {:?}",
+                world.records()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A one-connection origin server on this machine: it records the bytes it
+/// is sent until `END-OF-REQUEST`, answers `reply`, and closes.
+#[cfg(unix)]
+fn origin(reply: &'static [u8]) -> (u16, std::thread::JoinHandle<Vec<u8>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut received = Vec::new();
+        let mut chunk = [0; 4096];
+        while !received
+            .windows(b"END-OF-REQUEST".len())
+            .any(|window| window == b"END-OF-REQUEST")
+        {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => received.extend_from_slice(&chunk[..read]),
+            }
+        }
+        stream.write_all(reply).unwrap();
+        received
+    });
+    (port, served)
+}
+
+/// Everything the proxy on `port` answers `request`, read to its close.
+#[cfg(unix)]
+fn through_proxy(port: u16, request: &[u8]) -> Vec<u8> {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    stream.write_all(request).unwrap();
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    answer
+}
+
+/// Whether any file under `dir` holds `needle`.
+#[cfg(unix)]
+fn any_file_holds(dir: &Path, needle: &[u8]) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() && !path.is_symlink() {
+            if let Some(found) = any_file_holds(&path, needle) {
+                return Some(found);
+            }
+        } else if std::fs::read(&path)
+            .is_ok_and(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Text sent through the proxy in a request and a response, which must be
+/// stored or logged nowhere.
+#[cfg(unix)]
+const REQUEST_SECRET: &[u8] = b"request-body-the-proxy-must-not-keep";
+#[cfg(unix)]
+const RESPONSE_SECRET: &[u8] = b"response-body-the-proxy-must-not-keep";
+
+/// An open domain's sealed Claude Code turn is pointed at a proxy that
+/// listens on this machine's loopback alone, forwards a plain HTTP request
+/// to any host (in origin form, its proxy headers dropped), tunnels a
+/// `CONNECT` byte for byte (so HTTPS passes through undecrypted), keeps
+/// nothing it relays, and is gone — its open tunnels with it — once an
+/// interrupt ends the run.
+#[cfg(unix)]
+#[test]
+fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_gone_with_its_run() {
+    let world = open_world("proxy");
+    let (mut exec, pid, port) = running_open_turn(&world);
+
+    // A plain request, to a host named rather than numbered.
+    let (plain, served) =
+        origin(b"HTTP/1.1 200 OK\r\nContent-Length: 51\r\nConnection: close\r\n\r\nresponse-body-the-proxy-must-not-keep END-OF-REPLY");
+    let body = [REQUEST_SECRET, b" END-OF-REQUEST"].concat();
+    let request = [
+        format!(
+            "POST http://localhost:{plain}/upload?x=1 HTTP/1.1\r\nHost: localhost:{plain}\r\nProxy-Connection: keep-alive\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes(),
+        body.clone(),
+    ]
+    .concat();
+    let answer = through_proxy(port, &request);
+    assert!(
+        answer.ends_with(b"response-body-the-proxy-must-not-keep END-OF-REPLY"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    let received = served.join().unwrap();
+    assert_eq!(
+        received,
+        [
+            format!(
+                "POST /upload?x=1 HTTP/1.1\r\nHost: localhost:{plain}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .into_bytes(),
+            body,
+        ]
+        .concat(),
+        "{}",
+        String::from_utf8_lossy(&received)
+    );
+
+    // A tunnel carries bytes it cannot read (a TLS record's header, then
+    // the payload) unchanged both ways.
+    let sealed: &[u8] = b"\x16\x03\x01\x00\x2a sealed-bytes END-OF-REQUEST";
+    let (tls, served) = origin(b"\x16\x03\x03 sealed-reply");
+    let answer = through_proxy(
+        port,
+        &[
+            format!("CONNECT 127.0.0.1:{tls} HTTP/1.1\r\nHost: 127.0.0.1:{tls}\r\n\r\n").as_bytes(),
+            sealed,
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        answer,
+        b"HTTP/1.1 200 Connection established\r\n\r\n\x16\x03\x03 sealed-reply"
+    );
+    assert_eq!(served.join().unwrap(), sealed);
+
+    // What it cannot place, or cannot reach, it answers and closes.
+    assert!(through_proxy(port, b"GET /relative HTTP/1.1\r\n\r\n").starts_with(b"HTTP/1.1 400 "));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    assert!(through_proxy(
+        port,
+        format!("CONNECT 127.0.0.1:{closed} HTTP/1.1\r\n\r\n").as_bytes()
+    )
+    .starts_with(b"HTTP/1.1 502 "));
+
+    // Loopback alone: another address of this machine finds no listener.
+    #[cfg(target_os = "linux")]
+    assert!(std::net::TcpStream::connect(("127.0.0.2", port)).is_err());
+
+    // Nothing it relayed was kept, in the live area or anywhere beside it.
+    for secret in [REQUEST_SECRET, RESPONSE_SECRET] {
+        assert_eq!(any_file_holds(&world.path(""), secret), None);
+    }
+
+    // A tunnel still open when the run is interrupted is closed with it.
+    let (held, _served) = origin(b"");
+    let mut tunnel = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tunnel
+        .write_all(format!("CONNECT 127.0.0.1:{held} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let mut established = [0; 39];
+    tunnel.read_exact(&mut established).unwrap();
+    tunnel
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    let asked = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+    assert!(asked.success());
+    let mut rest = Vec::new();
+    let closed_by = std::time::Instant::now();
+    let _ = tunnel.read_to_end(&mut rest);
+    assert!(
+        closed_by.elapsed() < std::time::Duration::from_secs(15),
+        "the open tunnel outlived the interrupted run"
+    );
+    exec.wait().unwrap();
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "the proxy outlived its interrupted run"
+    );
+    let stderr = std::fs::read(world.path("run.stderr")).unwrap();
+    let stdout = std::fs::read(world.path("run.json")).unwrap();
+    for secret in [REQUEST_SECRET, RESPONSE_SECRET] {
+        for written in [&stderr, &stdout] {
+            assert!(!written.windows(secret.len()).any(|window| window == secret));
+        }
+        assert_eq!(any_file_holds(&world.path(""), secret), None);
+    }
+}
+
+/// A run killed outright takes its proxy with it: the proxy lives in the
+/// run's own process.
+#[cfg(unix)]
+#[test]
+fn a_killed_runs_open_network_proxy_is_gone_with_it() {
+    let world = open_world("proxy-kill");
+    let (mut exec, pid, port) = running_open_turn(&world);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    let asked = Command::new("kill").args(["-KILL", &pid]).status().unwrap();
+    assert!(asked.success());
+    exec.wait().unwrap();
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "the proxy outlived its killed run"
+    );
+}
+
+/// A proxy that cannot start ends the open domain's Claude Code turn
+/// `sandbox`, unspawned, and the chain does not fall through to run
+/// without it. A network namespace whose loopback is down is a host where
+/// no connection to the proxy can be made; there a closed domain's turn,
+/// which starts no proxy, runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_open_network_proxy_that_cannot_start_ends_the_turn_sandbox_before_any_prompt() {
+    let world = open_world("proxy-down");
+    let oh = binary("oneharness");
+    let config = world.config();
+    let run_offline = || {
+        let output = world.in_area(
+            &[
+                "unshare",
+                "--user",
+                "--map-root-user",
+                "--net",
+                oh.to_str().unwrap(),
+                "run",
+                "--config",
+                config.to_str().unwrap(),
+                "--prompt",
+                "synthetic-prompt",
+                "--timeout",
+                "30",
+                "--format",
+                "json",
+                "--harness",
+                "claude-code:api-key",
+                "--harness",
+                "claude-code:later",
+            ],
+            &[("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)],
+        );
+        report(&output)["results"].clone()
+    };
+    let results = run_offline();
+    assert_eq!(results.as_array().unwrap().len(), 1, "{results}");
+    assert_eq!(results[0]["failure_kind"], "sandbox", "{results}");
+    assert!(world.records().is_empty(), "a harness was spawned");
+    assert!(!world.path("later-spawned").exists());
+
+    let closed = std::fs::read_to_string(&config)
+        .unwrap()
+        .replacen("network = \"open\"\n", "", 1);
+    std::fs::write(&config, closed).unwrap();
+    let results = run_offline();
+    assert_eq!(results[0]["status"], "ok", "{results}");
+    assert_eq!(world.records().len(), 1);
 }

@@ -167,26 +167,47 @@ pub(crate) enum CursorLogin {
     Other,
 }
 
-/// The login a sealed Cursor run holds, from the key the run would pass
-/// (`api_key`) and the login stored in its own scratch configuration
-/// (`stored`, Cursor's `auth.json`): a stored login holding `apiKey` is a
-/// key's, one holding only tokens is a subscription's.
+/// Whether the run would pass Cursor a key (`CURSOR_API_KEY`, selected
+/// through every layer the run's environment is built from).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CursorKey {
+    Passed,
+    NotPassed,
+}
+
+/// The login a sealed Cursor run holds, from the key the run would pass and
+/// the login stored in its own scratch configuration (`stored`, Cursor's
+/// `auth.json`): a stored login holding `apiKey` is a key's, one holding only
+/// tokens is a subscription's. A stored document that is not an object, or
+/// whose `apiKey`, `accessToken` or `refreshToken` is not a string, is not a
+/// login whose kind can be proven, so it is [`CursorLogin::Other`].
 pub(crate) fn cursor_login(
     declared: crate::domain::config::Billing,
-    api_key: bool,
+    key: CursorKey,
     stored: Option<&Value>,
 ) -> CursorLogin {
     use crate::domain::config::Billing;
+    const FIELDS: [&str; 3] = ["apiKey", "accessToken", "refreshToken"];
+    if let Some(login) = stored {
+        let well_formed = login.as_object().is_some_and(|fields| {
+            FIELDS.iter().all(|field| {
+                fields
+                    .get(*field)
+                    .is_none_or(|value| value.is_string() || value.is_null())
+            })
+        });
+        if !well_formed {
+            return CursorLogin::Other;
+        }
+    }
     let text = |value: &Value, field: &str| value[field].as_str().is_some_and(|v| !v.is_empty());
-    let stored = stored.filter(|login| {
-        text(login, "apiKey") || text(login, "accessToken") || text(login, "refreshToken")
-    });
-    let held = match (api_key, stored) {
-        (false, None) => return CursorLogin::Absent,
-        (true, Some(_)) => return CursorLogin::Other,
-        (true, None) => Billing::ApiKey,
-        (false, Some(login)) if text(login, "apiKey") => Billing::ApiKey,
-        (false, Some(_)) => Billing::Subscription,
+    let stored = stored.filter(|login| FIELDS.iter().any(|field| text(login, field)));
+    let held = match (key, stored) {
+        (CursorKey::NotPassed, None) => return CursorLogin::Absent,
+        (CursorKey::Passed, Some(_)) => return CursorLogin::Other,
+        (CursorKey::Passed, None) => Billing::ApiKey,
+        (CursorKey::NotPassed, Some(login)) if text(login, "apiKey") => Billing::ApiKey,
+        (CursorKey::NotPassed, Some(_)) => Billing::Subscription,
     };
     if held == declared {
         CursorLogin::Declared
@@ -203,37 +224,54 @@ mod tests {
     #[test]
     fn a_cursor_login_is_the_declared_one_only_when_it_is_the_one_login_of_that_kind() {
         use crate::domain::config::Billing::{ApiKey, Subscription};
+        use CursorKey::{NotPassed, Passed};
         let tokens = json!({"accessToken": "t", "refreshToken": "r"});
         let keyed = json!({"accessToken": "t", "apiKey": "k"});
         let empty = json!({"accessToken": ""});
-        assert_eq!(cursor_login(ApiKey, false, None), CursorLogin::Absent);
+        assert_eq!(cursor_login(ApiKey, NotPassed, None), CursorLogin::Absent);
         assert_eq!(
-            cursor_login(ApiKey, false, Some(&empty)),
+            cursor_login(ApiKey, NotPassed, Some(&empty)),
             CursorLogin::Absent
         );
-        assert_eq!(cursor_login(ApiKey, true, None), CursorLogin::Declared);
+        assert_eq!(cursor_login(ApiKey, Passed, None), CursorLogin::Declared);
         assert_eq!(
-            cursor_login(ApiKey, false, Some(&keyed)),
+            cursor_login(ApiKey, NotPassed, Some(&keyed)),
             CursorLogin::Declared
         );
         assert_eq!(
-            cursor_login(ApiKey, false, Some(&tokens)),
+            cursor_login(ApiKey, NotPassed, Some(&tokens)),
             CursorLogin::Other
         );
-        assert_eq!(cursor_login(ApiKey, true, Some(&keyed)), CursorLogin::Other);
         assert_eq!(
-            cursor_login(Subscription, false, Some(&tokens)),
+            cursor_login(ApiKey, Passed, Some(&keyed)),
+            CursorLogin::Other
+        );
+        assert_eq!(
+            cursor_login(Subscription, NotPassed, Some(&tokens)),
             CursorLogin::Declared
         );
         assert_eq!(
-            cursor_login(Subscription, false, Some(&keyed)),
+            cursor_login(Subscription, NotPassed, Some(&keyed)),
             CursorLogin::Other
         );
-        assert_eq!(cursor_login(Subscription, true, None), CursorLogin::Other);
+        assert_eq!(cursor_login(Subscription, Passed, None), CursorLogin::Other);
         assert_eq!(
-            cursor_login(Subscription, true, Some(&tokens)),
+            cursor_login(Subscription, Passed, Some(&tokens)),
             CursorLogin::Other
         );
+        // A document whose kind cannot be proven is never taken for absent.
+        for malformed in [
+            json!("token"),
+            json!([]),
+            json!({"apiKey": 7}),
+            json!({"accessToken": {"t": 1}}),
+        ] {
+            assert_eq!(
+                cursor_login(Subscription, NotPassed, Some(&malformed)),
+                CursorLogin::Other,
+                "{malformed}"
+            );
+        }
     }
 
     #[test]

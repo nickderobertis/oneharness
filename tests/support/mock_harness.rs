@@ -3258,10 +3258,12 @@ fn record_sealed(argv: &[String]) {
             .map(|value| ((*name).to_string(), serde_json::Value::String(value)))
     })
     .collect();
+    // The first `--settings` naming a file: an inline document beside it is
+    // the caller's own, and stays on the recorded argv.
     let settings = argv
         .windows(2)
-        .find(|pair| pair[0] == "--settings")
-        .and_then(|pair| std::fs::read_to_string(&pair[1]).ok())
+        .filter(|pair| pair[0] == "--settings")
+        .find_map(|pair| std::fs::read_to_string(&pair[1]).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     let config = std::env::var("CLAUDE_CONFIG_DIR")
         .or_else(|_| std::env::var("CODEX_HOME"))

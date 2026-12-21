@@ -495,8 +495,16 @@ pub(crate) fn prepare_in(
 /// `XDG_CONFIG_HOME` and `CURSOR_CONFIG_DIR` both point inside it, in the
 /// live area, so its login, settings and sessions are kept there, encrypted
 /// with the rest of the area, and never the person's own.
-pub(crate) fn cursor_config_dir(live: &LiveArea, name: &str) -> std::path::PathBuf {
-    live.path().join("harness").join(format!("cursor-{name}"))
+/// A `name` that is not one directory component is a billing failure.
+// llmlint: ignore[invalid_states_unrepresentable] Like `LiveArea::harness_dir`, the variant name is checked as one sealed directory component before the path is built; its one caller holds it from a parsed `HarnessIdentity`.
+pub(crate) fn cursor_config_dir(
+    live: &LiveArea,
+    name: &str,
+) -> Result<std::path::PathBuf, BillingFailure> {
+    if !crate::domain::config::valid_sealed_component(name) {
+        return Err(BillingFailure);
+    }
+    Ok(live.path().join("harness").join(format!("cursor-{name}")))
 }
 
 /// The login a sealed Cursor variant would run on, read before any prompt
@@ -513,9 +521,7 @@ pub(crate) fn cursor_login(
     explicit: &[(String, String)],
 ) -> Result<crate::domain::billing::CursorLogin, BillingFailure> {
     let name = identity.variant().ok_or(BillingFailure)?;
-    if !crate::domain::config::valid_sealed_component(name) {
-        return Err(BillingFailure);
-    }
+    let auth = cursor_config_dir(live, name)?.join("cursor/auth.json");
     let declared = domain
         .declaration()
         .billing_for(identity.base())
@@ -530,15 +536,18 @@ pub(crate) fn cursor_login(
     {
         return Err(BillingFailure);
     }
-    let api_key = selected_key(
+    // An absent key is no key; a key source that cannot be read, or a key
+    // that is empty or spans lines, is a billing failure, never "no key".
+    let key = match find_key(
         domain,
         identity.as_str(),
         project,
         explicit,
         "CURSOR_API_KEY",
-    )
-    .is_ok();
-    let auth = cursor_config_dir(live, name).join("cursor/auth.json");
+    )? {
+        Some(_) => crate::domain::billing::CursorKey::Passed,
+        None => crate::domain::billing::CursorKey::NotPassed,
+    };
     let stored = match std::fs::symlink_metadata(&auth) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Ok(metadata) if metadata.is_file() => Some(
@@ -551,7 +560,7 @@ pub(crate) fn cursor_login(
     };
     Ok(crate::domain::billing::cursor_login(
         declared,
-        api_key,
+        key,
         stored.as_ref(),
     ))
 }
@@ -567,23 +576,38 @@ fn selected_key(
     explicit: &[(String, String)],
     name: &str,
 ) -> Result<String, BillingFailure> {
+    find_key(domain, variant, project, explicit, name)?.ok_or(BillingFailure)
+}
+
+/// [`selected_key`], telling a key no layer names (`None`) from a failure: a
+/// variant the domain does not declare, an environment source that cannot be
+/// read, or a key that is empty or spans lines.
+fn find_key(
+    domain: &Domain,
+    variant: &str,
+    project: &std::path::Path,
+    explicit: &[(String, String)],
+    name: &str,
+) -> Result<Option<String>, BillingFailure> {
     let configured = domain.variant(variant).ok_or(BillingFailure)?;
     let mut selected =
         crate::io::identity::variant_environment(domain.environment(), variant, project)
             .map_err(|_| BillingFailure)?;
     selected.extend(explicit.iter().cloned());
-    let key = selected
+    let Some(key) = selected
         .into_iter()
         .rev()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value)
         .or_else(|| std::env::var(name).ok())
         .filter(|_| !configured.unset_env.iter().any(|unset| unset == name))
-        .ok_or(BillingFailure)?;
+    else {
+        return Ok(None);
+    };
     if key.is_empty() || key.contains(['\r', '\n']) {
         return Err(BillingFailure);
     }
-    Ok(key)
+    Ok(Some(key))
 }
 
 /// Write the API-key overlay into a fresh sealed Codex home and log `key`

@@ -1083,6 +1083,54 @@ fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_en
         assert!(stderr.contains(named), "{named}: {stderr}");
         assert!(world.records().is_empty(), "{named} spawned a harness");
     }
+    // Claude Code's sandbox has no setting that opens every host, so its
+    // sealed turn keeps exactly the closed settings; a settings document
+    // naming nothing the containment is made of runs beside them.
+    let harmless = r#"{"includeCoAuthoredBy":false}"#;
+    let output = world.sealed_run(
+        &["claude-code:api-key"],
+        &["--", "--settings", harmless],
+        &[
+            ("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT),
+            (
+                "MOCK_STDOUT",
+                r#"{"type":"result","result":"synthetic-reply"}"#,
+            ),
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(report(&output)["results"][0]["status"], "ok");
+    let records = world.records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        records[0]["settings"],
+        claude_sandbox(&area_of(&records[0]))
+    );
+    assert!(
+        records[0]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == harmless),
+        "{}",
+        records[0]["argv"]
+    );
+    // Codex's sandbox opens its network and nothing else.
+    let output = world.sealed_run(&["codex:api-key"], &[], &[("MOCK_STDOUT", CODEX_TURN)]);
+    assert!(output.status.success(), "{output:?}");
+    let records = world.records();
+    assert_eq!(records.len(), 2, "{records:?}");
+    let config: toml::Table = records[1]["config"]["config.toml"]["file"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let write = config["sandbox_workspace_write"].as_table().unwrap();
+    assert_eq!(write["network_access"].as_bool(), Some(true), "{config}");
+    assert_eq!(write["exclude_slash_tmp"].as_bool(), Some(true), "{config}");
+    assert_eq!(config["sandbox_mode"].as_str(), Some("workspace-write"));
+    assert_eq!(config["web_search"].as_str(), Some("disabled"));
+    assert!(!config.contains_key("mcp_servers"), "{config}");
     // A sandbox that cannot start ends the turn `sandbox`, open or not, and
     // the chain never falls through to run without it.
     let output = world.sealed_run(

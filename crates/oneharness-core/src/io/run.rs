@@ -6033,9 +6033,9 @@ fn cursor_passed_over(
     output_format: OutputFormat,
     prompt: Option<String>,
     model: Option<String>,
-    unmet: Option<&str>,
+    unmet: Option<crate::domain::sandbox::SealedGuarantee>,
 ) -> RunResult {
-    let (source, error) = match unmet {
+    let (source, error) = match unmet.map(crate::domain::sandbox::SealedGuarantee::as_str) {
         None => (
             "domain:not-switched-on".to_string(),
             "the domain's `harness_billing` does not name Cursor, so a sealed run passes it \

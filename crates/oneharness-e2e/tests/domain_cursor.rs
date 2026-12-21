@@ -27,10 +27,21 @@ const PROMPT: &str = "cursor-domain-prompt-canary";
 
 /// A domain config whose chain is `chain` and whose declaration carries
 /// `declaration` (extra TOML lines), with a Cursor variant `cursor:sub`
-/// cleared for it under `cursor_billing`, a plain Cursor (`[harness.cursor]`
+/// cleared for it billing `subscription`, a plain Cursor (`[harness.cursor]`
 /// pointed at the responder) and a verified Claude Code twin
 /// `claude-code:later` behind it.
 fn config(dir: &Path, chain: &str, declaration: &str, cursor_bin: &Path) -> PathBuf {
+    config_billing(dir, chain, declaration, cursor_bin, "subscription")
+}
+
+/// [`config`] with the Cursor variant billing `cursor_billing`.
+fn config_billing(
+    dir: &Path,
+    chain: &str,
+    declaration: &str,
+    cursor_bin: &Path,
+    cursor_billing: &str,
+) -> PathBuf {
     let path = dir.join("oneharness.toml");
     let mock = bin("oneharness-mock-harness");
     std::fs::write(
@@ -49,7 +60,7 @@ bin = '{cursor}'
 env = {{ MOCK_ARGV_FILE = '{cursor_spawned}' }}
 [harness.cursor.variant.sub]
 bin = '{cursor}'
-billing = "subscription"
+billing = "{cursor_billing}"
 cleared_domains = ["synthetic"]
 env = {{ MOCK_ARGV_FILE = '{cursor_spawned}' }}
 [harness.claude-code.variant.later]
@@ -80,6 +91,9 @@ LLVM_PROFILE_FILE = '{profile}'
 }
 
 const SWITCHED_ON: &str = "[domains.synthetic.harness_billing]\ncursor = \"subscription\"";
+
+/// Cursor switched on billing an API key.
+const SWITCHED_ON_API_KEY: &str = "[domains.synthetic.harness_billing]\ncursor = \"api-key\"";
 
 /// A person's own Cursor login, invented for the journey, under the `HOME`
 /// and `XDG_CONFIG_HOME` the run inherits: it must stay byte-identical.
@@ -246,6 +260,26 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
             stored_login(r#"{"accessToken":"t","refreshToken":"r"}"#),
             vec![("CURSOR_API_KEY", "synthetic-cursor-key")],
         ),
+        // A login whose kind cannot be proven is never read as no login.
+        ("not json", stored_login("not-json"), vec![]),
+        ("not an object", stored_login(r#""a-token""#), vec![]),
+        ("mistyped field", stored_login(r#"{"apiKey":7}"#), vec![]),
+        (
+            "a link",
+            format!(
+                "{} cd \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor\" && mv auth.json target.json && ln -s target.json auth.json && cd - >/dev/null &&",
+                stored_login(r#"{"accessToken":"t","refreshToken":"r"}"#)
+            ),
+            vec![],
+        ),
+        (
+            "a directory",
+            "mkdir -p \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor/auth.json\" &&"
+                .to_string(),
+            vec![],
+        ),
+        // An empty key is a key source that cannot be used, never no key.
+        ("empty key", String::new(), vec![("CURSOR_API_KEY", "")]),
     ] {
         let other = ScratchDir::under(&oneharness_e2e::short_temp_root(), "cur-oth").unwrap();
         let path = config(&other, chain, SWITCHED_ON, &mock);
@@ -273,4 +307,31 @@ fn a_switched_on_cursor_on_its_declared_login_is_passed_over_naming_the_unmet_gu
     let output = sealed_run(&scratch, &path, &stored_login(login), &[]);
     assert_passed_over(&output, "domain:unmet:web-tools-off", "declared login");
     assert!(scratch.join("later-spawned").exists());
+
+    // A domain billing Cursor an API key: the key the run would pass, or one
+    // stored in its own configuration, is the declared login.
+    for (label, prelude, envs) in [
+        (
+            "passed key",
+            String::new(),
+            vec![("CURSOR_API_KEY", "synthetic-cursor-key")],
+        ),
+        (
+            "stored key",
+            stored_login(r#"{"apiKey":"synthetic-cursor-key"}"#),
+            vec![],
+        ),
+    ] {
+        let keyed = ScratchDir::under(&oneharness_e2e::short_temp_root(), "cur-key").unwrap();
+        let path = config_billing(
+            &keyed,
+            r#""cursor:sub", "claude-code:later""#,
+            SWITCHED_ON_API_KEY,
+            &mock,
+            "api-key",
+        );
+        let output = sealed_run(&keyed, &path, &prelude, &envs);
+        assert_passed_over(&output, "domain:unmet:web-tools-off", label);
+        assert!(keyed.join("later-spawned").exists(), "{label}");
+    }
 }

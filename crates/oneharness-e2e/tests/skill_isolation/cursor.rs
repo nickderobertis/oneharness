@@ -672,22 +672,82 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
         "{}",
         report.join("\n")
     );
+
+    // The login the real command stored after its API-key login is what a
+    // sealed run reads to prove which login it would use: planted as a
+    // sealed variant's own, it is the declared login of a domain billing
+    // Cursor an API key, and another login in one billing a subscription.
+    let stored = world.path("area-none/xdg/cursor/auth.json");
+    let fields: Value = serde_json::from_str(&std::fs::read_to_string(&stored).unwrap()).unwrap();
+    assert!(
+        fields["apiKey"].as_str().is_some_and(|key| !key.is_empty()),
+        "the real command's API-key login stores no `apiKey`: {:?}",
+        fields.as_object().map(|o| o.keys().collect::<Vec<_>>())
+    );
+    for (billing, ends) in [
+        ("api-key", "domain:unmet:web-tools-off"),
+        ("subscription", "billing"),
+    ] {
+        let config = cursor_config(
+            &world,
+            &service,
+            Some(billing),
+            &format!("cursor-login-{billing}.toml"),
+        );
+        world.model.script(&[]);
+        let before = service.requests().len();
+        let output = world.in_area_of(
+            &config,
+            &format!(
+                r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor" && cp '{}' "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor/auth.json" && {{ "$OH" run --config "$CFG" --harness cursor:sub,claude-code:api --run-mode fallback --prompt 'cursor-login-canary' --format json --timeout 240 > "$OUT/login-{billing}.json" || true; }}"#,
+                stored.display()
+            ),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_str(
+            &std::fs::read_to_string(world.path(&format!("login-{billing}.json"))).unwrap(),
+        )
+        .unwrap();
+        let first = &report["results"][0];
+        assert_eq!(first["harness_id"], "cursor:sub", "{billing}: {report}");
+        if ends == "billing" {
+            assert_eq!(first["failure_kind"], "billing", "{billing}: {report}");
+            assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+        } else {
+            assert_eq!(first["failure_kind_source"], ends, "{billing}: {report}");
+        }
+        assert_eq!(
+            service.requests().len(),
+            before,
+            "{billing}: Cursor's service was reached"
+        );
+    }
+    assert_person_untouched(&person);
 }
 
 /// The world's configuration with a Cursor variant `cursor:sub` cleared for
-/// the domain on a subscription, pointed at `service`, and — when
-/// `switched_on` — the domain's `harness_billing` naming it.
-fn cursor_config(world: &World, service: &Service, switched_on: bool, name: &str) -> PathBuf {
+/// the domain, pointed at `service`: billing `switched_on`'s billing, which
+/// the domain's `harness_billing` names, or a subscription the domain does
+/// not name.
+fn cursor_config(
+    world: &World,
+    service: &Service,
+    switched_on: Option<&str>,
+    name: &str,
+) -> PathBuf {
     let mut text = std::fs::read_to_string(world.config()).unwrap();
-    if switched_on {
+    if let Some(billing) = switched_on {
         text = text.replacen(
             "[harness.claude-code.variant.api]",
-            "[domains.iso.harness_billing]\ncursor = \"subscription\"\n[harness.claude-code.variant.api]",
+            &format!(
+                "[domains.iso.harness_billing]\ncursor = \"{billing}\"\n[harness.claude-code.variant.api]"
+            ),
             1,
         );
     }
     text.push_str(&format!(
-        "[harness.cursor.variant.sub]\nbilling = \"subscription\"\ncleared_domains = [\"iso\"]\nargs = [\"--endpoint\", \"{}\"]\n",
+        "[harness.cursor.variant.sub]\nbilling = \"{}\"\ncleared_domains = [\"iso\"]\nargs = [\"--endpoint\", \"{}\"]\n",
+        switched_on.unwrap_or("subscription"),
         service.url
     ));
     let path = world.path(name);
@@ -712,7 +772,7 @@ fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receive
         let config = cursor_config(
             &world,
             &service,
-            switched_on,
+            switched_on.then_some("subscription"),
             &format!("cursor-{switched_on}.toml"),
         );
         world.model.script(&[]);
@@ -854,7 +914,12 @@ env = {{ CURSOR_API_KEY = "synthetic-cursor-key", HOME = '{home}', XDG_CONFIG_HO
 fn a_controlled_sealed_chain_passes_over_cursor_and_an_interrupt_reaches_codex() {
     let world = World::new("cursor-i");
     let service = Service::start();
-    let config = cursor_config(&world, &service, true, "cursor-control.toml");
+    let config = cursor_config(
+        &world,
+        &service,
+        Some("subscription"),
+        "cursor-control.toml",
+    );
     let held = world.path("held");
     world.model.script(&[format!("HOLD {}", held.display())]);
     let output = world.in_area_of(

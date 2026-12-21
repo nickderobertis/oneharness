@@ -402,7 +402,25 @@ pub fn codex_args(mode: PermissionMode, turn: CodexTurn) -> Vec<String> {
 /// passes over a Cursor entry `harness_billing` switches on: its web fetch
 /// tool runs any address the service sends outside its sandbox, under every
 /// setting its command offers (`docs/confidentiality-domains.md`).
-pub(crate) const CURSOR_UNMET_GUARANTEE: &str = "web-tools-off";
+pub(crate) const CURSOR_UNMET_GUARANTEE: SealedGuarantee = SealedGuarantee::WebToolsOff;
+
+/// A sealed guarantee a harness's command can fail to meet, named where a
+/// sealed run passes that harness over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SealedGuarantee {
+    /// No web tool reaches a host: the guarantee a web fetch run outside the
+    /// harness's sandbox breaks.
+    WebToolsOff,
+}
+
+impl SealedGuarantee {
+    /// The guarantee's name as a result's `failure_kind_source` spells it.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::WebToolsOff => "web-tools-off",
+        }
+    }
+}
 
 /// The first argument of a sealed role or variant that escapes its harness's
 /// sandbox, as it is named in the refusal: a bypass flag, a sandbox wider

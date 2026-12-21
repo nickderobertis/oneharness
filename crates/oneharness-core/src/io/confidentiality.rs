@@ -735,6 +735,7 @@ impl LiveArea {
     /// a writable root's `.codex` directory read-only, so the commands of the
     /// turn it holds cannot rewrite the settings that hold that turn, as they
     /// could anywhere else in the live area.
+    // llmlint: ignore[invalid_states_unrepresentable] The sibling of `harness_dir`, taking the same directory name its one caller (`prepare_in`) builds from a validated identity; like it, the name is checked as one safe component before any directory is made.
     pub(crate) fn codex_home_dir(&self, name: &str) -> Result<PathBuf> {
         if !safe(name) {
             return Err(DomainError::Invalid);

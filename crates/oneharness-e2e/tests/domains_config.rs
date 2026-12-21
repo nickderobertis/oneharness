@@ -369,6 +369,100 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
 }
 
 #[test]
+fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone() {
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-hb").unwrap();
+    let path = scratch.join("role.toml");
+    let mock = bin("oneharness-mock-harness");
+    // The domain bills an API key, but names Claude Code a subscription: its
+    // entries resolve to the cleared subscription twin, Codex's to the key.
+    let source = policy(&scratch)
+        .replace(
+            "billing = \"api-key\"\n[harness.claude-code]",
+            "billing = \"api-key\"\n[domains.synthetic.harness_billing]\nclaude-code = \"subscription\"\n[harness.claude-code]",
+        )
+        .replace(
+            "[harness.claude-code.variant.s2]\nbilling = \"subscription\"",
+            &format!(
+                "[harness.claude-code.variant.s2]\nbilling = \"subscription\"\ncleared_domains = [\"synthetic\"]\nbin = '{}'",
+                mock.display()
+            ),
+        )
+        .replace(
+            "[harness.claude-code.variant.k]",
+            "[harness.claude-code.variant.k]\nbin = 'api-key-twin-must-not-spawn'",
+        );
+    assert!(
+        source.contains("claude-code = \"subscription\""),
+        "{source}"
+    );
+    std::fs::write(&path, format!("domain = 'synthetic'\n{source}")).unwrap();
+    let output = call(&path, None, "config");
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["harnesses"]["value"],
+        serde_json::json!(["claude-code:s2", "codex:k"]),
+        "{report}"
+    );
+    assert_eq!(
+        report["domains"]["synthetic"]["harness_billing"]["claude-code"], "subscription",
+        "{report}"
+    );
+
+    // A run of it is held to a subscription: an API-key credential ends it
+    // `billing`; a subscription's runs.
+    std::fs::write(scratch.join("key"), [7u8; 32]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(scratch.join("key"), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    let shared = scratch.join("shared");
+    for (account, ends) in [
+        (
+            r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
+            "billing",
+        ),
+        (r#"{"apiProvider":"firstParty"}"#, "ok"),
+    ] {
+        let output = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)])
+            .args(["run", "--config"])
+            .arg(&path)
+            .args(["--harness", "claude-code:s1"])
+            .args([
+                "--prompt",
+                "synthetic",
+                "--format",
+                "json",
+                "--timeout",
+                "5",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env_remove("ONEHARNESS_HARNESSES")
+            .env_remove("ONEHARNESS_ALL")
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", account)
+            .env(
+                "MOCK_STDOUT",
+                r#"{"type":"result","result":"synthetic-reply"}"#,
+            )
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{ends}: {output:?}"));
+        let result = &report["results"][0];
+        assert_eq!(result["harness_id"], "claude-code:s2", "{ends}: {report}");
+        if ends == "ok" {
+            assert_eq!(result["status"], "ok", "{report}");
+        } else {
+            assert_eq!(result["failure_kind"], "billing", "{report}");
+        }
+    }
+}
+
+#[test]
 fn a_domain_network_or_harness_billing_entry_it_cannot_read_is_refused_naming_it() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-net").unwrap();
     let path = scratch.join("oneharness.toml");

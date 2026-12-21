@@ -566,20 +566,31 @@ impl DomainDeclaration {
         self.network.unwrap_or_default()
     }
 
-    /// The billing a sealed run of `harness` (a harness id, no variant) must
-    /// use: its `harness_billing` entry, else the domain's `billing`.
-    #[must_use]
-    pub fn billing_for(&self, harness: &str) -> Option<Billing> {
-        self.harness_billing.get(harness).copied().or(self.billing)
+    /// The billing a sealed run of `harness` must use: its `harness_billing`
+    /// entry, else the domain's `billing`. A composed identity
+    /// (`cursor:sub`) is read as its harness id.
+    // llmlint: ignore[invalid_states_unrepresentable] Every caller holds a registry id (a spec's `id`, a resolved entry's base, a result's `harness`) or a literal one; a composed identity is reduced to its base here, and an id no registry harness has finds no `harness_billing` entry (validation refuses one), so no text widens a domain's billing.
+    pub(crate) fn billing_for(&self, harness: &str) -> Option<Billing> {
+        self.harness_billing
+            .get(base_id(harness))
+            .copied()
+            .or(self.billing)
     }
 
     /// Whether `harness` may run sealed in this domain at all: every harness
     /// may but [`HARNESS_BILLING_OPT_IN`], which only a `harness_billing`
-    /// entry naming it switches on.
-    #[must_use]
-    pub fn switches_on(&self, harness: &str) -> bool {
-        harness != HARNESS_BILLING_OPT_IN || self.harness_billing.contains_key(harness)
+    /// entry naming it switches on. A composed identity (`cursor:sub`) is
+    /// read as its harness id, so a variant never stands in for its harness.
+    // llmlint: ignore[invalid_states_unrepresentable] As for `billing_for`: callers hold a registry id or a literal one, and reducing a composed identity to its base is what keeps `cursor:<variant>` from reading as switched on.
+    pub(crate) fn switches_on(&self, harness: &str) -> bool {
+        let base = base_id(harness);
+        base != HARNESS_BILLING_OPT_IN || self.harness_billing.contains_key(base)
     }
+}
+
+/// A harness entry's registry id, without any `:<variant>`.
+fn base_id(harness: &str) -> &str {
+    harness.split_once(':').map_or(harness, |(base, _)| base)
 }
 
 // llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
@@ -2861,6 +2872,30 @@ mod tests {
             "pointer schema **{}**",
             crate::domain::history::POINTER_SCHEMA_VERSION
         )));
+    }
+
+    #[test]
+    fn a_composed_identity_is_read_as_its_harness_for_billing_and_switching_on() {
+        let declared = |extra: &str| {
+            let text = format!(
+                "[domains.secret]\nroot = \"/private\"\nkey = {{ file = \"/private/key\" }}\nbilling = \"api-key\"\n{extra}"
+            );
+            let text = if cfg!(windows) {
+                text.replace("/private", "C:/private")
+            } else {
+                text
+            };
+            parse(&text).unwrap().domains.remove("secret").unwrap()
+        };
+        let off = declared("");
+        assert!(!off.switches_on("cursor"));
+        assert!(!off.switches_on("cursor:sub"));
+        assert!(off.switches_on("claude-code:alt"));
+        let on = declared("[domains.secret.harness_billing]\ncursor = \"subscription\"");
+        assert!(on.switches_on("cursor:sub"));
+        assert_eq!(on.billing_for("cursor:sub"), Some(Billing::Subscription));
+        assert_eq!(on.billing_for("cursor"), Some(Billing::Subscription));
+        assert_eq!(on.billing_for("codex:k"), Some(Billing::ApiKey));
     }
 
     #[test]

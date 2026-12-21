@@ -1780,8 +1780,13 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
     let mut replacements = Vec::new();
     let mut resolved = Vec::new();
     let mut errors = Vec::new();
+    let mut passed_over = Vec::new();
     for original in config.harnesses.clone().unwrap_or_default() {
         let (base, _) = config.split_harness_id(&original);
+        // A harness the domain does not switch on keeps its place — resolved
+        // to its cleared twin where it has one, as itself where not — to be
+        // passed over there, saying so, without receiving the prompt.
+        let switched_on = declaration.switches_on(base);
         let eligible = |variant: &VariantConfig| {
             variant
                 .cleared_domains
@@ -1798,7 +1803,14 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
                 .is_some_and(|domains| domains.contains(&name))
                 && !eligible(variant)
         }) {
-            errors.push(original);
+            if switched_on {
+                errors.push(original);
+            } else {
+                passed_over.push(original.clone());
+                if !resolved.contains(&original) {
+                    resolved.push(original);
+                }
+            }
             continue;
         }
         let selected = if config.variant_for(&original).is_some_and(eligible) {
@@ -1822,6 +1834,9 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
             }
         };
         if let Some(selected) = selected {
+            if !switched_on {
+                passed_over.push(selected.clone());
+            }
             replacements.push(DomainReplacement {
                 original,
                 resolved: selected.clone(),
@@ -1829,9 +1844,21 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
             if !resolved.contains(&selected) {
                 resolved.push(selected);
             }
-        } else {
+        } else if switched_on {
             errors.push(original);
+        } else {
+            passed_over.push(original.clone());
+            if !resolved.contains(&original) {
+                resolved.push(original);
+            }
         }
+    }
+    // A chain of nothing but entries passed over is refused, as before.
+    if errors.is_empty()
+        && !resolved.is_empty()
+        && resolved.iter().all(|entry| passed_over.contains(entry))
+    {
+        errors = resolved.clone();
     }
     if !errors.is_empty() {
         return Err(format!(

@@ -1421,25 +1421,28 @@ fn run_inner(
             seatbelt_refusal.map(|line| format!("the Seatbelt sandbox cannot start: {line}"))
         };
         let sandbox_refused = sandbox_refusal.is_some();
-        let billing_env = sealed.filter(|_| !sandbox_refused).map(|sealed| {
-            let identity = identity
-                .as_ref()
-                .ok_or(crate::domain::billing::BillingFailure)?;
-            crate::io::billing::prepare_in(
-                &sealed.domain,
-                identity,
-                &sealed.live,
-                if args.print_command {
-                    crate::io::billing::CredentialCheck::Planned
-                } else {
-                    crate::io::billing::CredentialCheck::Handshake
-                },
-                &project_start,
-                &cli_env,
-                Some(&resolved.bin),
-                &mut preflight,
-            )
-        });
+        let cursor_seal = sealed.filter(|_| spec.id == "cursor").map(cursor_seal);
+        let billing_env = sealed
+            .filter(|_| !sandbox_refused && cursor_seal.is_none())
+            .map(|sealed| {
+                let identity = identity
+                    .as_ref()
+                    .ok_or(crate::domain::billing::BillingFailure)?;
+                crate::io::billing::prepare_in(
+                    &sealed.domain,
+                    identity,
+                    &sealed.live,
+                    if args.print_command {
+                        crate::io::billing::CredentialCheck::Planned
+                    } else {
+                        crate::io::billing::CredentialCheck::Handshake
+                    },
+                    &project_start,
+                    &cli_env,
+                    Some(&resolved.bin),
+                    &mut preflight,
+                )
+            });
         if let (Some(writer), Some(identity), false) =
             (&history_writer, &identity, preflight.is_empty())
         {
@@ -1939,6 +1942,15 @@ fn run_inner(
                 result_prompt,
                 unit_model.clone(),
             ))));
+        } else if cursor_seal == Some(CursorSeal::NotSwitchedOn) {
+            plan.push(Plan::Ready(Box::new(cursor_passed_over(
+                spec,
+                &resolved.bin,
+                output_format,
+                result_prompt,
+                unit_model.clone(),
+                None,
+            ))));
         } else if !resolved.available {
             plan.push(Plan::Ready(Box::new(skipped_result(
                 spec,
@@ -1948,6 +1960,62 @@ fn run_inner(
                 result_prompt,
                 unit_model.clone(),
             ))));
+        } else if let (Some(sealed), Some(CursorSeal::SwitchedOn), Some(identity)) =
+            (sealed, cursor_seal, identity.as_ref())
+        {
+            let login = crate::io::billing::cursor_login(
+                &sealed.domain,
+                identity,
+                &sealed.live,
+                &project_start,
+                &cli_env,
+            );
+            plan.push(Plan::Ready(Box::new(match login {
+                Ok(crate::domain::billing::CursorLogin::Declared) => cursor_passed_over(
+                    spec,
+                    &resolved.bin,
+                    output_format,
+                    result_prompt,
+                    unit_model.clone(),
+                    Some(crate::domain::sandbox::CURSOR_UNMET_GUARANTEE),
+                ),
+                Ok(crate::domain::billing::CursorLogin::Absent) => {
+                    let mut result = skipped_result(
+                        spec,
+                        &resolved.bin,
+                        Vec::new(),
+                        output_format,
+                        result_prompt,
+                        unit_model.clone(),
+                    );
+                    result.available = true;
+                    result.failure_kind = Some(signals::FailureKind::Auth);
+                    // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); this is the sealed Cursor login check's one producer, pinned by the journey that reads it.
+                    result.failure_kind_source = Some("domain:cursor-login".to_string());
+                    result.error = Some(
+                        "this sealed Cursor variant holds no login in its live area; harness not run"
+                            .to_string(),
+                    );
+                    result
+                }
+                Ok(crate::domain::billing::CursorLogin::Other) | Err(_) => {
+                    let mut result = skipped_result(
+                        spec,
+                        &resolved.bin,
+                        Vec::new(),
+                        output_format,
+                        result_prompt,
+                        unit_model.clone(),
+                    );
+                    result.available = true;
+                    result.status = Status::Nonzero;
+                    result.exit_code = Some(1);
+                    result.failure_kind = Some(signals::FailureKind::Billing);
+                    result.failure_kind_source = Some("billing".to_string());
+                    result.error = Some("billing verification failed".to_string());
+                    result
+                }
+            })));
         } else if let Some(setting) = unsupported_input(
             &images,
             replace_system,
@@ -5909,6 +5977,64 @@ fn unsupported_input(
     .into_iter()
     .find(|(asked, setting)| *asked && !lean::supports(id, *setting))
     .map(|(_, setting)| setting)
+}
+
+/// How a sealed run treats a Cursor entry: passed over, cleared for the
+/// domain or not, where the domain's `harness_billing` does not name Cursor,
+/// and gated by its login where it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CursorSeal {
+    NotSwitchedOn,
+    SwitchedOn,
+}
+
+fn cursor_seal(sealed: &SealedRun) -> CursorSeal {
+    if sealed.domain.declaration().switches_on("cursor") {
+        CursorSeal::SwitchedOn
+    } else {
+        CursorSeal::NotSwitchedOn
+    }
+}
+
+/// A sealed Cursor entry passed over at its place, unspawned and without the
+/// prompt: the domain does not switch Cursor on (`unmet` is `None`), or
+/// Cursor cannot meet the sealed guarantee `unmet` names. Classified
+/// `unsupported_input`, so a chain goes on to its next entry.
+fn cursor_passed_over(
+    spec: &HarnessSpec,
+    bin: &str,
+    output_format: OutputFormat,
+    prompt: Option<String>,
+    model: Option<String>,
+    unmet: Option<&str>,
+) -> RunResult {
+    let (source, error) = match unmet {
+        None => (
+            "domain:not-switched-on".to_string(),
+            "the domain's `harness_billing` does not name Cursor, so a sealed run passes it \
+             over; harness not run."
+                .to_string(),
+        ),
+        Some(guarantee) => (
+            format!("domain:unmet:{guarantee}"),
+            format!(
+                "Cursor cannot meet the sealed guarantee `{guarantee}`, so a sealed run passes \
+                 it over; harness not run."
+            ),
+        ),
+    };
+    RunResult {
+        domain: None,
+        text_chars: None,
+        available: true,
+        status: Status::Skipped,
+        failure_kind: Some(signals::FailureKind::UnsupportedInput),
+        // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); this is the sealed Cursor pass-over's one producer (`domain:not-switched-on` or `domain:unmet:<guarantee>`), pinned by the journeys that read it.
+        failure_kind_source: Some(source),
+        error: Some(error),
+        ..skipped_result(spec, bin, Vec::new(), output_format, prompt, model)
+    }
+    .with_work_evidence()
 }
 
 /// A candidate refused because the run asks for an input it cannot take —

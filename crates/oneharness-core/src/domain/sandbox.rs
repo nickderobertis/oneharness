@@ -398,6 +398,12 @@ pub fn codex_args(mode: PermissionMode, turn: CodexTurn) -> Vec<String> {
     }
 }
 
+/// The sealed guarantee Cursor cannot meet, which a sealed run names when it
+/// passes over a Cursor entry `harness_billing` switches on: its web fetch
+/// tool runs any address the service sends outside its sandbox, under every
+/// setting its command offers (`docs/confidentiality-domains.md`).
+pub(crate) const CURSOR_UNMET_GUARANTEE: &str = "web-tools-off";
+
 /// The first argument of a sealed role or variant that escapes its harness's
 /// sandbox, as it is named in the refusal: a bypass flag, a sandbox wider
 /// than `workspace-write`, an approval reviewer, or a non-empty

@@ -157,10 +157,84 @@ pub(crate) fn codex_event_rejects_key(event: &Value) -> bool {
     text.contains("401") || text.contains("invalid_api_key")
 }
 
+/// Which login a sealed Cursor run would bill, settled before any prompt
+/// leaves: none at all, the one the domain declares, or another (or two at
+/// once, when which one the run would use cannot be proven).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CursorLogin {
+    Absent,
+    Declared,
+    Other,
+}
+
+/// The login a sealed Cursor run holds, from the key the run would pass
+/// (`api_key`) and the login stored in its own scratch configuration
+/// (`stored`, Cursor's `auth.json`): a stored login holding `apiKey` is a
+/// key's, one holding only tokens is a subscription's.
+pub(crate) fn cursor_login(
+    declared: crate::domain::config::Billing,
+    api_key: bool,
+    stored: Option<&Value>,
+) -> CursorLogin {
+    use crate::domain::config::Billing;
+    let text = |value: &Value, field: &str| value[field].as_str().is_some_and(|v| !v.is_empty());
+    let stored = stored.filter(|login| {
+        text(login, "apiKey") || text(login, "accessToken") || text(login, "refreshToken")
+    });
+    let held = match (api_key, stored) {
+        (false, None) => return CursorLogin::Absent,
+        (true, Some(_)) => return CursorLogin::Other,
+        (true, None) => Billing::ApiKey,
+        (false, Some(login)) if text(login, "apiKey") => Billing::ApiKey,
+        (false, Some(_)) => Billing::Subscription,
+    };
+    if held == declared {
+        CursorLogin::Declared
+    } else {
+        CursorLogin::Other
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_cursor_login_is_the_declared_one_only_when_it_is_the_one_login_of_that_kind() {
+        use crate::domain::config::Billing::{ApiKey, Subscription};
+        let tokens = json!({"accessToken": "t", "refreshToken": "r"});
+        let keyed = json!({"accessToken": "t", "apiKey": "k"});
+        let empty = json!({"accessToken": ""});
+        assert_eq!(cursor_login(ApiKey, false, None), CursorLogin::Absent);
+        assert_eq!(
+            cursor_login(ApiKey, false, Some(&empty)),
+            CursorLogin::Absent
+        );
+        assert_eq!(cursor_login(ApiKey, true, None), CursorLogin::Declared);
+        assert_eq!(
+            cursor_login(ApiKey, false, Some(&keyed)),
+            CursorLogin::Declared
+        );
+        assert_eq!(
+            cursor_login(ApiKey, false, Some(&tokens)),
+            CursorLogin::Other
+        );
+        assert_eq!(cursor_login(ApiKey, true, Some(&keyed)), CursorLogin::Other);
+        assert_eq!(
+            cursor_login(Subscription, false, Some(&tokens)),
+            CursorLogin::Declared
+        );
+        assert_eq!(
+            cursor_login(Subscription, false, Some(&keyed)),
+            CursorLogin::Other
+        );
+        assert_eq!(cursor_login(Subscription, true, None), CursorLogin::Other);
+        assert_eq!(
+            cursor_login(Subscription, true, Some(&tokens)),
+            CursorLogin::Other
+        );
+    }
 
     #[test]
     fn only_the_gates_own_control_response_answers_it() {

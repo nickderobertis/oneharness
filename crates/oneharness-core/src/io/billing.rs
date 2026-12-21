@@ -491,6 +491,71 @@ pub(crate) fn prepare_in(
     Ok(env)
 }
 
+/// The directory a sealed Cursor variant's own configuration lives in:
+/// `XDG_CONFIG_HOME` and `CURSOR_CONFIG_DIR` both point inside it, in the
+/// live area, so its login, settings and sessions are kept there, encrypted
+/// with the rest of the area, and never the person's own.
+pub(crate) fn cursor_config_dir(live: &LiveArea, name: &str) -> std::path::PathBuf {
+    live.path().join("harness").join(format!("cursor-{name}"))
+}
+
+/// The login a sealed Cursor variant would run on, read before any prompt
+/// leaves from the key its run would pass (`CURSOR_API_KEY`, selected
+/// through every layer an unsealed run reads) and the login stored in its
+/// own configuration ([`cursor_config_dir`]) — never the person's own, and
+/// never by asking the service. A variant the domain does not clear, or an
+/// unreadable stored login, is a billing failure.
+pub(crate) fn cursor_login(
+    domain: &Domain,
+    identity: &crate::domain::harness::HarnessIdentity,
+    live: &LiveArea,
+    project: &std::path::Path,
+    explicit: &[(String, String)],
+) -> Result<crate::domain::billing::CursorLogin, BillingFailure> {
+    let name = identity.variant().ok_or(BillingFailure)?;
+    if !crate::domain::config::valid_sealed_component(name) {
+        return Err(BillingFailure);
+    }
+    let declared = domain
+        .declaration()
+        .billing_for(identity.base())
+        .ok_or(BillingFailure)?;
+    let configured = domain.variant(identity.as_str()).ok_or(BillingFailure)?;
+    if configured.billing != Some(declared)
+        || !configured
+            .cleared_domains
+            .iter()
+            .flatten()
+            .any(|cleared| cleared == domain.name())
+    {
+        return Err(BillingFailure);
+    }
+    let api_key = selected_key(
+        domain,
+        identity.as_str(),
+        project,
+        explicit,
+        "CURSOR_API_KEY",
+    )
+    .is_ok();
+    let auth = cursor_config_dir(live, name).join("cursor/auth.json");
+    let stored = match std::fs::symlink_metadata(&auth) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(metadata) if metadata.is_file() => Some(
+            std::fs::read(&auth)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .ok_or(BillingFailure)?,
+        ),
+        _ => return Err(BillingFailure),
+    };
+    Ok(crate::domain::billing::cursor_login(
+        declared,
+        api_key,
+        stored.as_ref(),
+    ))
+}
+
 /// The key `name` a sealed child bills, through the layering an unsealed
 /// child gets: `[env]`, `[harness.<id>.env]`, the variant's own sources,
 /// then the explicit environment, and the ambient variable only when none

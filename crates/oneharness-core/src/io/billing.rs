@@ -489,26 +489,31 @@ pub(crate) fn prepare_in(
     Ok(env)
 }
 
-/// The directory a sealed Cursor variant's own configuration lives in:
-/// `XDG_CONFIG_HOME` and `CURSOR_CONFIG_DIR` both point inside it, in the
-/// live area, so its login, settings and sessions are kept there, encrypted
-/// with the rest of the area, and never the person's own.
-/// A `name` that is not one directory component is a billing failure.
-// llmlint: ignore[invalid_states_unrepresentable] Like `LiveArea::harness_dir`, the variant name is checked as one sealed directory component before the path is built; its one caller holds it from a parsed `HarnessIdentity`.
-pub(crate) fn cursor_config_dir(
+/// The login stored in a sealed Cursor variant's own configuration,
+/// `<live>/harness/cursor-<name>/cursor/auth.json`: `XDG_CONFIG_HOME` and
+/// `CURSOR_CONFIG_DIR` both point inside that directory, in the live area, so
+/// its login, settings and sessions are kept there, encrypted with the rest of
+/// the area, and never the person's own. `None` is no stored login; a `name`
+/// that is not one directory component, or a link or non-directory anywhere
+/// on the way (`LiveArea::existing_file`), is a billing failure.
+fn cursor_stored_login(
     live: &LiveArea,
     name: &str,
-) -> Result<std::path::PathBuf, BillingFailure> {
+) -> Result<Option<std::path::PathBuf>, BillingFailure> {
     if !crate::domain::config::valid_sealed_component(name) {
         return Err(BillingFailure);
     }
-    Ok(live.path().join("harness").join(format!("cursor-{name}")))
+    live.existing_file(
+        &["harness", &format!("cursor-{name}"), "cursor"],
+        "auth.json",
+    )
+    .map_err(|_| BillingFailure)
 }
 
 /// The login a sealed Cursor variant would run on, read before any prompt
 /// leaves from the key its run would pass (`CURSOR_API_KEY`, selected
 /// through every layer an unsealed run reads) and the login stored in its
-/// own configuration ([`cursor_config_dir`]) — never the person's own, and
+/// own configuration ([`cursor_stored_login`]) — never the person's own, and
 /// never by asking the service. A variant the domain does not clear, or an
 /// unreadable stored login, is a billing failure.
 pub(crate) fn cursor_login(
@@ -519,7 +524,7 @@ pub(crate) fn cursor_login(
     explicit: &[(String, String)],
 ) -> Result<crate::domain::billing::CursorLogin, BillingFailure> {
     let name = identity.variant().ok_or(BillingFailure)?;
-    let auth = cursor_config_dir(live, name)?.join("cursor/auth.json");
+    let auth = cursor_stored_login(live, name)?;
     let declared = domain
         .declaration()
         .billing_for(identity.base())
@@ -546,15 +551,14 @@ pub(crate) fn cursor_login(
         Some(_) => crate::domain::billing::CursorKey::Passed,
         None => crate::domain::billing::CursorKey::NotPassed,
     };
-    let stored = match std::fs::symlink_metadata(&auth) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Ok(metadata) if metadata.is_file() => Some(
-            std::fs::read(&auth)
+    let stored = match auth {
+        None => None,
+        Some(auth) => Some(
+            std::fs::read(auth)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
                 .ok_or(BillingFailure)?,
         ),
-        _ => return Err(BillingFailure),
     };
     Ok(crate::domain::billing::cursor_login(
         declared,

@@ -163,6 +163,17 @@ fn stored_login(login: &str) -> String {
     )
 }
 
+/// A declared stored login, then the directory `name` under `parent` (a path
+/// below the live area) moved aside and replaced by a link to where it went,
+/// so the login is still reachable through the link. `MSYS` makes Git Bash
+/// link rather than copy, and `-L` refuses the case unless a real link stands.
+fn linked_component(parent: &str, name: &str) -> String {
+    format!(
+        "{} cd \"$_ONEHARNESS_DOMAIN_LIVE{parent}\" && mv {name} {name}.real && MSYS=winsymlinks:nativestrict ln -s {name}.real {name} && {{ [ -L {name} ] || {{ echo '{name} is not a link' >&2; exit 97; }}; }} && cd - >/dev/null &&",
+        stored_login(r#"{"accessToken":"t","refreshToken":"r"}"#)
+    )
+}
+
 /// The Cursor result passed over, the chain going on to the Claude Code twin.
 fn assert_passed_over(output: &Output, source: &str, label: &str) {
     let report = report_of(output);
@@ -307,6 +318,26 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
         (
             "a directory",
             "mkdir -p \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor/auth.json\" &&"
+                .to_string(),
+            vec![],
+        ),
+        // A link, or a file, at any directory between the live area and the
+        // login is refused before anything is read, even where the login it
+        // leads to is the declared one.
+        ("a linked harness directory", linked_component("", "harness"), vec![]),
+        (
+            "a linked variant directory",
+            linked_component("/harness", "cursor-sub"),
+            vec![],
+        ),
+        (
+            "a linked configuration directory",
+            linked_component("/harness/cursor-sub", "cursor"),
+            vec![],
+        ),
+        (
+            "a file at the configuration directory",
+            "mkdir -p \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub\" && : > \"$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-sub/cursor\" &&"
                 .to_string(),
             vec![],
         ),

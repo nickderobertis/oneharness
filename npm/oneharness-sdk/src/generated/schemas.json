@@ -22799,8 +22799,26 @@
               "type": "string"
             }
           },
+          "harness_billing": {
+            "description": "A billing per harness id, beating `billing` for that harness. Naming\nCursor here is what switches it on in the domain; a chain in a domain\nthat does not name it passes over it.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/Billing"
+            }
+          },
           "key": {
             "$ref": "#/$defs/DomainKeyDeclaration"
+          },
+          "network": {
+            "description": "How far a sealed run's tool commands reach the network: absent or\n`none`, no host; `open`, any host, for each harness whose own sandbox\ncan open its network (see `docs/confidentiality-domains.md`).",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DomainNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "protect": {
             "type": "array",
@@ -22876,6 +22894,21 @@
             "required": [
               "file_from"
             ]
+          }
+        ]
+      },
+      "DomainNetwork": {
+        "description": "A domain's `network` setting.",
+        "oneOf": [
+          {
+            "description": "A sealed run's tool commands reach no host.",
+            "type": "string",
+            "const": "none"
+          },
+          {
+            "description": "A sealed run's tool commands make ordinary HTTP and HTTPS requests to\nany host, this machine's servers included. Nothing else about the\nseal changes.",
+            "type": "string",
+            "const": "open"
           }
         ]
       },
@@ -26001,8 +26034,26 @@
           "type": "string"
         }
       },
+      "harness_billing": {
+        "description": "A billing per harness id, beating `billing` for that harness. Naming\nCursor here is what switches it on in the domain; a chain in a domain\nthat does not name it passes over it.",
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/Billing"
+        }
+      },
       "key": {
         "$ref": "#/$defs/DomainKeyDeclaration"
+      },
+      "network": {
+        "description": "How far a sealed run's tool commands reach the network: absent or\n`none`, no host; `open`, any host, for each harness whose own sandbox\ncan open its network (see `docs/confidentiality-domains.md`).",
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DomainNetwork"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "protect": {
         "type": "array",
@@ -26105,6 +26156,21 @@
             "required": [
               "file_from"
             ]
+          }
+        ]
+      },
+      "DomainNetwork": {
+        "description": "A domain's `network` setting.",
+        "oneOf": [
+          {
+            "description": "A sealed run's tool commands reach no host.",
+            "type": "string",
+            "const": "none"
+          },
+          {
+            "description": "A sealed run's tool commands make ordinary HTTP and HTTPS requests to\nany host, this machine's servers included. Nothing else about the\nseal changes.",
+            "type": "string",
+            "const": "open"
           }
         ]
       },

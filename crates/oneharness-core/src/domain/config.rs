@@ -526,11 +526,13 @@ pub struct DomainDeclaration {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
     /// How far a sealed run's tool commands reach the network: absent or
-    /// `none`, no host; `open`, any host, as an unsealed run's do.
+    /// `none`, no host; `open`, any host, for each harness whose own sandbox
+    /// can open its network (see `docs/confidentiality-domains.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<DomainNetwork>,
     /// A billing per harness id, beating `billing` for that harness. Naming
-    /// [`HARNESS_BILLING_OPT_IN`] here is what lets it run sealed at all.
+    /// Cursor here is what switches it on in the domain; a chain in a domain
+    /// that does not name it passes over it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub harness_billing: BTreeMap<String, Billing>,
 }

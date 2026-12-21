@@ -69,6 +69,7 @@ import type {
   CacheInput,
   DomainDeclaration,
   DomainKeyDeclaration,
+  DomainNetwork,
   ExportCheck,
   KeyringDeclaration,
 } from "./domain-declaration.js";
@@ -490,7 +491,14 @@ export const DomainDeclarationSchema: z.ZodType<DomainDeclaration> = z.strictObj
     .record(z.string(), z.array(z.lazy(() => ExportCheckSchema)))
     .refine((value) => value !== undefined, { message: "Required" }),
   files: z.array(z.string()).optional(),
+  harness_billing: z
+    .record(
+      z.string(),
+      z.lazy(() => BillingSchema),
+    )
+    .optional(),
   key: z.lazy(() => DomainKeyDeclarationSchema).refine((value) => value !== undefined, { message: "Required" }),
+  network: z.union([z.lazy(() => DomainNetworkSchema), z.null()]).optional(),
   protect: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   root: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
   root_from: z.union([z.string(), z.null()]).refine((value) => value !== undefined, { message: "Required" }),
@@ -540,6 +548,8 @@ export const DomainKeyDeclarationSchema: z.ZodType<DomainKeyDeclaration> = z.uni
     file_from: z.string().refine((value) => value !== undefined, { message: "Required" }),
   }),
 ]);
+
+export const DomainNetworkSchema: z.ZodType<DomainNetwork> = z.union([z.literal("none"), z.literal("open")]);
 
 export const DomainOptionsSchema: z.ZodType<DomainOptions> = z.strictObject({
   config: z.array(z.string()).optional(),

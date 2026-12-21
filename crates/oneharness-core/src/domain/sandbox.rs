@@ -117,12 +117,15 @@ pub fn claude_settings(live: &str) -> Value {
 /// host its settings do not list, and its list takes no wildcard; with
 /// `httpProxyPort` set it starts none and its sandbox sends that traffic to
 /// the given port instead, naming no host anywhere. `None` is the closed
-/// network.
+/// network. The key is drift-gated against the installed release by the
+/// `skill-isolation` journeys on `check (ubuntu-latest)` and `check
+/// (macos-latest)`: the bundle must name it, and an open domain's real turn
+/// must reach a remote host through it.
 #[must_use]
-pub fn claude_settings_for(live: &str, proxy_port: Option<u16>) -> Value {
+pub fn claude_settings_for(live: &str, proxy_port: Option<std::num::NonZeroU16>) -> Value {
     let mut settings = claude_closed_settings(live);
     if let Some(port) = proxy_port {
-        settings["sandbox"]["network"]["httpProxyPort"] = json!(port);
+        settings["sandbox"]["network"]["httpProxyPort"] = json!(port.get());
     }
     settings
 }

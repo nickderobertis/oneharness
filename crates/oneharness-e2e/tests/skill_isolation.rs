@@ -1527,10 +1527,13 @@ fn the_claude_sandbox_sockets_and_failures_oneharness_reads_are_the_installed_re
     } else {
         SEATBELT_FAILED
     };
+    // ...and the settings key an open domain's turn is pointed at its
+    // proxy by.
     for marker in [
         CLAUDE_SANDBOX_UNAVAILABLE,
         CLAUDE_SANDBOX_FAILED,
         per_platform,
+        "httpProxyPort",
     ] {
         assert!(
             source.contains(marker),

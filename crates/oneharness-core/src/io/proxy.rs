@@ -15,6 +15,7 @@ use crate::domain::proxy::{forward, Forward, MAX_HEAD};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -28,7 +29,7 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A running proxy, stopped when dropped.
 pub(crate) struct OpenProxy {
-    port: u16,
+    port: NonZeroU16,
     stopped: Arc<AtomicBool>,
     open: Arc<Connections>,
     acceptor: Option<JoinHandle<()>>,
@@ -70,8 +71,9 @@ impl OpenProxy {
     /// it has been made: a proxy the sandbox could not reach has not started.
     pub(crate) fn start() -> std::io::Result<OpenProxy> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let port = listener.local_addr()?.port();
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let port = NonZeroU16::new(listener.local_addr()?.port())
+            .ok_or_else(|| std::io::Error::other("the system picked no port"))?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port.get()));
         let probe = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)?;
         drop(listener.accept()?);
         drop(probe);
@@ -94,7 +96,7 @@ impl OpenProxy {
     }
 
     /// The loopback port the proxy listens on.
-    pub(crate) fn port(&self) -> u16 {
+    pub(crate) fn port(&self) -> NonZeroU16 {
         self.port
     }
 }
@@ -158,12 +160,7 @@ fn serve(mut client: TcpStream, stopped: &AtomicBool, open: &Connections) {
         );
         return;
     };
-    let (host, port) = match &forward {
-        Forward::Tunnel { host, port } | Forward::Request { host, port, .. } => {
-            (host.as_str(), *port)
-        }
-    };
-    let Some(mut origin) = connect(host, port) else {
+    let Some(mut origin) = connect(forward.origin().host(), forward.origin().port()) else {
         let _ = client.write_all(
             b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
@@ -174,7 +171,7 @@ fn serve(mut client: TcpStream, stopped: &AtomicBool, open: &Connections) {
     }
     let held = open.hold(&origin);
     let sent = match &forward {
-        Forward::Tunnel { .. } => client
+        Forward::Tunnel(_) => client
             .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
             .and_then(|()| origin.write_all(&early)),
         Forward::Request { head, .. } => origin
@@ -190,7 +187,9 @@ fn serve(mut client: TcpStream, stopped: &AtomicBool, open: &Connections) {
 
 /// The request head (without its blank line) and whatever the client sent
 /// after it in the same reads; `None` when the client closes, stalls, or
-/// sends more than [`MAX_HEAD`] without ending its head.
+/// sends more than [`MAX_HEAD`] without ending its head (a longer head that
+/// does end is refused by `forward`).
+// llmlint: ignore[changed_behavior_has_e2e] A stalled head ends only after `HEAD_TIMEOUT` (30 s), a cost no gate test should pay; it takes the same `None` path as a client that closes mid-head, which `an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_gone_with_its_run` drives.
 fn read_head(client: &mut TcpStream) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];

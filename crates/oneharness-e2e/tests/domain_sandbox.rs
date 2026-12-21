@@ -2321,7 +2321,7 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     let body = [REQUEST_SECRET, b" END-OF-REQUEST"].concat();
     let request = [
         format!(
-            "POST http://localhost:{plain}/upload?x=1 HTTP/1.1\r\nHost: localhost:{plain}\r\nProxy-Connection: keep-alive\r\nContent-Length: {}\r\n\r\n",
+            "POST http://localhost:{plain}/upload?x=1 HTTP/1.1\r\nHost: localhost:{plain}\r\nProxy-Connection: keep-alive\r\nProxy-Authorization: Basic c2VjcmV0\r\nConnection: keep-alive, X-Hop\r\nX-Hop: 1\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes(),
@@ -2368,8 +2368,50 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     );
     assert_eq!(served.join().unwrap(), sealed);
 
-    // What it cannot place, or cannot reach, it answers and closes.
+    // A tunnel whose client closes its sending half still carries the
+    // origin's answer back.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let half = listener.local_addr().unwrap().port();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received).unwrap();
+        stream.write_all(b"answered-after-close").unwrap();
+        received
+    });
+    let mut tunnel = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tunnel
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    tunnel
+        .write_all(format!("CONNECT 127.0.0.1:{half} HTTP/1.1\r\n\r\nall-sent").as_bytes())
+        .unwrap();
+    tunnel.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = Vec::new();
+    tunnel.read_to_end(&mut answer).unwrap();
+    assert_eq!(
+        answer,
+        b"HTTP/1.1 200 Connection established\r\n\r\nanswered-after-close"
+    );
+    assert_eq!(served.join().unwrap(), b"all-sent");
+
+    // What it cannot place, or cannot reach, it answers and closes: a
+    // relative target, a head cut off by its client, a head too long.
     assert!(through_proxy(port, b"GET /relative HTTP/1.1\r\n\r\n").starts_with(b"HTTP/1.1 400 "));
+    let mut cut = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    cut.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    cut.write_all(b"GET http://localhost/ HTTP/1.1\r\nHost: loc")
+        .unwrap();
+    cut.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = Vec::new();
+    let _ = cut.read_to_end(&mut answer);
+    assert!(answer.starts_with(b"HTTP/1.1 400 "), "{answer:?}");
+    let long = format!(
+        "GET http://localhost/ HTTP/1.1\r\nX-Long: {}\r\n\r\n",
+        "a".repeat(70 << 10)
+    );
+    assert!(through_proxy(port, long.as_bytes()).starts_with(b"HTTP/1.1 400 "));
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()

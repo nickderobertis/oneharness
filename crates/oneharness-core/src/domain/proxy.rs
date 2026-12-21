@@ -1,26 +1,57 @@
 //! What the open-network proxy (`io::proxy`) makes of a request head: a
 //! `CONNECT host:port` tunnel, or a plain HTTP request naming its whole URL,
 //! whose head is rewritten for the origin server. Pure: no socket is touched
-//! here, and nothing is filtered — every host and port is forwarded.
+//! here, and nothing is filtered by host — every host and port is forwarded.
+//! What is refused is a head that is not well-formed HTTP/1.x.
+
+use std::num::NonZeroU16;
 
 /// The longest request head the proxy reads before giving up on a
 /// connection: request line and headers together.
 pub const MAX_HEAD: usize = 64 << 10;
 
+/// A host and port a request names: a non-empty host with no whitespace,
+/// `/` or `@`, and a port that is not zero. Only [`forward`] builds one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    host: String,
+    port: NonZeroU16,
+}
+
+impl Origin {
+    /// The host as named: a name, an IPv4 address, or an IPv6 address
+    /// without its brackets.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port.get()
+    }
+}
+
 /// Where one proxied request goes, and what is sent there first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forward {
-    /// A `CONNECT` tunnel to `host:port`: the proxy answers `200` and then
-    /// relays bytes both ways, unread, so HTTPS passes through encrypted.
-    Tunnel { host: String, port: u16 },
-    /// A plain HTTP request to `host:port`, whose rewritten `head` (origin-form
-    /// request line, hop-by-hop headers dropped, `Connection: close`) is sent
-    /// before the rest of the client's bytes.
-    Request {
-        host: String,
-        port: u16,
-        head: Vec<u8>,
-    },
+    /// A `CONNECT` tunnel: the proxy answers `200` and then relays bytes both
+    /// ways, unread, so HTTPS passes through encrypted.
+    Tunnel(Origin),
+    /// A plain HTTP request, whose rewritten `head` (origin-form request line,
+    /// [`DROPPED_HEADERS`] and every header `Connection` names left out,
+    /// `Connection: close` added) is sent before the rest of the client's
+    /// bytes.
+    Request { origin: Origin, head: Vec<u8> },
+}
+
+impl Forward {
+    #[must_use]
+    pub fn origin(&self) -> &Origin {
+        match self {
+            Forward::Tunnel(origin) | Forward::Request { origin, .. } => origin,
+        }
+    }
 }
 
 /// Why a request head is not forwarded; the proxy answers `400`.
@@ -31,10 +62,15 @@ pub struct Unforwardable;
 /// the proxy to do.
 ///
 /// # Errors
-/// [`Unforwardable`] when the head is not UTF-8, has no three-part request
-/// line, names a `CONNECT` authority with no valid port, or names a plain
-/// request target that is not an absolute `http://` URL.
+/// [`Unforwardable`] when the head is longer than [`MAX_HEAD`] or not UTF-8;
+/// its request line is not a token method, a target and `HTTP/1.0` or
+/// `HTTP/1.1`; a header line is not a token name, a colon and a value free
+/// of control characters; a `CONNECT` names no valid `host:port`; or a plain
+/// request's target is not an absolute `http://` URL with a valid authority.
 pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
+    if head.len() > MAX_HEAD {
+        return Err(Unforwardable);
+    }
     let text = std::str::from_utf8(head).map_err(|_| Unforwardable)?;
     let mut lines = text.split("\r\n");
     let mut parts = lines.next().unwrap_or("").split(' ');
@@ -43,12 +79,22 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     else {
         return Err(Unforwardable);
     };
-    if method.is_empty() || !version.starts_with("HTTP/") {
+    if !is_token(method)
+        || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+        || target.is_empty()
+        || target.chars().any(|c| c.is_control())
+    {
         return Err(Unforwardable);
     }
+    let headers = lines
+        .map(|line| {
+            let (name, value) = line.split_once(':').ok_or(Unforwardable)?;
+            let valid = is_token(name) && value.chars().all(|c| c == '\t' || !c.is_control());
+            valid.then_some((name, value)).ok_or(Unforwardable)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if method.eq_ignore_ascii_case("CONNECT") {
-        let (host, port) = authority(target, None)?;
-        return Ok(Forward::Tunnel { host, port });
+        return Ok(Forward::Tunnel(authority(target, None)?));
     }
     let rest = target
         .get(..7)
@@ -56,48 +102,70 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         .map(|_| &target[7..])
         .ok_or(Unforwardable)?;
     let at = rest.find(['/', '?']).unwrap_or(rest.len());
-    let (host, port) = authority(&rest[..at], Some(80))?;
+    let origin = authority(&rest[..at], NonZeroU16::new(80))?;
     let path = match &rest[at..] {
         "" => "/".to_string(),
         query if query.starts_with('?') => format!("/{query}"),
         path => path.to_string(),
     };
+    // A header `Connection` names is for this hop too (RFC 9110 §7.6.1).
+    let nominated: Vec<&str> = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("Connection"))
+        .flat_map(|(_, value)| value.split(','))
+        .map(str::trim)
+        .collect();
     let mut rewritten = format!("{method} {path} {version}\r\n");
-    for line in lines {
-        let name = line.split(':').next().unwrap_or("").trim();
-        if HOP_BY_HOP.iter().any(|hop| name.eq_ignore_ascii_case(hop)) {
-            continue;
+    for (name, value) in headers {
+        let dropped = DROPPED_HEADERS
+            .iter()
+            .chain(&nominated)
+            .any(|hop| name.eq_ignore_ascii_case(hop));
+        if !dropped {
+            rewritten.push_str(&format!("{name}:{value}\r\n"));
         }
-        rewritten.push_str(line);
-        rewritten.push_str("\r\n");
     }
     rewritten.push_str("Connection: close\r\n\r\n");
     Ok(Forward::Request {
-        host,
-        port,
+        origin,
         head: rewritten.into_bytes(),
     })
 }
 
-/// The headers meant for the proxy hop alone, never forwarded. A forwarded
-/// request carries `Connection: close` instead, so each client connection
-/// serves one request to one origin.
-const HOP_BY_HOP: [&str; 4] = [
+/// The headers a forwarded request leaves out beside those `Connection`
+/// names: the ones addressed to the proxy hop. `Transfer-Encoding` is kept,
+/// since the body is relayed as the client framed it. A forwarded request
+/// carries `Connection: close` instead, so each client connection serves one
+/// request to one origin.
+const DROPPED_HEADERS: [&str; 4] = [
     "Connection",
     "Keep-Alive",
     "Proxy-Connection",
     "Proxy-Authorization",
 ];
 
+/// An HTTP token (RFC 9110 §5.6.2): a method or a header name.
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
 /// `host[:port]`, or `[v6][:port]`, with `default` when no port is named
-/// (`None`: a port is required). User information is refused.
-fn authority(text: &str, default: Option<u16>) -> Result<(String, u16), Unforwardable> {
+/// (`None`: a port is required). User information, and anything after a
+/// bracketed host but a port, is refused.
+fn authority(text: &str, default: Option<NonZeroU16>) -> Result<Origin, Unforwardable> {
     if text.contains('@') {
         return Err(Unforwardable);
     }
     let (host, port) = if let Some(bracketed) = text.strip_prefix('[') {
         let (host, after) = bracketed.split_once(']').ok_or(Unforwardable)?;
-        (host, after.strip_prefix(':'))
+        let port = match after {
+            "" => None,
+            after => Some(after.strip_prefix(':').ok_or(Unforwardable)?),
+        };
+        (host, port)
     } else {
         match text.rsplit_once(':') {
             Some((host, port)) => (host, Some(port)),
@@ -105,14 +173,17 @@ fn authority(text: &str, default: Option<u16>) -> Result<(String, u16), Unforwar
         }
     };
     let port = match port {
-        Some(port) => port.parse::<u16>().ok().filter(|port| *port != 0),
+        Some(port) => port.parse::<NonZeroU16>().ok(),
         None => default,
     }
     .ok_or(Unforwardable)?;
-    if host.is_empty() || host.contains(|c: char| c.is_whitespace() || c == '/') {
+    if host.is_empty() || host.contains(|c: char| c.is_whitespace() || c == '/' || c == '[') {
         return Err(Unforwardable);
     }
-    Ok((host.to_string(), port))
+    Ok(Origin {
+        host: host.to_string(),
+        port,
+    })
 }
 
 #[cfg(test)]
@@ -123,48 +194,52 @@ mod tests {
         text.replace('\n', "\r\n").trim_end().as_bytes().to_vec()
     }
 
+    fn origin(forward: &Forward) -> (&str, u16) {
+        (forward.origin().host(), forward.origin().port())
+    }
+
     #[test]
     fn a_connect_names_a_tunnel_to_any_host_and_port() {
+        let tunnel = forward(&head(
+            "CONNECT example.test:8443 HTTP/1.1\nHost: example.test:8443",
+        ))
+        .unwrap();
+        assert!(matches!(tunnel, Forward::Tunnel(_)));
+        assert_eq!(origin(&tunnel), ("example.test", 8443));
         assert_eq!(
-            forward(&head(
-                "CONNECT example.test:8443 HTTP/1.1\nHost: example.test:8443"
-            )),
-            Ok(Forward::Tunnel {
-                host: "example.test".into(),
-                port: 8443
-            })
-        );
-        assert_eq!(
-            forward(b"CONNECT [::1]:443 HTTP/1.1"),
-            Ok(Forward::Tunnel {
-                host: "::1".into(),
-                port: 443
-            })
+            origin(&forward(b"CONNECT [::1]:443 HTTP/1.1").unwrap()),
+            ("::1", 443)
         );
     }
 
     #[test]
     fn a_plain_request_is_rewritten_to_origin_form_without_hop_headers() {
-        let Ok(Forward::Request { host, port, head }) = forward(&head(
-            "POST http://remote.test:8080/a/b?c=d HTTP/1.1\nHost: remote.test:8080\nProxy-Connection: keep-alive\nconnection: keep-alive\nProxy-Authorization: Basic x\nContent-Length: 2",
-        )) else {
+        let request = forward(&head(
+            "POST http://remote.test:8080/a/b?c=d HTTP/1.1\nHost: remote.test:8080\nProxy-Connection: keep-alive\nconnection: keep-alive, X-Hop\nX-Hop: 1\nProxy-Authorization: Basic x\nContent-Length: 2",
+        ))
+        .unwrap();
+        assert_eq!(origin(&request), ("remote.test", 8080));
+        let Forward::Request { head, .. } = request else {
             panic!("not a request");
         };
-        assert_eq!((host.as_str(), port), ("remote.test", 8080));
         assert_eq!(
             String::from_utf8(head).unwrap(),
             "POST /a/b?c=d HTTP/1.1\r\nHost: remote.test:8080\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
         );
-        let Ok(Forward::Request { port, head, .. }) = forward(b"GET http://remote.test?q HTTP/1.0")
-        else {
+        let request = forward(b"GET http://[::1]?q HTTP/1.0").unwrap();
+        assert_eq!(origin(&request), ("::1", 80));
+        let Forward::Request { head, .. } = request else {
             panic!("not a request");
         };
-        assert_eq!(port, 80);
         assert!(head.starts_with(b"GET /?q HTTP/1.0\r\n"));
     }
 
     #[test]
     fn a_head_the_proxy_cannot_place_is_unforwardable() {
+        let long = format!(
+            "GET http://remote.test/ HTTP/1.1\r\nX: {}",
+            "a".repeat(MAX_HEAD)
+        );
         for bad in [
             &b"GET /relative HTTP/1.1"[..],
             b"GET https://remote.test/ HTTP/1.1",
@@ -173,11 +248,19 @@ mod tests {
             b"CONNECT remote.test:99999 HTTP/1.1",
             b"CONNECT user@remote.test:443 HTTP/1.1",
             b"CONNECT [::1 HTTP/1.1",
+            b"CONNECT [::1]junk HTTP/1.1",
+            b"GET http://[::1]junk/ HTTP/1.1",
             b"GET http://:80/ HTTP/1.1",
             b"GET http://remote.test/ HTTP/1.1 extra",
             b"GET http://remote.test/ SPDY/3",
+            b"GET http://remote.test/ HTTP/2.0",
+            b"G(T http://remote.test/ HTTP/1.1",
             b" http://remote.test/ HTTP/1.1",
+            b"GET http://remote.test/ HTTP/1.1\r\nno colon",
+            b"GET http://remote.test/ HTTP/1.1\r\nBad Name: x",
+            b"GET http://remote.test/ HTTP/1.1\r\nX: a\x01b",
             b"\xff",
+            long.as_bytes(),
         ] {
             assert_eq!(forward(bad), Err(Unforwardable), "{bad:?}");
         }

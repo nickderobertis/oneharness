@@ -40,8 +40,9 @@ pub enum Forward {
     /// A `CONNECT` tunnel: the proxy answers `200` and then relays bytes both
     /// ways, unread, so HTTPS passes through encrypted.
     Tunnel(Origin),
-    /// A plain HTTP request, whose rewritten `head` (origin-form request line,
-    /// [`DROPPED_HEADERS`] and every header `Connection` names left out,
+    /// A plain HTTP request, whose rewritten `head` (an origin-form request
+    /// line, or asterisk-form for an `OPTIONS` of the server itself;
+    /// [`DROPPED_HEADERS`] and every header `Connection` names left out;
     /// `Host` taken from the target's authority, a TRACE or OPTIONS
     /// request's `Max-Forwards` lowered by one, `Connection: close` added) is
     /// sent before the rest of the client's bytes.
@@ -77,7 +78,8 @@ pub struct Unforwardable;
 /// framing header or `Host`; a TRACE or OPTIONS request's `Max-Forwards` is
 /// not one number, or is zero; a `CONNECT` names no valid `host:port`; or a
 /// plain request's target is not an absolute `http://` URL with a valid
-/// authority.
+/// authority. Field values are read without their padding of spaces and
+/// tabs alone, a port is decimal digits, and methods match case-sensitively.
 pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     if head.len() > MAX_HEAD {
         return Err(Unforwardable);
@@ -112,7 +114,7 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         headers
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case(wanted))
-            .map(|(_, value)| value.trim())
+            .map(|(_, value)| ows(value))
             .collect::<Vec<_>>()
     };
     // RFC 9112 §3.2: one `Host` at most, an authority; an HTTP/1.1 request
@@ -121,7 +123,9 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     // sends its tunnel request with no `Host`, and a script an agent writes
     // must reach HTTPS through it.
     let hosts = framing("Host");
-    let connect = method.eq_ignore_ascii_case("CONNECT");
+    // RFC 9110 §9.1: a method is case-sensitive, so `connect` is not one
+    // and is placed, and refused, as a plain request.
+    let connect = method == "CONNECT";
     if hosts.len() > 1
         || hosts
             .iter()
@@ -134,7 +138,7 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     let codings: Vec<&str> = framing("Transfer-Encoding")
         .into_iter()
         .flat_map(|value| value.split(','))
-        .map(str::trim)
+        .map(ows)
         .collect();
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     // A request's codings end in exactly one `chunked` (RFC 9112 §6.3).
@@ -166,6 +170,9 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     let named = &rest[..at];
     let origin = authority(named, NonZeroU16::new(80))?;
     let path = match &rest[at..] {
+        // RFC 9112 §3.2.4: the last proxy sends an `OPTIONS` for a URI
+        // with no path, and no query, as asterisk-form: the server itself.
+        "" if method == "OPTIONS" => "*".to_string(),
         "" => "/".to_string(),
         query if query.starts_with('?') => format!("/{query}"),
         path => path.to_string(),
@@ -175,7 +182,7 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("Connection"))
         .flat_map(|(_, value)| value.split(','))
-        .map(str::trim)
+        .map(ows)
         // RFC 9110 §5.6.1.2: an empty list element is accepted and ignored.
         .filter(|option| !option.is_empty())
         .collect();
@@ -241,6 +248,13 @@ const DROPPED_HEADERS: [&str; 6] = [
     "Upgrade",
 ];
 
+/// `text` without the optional whitespace that pads an HTTP field value or
+/// list element (RFC 9110 §5.6.3): spaces and tabs, and nothing else, so a
+/// value padded otherwise fails the validation that follows.
+fn ows(text: &str) -> &str {
+    text.trim_matches([' ', '\t'])
+}
+
 /// An HTTP token (RFC 9110 §5.6.2): a method or a header name.
 fn is_token(text: &str) -> bool {
     !text.is_empty()
@@ -271,7 +285,10 @@ fn authority(text: &str, default: Option<NonZeroU16>) -> Result<Origin, Unforwar
         }
     };
     let port = match port {
-        Some(port) => port.parse::<NonZeroU16>().ok(),
+        // RFC 3986 §3.2.3: a port is decimal digits, which `parse` alone
+        // would widen with a leading `+`.
+        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => port.parse().ok(),
+        Some(_) => None,
         None => default,
     }
     .ok_or(Unforwardable)?;
@@ -337,6 +354,10 @@ mod tests {
             b"POST http://remote.test/ HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked"
         )
         .is_ok());
+        assert!(
+            forward(b"POST http://remote.test/ HTTP/1.1\r\nHost:\tx \r\nContent-Length:\t2 ")
+                .is_ok()
+        );
         let request = forward(b"GET http://[::1]?q HTTP/1.0").unwrap();
         assert_eq!(origin(&request), ("::1", 80));
         let Forward::Request { head, .. } = request else {
@@ -357,6 +378,22 @@ mod tests {
         assert_eq!(
             rewritten("OPTIONS http://remote.test/ HTTP/1.1\r\nHost: x\r\nMax-Forwards: 3"),
             "OPTIONS / HTTP/1.1\r\nHost: remote.test\r\nMax-Forwards: 2\r\nConnection: close\r\n\r\n"
+        );
+        // RFC 9112 §3.2.4: an `OPTIONS` for the server itself is sent as
+        // `*`; one with a query keeps its origin form.
+        assert_eq!(
+            rewritten("OPTIONS http://remote.test:8080 HTTP/1.1\r\nHost: x\r\nMax-Forwards:\t1 "),
+            "OPTIONS * HTTP/1.1\r\nHost: remote.test:8080\r\nMax-Forwards: 0\r\nConnection: close\r\n\r\n"
+        );
+        assert_eq!(
+            rewritten("OPTIONS http://remote.test?q HTTP/1.1\r\nHost: x"),
+            "OPTIONS /?q HTTP/1.1\r\nHost: remote.test\r\nConnection: close\r\n\r\n"
+        );
+        // RFC 9110 §9.1: methods are case-sensitive, so a lowercase
+        // `options` is no OPTIONS, and its hop count passes on as sent.
+        assert_eq!(
+            rewritten("options http://remote.test HTTP/1.1\r\nHost: x\r\nMax-Forwards: 0"),
+            "options / HTTP/1.1\r\nHost: remote.test\r\nMax-Forwards: 0\r\nConnection: close\r\n\r\n"
         );
         // Another method's `Max-Forwards` means nothing to a proxy, and is
         // passed on as sent.
@@ -436,6 +473,19 @@ mod tests {
             b"OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: x",
             b"OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: 1\r\nMax-Forwards: 1",
             b"OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: 99999999999999999999",
+            // RFC 9110 §5.6.3: only spaces and tabs pad a field value, so a
+            // framing field padded with other whitespace is not a number.
+            "POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nContent-Length: 1\u{a0}".as_bytes(),
+            "POST http://remote.test/ HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: \u{2003}chunked".as_bytes(),
+            "OPTIONS http://remote.test/ HTTP/1.1\r\nHost: a\r\nMax-Forwards: \u{a0}1".as_bytes(),
+            "GET http://remote.test/ HTTP/1.1\r\nHost: a\u{a0}".as_bytes(),
+            // RFC 3986 §3.2.3: a port is decimal digits alone.
+            b"CONNECT remote.test:+443 HTTP/1.1",
+            b"CONNECT remote.test: 443 HTTP/1.1",
+            // RFC 9110 §9.1: a lowercase `connect` is no tunnel request.
+            b"connect remote.test:443 HTTP/1.1\r\nHost: remote.test:443",
+            b"GET http://remote.test:+80/ HTTP/1.1\r\nHost: a",
+            b"GET http://remote.test/ HTTP/1.1\r\nHost: a:+80",
         ] {
             assert_eq!(forward(bad), Err(Unforwardable), "{bad:?}");
         }

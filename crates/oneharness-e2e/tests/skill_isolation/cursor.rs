@@ -453,6 +453,16 @@ struct Outcome {
 #[test]
 #[ignore = "drives the real cursor-agent; run by the skill-isolation target"]
 fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
+    // Linux only. The outcomes asserted below are those measured on Linux,
+    // where Cursor's shell sandbox is its own Linux one; on macOS it sandboxes
+    // with Seatbelt, whose containment and network outcomes were never
+    // measured, so asserting the Linux list there would prove nothing about
+    // it. The other Cursor journeys assert only oneharness's own pass-over,
+    // which is the same on both, and run on both.
+    if !cfg!(target_os = "linux") {
+        eprintln!("skipped: Cursor's guarantees are measured on Linux only");
+        return;
+    }
     let world = World::new("cursor-g");
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();

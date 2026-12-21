@@ -177,9 +177,9 @@ lint-workflows:
 e2e:
     bash scripts/nx run oneharness-e2e:test
 
-# The real-CLI skill-isolation and allowlist journeys: the real Claude Code and
-# Codex (the pinned CLIs installed, and on Linux bubblewrap and socat) against a
-# local scripted model, no credential. Linux and macOS; `check (ubuntu-latest)`
+# The real-CLI skill-isolation and allowlist journeys: the real Claude Code,
+# Codex and Cursor (the pinned CLIs installed, and on Linux bubblewrap and socat)
+# against a local scripted model and service, no credential. Linux and macOS; `check (ubuntu-latest)`
 # and `check (macos-latest)` run it.
 skill-isolation:
     bash scripts/nx run oneharness-e2e:skill-isolation

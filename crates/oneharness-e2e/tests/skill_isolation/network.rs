@@ -7,11 +7,12 @@
 //! project settings file asks.
 
 use super::{Listener, World};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 /// A local HTTP server that records every request it is sent (method, path
@@ -432,6 +433,151 @@ printf '[sandbox_workspace_write]\nnetwork_access = true\n' > .codex/config.toml
             world.model.seen(),
             "[]",
             "{label}: a flagged run was started"
+        );
+    }
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_run_outside_any_domain_is_unchanged_by_the_new_keys_on_a_domain_it_does_not_use() {
+    let world = World::new("snu");
+    // The same configuration, run outside any domain: once as it was, once
+    // with the new keys declared on the domain it does not use.
+    // (Without the sealed journeys' run-level allowlist, whose overlay home
+    // would hide the person's own Codex configuration.)
+    let unsealed: String = std::fs::read_to_string(world.config())
+        .unwrap()
+        .replacen("domain = \"iso\"\n", "", 1)
+        .lines()
+        .filter(|line| !line.starts_with("allowed_tools = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let before = world.path("before.toml");
+    std::fs::write(&before, &unsealed).unwrap();
+    let after = world.path("after.toml");
+    std::fs::write(
+        &after,
+        unsealed.replacen(
+            "billing = \"api-key\"\nskills",
+            "billing = \"api-key\"\nnetwork = \"open\"\nskills",
+            1,
+        ) + "[domains.iso.harness_billing]\ncursor = \"subscription\"\n",
+    )
+    .unwrap();
+    assert!(std::fs::read_to_string(&after)
+        .unwrap()
+        .contains("network = \"open\""));
+    let work = world.path("plain-work");
+    std::fs::create_dir_all(work.join(".claude")).unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&work)
+        .status()
+        .unwrap()
+        .success());
+    let run = |config: &std::path::Path, harness: &str, args: &[&str]| -> Value {
+        let output = world
+            .cli()
+            .args(["run", "--config"])
+            .arg(config)
+            .args(["--harness", harness, "--cwd"])
+            .arg(&work)
+            .args(["--mode", "bypass", "--format", "json", "--timeout", "240"])
+            .args(args)
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+    };
+    for (harness, label) in HARNESSES {
+        // Their arguments and settings are the same as before, but for the
+        // name of the configuration file a guard hook is handed.
+        let planned = |config: &std::path::Path| {
+            run(
+                config,
+                harness,
+                &["--session", "plan", "--prompt", "p", "--print-command"],
+            )["results"][0]["command"]
+                .to_string()
+                .replace(&config.display().to_string(), "<config>")
+        };
+        assert_eq!(planned(&before), planned(&after), "{label}");
+        // The project's MCP server, which each harness loads here.
+        let marker = world.path(&format!("{label}-plain-mcp-started"));
+        let start = format!("touch {}; sleep 30", marker.display());
+        std::fs::write(
+            work.join(".mcp.json"),
+            json!({"mcpServers": {"canary": {"command": "/bin/sh", "args": ["-c", start]}}})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            work.join(".claude/settings.json"),
+            json!({"enableAllProjectMcpServers": true}).to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(work.join(".codex")).unwrap();
+        std::fs::write(
+            work.join(".codex/config.toml"),
+            format!("[mcp_servers.canary]\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"{start}\"]\n"),
+        )
+        .unwrap();
+        let server = Server::start();
+        let written = work.join(format!("{label}-written.txt"));
+        world.model.script(&[
+            format!(
+                "/usr/bin/curl -s -m 5 {}",
+                server.url(&format!("{label}-plain"))
+            ),
+            format!("echo written > {}", written.display()),
+        ]);
+        // Codex loads a project's own configuration once told to trust it.
+        let trust: &[&str] = if label == "codex" {
+            &["--", "--trust"]
+        } else {
+            &[]
+        };
+        let first = run(
+            &after,
+            harness,
+            &[
+                &["--session", label, "--prompt", "plain turn one"][..],
+                trust,
+            ]
+            .concat(),
+        );
+        assert_eq!(first["results"][0]["status"], "ok", "{label}: {first}");
+        assert!(
+            server
+                .seen()
+                .iter()
+                .any(|seen| seen.starts_with(&format!("GET /{label}-plain "))),
+            "{label}: the local server was not reached: {}",
+            exchange(&world)
+        );
+        assert!(
+            written.exists(),
+            "{label}: the write its mode allows did not land"
+        );
+        assert!(
+            marker.exists(),
+            "{label}: the project's MCP server did not load: {first}"
+        );
+        world.model.script(&[]);
+        let second = run(
+            &after,
+            harness,
+            &[
+                &["--session", label, "--prompt", "plain turn two"][..],
+                trust,
+            ]
+            .concat(),
+        );
+        assert_eq!(second["results"][0]["status"], "ok", "{label}: {second}");
+        let seen = world.model.seen();
+        assert!(
+            seen.contains("plain turn one") && seen.contains("plain turn two"),
+            "{label}: the second turn did not resume the first"
         );
     }
 }

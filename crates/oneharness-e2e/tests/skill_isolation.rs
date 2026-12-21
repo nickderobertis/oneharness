@@ -32,6 +32,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
+#[path = "skill_isolation/cursor.rs"]
+mod cursor;
 #[path = "skill_isolation/network.rs"]
 mod network;
 
@@ -198,16 +200,26 @@ fn serve(
     let offered_tools = body["tools"]
         .as_array()
         .is_some_and(|tools| !tools.is_empty());
+    // `HOLD <path>` touches `<path>` and keeps the turn waiting on its model
+    // for a minute before answering with text: a live turn to interrupt.
+    let hold = |call: Option<String>| match call.as_deref().and_then(|c| c.strip_prefix("HOLD ")) {
+        Some(marker) => {
+            let _ = std::fs::write(marker, "held\n");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            None
+        }
+        None => call,
+    };
     let events = if path.ends_with("/messages") {
         let done = text.matches("\"tool_result\"").count();
         let call = offered_tools
             .then(|| script.lock().unwrap().get(done).cloned())
             .flatten();
-        anthropic_events(&body, call.as_deref())
+        anthropic_events(&body, hold(call).as_deref())
     } else if path.ends_with("/responses") {
         let done = text.matches("\"function_call_output\"").count();
         let call = script.lock().unwrap().get(done).cloned();
-        responses_events(&body, call.as_deref())
+        responses_events(&body, hold(call).as_deref())
     } else {
         return respond(&mut stream, "404 Not Found", "application/json", "{}");
     };

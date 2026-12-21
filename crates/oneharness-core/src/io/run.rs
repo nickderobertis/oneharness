@@ -7353,7 +7353,9 @@ fn plan_unit_grant(
     passthrough: &[String],
 ) -> Result<UnitGrant, OneharnessError> {
     let rules = cfg.allowed_tools_for(selected_id);
-    if rules.is_empty() {
+    // A sealed Cursor entry is passed over unspawned, so it has no grant to
+    // apply or withhold.
+    if rules.is_empty() || (policy == GrantPolicy::Sealed && spec.id == "cursor") {
         return Ok(UnitGrant::None);
     }
     let (env, env_remove) = unit_spawn_environment(

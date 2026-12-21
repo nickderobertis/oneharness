@@ -10,11 +10,14 @@ A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 `root_from` environment variable, and a `key` containing exactly one `keyring`
 (service and account), absolute `file`, or `file_from` variable. Optional
 `billing` selects `api-key` or `subscription` for every run, and an optional
-`[domains.NAME.harness_billing]` table overrides it for a named harness. Only
-`cursor` can be named there, and naming it is what switches Cursor on in the
-domain (*Cursor in a domain* below). Optional `network` is `none` (the default:
-a sealed tool command reaches no host) or `open` (*Network* below). Any other
-`network` value or `harness_billing` entry exits 2, naming the entry. `protect` contains
+`[domains.NAME.harness_billing]` table overrides it for each harness it names
+by registry id. A harness it does not name uses `billing`. A chain entry of
+that harness resolves to the cleared twin of that billing, and its run is
+held to it. Naming `cursor` is also what switches Cursor on in the domain
+(*Cursor in a domain* below). Optional `network` is `none` (the default: a
+sealed tool command reaches no host) or `open` (*Network* below). A `network`
+value other than those two, or a `harness_billing` entry naming no registry
+harness or no billing, exits 2, naming the entry. `protect` contains
 absolute paths guarded like the root and defaults to empty. `skills` lists
 absolute skill directories (no two with one directory name) copied into each
 sealed run's fresh configuration directory, and `files` names shared domain

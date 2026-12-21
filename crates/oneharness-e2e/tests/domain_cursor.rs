@@ -260,7 +260,7 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
     // A login that is present but not the declared subscription — a stored
     // key's, a key the run would pass, or both kinds at once — ends `billing`
     // before any prompt, and the twin behind it is never reached.
-    for (label, prelude, envs) in [
+    for (label, prelude, envs, billing) in [
         (
             "stored key",
             stored_login(r#"{"accessToken":"t","apiKey":"synthetic-cursor-key"}"#),
@@ -280,6 +280,18 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
         ("not json", stored_login("not-json"), vec![]),
         ("not an object", stored_login(r#""a-token""#), vec![]),
         ("mistyped field", stored_login(r#"{"apiKey":7}"#), vec![]),
+        (
+            "mistyped token",
+            stored_login(r#"{"accessToken":"t","refreshToken":["r"]}"#),
+            vec![],
+        ),
+        // A login holding only fields this version does not know — as if
+        // Cursor renamed its own — is never read as no login.
+        (
+            "unknown fields",
+            stored_login(r#"{"sessionToken":"synthetic-session"}"#),
+            vec![],
+        ),
         // Git Bash's `ln -s` copies unless `MSYS` asks for a native link, and
         // a copy is an ordinary valid login; `nativestrict` fails rather than
         // copy (Windows runners hold the symbolic-link privilege), and `-L`
@@ -300,9 +312,27 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
         ),
         // An empty key is a key source that cannot be used, never no key.
         ("empty key", String::new(), vec![("CURSOR_API_KEY", "")]),
-    ] {
+        (
+            "key spanning lines",
+            String::new(),
+            vec![("CURSOR_API_KEY", "synthetic\ncursor-key")],
+        ),
+    ]
+    .into_iter()
+    .map(|(label, prelude, envs)| (label, prelude, envs, "subscription"))
+    // A domain billing Cursor an API key, whose own configuration holds a
+    // subscription's tokens alone.
+    .chain([(
+        "tokens where a key is declared",
+        stored_login(r#"{"accessToken":"t","refreshToken":"r"}"#),
+        vec![],
+        "api-key",
+    )]) {
         let other = ScratchDir::under(&oneharness_e2e::short_temp_root(), "cur-oth").unwrap();
-        let path = config(&other, chain, SWITCHED_ON, &mock);
+        let path = match billing {
+            "api-key" => config_billing(&other, chain, SWITCHED_ON_API_KEY, &mock, "api-key"),
+            _ => config(&other, chain, SWITCHED_ON, &mock),
+        };
         let output = sealed_run(&other, &path, &prelude, &envs);
         let report = report_of(&output);
         let label = format!("{label}: {report}");

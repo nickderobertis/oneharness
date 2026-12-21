@@ -2446,7 +2446,7 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     assert!(through_proxy(port, long.as_bytes()).starts_with(b"HTTP/1.1 400 "));
     assert!(through_proxy(
         port,
-        b"POST http://localhost/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
     )
     .starts_with(b"HTTP/1.1 400 "));
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
@@ -2503,10 +2503,49 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         "GET http://localhost:+80/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
         "GET http://localhost/ HTTP/1.1\r\nHost: localhost:+80\r\n\r\n",
         "connect localhost:443 HTTP/1.1\r\nHost: localhost:443\r\n\r\n",
+        // A request line of two parts or four, an empty method or target,
+        // and a target byte that is not visible ASCII.
+        "GET http://localhost/\r\nHost: localhost\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1 extra\r\nHost: localhost\r\n\r\n",
+        " http://localhost/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        "GET  HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        "GET http://localhost/\x7f HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        "GET http://localhost/\u{e9} HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        // Codings that are not tokens, or that repeat `chunked`, in one
+        // field or two.
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked, \r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: bad coding, chunked\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked, chunked\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+        // A hop count too large to be one, and a `Connection` naming the
+        // other framing fields.
+        "OPTIONS http://localhost/ HTTP/1.1\r\nHost: localhost\r\nMax-Forwards: 99999999999999999999\r\n\r\n",
+        "POST http://localhost/ HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n",
+        "GET http://localhost/ HTTP/1.1\r\nHost: localhost\r\nConnection: host\r\n\r\n",
+        // An authority whose bracket never closes, whose port is empty or
+        // past 65535, or whose host is empty or holds a character no host
+        // name or IPv4 address does.
+        "CONNECT [::1 HTTP/1.1\r\n\r\n",
+        "CONNECT localhost: HTTP/1.1\r\n\r\n",
+        "CONNECT localhost:99999 HTTP/1.1\r\n\r\n",
+        "CONNECT ::1:443 HTTP/1.1\r\n\r\n",
+        "CONNECT a]b:443 HTTP/1.1\r\n\r\n",
+        "GET http://:80/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
     ] {
         assert!(
             through_proxy(port, bad.as_bytes()).starts_with(b"HTTP/1.1 400 "),
             "{bad:?}"
+        );
+    }
+    // A head that is not UTF-8, in a header value and in the target.
+    for bad in [
+        &b"GET http://localhost/ HTTP/1.1\r\nHost: localhost\r\nX: \xff\r\n\r\n"[..],
+        b"GET http://localhost/\xc3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    ] {
+        assert!(
+            through_proxy(port, bad).starts_with(b"HTTP/1.1 400 "),
+            "{}",
+            String::from_utf8_lossy(bad)
         );
     }
     // A request with a query and no path, its chunked body relayed as

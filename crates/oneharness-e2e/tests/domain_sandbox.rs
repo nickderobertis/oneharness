@@ -1068,6 +1068,22 @@ fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_en
             vec!["--settings", "/elsewhere/settings.json"],
             "--settings",
         ),
+        // A document whose effect cannot be read is refused too.
+        (
+            "claude-code:api-key",
+            vec!["--settings", "{not json"],
+            "--settings",
+        ),
+        (
+            "claude-code:api-key",
+            vec!["--settings", "[]"],
+            "--settings",
+        ),
+        (
+            "claude-code:api-key",
+            vec!["--settings", r#"{"sandbox":true}"#],
+            "--settings",
+        ),
         (
             "codex:api-key",
             vec!["-c", "sandbox_mode=danger-full-access"],

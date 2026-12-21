@@ -38941,7 +38941,7 @@ fn a_controlled_chain_runs_a_candidate_without_turn_control_and_keeps_it_on_the_
         env = {{ MOCK_EXIT = "1", MOCK_STDOUT = {rejection} }}
         [harness.cursor]
         bin = '{mock}'
-        env = {{ MOCK_STDOUT = {answer}, MOCK_SLEEP_MS = "1500", MOCK_LOG_FILE = '{started}' }}
+        env = {{ MOCK_STDOUT = {answer}, MOCK_STDERR = "cursor-own-diagnostic", MOCK_SLEEP_MS = "1500", MOCK_LOG_FILE = '{started}' }}
     "#,
         started = store.join("cursor-started.log").display()
     );
@@ -38997,11 +38997,10 @@ fn a_controlled_chain_runs_a_candidate_without_turn_control_and_keeps_it_on_the_
     assert_eq!(report["results"][1]["text"], "cursor-answer", "{report}");
     let line = "`cursor` has no out-of-band turn control; this candidate ran without it";
     assert!(stderr.contains(line), "{stderr}");
-    assert!(
-        report["results"][1]["stderr"]
-            .as_str()
-            .unwrap()
-            .contains(line),
+    // After what the harness wrote, unterminated, on a line of its own.
+    assert_eq!(
+        report["results"][1]["stderr"],
+        format!("cursor-own-diagnostic\noneharness: {line}\n"),
         "{report}"
     );
     assert!(

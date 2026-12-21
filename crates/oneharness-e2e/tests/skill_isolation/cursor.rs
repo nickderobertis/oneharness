@@ -184,7 +184,8 @@ fn read_body(
         // A chunk size may carry extensions after `;`.
         let size = size.trim().split(';').next().unwrap_or("");
         let size = usize::from_str_radix(size, 16).map_err(|_| malformed("chunk size"))?;
-        if body.len() + size > MAX_BODY {
+        // `body` never passes the bound, so the room left cannot underflow.
+        if size > MAX_BODY - body.len() {
             return Err(malformed("chunked body past the bound"));
         }
         if size == 0 {

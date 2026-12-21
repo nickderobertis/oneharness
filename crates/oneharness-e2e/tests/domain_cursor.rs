@@ -227,19 +227,34 @@ fn a_switched_on_cursor_falls_through_when_absent_or_logged_out_and_stops_on_ano
     assert_eq!(report["results"][0]["available"], false, "{report}");
     assert_eq!(report["fallback"]["ran"], "claude-code:later", "{report}");
 
-    // No login in its own configuration (the person's own does not count):
-    // `auth`, and the chain goes on.
-    let out = ScratchDir::under(&oneharness_e2e::short_temp_root(), "cur-out").unwrap();
-    let path = config(&out, chain, SWITCHED_ON, &mock);
-    let output = sealed_run(&out, &path, "", &[]);
-    let report = report_of(&output);
-    assert!(output.status.success(), "{report}");
-    assert_eq!(report["results"][0]["failure_kind"], "auth", "{report}");
-    assert_eq!(
-        report["results"][0]["failure_kind_source"], "domain:cursor-login",
-        "{report}"
-    );
-    assert_eq!(report["fallback"]["ran"], "claude-code:later", "{report}");
+    // No login in its own configuration (the person's own does not count),
+    // or a stored one whose every credential is empty or null: `auth`, and
+    // the chain goes on.
+    for (label, prelude) in [
+        ("none stored", String::new()),
+        (
+            "empty",
+            stored_login(r#"{"accessToken":"","refreshToken":null,"apiKey":""}"#),
+        ),
+    ] {
+        let out = ScratchDir::under(&oneharness_e2e::short_temp_root(), "cur-out").unwrap();
+        let path = config(&out, chain, SWITCHED_ON, &mock);
+        let output = sealed_run(&out, &path, &prelude, &[]);
+        let report = report_of(&output);
+        assert!(output.status.success(), "{label}: {report}");
+        assert_eq!(
+            report["results"][0]["failure_kind"], "auth",
+            "{label}: {report}"
+        );
+        assert_eq!(
+            report["results"][0]["failure_kind_source"], "domain:cursor-login",
+            "{label}: {report}"
+        );
+        assert_eq!(
+            report["fallback"]["ran"], "claude-code:later",
+            "{label}: {report}"
+        );
+    }
 
     // A login that is present but not the declared subscription — a stored
     // key's, a key the run would pass, or both kinds at once — ends `billing`

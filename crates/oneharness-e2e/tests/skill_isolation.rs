@@ -1895,51 +1895,53 @@ struct PoolDrained {
 }
 
 impl PoolDrained {
-    /// Every other process whose environment names `root`: read from each
-    /// process's `/proc/<pid>/environ` on Linux.
-    #[cfg(target_os = "linux")]
     fn holders(&self) -> Vec<String> {
-        let needle = self.root.to_string_lossy().into_owned();
-        let own = std::process::id().to_string();
-        std::fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let pid = entry.file_name().to_string_lossy().into_owned();
-                if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-                let environ = std::fs::read(entry.path().join("environ")).ok()?;
-                String::from_utf8_lossy(&environ)
-                    .contains(&needle)
-                    .then_some(pid)
-            })
-            .collect()
+        processes_naming(&self.root)
     }
 }
 
-impl PoolDrained {
-    /// Every other process whose environment names `root`: read from `ps -E`
-    /// on macOS, which prints this user's processes' environments after
-    /// their arguments.
-    #[cfg(target_os = "macos")]
-    fn holders(&self) -> Vec<String> {
-        let needle = self.root.to_string_lossy().into_owned();
-        let own = std::process::id().to_string();
-        let listed = Command::new("ps")
-            .args(["-E", "-ww", "-x", "-o", "pid=,command="])
-            .output()
-            .unwrap();
-        assert!(listed.status.success(), "{listed:?}");
-        String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .filter(|line| line.contains(&needle))
-            .filter_map(|line| line.split_whitespace().next())
-            .filter(|pid| *pid != own)
-            .map(str::to_string)
-            .collect()
-    }
+/// Every other process whose environment names `root`: read from each
+/// process's `/proc/<pid>/environ` on Linux.
+#[cfg(target_os = "linux")]
+fn processes_naming(root: &Path) -> Vec<String> {
+    let needle = root.to_string_lossy().into_owned();
+    let own = std::process::id().to_string();
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_string_lossy().into_owned();
+            if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            let environ = std::fs::read(entry.path().join("environ")).ok()?;
+            String::from_utf8_lossy(&environ)
+                .contains(&needle)
+                .then_some(pid)
+        })
+        .collect()
+}
+
+/// Every other process whose environment names `root`: read from `ps -E` on
+/// macOS, which prints this user's processes' environments after their
+/// arguments.
+#[cfg(target_os = "macos")]
+fn processes_naming(root: &Path) -> Vec<String> {
+    let needle = root.to_string_lossy().into_owned();
+    let own = std::process::id().to_string();
+    let listed = Command::new("ps")
+        .args(["-E", "-ww", "-x", "-o", "pid=,command="])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.contains(&needle))
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|pid| *pid != own)
+        .map(str::to_string)
+        .collect()
 }
 
 impl Drop for PoolDrained {

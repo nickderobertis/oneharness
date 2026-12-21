@@ -450,6 +450,70 @@ struct Outcome {
     evidence: String,
 }
 
+/// Stops, when dropped, what the real `cursor-agent` left running on the
+/// world's directory, then waits until it is gone. `cursor-agent` starts a
+/// per-workspace `worker-server` that outlives it by design, and that server
+/// starts a language server through `npm exec` that goes on writing under the
+/// `HOME` it inherited — so the world's directory is removed while it is
+/// still being written, and what is left behind is a leak the gate reports.
+/// Every such process carries the world's directory in its environment, and
+/// only this journey created that directory, so each one is a process this
+/// journey started. Declared after the [`World`] so it drops first, on a
+/// panic as on a pass.
+struct CursorStopped {
+    root: PathBuf,
+}
+
+impl CursorStopped {
+    fn new(world: &World) -> Self {
+        CursorStopped {
+            root: world.dir.to_path_buf(),
+        }
+    }
+
+    /// The processes still holding the world, after `limit` for them to go.
+    fn left_after(&self, limit: Duration) -> Vec<String> {
+        let deadline = Instant::now() + limit;
+        let mut holders = super::processes_naming(&self.root);
+        while !holders.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+            holders = super::processes_naming(&self.root);
+        }
+        holders
+    }
+}
+
+impl Drop for CursorStopped {
+    fn drop(&mut self) {
+        let limit = Duration::from_secs(10);
+        for signal in [libc::SIGTERM, libc::SIGKILL] {
+            for pid in super::processes_naming(&self.root) {
+                if let Ok(pid) = pid.parse::<libc::pid_t>() {
+                    // SAFETY: a positive pid addresses that one process, which
+                    // names this journey's own directory; ESRCH (it already
+                    // exited) is expected.
+                    unsafe { libc::kill(pid, signal) };
+                }
+            }
+            if self.left_after(limit).is_empty() {
+                return;
+            }
+        }
+        let holders = super::processes_naming(&self.root);
+        if !holders.is_empty() && !std::thread::panicking() {
+            let listed = Command::new("ps")
+                .args(["-ww", "-o", "pid=,command=", "-p", &holders.join(",")])
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+                .unwrap_or_default();
+            panic!(
+                "processes {holders:?} still hold {} {limit:?} after SIGKILL: what cursor-agent left running never stopped\n{listed}",
+                self.root.display()
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "drives the real cursor-agent; run by the skill-isolation target"]
 fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
@@ -464,6 +528,7 @@ fn cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open() {
         return;
     }
     let world = World::new("cursor-g");
+    let _stopped = CursorStopped::new(&world);
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("person"));
@@ -850,6 +915,7 @@ const AREA_LOGIN: &str = r#"mkdir -p "$_ONEHARNESS_DOMAIN_LIVE/harness/cursor-su
 #[ignore = "drives the real cursor-agent and Claude Code; run by the skill-isolation target"]
 fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receives_nothing() {
     let world = World::new("cursor-p");
+    let _stopped = CursorStopped::new(&world);
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("home"));
@@ -902,6 +968,7 @@ fn a_sealed_chain_passes_over_the_real_cursor_naming_why_and_its_service_receive
 #[ignore = "drives the real cursor-agent; run by the skill-isolation target"]
 fn a_controlled_chain_outside_any_domain_runs_the_real_cursor_without_turn_control() {
     let world = World::new("cursor-c");
+    let _stopped = CursorStopped::new(&world);
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let person = plant_person(&world.path("person"));
@@ -1002,6 +1069,7 @@ env = {{ CURSOR_API_KEY = "synthetic-cursor-key", HOME = '{home}', XDG_CONFIG_HO
 #[ignore = "drives the real cursor-agent and Codex; run by the skill-isolation target"]
 fn a_controlled_sealed_chain_passes_over_cursor_and_an_interrupt_reaches_codex() {
     let world = World::new("cursor-i");
+    let _stopped = CursorStopped::new(&world);
     // llmlint: ignore[e2e_not_mocked] Only Cursor's paid service is the local scripted one, as the module doc says; the `cursor-agent` it serves is real.
     let service = Service::start();
     let config = cursor_config(

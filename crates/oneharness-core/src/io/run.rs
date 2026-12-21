@@ -4300,9 +4300,24 @@ fn drive_controlled_candidate(
     spawn: SpawnControls<'_>,
 ) -> StreamedHarness {
     let spec = unit.spec;
-    let shape = spec
-        .control
-        .expect("validate_control refuses a controlled candidate with no mechanism");
+    // A chain's candidate with no control surface runs as it would without
+    // `--control`: nothing is bound, so an interrupt while it serves finds no
+    // active turn.
+    let Some(shape) = spec.control else {
+        let line = format!(
+            "oneharness: `{}` has no out-of-band turn control; this candidate ran without it",
+            unit.harness_id
+        );
+        eprintln!("{line}");
+        let mut streamed = stream_one_harness(unit, history, None, sink, spawn);
+        // The result says so in its own stderr, after what the harness wrote.
+        if !streamed.result.stderr.is_empty() && !streamed.result.stderr.ends_with('\n') {
+            streamed.result.stderr.push('\n');
+        }
+        streamed.result.stderr.push_str(&line);
+        streamed.result.stderr.push('\n');
+        return streamed;
+    };
     let prompt = chain.prompt(index);
     // A server-submitted candidate never spawns the harness CLI at all, so it
     // takes its own execution model here rather than the job the plan built for
@@ -4580,12 +4595,24 @@ fn validate_control(
     // differently is a chain of differing mechanisms served one at a time —
     // never two at once, and never one harness's mechanism bound to another's
     // turn.
+    // A fallback chain may hold a candidate with no control surface: when it
+    // is the one serving, it runs without turn control and an interrupt finds
+    // no active turn (its own stderr line says so); every candidate with one
+    // keeps it. A run with no candidate that has one has no lever at all.
+    let chain = run_mode == RunMode::Fallback && specs.len() > 1;
+    if let Some(spec) = specs
+        .iter()
+        .find(|spec| spec.control.is_none())
+        .filter(|_| !chain || specs.iter().all(|spec| spec.control.is_none()))
+    {
+        return Err(OneharnessError::ControlUnsupported {
+            id: spec.id.to_string(),
+            supported: control_capable_ids(),
+        });
+    }
     for spec in specs {
         let Some(shape) = spec.control else {
-            return Err(OneharnessError::ControlUnsupported {
-                id: spec.id.to_string(),
-                supported: control_capable_ids(),
-            });
+            continue;
         };
         // Almost no mode is refused here. Where the mode's policy travels on the
         // controlled launch itself — copilot's permission flags beside `--acp`,
@@ -4640,9 +4667,9 @@ fn validate_control(
     // and says so first) and ahead of the platform check below.
     validate_replace_system(replace_system, specs)?;
     let shape = specs
-        .first()
-        .and_then(|spec| spec.control)
-        .expect("a selection always has at least one harness, and each declares control here");
+        .iter()
+        .find_map(|spec| spec.control)
+        .expect("a selection always has at least one harness that declares control here");
     // Last, and only for a run that would actually open one. Every check above
     // states something about the REQUEST — this harness has no control surface,
     // this mode is not expressible, this format is incompatible — and each is

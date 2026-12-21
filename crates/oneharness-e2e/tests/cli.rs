@@ -37941,9 +37941,52 @@ fn control_accepts_a_fallback_chain_whose_candidates_control_differently() {
     );
     assert!(!codex.contains(&"hi".to_string()), "{codex:?}");
 
-    // The narrower rule that remains: a candidate with NO mechanism is still
-    // refused, because it could serve the turn and then there would be no lever
-    // at all. That is a property of the request, true whichever candidate runs.
+    // A candidate with NO mechanism no longer refuses the chain: it is planned
+    // as it would be without `--control` (its own prompt delivery), and the
+    // candidate beside it keeps its control delivery.
+    let mixed = run_per_dispatch(
+        &[
+            "run",
+            "--control",
+            "--run-mode",
+            "fallback",
+            "--session",
+            "mixed",
+            "--session-dir",
+            &store.display().to_string(),
+            "--harness",
+            "claude-code,qwen",
+            "--prompt",
+            "hi",
+            "--print-command",
+            "--compact",
+        ],
+        &[],
+    );
+    assert!(mixed.status.success(), "{mixed:?}");
+    let report = json_stdout(&mixed);
+    let results = report["results"].as_array().unwrap();
+    let planned = |index: usize| -> Vec<String> {
+        results[index]["command"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| arg.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(
+        planned(0).contains(&"--input-format".to_string()),
+        "{report}"
+    );
+    assert!(!planned(0).contains(&"hi".to_string()), "{report}");
+    assert_eq!(results[1]["harness_id"], "qwen", "{report}");
+    assert_eq!(
+        planned(1),
+        ["qwen", "--approval-mode", "default"],
+        "{report}"
+    );
+
+    // A chain with no candidate that has one has no lever at all: refused.
     let none = run_per_dispatch(
         &[
             "run",
@@ -37953,7 +37996,7 @@ fn control_accepts_a_fallback_chain_whose_candidates_control_differently() {
             "--session",
             "mixed",
             "--harness",
-            "claude-code,qwen",
+            "qwen,cursor",
             "--prompt",
             "hi",
         ],
@@ -38871,6 +38914,182 @@ fn a_pooled_server_candidate_that_never_comes_up_falls_through_to_the_next() {
         "the reserve never took the turn:\n{frames}"
     );
     wait_for_pooled_server_to_exit(&pool);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_controlled_chain_runs_a_candidate_without_turn_control_and_keeps_it_on_the_rest() {
+    // Cursor has no out-of-band turn control. In a controlled chain it no
+    // longer refuses the run: when it serves, it answers without control and
+    // says so on stderr, and a candidate with control keeps it.
+    let mock = mock_bin().display().to_string();
+    let rejection =
+        include_str!("../../../tests/fixtures/claude-session-limit-api-error.json").trim();
+    let rejection = serde_json::to_string(rejection).unwrap();
+    let answer = serde_json::to_string(
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"cursor-answer","session_id":"cursor-session"}"#,
+    )
+    .unwrap();
+    let store = control_store_dir("uncontrolled-chain");
+    let store_arg = store.display().to_string();
+    let project = format!(
+        r#"
+        harnesses = ["claude-code", "cursor"]
+        run_mode = "fallback"
+        [harness.claude-code]
+        bin = '{mock}'
+        env = {{ MOCK_EXIT = "1", MOCK_STDOUT = {rejection} }}
+        [harness.cursor]
+        bin = '{mock}'
+        env = {{ MOCK_STDOUT = {answer}, MOCK_SLEEP_MS = "1500", MOCK_LOG_FILE = '{started}' }}
+    "#,
+        started = store.join("cursor-started.log").display()
+    );
+    let fx = ConfigFixture::per_dispatch("control-uncontrolled-chain", &project, "");
+    let cwd_arg = fx.cwd();
+    let child = oneharness_without_env_overrides()
+        .env("ONEHARNESS_CONFIG", fx.user_config())
+        .args([
+            "run",
+            "--control",
+            "--session",
+            "uncontrolled",
+            "--session-dir",
+            &store_arg,
+            "--cwd",
+            &cwd_arg,
+            "--prompt",
+            "answer me",
+            "--compact",
+            "--env",
+            &mock_profile_redirect(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // An interrupt while Cursor serves finds no turn to stop, and the run's
+    // control block records it refused.
+    wait_until("the uncontrolled candidate to start", || {
+        std::fs::read_to_string(store.join("cursor-started.log"))
+            .is_ok_and(|text| text.starts_with('S'))
+    });
+    let refused = run_per_dispatch(
+        &[
+            "interrupt",
+            "--session",
+            "uncontrolled",
+            "--session-dir",
+            &store_arg,
+            "--cwd",
+            &cwd_arg,
+            "--compact",
+        ],
+        &[],
+    );
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
+    assert_eq!(report["fallback"]["fell_through"][0]["reason"], "quota");
+    assert_eq!(report["fallback"]["ran"], "cursor", "{report}");
+    assert_eq!(report["results"][1]["status"], "ok", "{report}");
+    assert_eq!(report["results"][1]["text"], "cursor-answer", "{report}");
+    let line = "`cursor` has no out-of-band turn control; this candidate ran without it";
+    assert!(stderr.contains(line), "{stderr}");
+    assert!(
+        report["results"][1]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains(line),
+        "{report}"
+    );
+    assert!(
+        !report["results"][0]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("no out-of-band"),
+        "{report}"
+    );
+    assert_eq!(
+        report["control"]["interrupts"][0]["outcome"], "refused",
+        "{report} {refused:?}"
+    );
+    assert_eq!(
+        report["control"]["interrupts"][0]["reason"], "no_active_turn",
+        "{report}"
+    );
+
+    // An absent Cursor ahead of Codex: the chain goes on, and an interrupt
+    // reaches the candidate that has turn control.
+    let log = store.join("app-server.log");
+    let log_arg = log.display().to_string();
+    let project = format!(
+        r#"
+        harnesses = ["cursor", "codex"]
+        run_mode = "fallback"
+        [harness.cursor]
+        bin = '{absent}'
+        [harness.codex]
+        bin = '{mock}'
+        env = {{ MOCK_CODEX_APP_SERVER_LOG = '{log_arg}' }}
+    "#,
+        absent = store.join("no-such-cursor").display()
+    );
+    let fx = ConfigFixture::per_dispatch("control-uncontrolled-head", &project, "");
+    let cwd_arg = fx.cwd();
+    let child = oneharness_without_env_overrides()
+        .env("ONEHARNESS_CONFIG", fx.user_config())
+        .args([
+            "run",
+            "--control",
+            "--session",
+            "uncontrolledhead",
+            "--session-dir",
+            &store_arg,
+            "--cwd",
+            &cwd_arg,
+            "--mode",
+            "bypass",
+            "--prompt",
+            "keep working",
+            "--compact",
+            "--env",
+            &mock_profile_redirect(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_until("the controlled candidate's turn to start", || {
+        std::fs::read_to_string(&log)
+            .map(|text| text.contains("turn/start"))
+            .unwrap_or(false)
+    });
+    let interrupt = run_per_dispatch(
+        &[
+            "interrupt",
+            "--session",
+            "uncontrolledhead",
+            "--session-dir",
+            &store_arg,
+            "--cwd",
+            &cwd_arg,
+            "--compact",
+        ],
+        &[],
+    );
+    assert!(interrupt.status.success(), "{interrupt:?}");
+    assert_eq!(json_stdout(&interrupt)["mechanism"], "codex-app-server");
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["fallback"]["fell_through"][0]["reason"],
+        "not-installed"
+    );
+    assert_eq!(report["fallback"]["ran"], "codex", "{report}");
+    assert_eq!(report["control"]["interrupts"][0]["outcome"], "served");
 }
 
 #[cfg(unix)]

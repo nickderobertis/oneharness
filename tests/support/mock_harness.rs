@@ -2606,6 +2606,9 @@ fn run_codex_app_server(log_path: &str) -> ! {
                 // A key the provider refuses mid-turn: Codex reports each
                 // retry as an `error` notification and holds the turn open.
                 if mock_var_os("MOCK_CODEX_KEY_REJECTED").is_some() {
+                    // Logged first: the gate stops the turn, killing this
+                    // process, as soon as it reads the frame.
+                    append("KEY_REJECTED");
                     send(&json!({
                         "jsonrpc": "2.0",
                         "method": "error",
@@ -2614,7 +2617,6 @@ fn run_codex_app_server(log_path: &str) -> ! {
                             "willRetry": true
                         }
                     }));
-                    append("KEY_REJECTED");
                     continue;
                 }
                 if attempt.is_some_and(|attempt| attempt <= overload_attempts) {

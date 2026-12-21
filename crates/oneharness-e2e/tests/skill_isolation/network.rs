@@ -9,6 +9,7 @@
 //! environment, a project settings file or another run's open proxy offers.
 
 // llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] A submodule of `skill_isolation.rs`, whose file-level reason holds here too: every journey is `#[ignore]`d out of the offline `test`, and only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
+// llmlint: ignore-file[e2e_not_mocked] As in `skill_isolation.rs`, whose module doc states it: the real Claude Code and Codex CLIs, the built `oneharness`, its proxy and every server the agent reaches are real; only the paid model API is a local scripted server, since no credential may be used and every request must stay on this host.
 
 use super::{Listener, World};
 use serde_json::{json, Value};

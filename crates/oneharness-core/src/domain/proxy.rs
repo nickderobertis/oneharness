@@ -10,8 +10,8 @@ use std::num::NonZeroU16;
 /// connection: request line and headers together.
 pub const MAX_HEAD: usize = 64 << 10;
 
-/// A host and port a request names: a non-empty host with no whitespace,
-/// `/` or `@`, and a port that is not zero. Only [`forward`] builds one.
+/// A host and port a request names: a host name, an IPv4 address or an
+/// IPv6 address, and a port that is not zero. Only [`forward`] builds one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     host: String,
@@ -105,10 +105,16 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
             .collect::<Vec<_>>()
     };
     let lengths = framing("Content-Length");
+    let codings = framing("Transfer-Encoding");
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     if lengths
         .iter()
-        .any(|length| *length != lengths[0] || length.parse::<u64>().is_err())
-        || (!lengths.is_empty() && !framing("Transfer-Encoding").is_empty())
+        .any(|length| *length != lengths[0] || !digits(length))
+        || (!lengths.is_empty() && !codings.is_empty())
+        || codings
+            .iter()
+            .flat_map(|value| value.split(','))
+            .any(|coding| !is_token(coding.trim()))
     {
         return Err(Unforwardable);
     }
@@ -172,8 +178,9 @@ fn is_token(text: &str) -> bool {
 }
 
 /// `host[:port]`, or `[v6][:port]`, with `default` when no port is named
-/// (`None`: a port is required). User information, and anything after a
-/// bracketed host but a port, is refused.
+/// (`None`: a port is required). A host is a name or IPv4 address of
+/// letters, digits, `-`, `.` and `_`, or a bracketed IPv6 address; user
+/// information, and anything after a bracketed host but a port, is refused.
 fn authority(text: &str, default: Option<NonZeroU16>) -> Result<Origin, Unforwardable> {
     if text.contains('@') {
         return Err(Unforwardable);
@@ -196,7 +203,16 @@ fn authority(text: &str, default: Option<NonZeroU16>) -> Result<Origin, Unforwar
         None => default,
     }
     .ok_or(Unforwardable)?;
-    if host.is_empty() || host.contains(|c: char| c.is_whitespace() || c == '/' || c == '[') {
+    let bracketed = text.starts_with('[');
+    let valid = if bracketed {
+        host.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+    };
+    if !valid {
         return Err(Unforwardable);
     }
     Ok(Origin {
@@ -280,6 +296,11 @@ mod tests {
             b"GET http://remote.test/ HTTP/1.1\r\nX: a\x01b",
             b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2",
             b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: -1",
+            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: +1",
+            b"POST http://remote.test/ HTTP/1.1\r\nTransfer-Encoding: chunked, ",
+            b"CONNECT [not-v6]:443 HTTP/1.1",
+            b"CONNECT a]b:443 HTTP/1.1",
+            b"CONNECT ::1:443 HTTP/1.1",
             b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked",
             b"\xff",
             long.as_bytes(),

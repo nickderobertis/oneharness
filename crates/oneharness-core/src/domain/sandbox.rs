@@ -119,8 +119,8 @@ pub fn claude_settings(live: &str) -> Value {
 /// the given port instead, naming no host anywhere. `None` is the closed
 /// network. The key is drift-gated against the installed release by the
 /// `skill-isolation` journeys on `check (ubuntu-latest)` and `check
-/// (macos-latest)`: the bundle must name it, and an open domain's real turn
-/// must reach a remote host through it.
+/// (macos-latest)`: an open domain's real turn must reach a remote host
+/// through it, and a closed one's must not.
 #[must_use]
 pub fn claude_settings_for(live: &str, proxy_port: Option<std::num::NonZeroU16>) -> Value {
     let mut settings = claude_closed_settings(live);

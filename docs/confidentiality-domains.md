@@ -63,7 +63,9 @@ the layers an unsealed child's environment is: `[env]`, then
 ambient variable used only when none does, and never one the variant's
 `unset_env` removes. A relative `env_file`
 resolves against the run's `--cwd` (for `prepare` itself, the process
-directory), and one that cannot be read ends the turn `billing`.
+directory). One that is absent, readable by others or malformed ends the turn
+`billing`; one that is there but cannot be read is a check that could not
+complete (below).
 
 **Codex on an OpenAI API key.** Codex ignores `OPENAI_API_KEY`, so before a
 sealed Codex turn of an `api-key` domain is spawned oneharness logs the
@@ -92,8 +94,9 @@ enabled = false
 - the child environment holds no `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` or
   `OPENAI_BASE_URL`;
 - a prompt-less `GET /v1/models` at `https://api.openai.com` with the stored
-  key as a bearer credential answers 200 (an error, a redirect, another status
-  or no answer fails). `ONEHARNESS_CODEX_KEY_CHECK_URL` replaces the full
+  key as a bearer credential answers 200 (a redirect or another status
+  refuses; no answer at all, or no client to ask with, is a check that could
+  not complete). `ONEHARNESS_CODEX_KEY_CHECK_URL` replaces the full
   `https://api.openai.com/v1/models` URL as its test seam; like the Anthropic
   seam it accepts `https`, or `http` only on a loopback host and port.
 
@@ -105,7 +108,19 @@ key revoked after the check is caught there: the first `error` or
 `turn.failed` event naming the status `401` or `invalid_api_key` stops the
 turn, which ends `billing`. `401` counts only as a status of its own, never as
 digits of a port, address or identifier: Codex's transport retries name the
-model server's URL, and one at `127.0.0.1:40123` is no refused key. A sealed Codex turn never leases the shared app-server, which
+model server's URL, and one at `127.0.0.1:40123` is no refused key.
+
+**A check that could not complete is no refusal.** A credential check that
+learned nothing about the credential — a key file or stored login that is
+there but cannot be read, a login that never exited (it could not start, or
+hung), a key check with no answer, or a check whose output could not be
+sealed — does not end the turn `billing`. The candidate is not run and ends
+`spawn-error`, unclassified, its `error` naming the harness and the step and
+no path or value; a chain moves to its next entry, whose own check runs
+before it does. What the check did find refusing the run — a key or login
+that is absent, malformed, not the declared kind or refused by its provider,
+or a live area holding a planted link — still ends `billing`, which no chain
+passes. A sealed Codex turn never leases the shared app-server, which
 runs on the user's own home, and a per-run overlay (a grant or another
 domain's guard) links the sealed home, never the user's. The child also gets
 `OPENAI_API_KEY`, for a sealed command that calls the API itself. What the
@@ -161,10 +176,12 @@ path with its random parts masked),
 interrupt output, shared history/index/pointer, result text, failure summaries
 or accounts, report diagnostics, library/CLI errors, or export verdicts.
 `RunResult` carries `domain` and `text_chars`, with empty outward text. The
-one `error` it keeps is a `billing` ending's, which oneharness writes itself:
-the harness, and what it found (the credential missing or not the declared
-kind before the start, a handshake never answered, a refused key), never a
-credential or anything the harness said.
+one `error` it keeps is one oneharness writes itself for a credential check,
+kept only when it is one of those messages word for word: a `billing`
+ending's (the credential missing or not the declared kind before the start, a
+handshake never answered, a refused key) or a check that could not complete
+(the step). Each names the harness and what was found, never a credential,
+a path or anything the harness said.
 Shared history uses existing line kinds: a domain-labelled `run-started`
 without prompt, events with kind/index/timing/status/category/chars, and a run
 with counts, usage, cost and timing. Tool categories are shell, read, edit,
@@ -523,8 +540,10 @@ keys.
 - No login at all: `skipped`, `failure_kind: "auth"`,
   `failure_kind_source: "domain:cursor-login"`. The chain falls through.
 - A login other than the declared one, a key and a stored login together,
-  or a login file that cannot be read: the run ends `billing` before any
+  or a login file that is not JSON: the run ends `billing` before any
   prompt leaves, and never falls through.
+- A login file that is there but cannot be read: a check that could not
+  complete (`spawn-error`, below), and the chain goes on.
 - The declared login: the entry is checked against the sealed guarantees
   below.
 

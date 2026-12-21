@@ -2030,23 +2030,22 @@ fn run_inner(
                     );
                     result
                 }
-                Ok(crate::domain::billing::CursorLogin::Other) | Err(_) => {
-                    let mut result = skipped_result(
-                        spec,
-                        &resolved.bin,
-                        Vec::new(),
-                        output_format,
-                        result_prompt,
-                        unit_model.clone(),
-                    );
-                    result.available = true;
-                    result.status = Status::Nonzero;
-                    result.exit_code = Some(1);
-                    result.failure_kind = Some(signals::FailureKind::Billing);
-                    result.failure_kind_source = Some("billing".to_string());
-                    result.error = Some(crate::domain::billing::prepared_billing_error(&result.harness));
-                    result
-                }
+                Ok(crate::domain::billing::CursorLogin::Other) => not_started_result(
+                    spec,
+                    &resolved.bin,
+                    output_format,
+                    result_prompt,
+                    unit_model.clone(),
+                    crate::io::billing::CheckFailure::Refused,
+                ),
+                Err(failure) => not_started_result(
+                    spec,
+                    &resolved.bin,
+                    output_format,
+                    result_prompt,
+                    unit_model.clone(),
+                    failure,
+                ),
             })));
         } else if let Some(setting) = unsupported_input(
             &images,
@@ -2079,24 +2078,15 @@ fn run_inner(
             result.failure_kind_source = Some("sandbox".to_string());
             result.error = Some(refusal);
             plan.push(Plan::Ready(Box::new(result)));
-        } else if billing_env.as_ref().is_some_and(|env| env.is_err()) {
-            let mut result = skipped_result(
+        } else if let Some(Err(failure)) = &billing_env {
+            plan.push(Plan::Ready(Box::new(not_started_result(
                 spec,
                 &resolved.bin,
-                Vec::new(),
                 output_format,
                 result_prompt,
                 unit_model.clone(),
-            );
-            result.available = true;
-            result.status = Status::Nonzero;
-            result.exit_code = Some(1);
-            result.failure_kind = Some(signals::FailureKind::Billing);
-            result.failure_kind_source = Some("billing".to_string());
-            result.error = Some(crate::domain::billing::prepared_billing_error(
-                &result.harness,
-            ));
-            plan.push(Plan::Ready(Box::new(result)));
+                *failure,
+            ))));
         } else if let Some(identity) = sealed
             .is_none()
             .then(|| variant_unprovisioned_identity(cfg, selected_id))
@@ -5613,6 +5603,39 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
         .collect()
 }
 
+/// A sealed candidate whose credential check did not pass, never started: a
+/// refusal ends `billing`, which no chain passes; a check that could not
+/// complete learned nothing about the credential, so it ends `spawn-error`, a
+/// candidate that could not be started, and a chain moves to its next entry,
+/// whose own check runs first. Either `error` names the harness and what was
+/// found, in words [`crate::domain::billing`] writes.
+fn not_started_result(
+    spec: &HarnessSpec,
+    bin: &str,
+    output_format: OutputFormat,
+    prompt: Option<String>,
+    model: Option<String>,
+    failure: crate::io::billing::CheckFailure,
+) -> RunResult {
+    let mut result = skipped_result(spec, bin, Vec::new(), output_format, prompt, model);
+    result.available = true;
+    match failure {
+        crate::io::billing::CheckFailure::Refused => {
+            result.status = Status::Nonzero;
+            result.exit_code = Some(1);
+            result.failure_kind = Some(signals::FailureKind::Billing);
+            result.failure_kind_source = Some("billing".to_string());
+            result.error =
+                Some(crate::domain::billing::BillingEnd::NotProven.error(&result.harness));
+        }
+        crate::io::billing::CheckFailure::Incomplete(step) => {
+            result.status = Status::SpawnError;
+            result.error = Some(step.error(&result.harness));
+        }
+    }
+    result.with_work_evidence()
+}
+
 /// End a sealed Claude Code candidate of a domain declaring a billing `billing` when the native
 /// transcript it left contradicts the credential its handshake reported.
 ///
@@ -5637,11 +5660,8 @@ fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun
         result.status = Status::Nonzero;
         result.failure_kind = Some(signals::FailureKind::Billing);
         result.failure_kind_source = Some("billing".to_string());
-        result.error = Some(format!(
-            "billing: harness `{}` ended because the transcript it left contradicts the \
-             credential its billing handshake reported",
-            result.harness
-        ));
+        result.error =
+            Some(crate::domain::billing::BillingEnd::TranscriptContradicts.error(&result.harness));
     }
 }
 
@@ -6458,7 +6478,8 @@ fn executed_result(
             .map(|detail| refusal_error(spec.id, detail))
             .or(billing_error.map(|error| {
                 if error == "billing" {
-                    crate::domain::billing::started_billing_error(spec.id, &capture.stdout)
+                    crate::domain::billing::started_billing_end(spec.id, &capture.stdout)
+                        .error(spec.id)
                 } else {
                     error
                 }

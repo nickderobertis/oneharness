@@ -175,42 +175,147 @@ fn names_status_401(text: &str) -> bool {
     })
 }
 
-/// The `error` a run that ends `billing` after its harness started carries:
-/// which harness, and what in its own output ended it, from `stdout` alone.
-/// Authored here, never quoted from the harness, so it holds no credential and
-/// no content and may stand in a sealed run's outward report.
-#[must_use]
-pub(crate) fn started_billing_error(harness: &str, stdout: &str) -> String {
-    let found = if harness == "codex" {
-        let rejected = stdout.lines().any(|line| {
-            serde_json::from_str::<Value>(line).is_ok_and(|event| codex_event_rejects_key(&event))
-        });
-        if rejected {
-            "its provider refused the domain's key (a stream event stating 401 or \
-             invalid_api_key); the turn was stopped there"
-        } else {
-            "its turn could not be held to the domain's billing"
-        }
-    } else if harness == "claude-code" && !claude_billing_answered(stdout) {
-        "it never answered the billing handshake sent before the prompt, so no prompt was sent"
-    } else if harness == "claude-code" {
-        "its billing handshake or a later event reported an account or route the domain does \
-         not allow"
-    } else {
-        "its turn could not be held to the domain's billing"
-    };
-    format!("billing: harness `{harness}` ended because {found}")
+/// Why a sealed run ended `billing`, as its `error` states it. Each message is
+/// written here, never quoted from a harness or a provider, so it holds no
+/// credential and no content: the sealed outward shape keeps an `error` only
+/// when it is one of these, or an [`IncompleteCheck`] message, word for word
+/// ([`authored_error`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BillingEnd {
+    /// Before the start, the credential was missing, not the declared kind, or
+    /// refused by its check.
+    NotProven,
+    /// A Codex turn's stream stated its key was refused.
+    KeyRefused,
+    /// A Claude Code turn never answered the handshake sent before the prompt.
+    HandshakeUnanswered,
+    /// A Claude Code handshake or later event named a disallowed account or
+    /// route.
+    AccountOrRoute,
+    /// The transcript a Claude Code turn left contradicts its handshake.
+    TranscriptContradicts,
+    /// A started turn the runner held to no more specific reading.
+    Unheld,
 }
 
-/// The `error` a run that ends `billing` before its harness starts carries:
-/// which harness, and that its credential could not be proven to be the one
-/// the domain declares.
+impl BillingEnd {
+    const ALL: [BillingEnd; 6] = [
+        BillingEnd::NotProven,
+        BillingEnd::KeyRefused,
+        BillingEnd::HandshakeUnanswered,
+        BillingEnd::AccountOrRoute,
+        BillingEnd::TranscriptContradicts,
+        BillingEnd::Unheld,
+    ];
+
+    /// The `error` naming `harness` and what was found.
+    #[must_use]
+    pub(crate) fn error(self, harness: &str) -> String {
+        let found = match self {
+            BillingEnd::NotProven => {
+                return format!(
+                    "billing: harness `{harness}` was not run: the credential its domain declares \
+                     is missing, is not the declared kind, or was refused by its check; no prompt \
+                     was sent"
+                )
+            }
+            BillingEnd::KeyRefused => {
+                "its provider refused the domain's key (a stream event stating 401 or \
+                 invalid_api_key); the turn was stopped there"
+            }
+            BillingEnd::HandshakeUnanswered => {
+                "it never answered the billing handshake sent before the prompt, so no prompt \
+                 was sent"
+            }
+            BillingEnd::AccountOrRoute => {
+                "its billing handshake or a later event reported an account or route the domain \
+                 does not allow"
+            }
+            BillingEnd::TranscriptContradicts => {
+                "the transcript it left contradicts the credential its billing handshake reported"
+            }
+            BillingEnd::Unheld => "its turn could not be held to the domain's billing",
+        };
+        format!("billing: harness `{harness}` ended because {found}")
+    }
+}
+
+/// Why a started sealed turn the runner stopped `billing` ended, read from
+/// its `stdout` alone.
 #[must_use]
-pub(crate) fn prepared_billing_error(harness: &str) -> String {
-    format!(
-        "billing: harness `{harness}` was not run: the credential its domain declares is missing, \
-         is not the declared kind, or was refused by its check; no prompt was sent"
-    )
+pub(crate) fn started_billing_end(harness: &str, stdout: &str) -> BillingEnd {
+    match harness {
+        "codex"
+            if stdout.lines().any(|line| {
+                serde_json::from_str::<Value>(line)
+                    .is_ok_and(|event| codex_event_rejects_key(&event))
+            }) =>
+        {
+            BillingEnd::KeyRefused
+        }
+        "claude-code" if !claude_billing_answered(stdout) => BillingEnd::HandshakeUnanswered,
+        "claude-code" => BillingEnd::AccountOrRoute,
+        _ => BillingEnd::Unheld,
+    }
+}
+
+/// The step of a sealed credential check that could not complete: a source
+/// that is there but cannot be read, a process that never exited, or a
+/// provider that never answered. A live area that refuses to be prepared (a
+/// planted link, say) is no such step: that refuses the run. Such a
+/// check learned nothing about the credential, so its run is no `billing`
+/// refusal: it reports `spawn-error`, a candidate that could not be started,
+/// and a chain moves to its next entry, whose own check runs before it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IncompleteCheck {
+    /// The variant's key source exists but could not be read.
+    KeySource,
+    /// The harness's own login did not run to an exit.
+    Login,
+    /// The login the harness stored exists but could not be read.
+    StoredLogin,
+    /// The prompt-less key check got no answer from its provider.
+    KeyCheck,
+    /// What a check printed could not be sealed in the domain's records.
+    Evidence,
+}
+
+impl IncompleteCheck {
+    const ALL: [IncompleteCheck; 5] = [
+        IncompleteCheck::KeySource,
+        IncompleteCheck::Login,
+        IncompleteCheck::StoredLogin,
+        IncompleteCheck::KeyCheck,
+        IncompleteCheck::Evidence,
+    ];
+
+    /// The `error` naming `harness` and the step, and no path or value.
+    #[must_use]
+    pub(crate) fn error(self, harness: &str) -> String {
+        let what = match self {
+            IncompleteCheck::KeySource => "the file its key is read from could not be read",
+            IncompleteCheck::Login => "its login did not run to an exit",
+            IncompleteCheck::StoredLogin => "the login it stored could not be read",
+            IncompleteCheck::KeyCheck => "the provider's key check got no answer",
+            IncompleteCheck::Evidence => "what the check printed could not be sealed",
+        };
+        format!(
+            "harness `{harness}` was not run: its credential check could not complete ({what}); \
+             this is no billing refusal, and no prompt was sent"
+        )
+    }
+}
+
+/// Whether `error` is, word for word, one oneharness writes for `harness` in
+/// this module: the only `error` a sealed run's outward report keeps.
+#[must_use]
+pub(crate) fn authored_error(harness: &str, error: &str) -> bool {
+    BillingEnd::ALL
+        .iter()
+        .any(|end| end.error(harness) == error)
+        || IncompleteCheck::ALL
+            .iter()
+            .any(|step| step.error(harness) == error)
 }
 
 /// Which login a sealed Cursor run would bill, settled before any prompt
@@ -442,17 +547,47 @@ mod tests {
     #[test]
     fn a_billing_error_names_the_harness_and_what_was_found() {
         let rejected = r#"{"type":"error","message":"unexpected status 401 Unauthorized: sk-***"}"#;
-        let error = started_billing_error("codex", rejected);
+        let end = started_billing_end("codex", rejected);
+        assert_eq!(end, BillingEnd::KeyRefused);
+        let error = end.error("codex");
         assert!(
             error.contains("`codex`") && error.contains("refused the domain's key"),
             "{error}"
         );
         assert!(!error.contains("sk-"), "{error}");
-        assert!(started_billing_error("claude-code", "").contains("never answered"));
+        assert_eq!(started_billing_end("codex", ""), BillingEnd::Unheld);
+        assert_eq!(
+            started_billing_end("claude-code", ""),
+            BillingEnd::HandshakeUnanswered
+        );
         let answered = format!(
             r#"{{"type":"control_response","response":{{"request_id":"{CLAUDE_BILLING_REQUEST_ID}"}}}}"#
         );
-        assert!(started_billing_error("claude-code", &answered).contains("account or route"));
-        assert!(prepared_billing_error("codex").contains("`codex` was not run"));
+        assert_eq!(
+            started_billing_end("claude-code", &answered),
+            BillingEnd::AccountOrRoute
+        );
+        assert!(BillingEnd::NotProven
+            .error("codex")
+            .contains("`codex` was not run"));
+    }
+
+    #[test]
+    fn only_an_authored_error_for_its_own_harness_is_kept_outward() {
+        for end in BillingEnd::ALL {
+            assert!(authored_error("codex", &end.error("codex")));
+            assert!(!authored_error("cursor", &end.error("codex")));
+        }
+        for step in IncompleteCheck::ALL {
+            let error = step.error("codex");
+            assert!(authored_error("codex", &error));
+            assert!(!error.starts_with("billing"), "{error}");
+            assert!(error.contains("no billing refusal"), "{error}");
+        }
+        assert!(!authored_error("codex", "billing"));
+        assert!(!authored_error(
+            "codex",
+            "harness `codex` refused: unexpected status 401 Unauthorized: sk-***"
+        ));
     }
 }

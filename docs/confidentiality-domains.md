@@ -277,7 +277,8 @@ and on its argv `--disallowedTools WebFetch,WebSearch`, `--strict-mcp-config`
 `blockWritesOutsideWorkingDirectories` holds the Edit, Write and NotebookEdit
 tools, which the OS sandbox does not cover; `autoAllowBashIfSandboxed` stays
 false because true would approve every sandboxed command past the allowlist;
-sealed tool commands reach no host. Before a sealed Claude Code turn is
+sealed tool commands reach no host (in an open domain, the settings add one
+`httpProxyPort`; see *Network*). Before a sealed Claude Code turn is
 spawned, `<bin> --version` is read: a release older than 2.1.314 (no
 `blockWritesOutsideWorkingDirectories`), or output naming no release at all,
 ends the turn `sandbox` unspawned.
@@ -418,31 +419,66 @@ asking for hosts opens nothing: the per-run settings decide the network.
 
 `network = "open"` lets a sealed turn's shell commands, and the programs they
 start (an agent-written script included), make ordinary HTTP and HTTPS
-requests to any host, including servers on this machine, on a first turn and
-on a resumed one. It is the simplest setting each harness's sandbox has:
+requests to any host, on a first turn and on a resumed one. No host is named
+in any configuration. It is the simplest setting each harness's sandbox has:
 
 - **Codex:** `[sandbox_workspace_write] network_access = true` in the sealed
   home's `config.toml`. Everything else above is unchanged: `workspace-write`
   writable only inside the live area, `web_search = "disabled"`, no MCP
   server, and the sealed home's `config.toml` and `hooks.json` read-only to
-  the agent under `<live>/.codex/`.
-- **Claude Code:** its sandbox has no setting that opens every host
-  (`allowedDomains` takes no bare `*`, a headless turn refuses an unlisted
-  host, and on Linux its commands send loopback and private addresses past
-  its proxy). So under `open` a sealed Claude Code turn keeps the closed
-  network settings above and still reaches no host.
+  the agent under `<live>/.codex/`. Its commands reach servers on this
+  machine too.
+- **Claude Code:** its own sandbox proxy refuses every host its settings do
+  not list, and the list takes no wildcard. So for each run with a sealed
+  Claude Code turn in an open domain, oneharness starts a small HTTP proxy
+  of its own inside the `oneharness run` process, and the per-run settings
+  point the sandbox at it with `sandbox.network.httpProxyPort`. Everything
+  else in those settings is unchanged. The proxy:
+  - filters no host and no port;
+  - passes a `CONNECT` through as a byte tunnel, so HTTPS stays encrypted
+    end to end and is never decrypted;
+  - sends a plain HTTP request on with `Connection: close`;
+  - stores and logs nothing from a request or a response;
+  - listens on `127.0.0.1` only, on a port the system picks;
+  - starts only for a sealed Claude Code run of an open domain, and stops
+    when that run ends, closing every tunnel it holds. Because it lives in
+    the run's own process, an interrupted or killed run takes it with it.
+
+  A proxy that cannot start (for example, no loopback connection can be
+  made) ends the turn `sandbox` before any prompt leaves, and the chain
+  never falls through. A run of a closed domain starts no proxy. Its
+  commands cannot reach another run's proxy either: the sandbox lets them
+  reach only its own proxy.
+
+  **What Claude Code still blocks under `open`.** Its sandbox sets `no_proxy`
+  to `localhost`, `127.0.0.1`, `::1`, `169.254.0.0/16`, `10.0.0.0/8`,
+  `172.16.0.0/12` and `192.168.0.0/16`, and a client sends those addresses
+  past the proxy, where nothing is reached. So servers on this machine that
+  are addressed as `localhost` or `127.0.0.1`, and private network addresses,
+  stay unreachable. A server on this machine addressed by a host name
+  (such as the machine's own name) does go through the proxy. Clients that
+  ignore `no_proxy`'s address ranges (Python's `urllib`, for example) send
+  private addresses to the proxy, which reaches them. The proxy carries only
+  HTTP and `CONNECT`. Other traffic also stays blocked: raw TCP or UDP
+  sockets, and anything sent through the sandbox's SOCKS proxy, which keeps
+  Claude Code's own empty host list. A person's `domain exec --harness
+  claude-code:…` session keeps the closed network in every domain, because
+  the proxy lives only as long as a run.
 
 Nothing else changes under `open`. Writes stay contained to the live area.
 The web tools (Claude Code's `WebFetch`/`WebSearch`, Codex's web search) and
 MCP stay off. The encrypted store and every outward-shaping rule are as they
 are. The settings that hold the run stay as they were written, whatever the
 agent tries. The `skill-isolation` journeys against the real CLIs prove all
-of it, for both `open` and `none`.
+of it, for both `open` and `none`. Claude Code's journeys address their
+servers by this machine's host name, one over HTTP and one over HTTPS. The
+`domain_sandbox` journeys prove the proxy's own guarantees.
 
 **An open domain does not limit where an agent sends data.** Any command the
 allowlist grants can send whatever the agent reads, the domain's plaintext
 included, to any host it names. Declare `open` only for a domain whose
-content may leave by the network.
+content may leave by the network. A caller that needs a limit must set it in
+the agent's instructions and in review.
 
 ### Cursor in a domain
 

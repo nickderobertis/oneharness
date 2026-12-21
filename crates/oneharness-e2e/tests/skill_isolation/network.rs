@@ -1,10 +1,12 @@
 //! A domain's `network` setting, proven against the real Claude Code and
 //! Codex CLIs: under `open` a sealed turn's shell client and a script the
-//! agent writes each read from one local server and write to another — two
-//! servers the configuration names nowhere — on a first turn and on a
-//! resumed one, while the rest of the seal holds; under `none`, or with no
-//! key, neither server is reached, whatever a flag, the environment or a
-//! project settings file asks.
+//! agent writes each read from and write to two servers the configuration
+//! names nowhere — for Codex two on this machine's loopback, for Claude Code
+//! (whose sandbox sends loopback past the proxy oneharness points it at) one
+//! over HTTP and one over HTTPS addressed by this machine's host name — on a
+//! first turn and on a resumed one, while the rest of the seal holds; under
+//! `none`, or with no key, neither server is reached, whatever a flag, the
+//! environment, a project settings file or another run's open proxy offers.
 
 // llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge] A submodule of `skill_isolation.rs`, whose file-level reason holds here too: every journey is `#[ignore]`d out of the offline `test`, and only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
 

@@ -121,6 +121,18 @@ names it passes it over at its place, naming the guarantee it misses
 through (`auth`), and a login other than the declared one ends the run
 `billing` before any prompt leaves.
 
+**A domain's network.** A domain with `network = "open"` lets a sealed run's
+shell commands make ordinary HTTP and HTTPS requests to any host. Codex does
+this through its own sandbox setting. Claude Code does it through a proxy that
+oneharness runs on `127.0.0.1` for that run alone. The proxy filters nothing,
+passes HTTPS through undecrypted, and keeps nothing. Claude Code still sends
+`localhost`, `127.0.0.1` and private addresses past it, so those stay blocked.
+`network = "none"`, or no key, reaches no host. Only the domain's own
+declaration can open it. An open domain does not limit where an agent sends
+data, so a caller that needs a limit must set it in the agent's instructions
+and in review. See
+[Network](docs/confidentiality-domains.md#network).
+
 - **`model`** — ✓ means the harness takes a model flag. Goose selects its model
   from its own provider config, so `model` is intentionally not mapped for it.
 - **`system`** — "native flag" means the system prompt maps to a real flag

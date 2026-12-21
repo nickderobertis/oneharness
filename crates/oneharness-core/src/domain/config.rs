@@ -2788,6 +2788,8 @@ mod tests {
             "cleared_domains",
             "skills",
             "files",
+            "network",
+            "harness_billing",
             "ONEHARNESS_DOMAIN",
         ] {
             assert!(

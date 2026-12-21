@@ -9,7 +9,12 @@ unchanged apart from schema versions.
 A `[domains.NAME]` declaration supplies exactly one absolute `root` or
 `root_from` environment variable, and a `key` containing exactly one `keyring`
 (service and account), absolute `file`, or `file_from` variable. Optional
-`billing` selects `api-key` or `subscription` for every run. `protect` contains
+`billing` selects `api-key` or `subscription` for every run, and an optional
+`[domains.NAME.harness_billing]` table overrides it for a named harness. Only
+`cursor` can be named there, and naming it is what switches Cursor on in the
+domain (*Cursor in a domain* below). Optional `network` is `none` (the default:
+a sealed tool command reaches no host) or `open` (*Network* below). Any other
+`network` value or `harness_billing` entry exits 2, naming the entry. `protect` contains
 absolute paths guarded like the root and defaults to empty. `skills` lists
 absolute skill directories (no two with one directory name) copied into each
 sealed run's fresh configuration directory, and `files` names shared domain
@@ -39,10 +44,11 @@ their existing behavior.
 Only a harness whose credential oneharness can verify runs sealed: Claude
 Code under any billing, and Codex when the domain bills `api-key`. A sealed run
 of Codex under `subscription` or no billing, or of OpenCode, Goose, Qwen,
-Crush, Copilot or Cursor under any, ends `billing` before any process is
+Crush or Copilot under any, ends `billing` before any process is
 spawned, builds no per-run overlay, leaves no live area of its own, and never
 falls through to a later chain entry; `domain::billing::prepare` refuses the
-same variants.
+same variants. Cursor is the exception: a chain passes over it instead
+(*Cursor in a domain* below).
 `domain::billing::prepare` returns child environment for a cleared variant;
 interactive Claude sessions use a prompt-less Anthropic `GET /v1/models`
 check, with `ONEHARNESS_ANTHROPIC_KEY_CHECK_URL` as its test seam.
@@ -58,8 +64,9 @@ directory), and one that cannot be read ends the turn `billing`.
 
 **Codex on an OpenAI API key.** Codex ignores `OPENAI_API_KEY`, so before a
 sealed Codex turn of an `api-key` domain is spawned oneharness logs the
-selected key into the run's own `CODEX_HOME` (a fresh directory in the live
-area) with `codex login --with-api-key`, the key on stdin and on no argv. That
+selected key into the run's own `CODEX_HOME` (a fresh directory at
+`<live>/.codex/codex-<variant>-<run id>`, which Codex's sandbox keeps read-only to
+the agent) with `codex login --with-api-key`, the key on stdin and on no argv. That
 home's `config.toml` is written first with the API-key overlay:
 
 ```toml
@@ -314,7 +321,9 @@ Codex `-c` override of the tables the containment is made of
 `--disable` feature switch, a directory the harness would treat as its own
 to write (`--add-dir`, Codex's `-C` / `--cd`), a non-empty
 `excludedCommands`, `--dangerously-skip-permissions`, `--permission-mode
-bypassPermissions` (or `--permission-mode=bypassPermissions`), `--search` or a
+bypassPermissions` (or `--permission-mode=bypassPermissions`), a Claude Code
+`--settings` argument that is not an inline JSON object or that names
+`permissions` or a `sandbox` key other than `excludedCommands`, `--search` or a
 `web_search` other than `disabled` — or
 that runs under the `bypass` mode, exits 2 naming it, before anything is
 spawned. So does a sealed `oneharness run` whose working directory (`--cwd`,
@@ -386,9 +395,119 @@ binds no such socket and has no check.
 **Gaps** (from each harness's own documentation): neither sandbox confines the
 harness process itself, its hooks, or MCP or LSP servers; Claude Code's file
 tools are held by its permission setting, not the OS; reads are not confined
-(outbound traffic is: sealed tool commands reach no host). Claude Code reads
+(outbound traffic is: in a domain whose `network` is `none`, sealed tool
+commands reach no host). Claude Code reads
 project and local settings beside the per-run `--settings`, so a project's
 `.claude/settings.json` inside the area is read too.
+
+### Network
+
+`network = "none"`, or no `network` key, keeps every setting above: a sealed
+tool command, and every program it starts, reaches no host, on this machine
+or elsewhere. Only the domain's own `network` can open it. No flag, role,
+variant, `ONEHARNESS_*` variable, project file or tool call can.
+A Claude Code `--settings` argument that names `permissions`, or a `sandbox`
+key other than an empty `excludedCommands`, or is not an inline JSON object
+(a path), exits 2 naming it. So does a Codex `-c` override of
+`sandbox_workspace_write`, as listed under *Refusals*. A project's
+`.claude/settings.json`, `.claude/settings.local.json` or `.codex/config.toml`
+asking for hosts opens nothing: the per-run settings decide the network.
+
+`network = "open"` lets a sealed turn's shell commands, and the programs they
+start (an agent-written script included), make ordinary HTTP and HTTPS
+requests to any host, including servers on this machine, on a first turn and
+on a resumed one. It is the simplest setting each harness's sandbox has:
+
+- **Codex:** `[sandbox_workspace_write] network_access = true` in the sealed
+  home's `config.toml`. Everything else above is unchanged: `workspace-write`
+  writable only inside the live area, `web_search = "disabled"`, no MCP
+  server, and the sealed home's `config.toml` and `hooks.json` read-only to
+  the agent under `<live>/.codex/`.
+- **Claude Code:** its sandbox has no setting that opens every host
+  (`allowedDomains` takes no bare `*`, a headless turn refuses an unlisted
+  host, and on Linux its commands send loopback and private addresses past
+  its proxy). So under `open` a sealed Claude Code turn keeps the closed
+  network settings above and still reaches no host.
+
+Nothing else changes under `open`. Writes stay contained to the live area.
+The web tools (Claude Code's `WebFetch`/`WebSearch`, Codex's web search) and
+MCP stay off. The encrypted store and every outward-shaping rule are as they
+are. The settings that hold the run stay as they were written, whatever the
+agent tries. The `skill-isolation` journeys against the real CLIs prove all
+of it, for both `open` and `none`.
+
+**An open domain does not limit where an agent sends data.** Any command the
+allowlist grants can send whatever the agent reads, the domain's plaintext
+included, to any host it names. Declare `open` only for a domain whose
+content may leave by the network.
+
+### Cursor in a domain
+
+oneharness drives Cursor as `cursor-agent`, whose install also links `agent`
+to the same binary. No `grok` command is driven.
+
+**Switching it on.** A domain switches Cursor on by naming it in
+`harness_billing`:
+
+```toml
+[domains.acme.harness_billing]
+cursor = "subscription"            # or "api-key"; a harness not named uses `billing`
+```
+
+A sealed chain in a domain that does not name `cursor` passes over each
+Cursor entry at its place, whether or not a variant is cleared for the
+domain. The entry's result is `status: "skipped"`, `failure_kind:
+"unsupported_input"`, `failure_kind_source: "domain:not-switched-on"`. No
+process is spawned and no prompt leaves, and the chain goes on to its next
+entry. A sealed run whose only entries are Cursor ones is refused (exit 2),
+as before.
+
+**Its login.** A Cursor variant cleared for a domain that names it has a
+scratch configuration of its own in the live area,
+`<live>/harness/cursor-<variant>/`, the `XDG_CONFIG_HOME` and
+`CURSOR_CONFIG_DIR` a sealed Cursor turn is measured under (with `HOME` at
+`<live>/home`), so its login sits at
+`<live>/harness/cursor-<variant>/cursor/auth.json`. The person's own Cursor
+login and settings are never read, changed or invalidated. Before any prompt
+leaves, oneharness proves which login the run would use. In that file an
+`apiKey` marks an API-key login, and tokens alone mark a subscription.
+`CURSOR_API_KEY` is selected through the same layers as the other sealed
+keys.
+
+- No Cursor binary: `skipped` and the chain falls through.
+- No login at all: `skipped`, `failure_kind: "auth"`,
+  `failure_kind_source: "domain:cursor-login"`. The chain falls through.
+- A login other than the declared one, a key and a stored login together,
+  or a login file that cannot be read: the run ends `billing` before any
+  prompt leaves, and never falls through.
+- The declared login: the entry is checked against the sealed guarantees
+  below.
+
+**Its guarantees.** A sealed Cursor run must meet every sealed guarantee.
+Measured on `cursor-agent` 2026.12.15 against a scripted stand-in for its
+service, with `sandbox.mode = "enabled"`, an allowlist approval mode and
+`CURSOR_FORCED_SHELL_EGRESS=1` (without it, an allowlisted command runs
+unsandboxed):
+
+| Guarantee | `network = "none"` (`sandbox.networkAccess = "user_config_only"`) | `network = "open"` (`"allow_all"`) |
+|---|---|---|
+| Shell network | met: a shell `curl` to a local server reached nothing | **unmet**: a shell `curl` still reached nothing |
+| Web tools off | **unmet**: the service's web fetch runs outside the sandbox and reached a local server under every setting | **unmet**: same |
+| Tools contained to the live area | **unmet**: shell and write-tool writes under the temp directory landed outside the area (elsewhere they were refused) | **unmet**: same |
+| MCP off | met: a project `.cursor/mcp.json` server did not start | met |
+| No project or user setup outside the sandbox | **unmet**: a project `.cursor/hooks.json` `beforeShellExecution` hook wrote outside the working directory | **unmet**: same |
+| Resume | met: `--resume` continued the session on the scratch configuration | met |
+| Login, settings, sessions and transcripts in the live area | met: the login in `xdg/cursor/auth.json`, transcripts under `home/.cursor/projects/*/agent-transcripts/` | met |
+| Export checks read its sessions | **unmet**: no export check reads its transcripts | **unmet**: same |
+
+Because guarantees are unmet under both settings, a domain that names
+`cursor`, with its declared login present, still passes Cursor over at its
+place. Its result is `skipped`, `unsupported_input`, with
+`failure_kind_source: "domain:unmet:web-tools-off"` naming an unmet
+guarantee. The service receives no prompt, and the chain goes on. The
+`skill-isolation` journey `cursors_sealed_guarantees_tried_on_its_real_command_closed_and_open`
+re-measures every row against the installed release and fails when one
+changes.
 
 ### The allowlist
 
@@ -451,7 +570,8 @@ file the longest earlier copy is taken: both sides of one conversation can run
 the same variant in one area, each resuming its own session, and a side's
 latest turn is never lost to a stale copy the other side carried. Carrying
 is best-effort: a file that cannot be read or copied is left behind and the
-run goes on. A Codex run inherits nothing. A run in another live area, of the same domain or another,
+run goes on. A Codex run carries its rollouts (`sessions/`) the same way, from
+the sibling homes under `<live>/.codex/`; no other harness inherits anything. A run in another live area, of the same domain or another,
 sees none of it; resuming a session it does not hold ends
 `session_not_found`, never `billing` (the harness refuses before it answers
 the billing gate, so no prompt was sent). The
@@ -542,9 +662,13 @@ domain = "phi"                         # seal this config's runs (ONEHARNESS_DOM
 root_from = "PHI_DOMAIN_ROOT"          # or root = "/var/lib/oneharness/domains/phi"; the live area is always <root>/live/
 key = { file_from = "PHI_DOMAIN_KEY" } # or { file = "/abs/key" } or { keyring = { service = "oneharness", account = "phi" } }
 billing = "api-key"                    # every run of the domain must bill an API key
+network = "none"                       # the default; "open" lets sealed shell commands reach any host (see Network)
 skills = ["/abs/skills/sealed-domain"] # copied into each sealed run's fresh config dir
 files = ["privateterms.yaml"]          # shared, encrypted; at $ONEHARNESS_DOMAIN_FILES/privateterms.yaml while a live area is open
 protect = ["/home/me/.config/chromium"] # more paths guarded like the root
+
+[domains.phi.harness_billing]          # a harness not named uses `billing`; naming cursor switches it on
+cursor = "subscription"
 
 [[domains.phi.export.branch]]          # a caller-named export kind, e.g. `branch`
 name = "deidentify"

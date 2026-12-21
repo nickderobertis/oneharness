@@ -481,7 +481,8 @@ cat >"$work/fakebin/cat" <<'CAT' || fixture_failed "write the retiring cat shim"
 set -euo pipefail
 for arg in "$@"; do
   if [ "$arg" = "$FAKE_CAT_RETIRE/$FAKE_CAT_MARKER" ] && ! rm -rf -- "$FAKE_CAT_RETIRE"; then
-    echo "cat shim: could not remove $FAKE_CAT_RETIRE before reading its marker" >&2
+    echo "cat shim: could not remove $FAKE_CAT_RETIRE before reading its marker (rm's own error is above)." >&2
+    echo "  fix: restore write access to $(dirname "$FAKE_CAT_RETIRE"), then rerun 'bash scripts/check-temp-leaks-test.sh'." >&2
     exit 97
   fi
 done

@@ -1036,6 +1036,71 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
 }
 
 #[test]
+fn an_open_domain_lifts_no_sandbox_flag_and_a_sandbox_that_cannot_start_still_ends_sandbox() {
+    let world = World::new("open");
+    let text = std::fs::read_to_string(world.config()).unwrap().replacen(
+        "billing = \"api-key\"\nskills",
+        "billing = \"api-key\"\nnetwork = \"open\"\nskills",
+        1,
+    );
+    assert!(text.contains("network = \"open\""), "{text}");
+    std::fs::write(world.config(), text).unwrap();
+    world.initialize();
+    // Opening the domain's network is the domain's setting alone: a flag or
+    // settings document that would widen the sandbox further is refused,
+    // naming it, before anything spawns.
+    for (harness, args, named) in [
+        (
+            "claude-code:api-key",
+            vec![
+                "--settings",
+                r#"{"sandbox":{"network":{"allowedDomains":["*"]}}}"#,
+            ],
+            "--settings",
+        ),
+        (
+            "claude-code:api-key",
+            vec![r#"--settings={"permissions":{"allow":["WebFetch"]}}"#],
+            "--settings",
+        ),
+        (
+            "claude-code:api-key",
+            vec!["--settings", "/elsewhere/settings.json"],
+            "--settings",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "sandbox_mode=danger-full-access"],
+            "sandbox_mode=danger-full-access",
+        ),
+        ("codex:api-key", vec!["--search"], "--search"),
+    ] {
+        let mut extra = vec!["--"];
+        extra.extend(args);
+        let output = world.sealed_run(&[harness], &extra, &[]);
+        assert_eq!(output.status.code(), Some(2), "{named}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(named), "{named}: {stderr}");
+        assert!(world.records().is_empty(), "{named} spawned a harness");
+    }
+    // A sandbox that cannot start ends the turn `sandbox`, open or not, and
+    // the chain never falls through to run without it.
+    let output = world.sealed_run(
+        &["claude-code:api-key", "claude-code:later"],
+        &[],
+        &[
+            ("MOCK_STDOUT", CLAUDE_SANDBOX_UNAVAILABLE.trim_end()),
+            ("MOCK_STDERR", "Error: sandbox required but unavailable\n"),
+            ("MOCK_EXIT", "1"),
+        ],
+    );
+    let report = report(&output);
+    assert_eq!(report["results"][0]["failure_kind"], "sandbox", "{report}");
+    assert_eq!(report["results"].as_array().unwrap().len(), 1, "{report}");
+    assert!(!world.path("later-spawned").exists());
+}
+
+#[test]
 fn a_turn_whose_sandbox_cannot_run_ends_sandbox_and_never_falls_through() {
     let world = World::new("unavailable");
     world.initialize();

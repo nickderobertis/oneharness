@@ -369,6 +369,44 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
 }
 
 #[test]
+fn a_domain_network_or_harness_billing_entry_it_cannot_read_is_refused_naming_it() {
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-net").unwrap();
+    let path = scratch.join("oneharness.toml");
+    let base = format!(
+        "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        scratch.join("private").to_string_lossy(),
+        scratch.join("key").to_string_lossy()
+    );
+    for (invalid, named) in [
+        (format!("{base}network = \"wide\""), "network"),
+        (format!("{base}network = true"), "network"),
+        (
+            format!("{base}[domains.synthetic.harness_billing]\nnot-a-harness = \"api-key\""),
+            "not-a-harness",
+        ),
+        (
+            format!("{base}[domains.synthetic.harness_billing]\ncursor = \"free\""),
+            "cursor = \"free\"",
+        ),
+    ] {
+        std::fs::write(&path, &invalid).unwrap();
+        let output = call(&path, None, "config");
+        assert_eq!(output.status.code(), Some(2), "{invalid}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(named), "{invalid}: {stderr}");
+    }
+    for valid in [
+        "network = \"none\"",
+        "network = \"open\"",
+        "[domains.synthetic.harness_billing]\ncursor = \"subscription\"",
+    ] {
+        std::fs::write(&path, format!("{base}{valid}")).unwrap();
+        let output = call(&path, None, "config");
+        assert!(output.status.success(), "{valid}: {output:?}");
+    }
+}
+
+#[test]
 fn domain_skills_and_files_are_refused_unless_each_names_one_plain_entry() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-skills").unwrap();
     let path = scratch.join("oneharness.toml");

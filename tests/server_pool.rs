@@ -495,6 +495,18 @@ fn an_idle_record_without_an_uptime_stamp_lingers_on_the_wall_clock() {
             record.remove("idle_since_uptime_ms").is_some(),
             "{record:?}"
         );
+        // Stamp the idleness from now, so the time the release itself took
+        // (long on a loaded, coverage-instrumented runner) is not counted
+        // against the linger the first sweep must still see running.
+        let now_ms = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        record.insert("idle_since_ms".into(), now_ms.into());
+        record.insert("idle_since".into(), (now_ms / 1000).into());
     });
 
     assert_eq!(

@@ -470,6 +470,32 @@ if ! PATH="$work/fakebin:$PATH" REAL_FIND="$real_find" FAKE_FIND_ARMED="$work/ar
   bash "$gate" bash -c 'mkdir "$1" && touch "$2"' _ "$vanished" "$work/armed" >"$work/out" 2>&1; then
   fail "a directory another run retired after the sweep listed it must not fail the gate"
 fi
+rm -f "$work/fakebin/find" "$work/armed" || fixture_failed "remove the vanishing find shim"
+# One retired after the gate saw it there but before it read the marker — the
+# owner renames it off the sweep first, so the marker goes with it — was not
+# left behind either: with no marker and, on Windows, no readable maker, the
+# gate would otherwise count a sibling's cleanup as this run's leak. The shim
+# stands in for that owner at the one read the gate makes of the marker.
+cat >"$work/fakebin/cat" <<'CAT' || fixture_failed "write the retiring cat shim"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "$FAKE_CAT_RETIRE/$FAKE_CAT_MARKER" ] && ! rm -rf -- "$FAKE_CAT_RETIRE"; then
+    echo "cat shim: could not remove $FAKE_CAT_RETIRE before reading its marker" >&2
+    exit 97
+  fi
+done
+exec "$REAL_CAT" "$@"
+CAT
+chmod +x "$work/fakebin/cat" || fixture_failed "make the retiring cat shim executable"
+retired="$work/oneharness-retired-$exited"
+# shellcheck disable=SC2016 # expanded by the driven shell, from the paths passed after it
+if ! PATH="$work/fakebin:$PATH" REAL_CAT="$(command -v cat)" FAKE_CAT_RETIRE="$retired" FAKE_CAT_MARKER="$marker" \
+  bash "$gate" bash -c 'mkdir "$1" && printf %s 4242.sibling >"$1/$2"' _ "$retired" "$marker" >"$work/out" 2>&1; then
+  fail "a directory its owner retired between the sweep and the marker read must not fail the gate"
+fi
+[ ! -e "$retired" ] || fail "the cat shim never retired the directory whose marker the gate read"
+rm -f "$work/fakebin/cat"
 rm -rf "$work/fakebin" "$work/ran" "$work/armed"
 
 # A temp dir the gate cannot write its own files into is refused, and said. Both

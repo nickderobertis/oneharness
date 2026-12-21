@@ -2199,6 +2199,7 @@ fn running_open_turn(world: &World) -> (std::process::Child, String, u16) {
         err = world.path("run.stderr").display(),
         pid = pid_file.display(),
     );
+    // llmlint: ignore-block[e2e_not_mocked] As in `write_config`: the paid, authenticated Claude Code cannot run in the deterministic gate, so only the harness subprocess is the mock (at the variant's `bin`), and the mock here is also the `MOCK_IN_LIVE_WORK` launcher that starts `/bin/sh` in the live area; the built `oneharness`, its proxy and every socket the journey opens are real. The `skill-isolation` target drives the real CLI through the same proxy.
     let mut exec = world
         .cli()
         .args(["domain", "exec", "phi", "--config"])
@@ -2215,6 +2216,7 @@ fn running_open_turn(world: &World) -> (std::process::Child, String, u16) {
         .env("MOCK_SLEEP_MS", "20000")
         .spawn()
         .unwrap();
+    // llmlint: ignore-end[e2e_not_mocked]
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let port = world
@@ -2396,7 +2398,8 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
     assert_eq!(served.join().unwrap(), b"all-sent");
 
     // What it cannot place, or cannot reach, it answers and closes: a
-    // relative target, a head cut off by its client, a head too long.
+    // relative target, a head cut off by its client, a head too long, a
+    // body framed two ways at once.
     assert!(through_proxy(port, b"GET /relative HTTP/1.1\r\n\r\n").starts_with(b"HTTP/1.1 400 "));
     let mut cut = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     cut.set_read_timeout(Some(std::time::Duration::from_secs(10)))
@@ -2412,6 +2415,11 @@ fn an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_go
         "a".repeat(70 << 10)
     );
     assert!(through_proxy(port, long.as_bytes()).starts_with(b"HTTP/1.1 400 "));
+    assert!(through_proxy(
+        port,
+        b"POST http://localhost/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+    )
+    .starts_with(b"HTTP/1.1 400 "));
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()

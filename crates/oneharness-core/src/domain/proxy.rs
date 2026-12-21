@@ -65,7 +65,9 @@ pub struct Unforwardable;
 /// [`Unforwardable`] when the head is longer than [`MAX_HEAD`] or not UTF-8;
 /// its request line is not a token method, a target and `HTTP/1.0` or
 /// `HTTP/1.1`; a header line is not a token name, a colon and a value free
-/// of control characters; a `CONNECT` names no valid `host:port`; or a plain
+/// of control characters; its `Content-Length`s disagree, are not numbers,
+/// or come with a `Transfer-Encoding`; a `CONNECT` names no valid
+/// `host:port`; or a plain
 /// request's target is not an absolute `http://` URL with a valid authority.
 pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
     if head.len() > MAX_HEAD {
@@ -93,6 +95,23 @@ pub fn forward(head: &[u8]) -> Result<Forward, Unforwardable> {
             valid.then_some((name, value)).ok_or(Unforwardable)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // The body is relayed as the client framed it, so a head whose framing
+    // two servers could read differently (RFC 9112 §6.3) is refused.
+    let framing = |wanted: &str| {
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.trim())
+            .collect::<Vec<_>>()
+    };
+    let lengths = framing("Content-Length");
+    if lengths
+        .iter()
+        .any(|length| *length != lengths[0] || length.parse::<u64>().is_err())
+        || (!lengths.is_empty() && !framing("Transfer-Encoding").is_empty())
+    {
+        return Err(Unforwardable);
+    }
     if method.eq_ignore_ascii_case("CONNECT") {
         return Ok(Forward::Tunnel(authority(target, None)?));
     }
@@ -259,6 +278,9 @@ mod tests {
             b"GET http://remote.test/ HTTP/1.1\r\nno colon",
             b"GET http://remote.test/ HTTP/1.1\r\nBad Name: x",
             b"GET http://remote.test/ HTTP/1.1\r\nX: a\x01b",
+            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2",
+            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: -1",
+            b"POST http://remote.test/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked",
             b"\xff",
             long.as_bytes(),
         ] {

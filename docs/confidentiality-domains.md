@@ -111,10 +111,9 @@ digits of a port, address or identifier: Codex's transport retries name the
 model server's URL, and one at `127.0.0.1:40123` is no refused key.
 
 **A check that could not complete is no refusal.** A credential check that
-learned nothing about the credential — a key file or stored login that is
-there but cannot be read, a login that never exited (it could not start, or
-hung), a key check with no answer, or a check whose output could not be
-sealed — does not end the turn `billing`. The candidate is not run and ends
+learned nothing about the credential — a key file that is there but cannot
+be read, a login that never exited (it could not start, or
+hung), or a key check with no answer — does not end the turn `billing`. The candidate is not run and ends
 `spawn-error`, unclassified, its `error` naming the harness and the step and
 no path or value; a chain moves to its next entry, whose own check runs
 before it does. What the check did find refusing the run — a key or login
@@ -540,10 +539,8 @@ keys.
 - No login at all: `skipped`, `failure_kind: "auth"`,
   `failure_kind_source: "domain:cursor-login"`. The chain falls through.
 - A login other than the declared one, a key and a stored login together,
-  or a login file that is not JSON: the run ends `billing` before any
+  or a login file that cannot be read: the run ends `billing` before any
   prompt leaves, and never falls through.
-- A login file that is there but cannot be read: a check that could not
-  complete (`spawn-error`, below), and the chain goes on.
 - The declared login: the entry is checked against the sealed guarantees
   below.
 

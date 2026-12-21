@@ -83,10 +83,6 @@ impl From<CheckFailure> for BillingFailure {
     }
 }
 
-const fn incomplete(step: IncompleteCheck) -> impl Fn(std::io::Error) -> CheckFailure {
-    move |_| CheckFailure::Incomplete(step)
-}
-
 /// Prepare a cleared variant's isolated environment. Errors carry classification only.
 // llmlint: ignore[invalid_states_unrepresentable] Task item 3 freezes billing::prepare(domain, variant: &str, live, interactive: bool) for the stacked boundary and Codex tasks; this boundary validates the selector and clearance.
 pub fn prepare(
@@ -582,17 +578,14 @@ pub(crate) fn cursor_login(
         Some(_) => crate::domain::billing::CursorKey::Passed,
         None => crate::domain::billing::CursorKey::NotPassed,
     };
-    // A stored login that cannot be read is a check that could not
-    // complete; one that is not JSON is evidence refusing the run.
     let stored = match auth {
         None => None,
-        Some(auth) => {
-            let bytes = std::fs::read(auth).map_err(incomplete(IncompleteCheck::StoredLogin))?;
-            Some(
-                serde_json::from_slice::<serde_json::Value>(&bytes)
-                    .map_err(|_| CheckFailure::Refused)?,
-            )
-        }
+        Some(auth) => Some(
+            std::fs::read(auth)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .ok_or(CheckFailure::Refused)?,
+        ),
     };
     Ok(crate::domain::billing::cursor_login(
         declared,
@@ -684,24 +677,19 @@ fn log_codex_in(
 /// `config.toml` both say Codex can bill nothing else
 /// (`domain::billing::codex_stored_api_key`, `codex_overlay_is_api_key_only`).
 /// A link at either file is refused rather than followed.
-///
-/// A file that is absent, not a regular file or not text is evidence refusing
-/// the run; one that is there but cannot be read is a check that could not
-/// complete ([`IncompleteCheck::StoredLogin`]).
 fn codex_stored_login(home: &std::path::Path) -> Result<String, CheckFailure> {
-    let unread = |error: std::io::Error| match error.kind() {
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData => CheckFailure::Refused,
-        _ => CheckFailure::Incomplete(IncompleteCheck::StoredLogin),
-    };
+    // The login made `auth.json` private an instant ago, so a read that
+    // fails here is no permission a person set: it refuses, like a file that
+    // is missing, not a regular file or not text.
     let read = |name: &str| {
         let path = home.join(name);
         let kind = std::fs::symlink_metadata(&path)
-            .map_err(unread)?
+            .map_err(|_| CheckFailure::Refused)?
             .file_type();
         if !kind.is_file() {
             return Err(CheckFailure::Refused);
         }
-        std::fs::read_to_string(path).map_err(unread)
+        std::fs::read_to_string(path).map_err(|_| CheckFailure::Refused)
     };
     let config: toml::Table = read("config.toml")?.parse().map_err(|_| BillingFailure)?;
     if !crate::domain::billing::codex_overlay_is_api_key_only(&config) {
@@ -743,7 +731,10 @@ fn seal_evidence(
     capture: &crate::domain::report::Capture,
     evidence: &mut Vec<PreflightEvidence>,
 ) -> Result<(), CheckFailure> {
-    let unsealed = CheckFailure::Incomplete(IncompleteCheck::Evidence);
+    // Evidence that cannot be sealed refuses the run: the store makes and
+    // re-permissions its own directories, so what keeps a write out is a
+    // planted link or non-directory, or the disk itself.
+    let unsealed = CheckFailure::Refused;
     let record = PreflightEvidence {
         step,
         stdout: capture.stdout.clone(),

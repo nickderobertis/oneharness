@@ -693,7 +693,7 @@ fn a_credential_check_that_cannot_complete_is_no_billing_refusal() {
     std::fs::write(&key_file, format!("OPENAI_API_KEY={KEY}\n")).unwrap();
     std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o000)).unwrap();
     std::fs::write(world.config(), &with_key_file).unwrap();
-    if std::fs::read(&key_file).is_err() {
+    if !readable_without_permission(&world) {
         let report = incomplete(
             "unreadable key file",
             &passing,
@@ -741,6 +741,18 @@ fn a_credential_check_that_cannot_complete_is_no_billing_refusal() {
         &passing,
         "its login did not run to an exit",
     );
+    std::fs::write(world.config(), &config).unwrap();
+}
+
+/// Whether this process reads a file whatever its mode (it runs as root),
+/// so a case that makes a file unreadable cannot be met.
+fn readable_without_permission(world: &World) -> bool {
+    let probe = world.path("unreadable-probe");
+    std::fs::write(&probe, "probe").unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read = std::fs::read(&probe).is_ok();
+    std::fs::remove_file(&probe).unwrap();
+    read
 }
 
 #[test]

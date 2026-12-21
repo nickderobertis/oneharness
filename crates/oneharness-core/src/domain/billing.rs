@@ -259,10 +259,11 @@ pub(crate) fn started_billing_end(harness: &str, stdout: &str) -> BillingEnd {
     }
 }
 
-/// The step of a sealed credential check that could not complete: a source
-/// that is there but cannot be read, a process that never exited, or a
-/// provider that never answered. A live area that refuses to be prepared (a
-/// planted link, say) is no such step: that refuses the run. Such a
+/// The step of a sealed credential check that could not complete: a key
+/// source outside the live area that is there but cannot be read, a login
+/// that never exited, or a provider that never answered. What the live area
+/// holds is no such step: a planted link there refuses the run, and any file
+/// in it that cannot be read already ends a sealed run as a usage error. Such a
 /// check learned nothing about the credential, so its run is no `billing`
 /// refusal: it reports `spawn-error`, a candidate that could not be started,
 /// and a chain moves to its next entry, whose own check runs before it does.
@@ -272,21 +273,15 @@ pub(crate) enum IncompleteCheck {
     KeySource,
     /// The harness's own login did not run to an exit.
     Login,
-    /// The login the harness stored exists but could not be read.
-    StoredLogin,
     /// The prompt-less key check got no answer from its provider.
     KeyCheck,
-    /// What a check printed could not be sealed in the domain's records.
-    Evidence,
 }
 
 impl IncompleteCheck {
-    const ALL: [IncompleteCheck; 5] = [
+    const ALL: [IncompleteCheck; 3] = [
         IncompleteCheck::KeySource,
         IncompleteCheck::Login,
-        IncompleteCheck::StoredLogin,
         IncompleteCheck::KeyCheck,
-        IncompleteCheck::Evidence,
     ];
 
     /// The `error` naming `harness` and the step, and no path or value.
@@ -295,9 +290,7 @@ impl IncompleteCheck {
         let what = match self {
             IncompleteCheck::KeySource => "the file its key is read from could not be read",
             IncompleteCheck::Login => "its login did not run to an exit",
-            IncompleteCheck::StoredLogin => "the login it stored could not be read",
             IncompleteCheck::KeyCheck => "the provider's key check got no answer",
-            IncompleteCheck::Evidence => "what the check printed could not be sealed",
         };
         format!(
             "harness `{harness}` was not run: its credential check could not complete ({what}); \

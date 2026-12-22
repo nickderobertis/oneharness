@@ -10,7 +10,8 @@
 //! from real crush in `tests/fixtures/crush-0.87.0-session-*.json`.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
@@ -50,6 +51,13 @@ fn crush_bin() -> String {
 /// under `dir/store`. `args` go before the run's own flags, so a test can add
 /// prompts, `--resume` or `--schema`, and `-- <crush args>` after them.
 fn oh(dir: &ScratchDir, args: &[&str], envs: &[(&str, &str)]) -> (Value, Output) {
+    let (mut cmd, _profiles) = oh_command(dir, args, envs);
+    let output = cmd.output().expect("run oneharness");
+    (report_of(&output), output)
+}
+
+/// The command [`oh`] runs, and the profile scratch it must outlive.
+fn oh_command(dir: &ScratchDir, args: &[&str], envs: &[(&str, &str)]) -> (Command, ProfileScratch) {
     let profiles = ProfileScratch::new();
     let mut cmd = Command::new(workspace_bin("oneharness"));
     for (var, _) in std::env::vars().filter(|(var, _)| var.starts_with("ONEHARNESS_")) {
@@ -81,15 +89,18 @@ fn oh(dir: &ScratchDir, args: &[&str], envs: &[(&str, &str)]) -> (Value, Output)
     for (key, value) in envs {
         cmd.env(key, value);
     }
-    let output = cmd.output().expect("run oneharness");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+    (cmd, profiles)
+}
+
+/// The JSON report a finished `oneharness run` printed.
+fn report_of(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
         panic!(
             "stdout was not JSON ({err}):\n{}\n--- stderr ---\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         )
-    });
-    (report, output)
+    })
 }
 
 /// One crush run of `prompt`; its one result.
@@ -190,6 +201,12 @@ fn a_reply_crush_printed_whole_is_stdouts() {
     );
     assert_eq!(result["text"], REPLY);
     assert_eq!(result["text_source"], "raw");
+    // The run's session is still identified and named, though stdout's text
+    // stands.
+    assert_eq!(
+        result["session_id"],
+        listed_sessions(&dir.join("store"))[0]["uuid"]
+    );
 }
 
 #[test]
@@ -205,6 +222,35 @@ fn a_stored_reply_stdout_does_not_begin_leaves_stdouts_text_unchanged() {
     );
     assert_eq!(result["text"], "ONEHARNESS-LIVE-3");
     assert_eq!(result["text_source"], "raw");
+    // The session read is the run's own and is named, though its reply is not
+    // the one stdout began.
+    assert_eq!(
+        result["session_id"],
+        listed_sessions(&dir.join("store"))[0]["uuid"]
+    );
+}
+
+#[test]
+fn a_piped_prompt_with_a_system_prompt_still_names_the_runs_session() {
+    let dir = scratch("piped-system");
+    let store = dir.join("store");
+    // Every crush prompt rides stdin; `--system` is prepended to it there, and
+    // a prompt of several lines is piped whole.
+    let prompt = "first line of the task\nsecond line of the task";
+    let (result, output) = oh(
+        &dir,
+        &["run", "--prompt", prompt, "--system", "be terse"],
+        &[("MOCK_STDOUT", CUT), ("MOCK_CRUSH_REPLY", REPLY)],
+    );
+    let result = &result["results"][0];
+    assert_eq!(result["text"], REPLY, "{output:?}");
+    assert_eq!(result["text_source"], "crush-session");
+    let sid = result["session_id"].as_str().expect("the run's session id");
+    let stored = shown_prompt(&store, sid);
+    assert!(
+        stored.contains("be terse") && stored.contains(prompt),
+        "{stored}"
+    );
 }
 
 #[test]
@@ -438,20 +484,67 @@ fn shown_prompt(store: &Path, sid: &str) -> String {
 /// only telling the sessions apart keeps it out of this run's `text`.
 const OTHER_REPLY: &str = "ONEHARNESS-LIVE-3-from-another-session";
 
+/// One crush run of `say the marker` (as [`run_crush`]) with a second, whole
+/// `oneharness run` of `other_prompt` on the same store made while it is in
+/// flight: the first run's crush has stored its turn (or would have) and
+/// waits at `MOCK_OUTPUT_GATE` until the second run has finished, so the
+/// second run's session is created after the first run began and before it
+/// reads its store back. Returns the first run's one result.
+fn run_crush_beside(
+    dir: &ScratchDir,
+    envs: &[(&str, &str)],
+    other_prompt: &str,
+    other_reply: &str,
+) -> (Value, Output) {
+    let gate = dir.join("first-run.gate");
+    let log = dir.join("first-run.log");
+    let (gate_s, log_s) = (gate.display().to_string(), log.display().to_string());
+    let mut first_envs = envs.to_vec();
+    first_envs.extend([
+        ("MOCK_OUTPUT_GATE", gate_s.as_str()),
+        ("MOCK_LOG_FILE", log_s.as_str()),
+    ]);
+    let (mut cmd, _profiles) = oh_command(dir, &["run", "--prompt", "say the marker"], &first_envs);
+    let first = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the first oneharness run");
+    // The mock logs `S` once its crush run has recorded its turn, just before
+    // it waits at the gate.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&log).is_ok_and(|logged| logged.contains('S')) {
+        assert!(
+            Instant::now() < deadline,
+            "the first run's crush never started"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (other, other_output) = oh(
+        dir,
+        &["run", "--prompt", other_prompt],
+        &[
+            ("MOCK_STDOUT", "another run\n"),
+            ("MOCK_CRUSH_REPLY", other_reply),
+        ],
+    );
+    assert_eq!(other["results"][0]["status"], "ok", "{other_output:?}");
+    std::fs::write(&gate, "").expect("open the first run's gate");
+    let output = first
+        .wait_with_output()
+        .expect("finish the first oneharness run");
+    (report_of(&output)["results"][0].clone(), output)
+}
+
 #[test]
 fn a_session_created_concurrently_in_the_same_store_is_told_apart_by_its_prompt() {
     let dir = scratch("concurrent");
     let store = dir.join("store");
-    let concurrent =
-        serde_json::json!({"prompt": "someone else's prompt", "reply": OTHER_REPLY}).to_string();
-    let (result, output) = run_crush(
+    let (result, output) = run_crush_beside(
         &dir,
-        &[],
-        &[
-            ("MOCK_STDOUT", CUT),
-            ("MOCK_CRUSH_REPLY", REPLY),
-            ("MOCK_CRUSH_CONCURRENT", &concurrent),
-        ],
+        &[("MOCK_STDOUT", CUT), ("MOCK_CRUSH_REPLY", REPLY)],
+        "someone else's prompt",
+        OTHER_REPLY,
     );
     let sessions = listed_sessions(&store);
     assert_eq!(
@@ -470,17 +563,16 @@ fn a_session_created_concurrently_in_the_same_store_is_told_apart_by_its_prompt(
 #[test]
 fn a_concurrent_session_alone_in_the_store_is_never_taken_for_the_runs() {
     let dir = scratch("concurrent-only");
-    let concurrent =
-        serde_json::json!({"prompt": "someone else's prompt", "reply": OTHER_REPLY}).to_string();
     // The run stored no turn of its own; the one session created meanwhile is
-    // another's, and its reply begins with what this run printed.
-    let (result, output) = run_crush(
+    // another run's, and its reply begins with what this run printed.
+    let (result, output) = run_crush_beside(
         &dir,
-        &[],
-        &[("MOCK_STDOUT", CUT), ("MOCK_CRUSH_CONCURRENT", &concurrent)],
+        &[("MOCK_STDOUT", CUT)],
+        "someone else's prompt",
+        OTHER_REPLY,
     );
     assert_eq!(listed_sessions(&dir.join("store")).len(), 1);
-    assert_eq!(result["text"], "ONEHARNESS-LIVE-3");
+    assert_eq!(result["text"], "ONEHARNESS-LIVE-3", "{output:?}");
     assert_eq!(result["text_source"], "raw:crush-session-unidentified");
     assert_eq!(result["session_id"], Value::Null);
     assert!(
@@ -494,19 +586,14 @@ fn a_concurrent_session_alone_in_the_store_is_never_taken_for_the_runs() {
 #[test]
 fn a_concurrent_session_sent_the_same_prompt_leaves_the_runs_session_unidentified() {
     let dir = scratch("concurrent-same");
-    let concurrent =
-        serde_json::json!({"prompt": "say the marker", "reply": OTHER_REPLY}).to_string();
-    let (result, output) = run_crush(
+    let (result, output) = run_crush_beside(
         &dir,
-        &[],
-        &[
-            ("MOCK_STDOUT", CUT),
-            ("MOCK_CRUSH_REPLY", REPLY),
-            ("MOCK_CRUSH_CONCURRENT", &concurrent),
-        ],
+        &[("MOCK_STDOUT", CUT), ("MOCK_CRUSH_REPLY", REPLY)],
+        "say the marker",
+        OTHER_REPLY,
     );
     assert_eq!(listed_sessions(&dir.join("store")).len(), 2);
-    assert_eq!(result["text"], "ONEHARNESS-LIVE-3");
+    assert_eq!(result["text"], "ONEHARNESS-LIVE-3", "{output:?}");
     assert_eq!(result["text_source"], "raw:crush-session-unidentified");
     assert_eq!(result["session_id"], Value::Null);
     let stderr = stderr(&output);

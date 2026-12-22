@@ -2177,6 +2177,7 @@ fn run_inner(
             if spec.id == "codex" && sealed.is_none() {
                 let login = crate::io::billing::prepare_codex_api_key(
                     &resolved.bin,
+                    cfg.declared_billing(selected_id),
                     &mut job_env,
                     &mut env_remove,
                 )

@@ -1013,7 +1013,18 @@ fn private_codex_file(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn codex_environment_key(env: &[(String, String)], env_remove: &[String]) -> Option<String> {
+/// The environment key an ordinary Codex turn is logged in with: none when
+/// its variant declares `billing` `subscription` (the caller's stored login,
+/// so the key reaches only the commands the turn runs), or when a native
+/// `CODEX_API_KEY` takes its own precedence.
+fn codex_environment_key(
+    billing: Option<Billing>,
+    env: &[(String, String)],
+    env_remove: &[String],
+) -> Option<String> {
+    if billing == Some(Billing::Subscription) {
+        return None;
+    }
     let view = crate::io::usage::EnvView::new(env, env_remove);
     if view.get("CODEX_API_KEY").is_some_and(|key| !key.is_empty()) {
         return None;
@@ -1024,22 +1035,25 @@ fn codex_environment_key(env: &[(String, String)], env_remove: &[String]) -> Opt
 /// Locate an API-key identity without creating a home or logging in. Session
 /// inspection must remain read-only while following the same identity as run.
 pub(crate) fn codex_api_key_identity(
+    billing: Option<Billing>,
     env: &[(String, String)],
     env_remove: &[String],
 ) -> std::io::Result<Option<std::path::PathBuf>> {
-    codex_environment_key(env, env_remove)
+    codex_environment_key(billing, env, env_remove)
         .map(|key| codex_api_key_path(&key))
         .transpose()
 }
 
 /// Prepare a run, usage probe, or compaction's effective OpenAI key. A native Codex key
-/// retains its own precedence. No key means the caller's stored login is used.
+/// retains its own precedence. No key, or a variant declaring `billing`
+/// `subscription`, means the caller's stored login is used.
 pub(crate) fn prepare_codex_api_key(
     bin: &str,
+    billing: Option<Billing>,
     env: &mut Vec<(String, String)>,
     env_remove: &mut Vec<String>,
 ) -> std::io::Result<Option<crate::domain::report::Capture>> {
-    let Some(key) = codex_environment_key(env, env_remove) else {
+    let Some(key) = codex_environment_key(billing, env, env_remove) else {
         return Ok(None);
     };
     let home = codex_api_key_home(&key)?;

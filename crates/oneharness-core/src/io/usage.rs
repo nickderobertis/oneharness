@@ -171,7 +171,7 @@ pub struct ProbedIdentity {
 pub fn probe(request: &UsageProbeRequest) -> ProbedIdentity {
     match request.probe {
         UsageProbe::ClaudeGetUsage => probe_claude(request),
-        UsageProbe::CodexAppServer => probe_codex(request),
+        UsageProbe::CodexAppServer => probe_codex(request, None),
         UsageProbe::CopilotUserEndpoint => probe_copilot(request),
         UsageProbe::CursorAbout => probe_cursor(request),
     }
@@ -645,7 +645,13 @@ fn codex_request_lines() -> Vec<String> {
     ]
 }
 
-fn probe_codex(request: &UsageProbeRequest) -> ProbedIdentity {
+/// Probe Codex as `run` would run it: logged in with an environment
+/// `OPENAI_API_KEY` in its own home, unless its variant's declared `billing`
+/// is `subscription`, which keeps the caller's stored login.
+fn probe_codex(
+    request: &UsageProbeRequest,
+    billing: Option<crate::domain::config::Billing>,
+) -> ProbedIdentity {
     let mut prepared = UsageProbeRequest {
         probe: request.probe,
         bin: request.bin.clone(),
@@ -657,6 +663,7 @@ fn probe_codex(request: &UsageProbeRequest) -> ProbedIdentity {
     };
     let login = crate::io::billing::prepare_codex_api_key(
         &prepared.bin,
+        billing,
         &mut prepared.env,
         &mut prepared.env_remove,
     );
@@ -1003,6 +1010,7 @@ pub fn report(request: &UsageRequest) -> Result<UsageReport, OneharnessError> {
         let model_catalog_refresh_seconds = (has_plugins_toggle(spec.id)
             && loaded.config.shared_model_catalog_for(&id))
         .then(|| loaded.config.model_catalog_refresh_seconds_for(&id));
+        let billing = loaded.config.declared_billing(&id);
         plans.push(Plan {
             id,
             variant,
@@ -1015,6 +1023,7 @@ pub fn report(request: &UsageRequest) -> Result<UsageReport, OneharnessError> {
             cwd: request.cwd.clone(),
             timeout,
             model_catalog_refresh_seconds,
+            billing,
         });
     }
 
@@ -1042,6 +1051,10 @@ struct Plan {
     /// [`UsageProbeRequest::model_catalog_refresh_seconds`], resolved from
     /// config.
     model_catalog_refresh_seconds: Option<NonZeroU64>,
+    /// The billing this identity's variant declares
+    /// ([`crate::domain::config::FileConfig::declared_billing`]), so the probe
+    /// reads the same account its runs bill.
+    billing: Option<crate::domain::config::Billing>,
 }
 
 /// The variant half of a composed selector (`claude-code:work`), so two
@@ -1092,7 +1105,7 @@ impl Plan {
                 ParsedUsage::unknown(UnknownReason::binary_missing(&self.bin)),
             );
         }
-        let probed = self::probe(&UsageProbeRequest {
+        let request = UsageProbeRequest {
             probe,
             bin: self.bin.clone(),
             cwd: self.cwd.clone(),
@@ -1100,7 +1113,11 @@ impl Plan {
             env_remove: self.env_remove.clone(),
             timeout: self.timeout,
             model_catalog_refresh_seconds: self.model_catalog_refresh_seconds,
-        });
+        };
+        let probed = match probe {
+            UsageProbe::CodexAppServer => probe_codex(&request, self.billing),
+            _ => self::probe(&request),
+        };
         UsageIdentity::new(self.base, probed.selector, probed.parsed)
     }
 

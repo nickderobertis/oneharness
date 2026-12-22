@@ -691,6 +691,19 @@ removes even an ambient canonical key, which is required for subscription
 variants. These operations affect only the spawned child, so variants run
 concurrently without credential leakage.
 
+**Codex: stored login or environment key.** An unsealed Codex turn whose
+environment holds a non-empty `OPENAI_API_KEY` (and no `CODEX_API_KEY`) is
+logged in with that key, through `codex login --with-api-key`, into a
+oneharness-owned home, and bills the key. A variant that declares
+`billing = "subscription"` runs on the stored login in the `CODEX_HOME` it
+selects (its `env`, else the ambient one) instead: oneharness runs no
+`codex login`, and `OPENAI_API_KEY` stays in the environment of the commands
+the turn runs, for a tool that calls the OpenAI API itself. Its resume, usage
+probe, compaction and `session context` follow the same login. Undeclared, or
+`billing = "api-key"`, keeps the environment-key login. `unset_env` is the way
+to take the key from the commands too
+([docs/harness-auth.md](docs/harness-auth.md#codex)).
+
 An `env_from` value that is an **absolute path** names the identity's home
 directory (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, …). When that directory is **not on
 disk**, nothing has been provisioned there, so oneharness does not run the
@@ -761,6 +774,9 @@ analytics = true                # codex only: let Codex send analytics (default 
 shared_model_catalog = false    # codex only: Codex fetches its own catalog per launch (default true)
 model_catalog_refresh_seconds = 600  # codex only: shared catalog's age limit (default 3600)
 app_server = "per-dispatch"     # codex only: a --control turn on its own app-server child (default "shared")
+
+[harness.codex.variant.sub]     # a Codex identity billed to its stored login
+billing = "subscription"        # never log in with an ambient OPENAI_API_KEY (below)
 
 # Everything `oneharness sync` writes into each harness's own config file lives
 # in `[sync]`, and nothing else does (see *Syncing harness configs* below).

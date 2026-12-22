@@ -1896,6 +1896,15 @@ impl FileConfig {
         self.harness.get(id)?.variant.get(name?)
     }
 
+    /// The billing the variant `composed` declares, if any. An unsealed Codex
+    /// turn of a `subscription` variant runs on the stored login its
+    /// environment selects even when `OPENAI_API_KEY` is set; undeclared, or
+    /// `api-key`, it is logged in with that key in its own home instead.
+    #[must_use]
+    pub(crate) fn declared_billing(&self, composed: &str) -> Option<Billing> {
+        self.variant_for(composed)?.billing
+    }
+
     /// The model for one harness: its `[harness.<id>]` override, else the
     /// top-level `model`. (A CLI `--model` beats both; the caller applies it.)
     pub fn model_for(&self, id: &str) -> Option<&str> {

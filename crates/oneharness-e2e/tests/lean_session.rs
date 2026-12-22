@@ -1419,6 +1419,122 @@ fn an_api_key_codex_session_can_be_inspected_compacted_and_resumed_in_its_own_ho
     assert_eq!(std::fs::read_dir(&caller).unwrap().count(), 0);
 }
 
+#[test]
+fn a_subscription_codex_session_is_inspected_compacted_and_resumed_on_its_stored_login() {
+    let s = Sessions::new("codex-stored-login-consumers");
+    let (proj, store, caller, state, b) = (
+        s.path("proj"),
+        s.path("store"),
+        s.path("home"),
+        s.path("state"),
+        bin("codex"),
+    );
+    std::fs::write(
+        Path::new(&caller).join("auth.json"),
+        r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-stored"}"#,
+    )
+    .unwrap();
+    let config = s.dir.join("oneharness.toml");
+    std::fs::write(
+        &config,
+        "[harness.codex.variant.sub]\nbilling = \"subscription\"\n",
+    )
+    .unwrap();
+    let logins = s.path("logins.jsonl");
+    let turn_home = s.path("turn-home");
+    // The double serves only the stored login, so a turn, compaction or
+    // inspection that followed the environment key would fail or find nothing.
+    let env = [
+        ("OPENAI_API_KEY", "sk-beside-the-stored-login"),
+        ("CODEX_API_KEY", ""),
+        ("CODEX_HOME", caller.as_str()),
+        ("XDG_STATE_HOME", state.as_str()),
+        ("LOCALAPPDATA", state.as_str()),
+        ("MOCK_CODEX_SESSIONS", "1"),
+        ("MOCK_CODEX_REQUIRE_LOGIN", "sk-stored"),
+        ("MOCK_CODEX_LOGIN_LOG", logins.as_str()),
+        ("MOCK_CODEX_TURN_HOME", turn_home.as_str()),
+    ];
+    let run = |prompt| {
+        oh(
+            &[
+                "run",
+                "--harness",
+                "codex:sub",
+                "--session",
+                "watch",
+                "--session-dir",
+                &store,
+                "--cwd",
+                &proj,
+                "--bin",
+                &b,
+                "--prompt",
+                prompt,
+            ],
+            &env,
+            Some(&config),
+        )
+    };
+    let first = run("alpha");
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(std::fs::read_to_string(&turn_home).unwrap(), caller);
+    let inspected = oh(
+        &[
+            "session",
+            "context",
+            "--session",
+            "watch",
+            "--session-dir",
+            &store,
+            "--cwd",
+            &proj,
+        ],
+        &env,
+        Some(&config),
+    );
+    assert!(inspected.status.success(), "{inspected:?}");
+    assert_eq!(json(&inspected)["status"], "resumable", "{inspected:?}");
+    assert_eq!(json(&inspected)["context_tokens"], 13_180);
+    let compacted = oh(
+        &[
+            "compact",
+            "--harness",
+            "codex:sub",
+            "--session",
+            "watch",
+            "--session-dir",
+            &store,
+            "--cwd",
+            &proj,
+            "--bin",
+            &b,
+            "--timeout",
+            "10",
+        ],
+        &env,
+        Some(&config),
+    );
+    assert!(compacted.status.success(), "{compacted:?}");
+    let compacted = json(&compacted);
+    assert_eq!(compacted["status"], "completed", "{compacted}");
+    let fork = compacted["token"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(&turn_home).unwrap(), caller);
+    let resumed = run("beta");
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(json(&resumed)["session"]["token"], fork);
+    assert_eq!(
+        json(&resumed)["results"][0]["text"],
+        "context: [summary of: alpha, beta]"
+    );
+    assert_eq!(std::fs::read_to_string(&turn_home).unwrap(), caller);
+    assert!(
+        !Path::new(&logins).exists(),
+        "a stored login is never logged in with the environment key"
+    );
+    assert!(!Path::new(&state).join("oneharness/codex-api-keys").exists());
+}
+
 // llmlint: ignore-end[e2e_not_mocked]
 
 // llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its translation run; only the harness process (claude-code, codex) is the mock harness, held to its real CLI by the capture it cites and `live-claude`, `live-codex` (module doc).

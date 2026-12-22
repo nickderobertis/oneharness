@@ -2222,8 +2222,10 @@ fn a_sealed_read_only_exec_turn_opens_its_network_only_in_an_open_domain() {
             let _ = std::fs::remove_file(world.record());
             let mut extra = vec!["--mode", "read-only"];
             extra.extend(resume.iter().flat_map(|thread| ["--resume", *thread]));
+            // llmlint: ignore-block[e2e_not_mocked] Only Codex is doubled, through the variant's `bin`, since the paid CLI cannot run in the deterministic gate: what is asserted is the argv the built `oneharness` hands it. The skill-isolation journey `a_sealed_read_only_codex_exec_turn_reaches_an_open_domains_network_with_its_disk_read_only` runs the same turn on the real Codex.
             let output =
                 world.sealed_run(&["codex:api-key"], &extra, &[("MOCK_STDOUT", CODEX_TURN)]);
+            // llmlint: ignore-end[e2e_not_mocked]
             assert!(output.status.success(), "{label} {resume:?}: {output:?}");
             let records = world.records();
             let argv: Vec<&str> = records[0]["argv"]

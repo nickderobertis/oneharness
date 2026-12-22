@@ -4048,8 +4048,9 @@ mod tests {
         use crate::domain::config::DomainNetwork;
         use crate::domain::sandbox::{CodexSealedSandbox, CodexTurn};
         let spec = by_id("codex").unwrap();
-        let open = CodexSealedSandbox::new("/r/live/a", DomainNetwork::Open);
-        let closed = CodexSealedSandbox::new("/r/live/a", DomainNetwork::None);
+        let live = crate::domain::control::absolute_for_test("/r/live/a");
+        let open = CodexSealedSandbox::new(live.clone(), DomainNetwork::Open);
+        let closed = CodexSealedSandbox::new(live, DomainNetwork::None);
         let caller = vec!["-c".to_string(), "sandbox_mode=workspace-write".to_string()];
         for mode in [PermissionMode::ReadOnly, PermissionMode::Plan] {
             for (resume, turn) in [

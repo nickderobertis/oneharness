@@ -13,6 +13,7 @@
 //! the installed release.
 
 use crate::domain::config::DomainNetwork;
+use crate::domain::control::AbsolutePath;
 use crate::domain::grant::{Arguments, ResolvedRule, RuleKind};
 use crate::domain::mode::PermissionMode;
 use serde_json::{json, Value};
@@ -312,7 +313,7 @@ pub fn codex_settings(live: &str) -> toml::Table {
 /// `open`, `network_access = true`, so commands reach any host.
 #[must_use]
 pub fn codex_settings_for(live: &str, network: DomainNetwork) -> toml::Table {
-    CodexSealedSandbox::new(live, network).settings()
+    sealed_home_settings(live, network)
 }
 
 /// The sandbox a sealed Codex turn runs in, declared once for both ways a
@@ -324,7 +325,7 @@ pub fn codex_settings_for(live: &str, network: DomainNetwork) -> toml::Table {
 /// network — on a read-only turn too, whose disk stays read-only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexSealedSandbox {
-    writable_root: String,
+    writable_root: AbsolutePath,
     network: DomainNetwork,
 }
 
@@ -340,17 +341,21 @@ impl CodexSealedSandbox {
     /// The sandbox of a sealed turn whose live area is `live`, in a domain
     /// whose `network` is `network`.
     #[must_use]
-    pub fn new(live: &str, network: DomainNetwork) -> Self {
+    pub fn new(live: AbsolutePath, network: DomainNetwork) -> Self {
         Self {
-            writable_root: live.to_string(),
+            writable_root: live,
             network,
         }
     }
 
     /// The one directory the turn may write: its live area.
     #[must_use]
-    pub fn writable_root(&self) -> &str {
+    pub fn writable_root(&self) -> &AbsolutePath {
         &self.writable_root
+    }
+
+    fn root_text(&self) -> String {
+        self.writable_root.as_path().to_string_lossy().into_owned()
     }
 
     /// The network the turn's commands are given.
@@ -369,33 +374,7 @@ impl CodexSealedSandbox {
     /// hooks loaded (the guard).
     #[must_use]
     pub fn settings(&self) -> toml::Table {
-        let table = |entries: Vec<(&str, toml::Value)>| {
-            entries
-                .into_iter()
-                .map(|(key, value)| (key.to_string(), value))
-                .collect::<toml::Table>()
-        };
-        table(vec![
-            ("sandbox_mode", "workspace-write".into()),
-            ("approval_policy", "never".into()),
-            ("web_search", "disabled".into()),
-            (
-                "sandbox_workspace_write",
-                toml::Value::Table(table(vec![
-                    (
-                        "writable_roots",
-                        toml::Value::Array(vec![self.writable_root.as_str().into()]),
-                    ),
-                    ("network_access", self.network_access().into()),
-                    ("exclude_slash_tmp", true.into()),
-                    ("exclude_tmpdir_env_var", true.into()),
-                ])),
-            ),
-            (
-                "features",
-                toml::Value::Table(table(vec![("hooks", true.into())])),
-            ),
-        ])
+        sealed_home_settings(&self.root_text(), self.network)
     }
 
     /// The argv a sealed `codex exec` turn under `mode` gains: [`codex_args`],
@@ -431,7 +410,7 @@ impl CodexSealedSandbox {
         match mode {
             PermissionMode::Default | PermissionMode::Auto => json!({
                 "type": "workspaceWrite",
-                "writableRoots": [self.writable_root],
+                "writableRoots": [self.root_text()],
                 "networkAccess": self.network_access(),
                 "excludeSlashTmp": true,
                 "excludeTmpdirEnvVar": true,
@@ -445,6 +424,37 @@ impl CodexSealedSandbox {
             }),
         }
     }
+}
+
+/// [`CodexSealedSandbox::settings`] for the live area spelled `live`: the
+/// one place the home's TOML is written, which [`codex_settings_for`] (whose
+/// callers hold the area as text) reads too. Built as TOML values, so any
+/// `live` path text is one string value, whatever characters it holds.
+fn sealed_home_settings(live: &str, network: DomainNetwork) -> toml::Table {
+    let table = |entries: Vec<(&str, toml::Value)>| {
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect::<toml::Table>()
+    };
+    table(vec![
+        ("sandbox_mode", "workspace-write".into()),
+        ("approval_policy", "never".into()),
+        ("web_search", "disabled".into()),
+        (
+            "sandbox_workspace_write",
+            toml::Value::Table(table(vec![
+                ("writable_roots", toml::Value::Array(vec![live.into()])),
+                ("network_access", (network == DomainNetwork::Open).into()),
+                ("exclude_slash_tmp", true.into()),
+                ("exclude_tmpdir_env_var", true.into()),
+            ])),
+        ),
+        (
+            "features",
+            toml::Value::Table(table(vec![("hooks", true.into())])),
+        ),
+    ])
 }
 
 /// The `-c` value selecting [`CODEX_READ_ONLY_NETWORK_PROFILE`], exactly as
@@ -1357,8 +1367,9 @@ mod tests {
             "permissions.oneharness_sealed_read_only.network.enabled=true",
         ];
         for network in [DomainNetwork::None, DomainNetwork::Open] {
-            let sandbox = CodexSealedSandbox::new("/r/live/a", network);
-            assert_eq!(sandbox.writable_root(), "/r/live/a");
+            let live = crate::domain::control::absolute_for_test("/r/live/a");
+            let sandbox = CodexSealedSandbox::new(live.clone(), network);
+            assert_eq!(sandbox.writable_root(), &live);
             assert_eq!(sandbox.network(), network);
             for turn in [CodexTurn::Fresh, CodexTurn::Resumed] {
                 // `default` is `workspace-write`, whose network the home's

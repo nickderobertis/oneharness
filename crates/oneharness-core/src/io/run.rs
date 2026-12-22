@@ -1844,7 +1844,7 @@ fn run_inner(
         // to the executables the run grants; both live in its own home.
         if let (Some(sealed), Some(home)) = (sealed, &sealed_codex_home) {
             let sandbox = crate::domain::sandbox::CodexSealedSandbox::new(
-                &sealed.live.path().to_string_lossy(),
+                control::AbsolutePath::new(sealed.live.path()).map_err(|_| sealed_error())?,
                 sealed.domain.declaration().network_access(),
             );
             if harness_plan.delivery.is_control_stream() {

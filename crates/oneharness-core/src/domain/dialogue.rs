@@ -1968,10 +1968,14 @@ mod tests {
     #[test]
     fn a_sealed_turns_policy_and_its_homes_settings_are_one_sandbox() {
         use crate::domain::config::DomainNetwork;
-        let live = "/r/live/0123456789abcdef";
+        let live = absolute_for_test("/r/live/0123456789abcdef");
         for network in [DomainNetwork::None, DomainNetwork::Open] {
             let mut home = toml::Table::new();
-            crate::domain::sandbox::apply_codex_config_for(&mut home, live, network);
+            crate::domain::sandbox::apply_codex_config_for(
+                &mut home,
+                &live.as_path().to_string_lossy(),
+                network,
+            );
             let write = home["sandbox_workspace_write"].as_table().unwrap();
             let roots: Vec<&str> = write["writable_roots"]
                 .as_array()
@@ -2001,7 +2005,7 @@ mod tests {
                         },
                     )
                     .unwrap()
-                    .in_codex_sandbox(CodexSealedSandbox::new(live, network));
+                    .in_codex_sandbox(CodexSealedSandbox::new(live.clone(), network));
                     d.open();
                     d.on_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
                     let step =
@@ -2041,7 +2045,7 @@ mod tests {
     #[test]
     fn only_a_sealed_codex_turn_is_handed_the_sealed_policy() {
         use crate::domain::config::DomainNetwork;
-        let sandbox = CodexSealedSandbox::new("/r/live/a", DomainNetwork::Open);
+        let sandbox = CodexSealedSandbox::new(absolute_for_test("/r/live/a"), DomainNetwork::Open);
         let unsealed = Dialogue::new(ControlShape::CodexAppServer, config()).unwrap();
         assert_eq!(unsealed.codex_sandbox_policy()["type"], "dangerFullAccess");
         let acp = Dialogue::new(ControlShape::AcpCancel, config())

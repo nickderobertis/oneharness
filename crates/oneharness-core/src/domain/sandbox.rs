@@ -400,7 +400,7 @@ impl CodexSealedSandbox {
 
     /// The argv a sealed `codex exec` turn under `mode` gains: [`codex_args`],
     /// and under `read-only` or `plan` in an open domain the permission
-    /// profile ([`CODEX_READ_ONLY_NETWORK_PROFILE`]) that keeps the disk
+    /// profile (`oneharness_sealed_read_only`) that keeps the disk
     /// read-only and opens the network, on a fresh turn and a resumed one alike
     /// (`codex exec resume` takes `-c` overrides).
     #[must_use]

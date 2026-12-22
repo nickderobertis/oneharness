@@ -901,11 +901,14 @@ fn plant_codex_recorder(world: &World) -> PathBuf {
         .unwrap();
     let codex = String::from_utf8(found.stdout).unwrap().trim().to_string();
     assert!(!codex.is_empty(), "no codex on PATH");
+    // Quoted for the recorder's shell: an apostrophe in the path closes and
+    // reopens the quoting around an escaped one.
+    let codex = format!("'{}'", codex.replace('\'', r"'\''"));
     let recorder = world.path("codex-recorder");
     std::fs::write(
         &recorder,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = app-server ] && [ -n \"$OH_FRAMES\" ]; then\n  /usr/bin/tee -a \"$OH_FRAMES\" | '{codex}' \"$@\"\n  exit\nfi\nexec '{codex}' \"$@\"\n"
+            "#!/bin/sh\nif [ \"$1\" = app-server ] && [ -n \"$OH_FRAMES\" ]; then\n  /usr/bin/tee -a \"$OH_FRAMES\" | {codex} \"$@\"\n  exit\nfi\nexec {codex} \"$@\"\n"
         ),
     )
     .unwrap();
@@ -969,7 +972,6 @@ fn reach_and_write(server: &Server, tag: &str) -> [String; 2] {
     ]
 }
 
-/// Whether `server` saw `tag`'s read.
 fn reached(server: &Server, tag: &str) -> bool {
     server
         .seen()
@@ -1036,7 +1038,6 @@ printf '%s' "$_ONEHARNESS_DOMAIN_LIVE" > "$OUT/live-{label}-{mode}""#
                 };
                 want["networkAccess"] = json!(network.is_some());
                 assert_eq!(policy, &want, "{what}");
-                // What the turn's sandbox let its commands do.
                 assert_eq!(
                     reached(&server, &tag(turn)),
                     network.is_some(),

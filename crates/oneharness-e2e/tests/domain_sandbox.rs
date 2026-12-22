@@ -2218,15 +2218,27 @@ fn a_sealed_read_only_exec_turn_opens_its_network_only_in_an_open_domain() {
             world
         }),
     ] {
-        for resume in [None, Some("0198f0d0-7b31-7000-8000-00000000c0de")] {
+        // A caller's own `sandbox_mode` override is stated before the
+        // mode's, which comes last and so is the one Codex keeps.
+        for (resume, caller) in [
+            (None, false),
+            (Some("0198f0d0-7b31-7000-8000-00000000c0de"), false),
+            (None, true),
+        ] {
             let _ = std::fs::remove_file(world.record());
             let mut extra = vec!["--mode", "read-only"];
             extra.extend(resume.iter().flat_map(|thread| ["--resume", *thread]));
+            if caller {
+                extra.extend(["--", "-c", "sandbox_mode=workspace-write"]);
+            }
             // llmlint: ignore-block[e2e_not_mocked] Only Codex is doubled, through the variant's `bin`, since the paid CLI cannot run in the deterministic gate: what is asserted is the argv the built `oneharness` hands it. The skill-isolation journey `a_sealed_read_only_codex_exec_turn_reaches_an_open_domains_network_with_its_disk_read_only` runs the same turn on the real Codex.
             let output =
                 world.sealed_run(&["codex:api-key"], &extra, &[("MOCK_STDOUT", CODEX_TURN)]);
             // llmlint: ignore-end[e2e_not_mocked]
-            assert!(output.status.success(), "{label} {resume:?}: {output:?}");
+            assert!(
+                output.status.success(),
+                "{label} {resume:?} {caller}: {output:?}"
+            );
             let records = world.records();
             let argv: Vec<&str> = records[0]["argv"]
                 .as_array()
@@ -2242,25 +2254,42 @@ fn a_sealed_read_only_exec_turn_opens_its_network_only_in_an_open_domain() {
             let flagged = argv
                 .windows(2)
                 .any(|pair| pair == ["--sandbox", "read-only"]);
+            assert_eq!(
+                settings.contains(&"sandbox_mode=workspace-write"),
+                caller,
+                "{label} {resume:?} {caller}: {argv:?}"
+            );
             if label == "open" {
                 for setting in profile {
-                    assert!(settings.contains(&setting), "{label} {resume:?}: {argv:?}");
+                    assert!(
+                        settings.contains(&setting),
+                        "{label} {resume:?} {caller}: {argv:?}"
+                    );
                 }
                 assert!(
                     !flagged && !argv.contains(&"-s"),
-                    "{label} {resume:?}: {argv:?}"
+                    "{label} {resume:?} {caller}: {argv:?}"
                 );
                 assert_eq!(
                     settings.iter().rfind(|kv| kv.starts_with("sandbox_mode=")),
                     Some(&"sandbox_mode=read-only"),
-                    "{label} {resume:?}: {argv:?}"
+                    "{label} {resume:?} {caller}: {argv:?}"
                 );
             } else {
                 assert!(
                     !settings.iter().any(|kv| kv.contains("permissions")),
-                    "{label} {resume:?}: {argv:?}"
+                    "{label} {resume:?} {caller}: {argv:?}"
                 );
-                assert_eq!(flagged, resume.is_none(), "{label} {resume:?}: {argv:?}");
+                assert_eq!(
+                    flagged,
+                    resume.is_none(),
+                    "{label} {resume:?} {caller}: {argv:?}"
+                );
+                if caller {
+                    // Unrespelled, the `--sandbox read-only` flag beats the
+                    // caller's override.
+                    assert!(flagged, "{label}: {argv:?}");
+                }
             }
             // The home's own sandbox says the same network.
             let home: toml::Table = records[0]["config"]["config.toml"]["file"]

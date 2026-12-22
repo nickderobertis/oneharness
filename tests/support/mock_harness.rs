@@ -1557,7 +1557,7 @@ fn record_crush_turn(store: &str, argv: &[String], reply: &str) {
     let messages = session["messages"]
         .as_array_mut()
         .expect("the mock crush session holds a message list");
-    messages.push(serde_json::json!({"role": "user", "parts": [{"type": "text", "text": &prompt}]}));
+    messages.push(serde_json::json!({"role": "user", "parts": [{"type": "text", "text": prompt}]}));
     for (index, text) in replies.iter().enumerate() {
         if index > 0 {
             messages.push(

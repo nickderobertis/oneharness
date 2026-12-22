@@ -197,8 +197,12 @@ pub fn compact_session(
         .variant_for(identity.as_str())
         .map_or_else(Vec::new, |variant| variant.unset_env.clone());
     if spec.id == "codex" {
-        let login =
-            crate::io::billing::prepare_codex_api_key(&resolved.bin, &mut env, &mut env_remove);
+        let login = crate::io::billing::prepare_codex_api_key(
+            &resolved.bin,
+            cfg.declared_billing(identity.as_str()),
+            &mut env,
+            &mut env_remove,
+        );
         let error = match login {
             Err(error) => Some(format!("Codex API-key preparation failed: {error}")),
             Ok(Some(capture)) if capture.exit_code != Some(0) => Some(format!(

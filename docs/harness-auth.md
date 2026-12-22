@@ -123,6 +123,27 @@ caller's Codex home is untouched. Session-context inspection resolves the same
 home without logging in or writing anything. Without `OPENAI_API_KEY`, the
 existing Codex login and home continue to be used.
 
+**Choosing the stored login while `OPENAI_API_KEY` is set.** A caller may keep
+the key in the environment because the turn's commands need it, such as a test
+tool that calls the OpenAI API itself, while the turn bills to a subscription.
+Declare that on the variant:
+
+```toml
+[harness.codex.variant.sub]
+billing = "subscription"
+env = { CODEX_HOME = "/home/me/.codex-subscription" }  # optional; else the ambient home
+```
+
+A `codex:sub` turn, its resume, its usage probe, its compaction and
+`session context` then use the stored login in the `CODEX_HOME` the caller
+selected (the variant's `env`, else the ambient one). oneharness runs no
+`codex login`, and `OPENAI_API_KEY` stays in the environment of the commands
+the turn runs. Codex's own precedence keeps the stored login over that variable
+(observed below). Without a declaration, or with `billing = "api-key"`, the
+environment key is logged in as described above. To take the key from the
+commands as well, mask it with `unset_env`. A sealed (domain) Codex turn is
+unaffected: it bills only `api-key` and always logs in its domain's key.
+
 The observed releases `0.145.0` and `0.172.0` ignored `OPENAI_API_KEY` for
 headless `exec`, sending requests without bearer authentication from an empty
 home. `0.177.4` instead refuses locally with `Not logged in`. All three accept

@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.4](https://github.com/nickderobertis/oneharness/compare/v0.40.3...v0.40.4) - 2026-12-22
+
+### Fixed
+
+- *(codex)* let a configured Codex turn keep its stored login while an API key is set ([#1786](https://github.com/nickderobertis/oneharness/pull/1786))
+
 ## [0.40.3](https://github.com/nickderobertis/oneharness/compare/v0.40.2...v0.40.3) - 2026-12-22
 
 ### Added

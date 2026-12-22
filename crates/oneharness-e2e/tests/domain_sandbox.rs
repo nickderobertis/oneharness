@@ -858,6 +858,7 @@ fn a_resumed_sealed_codex_turn_states_its_sandbox_as_a_config_override() {
 
 /// The `sandboxPolicy` every `turn/start` in the frames `log` (a mock
 /// app-server's) carried, and the `thread/*` method that opened its thread.
+#[cfg(unix)]
 fn turn_policies(log: &Path) -> Vec<(String, Value)> {
     let frames: Vec<Value> = std::fs::read_to_string(log)
         .unwrap_or_default()
@@ -881,6 +882,7 @@ fn turn_policies(log: &Path) -> Vec<(String, Value)> {
 }
 
 /// The configuration at `path` without its run-level `allowed_tools` grant.
+#[cfg(unix)]
 fn ungranted(path: &Path) -> String {
     std::fs::read_to_string(path)
         .unwrap()
@@ -894,6 +896,7 @@ fn ungranted(path: &Path) -> String {
 /// `--session`, and the `sandboxPolicy` each one's `turn/start` carried. `run`
 /// runs the turns in order, each with its `oneharness run` arguments and the
 /// log its mock app-server records frames to, and answers each one's report.
+#[cfg(unix)]
 fn controlled_turns(
     world: &World,
     mode: &str,
@@ -1018,6 +1021,7 @@ fn a_sealed_controlled_codex_turn_is_handed_its_domains_sandbox_on_first_and_res
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unsealed_controlled_codex_turn_keeps_each_modes_own_sandbox() {
     let world = World::new("ctl-unsealed");

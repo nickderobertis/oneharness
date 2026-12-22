@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.3](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.2...oneharness-core-v0.43.3) - 2026-12-22
+
+### Added
+
+- *(domain)* let a domain open its network and set billing per harness ([#1784](https://github.com/nickderobertis/oneharness/pull/1784))
+
 ## [0.43.2](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.1...oneharness-core-v0.43.2) - 2026-12-14
 
 ### Fixed

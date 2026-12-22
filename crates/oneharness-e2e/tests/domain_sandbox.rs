@@ -1052,6 +1052,10 @@ fn an_unsealed_controlled_codex_turn_keeps_each_modes_own_sandbox() {
                         .args(["--prompt", "p", "--timeout", "60", "--format", "json"])
                         .args(["--harness", "codex:api-key", "--permit-prompts"])
                         .args(extra)
+                        // A short state directory, as the other controlled-turn
+                        // tests use: the control socket under the fake HOME's
+                        // `.local/state` passes macOS's 104-byte address limit.
+                        .env("XDG_STATE_HOME", world.path("state"))
                         .env("MOCK_CODEX_APP_SERVER_LOG", log)
                         .env("MOCK_CODEX_COMPLETE_TURN", "1")
                         .output()

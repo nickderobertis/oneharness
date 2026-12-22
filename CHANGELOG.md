@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.5](https://github.com/nickderobertis/oneharness/compare/v0.40.4...v0.40.5) - 2026-12-22
+
+### Fixed
+
+- *(crush)* identify a run's own session when another starts in the same store ([#1787](https://github.com/nickderobertis/oneharness/pull/1787))
+
 ## [0.40.4](https://github.com/nickderobertis/oneharness/compare/v0.40.3...v0.40.4) - 2026-12-22
 
 ### Fixed

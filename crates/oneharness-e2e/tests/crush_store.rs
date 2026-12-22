@@ -231,6 +231,36 @@ fn a_stored_reply_stdout_does_not_begin_leaves_stdouts_text_unchanged() {
 }
 
 #[test]
+fn positional_prompt_words_passed_to_crush_still_name_the_runs_session() {
+    let dir = scratch("positional");
+    let store = dir.join("store");
+    // Words passed through to crush join its prompt after the piped one, and
+    // past crush's own `--` even a word that looks like a flag is prompt text.
+    let (report, output) = oh(
+        &dir,
+        &[
+            "run",
+            "--prompt",
+            "say the marker",
+            "--",
+            "and",
+            "also",
+            "--",
+            "--continue",
+        ],
+        &[("MOCK_STDOUT", CUT), ("MOCK_CRUSH_REPLY", REPLY)],
+    );
+    let result = &report["results"][0];
+    assert_eq!(result["text"], REPLY, "{output:?}");
+    assert_eq!(result["text_source"], "crush-session");
+    let sid = result["session_id"].as_str().expect("the run's session id");
+    assert_eq!(
+        shown_prompt(&store, sid),
+        "say the marker\n\nand also --continue"
+    );
+}
+
+#[test]
 fn a_piped_prompt_with_a_system_prompt_still_names_the_runs_session() {
     let dir = scratch("piped-system");
     let store = dir.join("store");

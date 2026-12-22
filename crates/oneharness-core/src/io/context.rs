@@ -131,7 +131,7 @@ pub fn session_context(
         "claude-code" => claude_conversation(&record, &env, &env_remove, project),
         "codex" => codex_conversation(
             &record,
-            cfg.keeps_stored_login(identity.as_str()),
+            cfg.declared_billing(identity.as_str()),
             &env,
             &env_remove,
             project,
@@ -299,12 +299,12 @@ fn claude_conversation(
 
 fn codex_conversation(
     record: &SessionRecord,
-    stored_login: bool,
+    billing: Option<crate::domain::config::Billing>,
     env: &[(String, String)],
     env_remove: &[String],
     cwd: &Path,
 ) -> Result<Conversation, String> {
-    let home = crate::io::billing::codex_api_key_identity(stored_login, env, env_remove)
+    let home = crate::io::billing::codex_api_key_identity(billing, env, env_remove)
         .map_err(|error| format!("cannot locate the Codex API-key identity: {error}"))?
         .or_else(|| codex_home(env, env_remove, Some(cwd)))
         .ok_or("no codex home: neither CODEX_HOME nor a home directory is set")?;

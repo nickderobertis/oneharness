@@ -199,7 +199,7 @@ pub fn compact_session(
     if spec.id == "codex" {
         let login = crate::io::billing::prepare_codex_api_key(
             &resolved.bin,
-            cfg.keeps_stored_login(identity.as_str()),
+            cfg.declared_billing(identity.as_str()),
             &mut env,
             &mut env_remove,
         );

@@ -1014,15 +1014,15 @@ fn private_codex_file(path: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// The environment key an ordinary Codex turn is logged in with: none when
-/// the caller declared the stored login (`stored_login`, a variant's
-/// `billing = "subscription"`), so the key reaches only the commands the turn
-/// runs, or when a native `CODEX_API_KEY` takes its own precedence.
+/// its variant declares `billing` `subscription` (the caller's stored login,
+/// so the key reaches only the commands the turn runs), or when a native
+/// `CODEX_API_KEY` takes its own precedence.
 fn codex_environment_key(
-    stored_login: bool,
+    billing: Option<Billing>,
     env: &[(String, String)],
     env_remove: &[String],
 ) -> Option<String> {
-    if stored_login {
+    if billing == Some(Billing::Subscription) {
         return None;
     }
     let view = crate::io::usage::EnvView::new(env, env_remove);
@@ -1035,25 +1035,25 @@ fn codex_environment_key(
 /// Locate an API-key identity without creating a home or logging in. Session
 /// inspection must remain read-only while following the same identity as run.
 pub(crate) fn codex_api_key_identity(
-    stored_login: bool,
+    billing: Option<Billing>,
     env: &[(String, String)],
     env_remove: &[String],
 ) -> std::io::Result<Option<std::path::PathBuf>> {
-    codex_environment_key(stored_login, env, env_remove)
+    codex_environment_key(billing, env, env_remove)
         .map(|key| codex_api_key_path(&key))
         .transpose()
 }
 
 /// Prepare a run, usage probe, or compaction's effective OpenAI key. A native Codex key
-/// retains its own precedence. No key, or a declared `stored_login`, means the
-/// caller's stored login is used.
+/// retains its own precedence. No key, or a variant declaring `billing`
+/// `subscription`, means the caller's stored login is used.
 pub(crate) fn prepare_codex_api_key(
     bin: &str,
-    stored_login: bool,
+    billing: Option<Billing>,
     env: &mut Vec<(String, String)>,
     env_remove: &mut Vec<String>,
 ) -> std::io::Result<Option<crate::domain::report::Capture>> {
-    let Some(key) = codex_environment_key(stored_login, env, env_remove) else {
+    let Some(key) = codex_environment_key(billing, env, env_remove) else {
         return Ok(None);
     };
     let home = codex_api_key_home(&key)?;

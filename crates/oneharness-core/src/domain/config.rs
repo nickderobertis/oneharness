@@ -1896,14 +1896,13 @@ impl FileConfig {
         self.harness.get(id)?.variant.get(name?)
     }
 
-    /// Whether an unsealed turn of `composed` runs on the stored login its
-    /// environment selects even when `OPENAI_API_KEY` is set: its variant
-    /// declares `billing = "subscription"`. Undeclared, or `api-key`, a Codex
-    /// turn with that key is logged in with it in its own home instead.
+    /// The billing the variant `composed` declares, if any. An unsealed Codex
+    /// turn of a `subscription` variant runs on the stored login its
+    /// environment selects even when `OPENAI_API_KEY` is set; undeclared, or
+    /// `api-key`, it is logged in with that key in its own home instead.
     #[must_use]
-    pub fn keeps_stored_login(&self, composed: &str) -> bool {
-        self.variant_for(composed)
-            .is_some_and(|variant| variant.billing == Some(Billing::Subscription))
+    pub(crate) fn declared_billing(&self, composed: &str) -> Option<Billing> {
+        self.variant_for(composed)?.billing
     }
 
     /// The model for one harness: its `[harness.<id>]` override, else the

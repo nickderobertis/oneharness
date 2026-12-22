@@ -316,7 +316,6 @@ fn codex_billing_journey(billing: Option<&str>, required: &str) -> CodexBillingJ
     }
 }
 
-// llmlint: ignore-block[e2e_not_mocked] The shipped oneharness CLI runs unmocked through its config, run and usage paths; only the external Codex process is the credential-enforcing stand-in.
 #[cfg(unix)]
 #[test]
 fn a_codex_variant_billed_to_its_subscription_keeps_its_stored_login_beside_an_environment_key() {
@@ -345,7 +344,6 @@ fn a_codex_variant_billed_to_its_subscription_keeps_its_stored_login_beside_an_e
         .any(|part| part.as_os_str() == "codex-api-keys"));
     assert_eq!(undeclared.command_saw, CODEX_ENVIRONMENT_KEY);
 }
-// llmlint: ignore-end[e2e_not_mocked]
 
 #[cfg(unix)]
 #[test]

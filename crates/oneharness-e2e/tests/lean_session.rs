@@ -1419,7 +1419,6 @@ fn an_api_key_codex_session_can_be_inspected_compacted_and_resumed_in_its_own_ho
     assert_eq!(std::fs::read_dir(&caller).unwrap().count(), 0);
 }
 
-// llmlint: ignore-block[e2e_not_mocked] The real oneharness CLI manages configuration, sessions, inspection and compaction; only the paid external Codex subprocess is doubled, with live-codex proving the pinned CLI separately.
 #[test]
 fn a_subscription_codex_session_is_inspected_compacted_and_resumed_on_its_stored_login() {
     let s = Sessions::new("codex-stored-login-consumers");

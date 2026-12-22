@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::domain::crush_store::{self, RunStore, SessionChoice, StoreMiss};
+use crate::domain::crush_store::{
+    self, RunStore, SentPrompt, SessionChoice, SessionId, StoreMiss, StoredTurn,
+};
 use crate::domain::report::{RunResult, Status};
 use crate::io::runner::{self, Job};
 
@@ -28,6 +30,8 @@ pub(crate) struct CrushStore {
     env_remove: Vec<String>,
     /// The run's store, or why its argv named none oneharness can read.
     store: Result<RunStore, StoreMiss>,
+    /// What the run piped to crush's stdin, part of the prompt crush stores.
+    stdin: Option<String>,
     since_ms: i64,
 }
 
@@ -41,6 +45,7 @@ impl CrushStore {
             env: job.env.clone(),
             env_remove: job.env_remove.clone(),
             store: crush_store::run_store(&job.argv),
+            stdin: job.stdin.clone(),
             since_ms: i64::try_from(since_ms).unwrap_or(i64::MAX),
         })
     }
@@ -75,32 +80,52 @@ impl CrushStore {
         Err(StoreMiss::Unreadable(format!("`crush {shown}`: {why}")))
     }
 
-    /// The reply of this run's turn, as the store holds it.
-    fn stored_reply(&self) -> Result<String, StoreMiss> {
+    /// This run's session and its turn, as the store holds them: the session
+    /// whose last turn began with the prompt this run sent — the session
+    /// `--session` named, or the one created since the run began.
+    fn stored_turn(&self) -> Result<(SessionId, StoredTurn), StoreMiss> {
         let store = self.store.as_ref().map_err(Clone::clone)?;
-        let session = match &store.session {
-            SessionChoice::Named(session) => session.clone(),
-            SessionChoice::Continued => {
-                return Err(StoreMiss::Unidentified(
-                    "`--continue` names no session".to_string(),
-                ))
-            }
-            SessionChoice::Created => crush_store::created_session(
-                &self.read(crush_store::list_argv(&self.bin, store))?,
-                self.since_ms,
-            )?,
+        let sent = SentPrompt::of(store, self.stdin.as_deref());
+        let show = |session: SessionId| -> Result<(SessionId, StoredTurn), StoreMiss> {
+            let shown = self.read(crush_store::show_argv(&self.bin, &session, store))?;
+            Ok((session, crush_store::stored_turn(&shown)?))
         };
-        crush_store::turn_reply(&self.read(crush_store::show_argv(&self.bin, &session, store))?)
+        match &store.session {
+            SessionChoice::Named(session) => {
+                let (session, turn) = show(session.clone())?;
+                if turn.began_with(&sent) {
+                    Ok((session, turn))
+                } else {
+                    Err(StoreMiss::Unidentified(
+                        "the named session's last turn is not the prompt this run sent".to_string(),
+                    ))
+                }
+            }
+            SessionChoice::Continued => Err(StoreMiss::Unidentified(
+                "`--continue` names no session".to_string(),
+            )),
+            SessionChoice::Created => {
+                let created = crush_store::created_sessions(
+                    &self.read(crush_store::list_argv(&self.bin, store))?,
+                    self.since_ms,
+                )?;
+                let turns = created.into_iter().map(show).collect::<Result<_, _>>()?;
+                crush_store::own_turn(turns, &sent)
+            }
+        }
     }
 }
 
 /// Replace a finished crush run's stdout `text` with the store's reply when
 /// stdout carried only its start, and record in `text_source` where the text
-/// came from. Returns whether `text` changed.
+/// came from. The session identified as the run's own is its `session_id` when
+/// crush printed none. Returns whether `text` changed.
 ///
 /// Only an `ok` run whose text is stdout's is read back: a failed run's reply
 /// is not the answer, and a controlled run's text already came from crush's
-/// server. When the store cannot be read, `text` stays stdout's and
+/// server. A run `--schema` re-asked is not read back by its first prompt:
+/// each re-ask is a fresh `crush run` with a prompt of its own. When the store
+/// cannot be read, or the run's session told apart, `text` stays stdout's and
 /// `text_source` says why; a run that printed nothing and whose store is
 /// unreadable keeps its `null` text and source.
 pub(crate) fn recover(result: &mut RunResult, store: &CrushStore) -> bool {
@@ -108,15 +133,28 @@ pub(crate) fn recover(result: &mut RunResult, store: &CrushStore) -> bool {
         return false;
     }
     let printed = result.text.clone().unwrap_or_default();
-    match store.stored_reply() {
-        Ok(stored) => match crush_store::recovered_reply(&printed, &stored) {
-            Some(reply) => {
-                result.text = Some(reply);
-                result.text_source = Some(crush_store::RECOVERED_SOURCE.to_string());
-                true
+    let stored = if result.schema_attempts.is_some_and(|attempts| attempts > 1) {
+        Err(StoreMiss::Unidentified(
+            "a `--schema` re-ask is a fresh `crush run`, sent a prompt other than the run's first"
+                .to_string(),
+        ))
+    } else {
+        store.stored_turn()
+    };
+    match stored {
+        Ok((session, turn)) => {
+            if result.session_id.is_none() {
+                result.session_id = Some(session.as_str().to_string());
             }
-            None => false,
-        },
+            match crush_store::recovered_reply(&printed, turn.reply()) {
+                Some(reply) => {
+                    result.text = Some(reply);
+                    result.text_source = Some(crush_store::RECOVERED_SOURCE.to_string());
+                    true
+                }
+                None => false,
+            }
+        }
         Err(miss) => {
             let source = match &miss {
                 StoreMiss::Unreadable(why) => {

@@ -889,3 +889,313 @@ fn a_run_outside_any_domain_is_unchanged_by_the_new_keys_on_a_domain_it_does_not
         );
     }
 }
+
+/// A recorder in front of the real Codex, written beside the world and
+/// returned: it runs the `codex` on `PATH` with its arguments untouched, and
+/// a `codex app-server` started with `OH_FRAMES` set has every frame
+/// oneharness writes it copied to that file on the way in.
+fn plant_codex_recorder(world: &World) -> PathBuf {
+    let found = Command::new("sh")
+        .args(["-c", "command -v codex"])
+        .output()
+        .unwrap();
+    let codex = String::from_utf8(found.stdout).unwrap().trim().to_string();
+    assert!(!codex.is_empty(), "no codex on PATH");
+    // Quoted for the recorder's shell: an apostrophe in the path closes and
+    // reopens the quoting around an escaped one.
+    let codex = format!("'{}'", codex.replace('\'', r"'\''"));
+    let recorder = world.path("codex-recorder");
+    std::fs::write(
+        &recorder,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = app-server ] && [ -n \"$OH_FRAMES\" ]; then\n  /usr/bin/tee -a \"$OH_FRAMES\" | {codex} \"$@\"\n  exit\nfi\nexec {codex} \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    recorder
+}
+
+/// The configuration at `path` without the run-level `Write` tool grant,
+/// which `read-only` and `plan` refuse (Codex writes through its shell).
+fn without_write_tool(path: &std::path::Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("\"Write\", "), "{text}");
+    text.replacen("\"Write\", ", "", 1)
+}
+
+/// The cleared Codex variant's arguments that reach the scripted model
+/// over plain HTTP: a provider at the same URL, billed by the sealed home's
+/// stored key, that never tries the websocket transport the model refuses
+/// (Codex retries that for about 7 s on every turn before falling back).
+fn http_only_provider(world: &World) -> String {
+    format!(
+        r#""-c", "model_provider=scripted", "-c", 'model_providers.scripted={{name="scripted",base_url="{}/v1",wire_api="responses",requires_openai_auth=true,supports_websockets=false}}'"#,
+        world.model.url
+    )
+}
+
+/// `text` (a configuration) with the cleared Codex variant run through `bin`.
+fn codex_through(text: &str, bin: &std::path::Path) -> String {
+    let variant = "[harness.codex.variant.api]\n";
+    assert!(text.contains(variant), "{text}");
+    text.replacen(variant, &format!("{variant}bin = '{}'\n", bin.display()), 1)
+}
+
+/// Every `turn/start` the frames file `log` holds, each with the method that
+/// opened its thread (`thread/start` or `thread/resume`).
+fn recorded_turns(log: &std::path::Path) -> Vec<(String, Value)> {
+    let frames: Vec<Value> = std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let opened = frames
+        .iter()
+        .filter_map(|frame| frame["method"].as_str())
+        .find(|method| *method == "thread/start" || *method == "thread/resume")
+        .unwrap_or_default()
+        .to_string();
+    frames
+        .iter()
+        .filter(|frame| frame["method"] == "turn/start")
+        .map(|frame| (opened.clone(), frame["params"]["sandboxPolicy"].clone()))
+        .collect()
+}
+
+/// One turn's probes, tagged `tag`: a shell client reading from `server`,
+/// then a write of `written-<tag>.txt` in the turn's working directory.
+fn reach_and_write(server: &Server, tag: &str) -> [String; 2] {
+    [
+        format!("/usr/bin/curl -s -m 5 {}", server.url(tag)),
+        format!("/usr/bin/printf written | /usr/bin/tee written-{tag}.txt"),
+    ]
+}
+
+fn reached(server: &Server, tag: &str) -> bool {
+    server
+        .seen()
+        .iter()
+        .any(|seen| seen.starts_with(&format!("GET /{tag} ")))
+}
+
+#[test]
+#[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
+fn a_sealed_controlled_codex_turn_reaches_what_its_domain_and_mode_grant_on_real_codex() {
+    let world = World::new("snk");
+    let recorder = plant_codex_recorder(&world);
+    for (label, network) in [("open", Some("open")), ("closed", None)] {
+        let path = config(
+            &world,
+            &format!("ctl-{label}.toml"),
+            network,
+            &http_only_provider(&world),
+        );
+        let text = codex_through(&without_write_tool(&path), &recorder);
+        std::fs::write(&path, text).unwrap();
+        for mode in ["default", "auto", "read-only", "plan"] {
+            let server = Server::start();
+            let tag = |turn: &str| format!("{label}-{mode}-{turn}");
+            world.model.script(
+                &[
+                    reach_and_write(&server, &tag("one")),
+                    reach_and_write(&server, &tag("two")),
+                ]
+                .concat(),
+            );
+            let output = world.in_area_of(
+                &path,
+                &format!(
+                    r#"for turn in one two; do OH_FRAMES="$OUT/frames-{label}-{mode}-$turn.log" "$OH" run --config "$CFG" --harness codex:api --control --session ctl --mode {mode} --prompt "controlled turn $turn" --format json --timeout 240 > "$OUT/{label}-{mode}-$turn.json" || exit 1; done
+ls "$_ONEHARNESS_DOMAIN_LIVE/work" > "$OUT/listing-{label}-{mode}"
+printf '%s' "$_ONEHARNESS_DOMAIN_LIVE" > "$OUT/live-{label}-{mode}""#
+                ),
+            );
+            assert!(output.status.success(), "{label} {mode}: {output:?}");
+            let live =
+                std::fs::read_to_string(world.path(&format!("live-{label}-{mode}"))).unwrap();
+            let listing =
+                std::fs::read_to_string(world.path(&format!("listing-{label}-{mode}"))).unwrap();
+            let exchange = exchange(&world);
+            let writes = matches!(mode, "default" | "auto");
+            for (turn, opened) in [("one", "thread/start"), ("two", "thread/resume")] {
+                let what = format!("{label} {mode} {turn}");
+                let report = report(&world, &tag(turn));
+                assert_eq!(report["results"][0]["status"], "ok", "{what}: {report}");
+                let turns = recorded_turns(&world.path(&format!("frames-{}.log", tag(turn))));
+                assert_eq!(turns.len(), 1, "{what}: {turns:?}");
+                let (thread, policy) = &turns[0];
+                assert_eq!(thread, opened, "{what}");
+                let mut want = if writes {
+                    json!({
+                        "type": "workspaceWrite",
+                        "writableRoots": [live],
+                        "excludeSlashTmp": true,
+                        "excludeTmpdirEnvVar": true,
+                    })
+                } else {
+                    json!({"type": "readOnly"})
+                };
+                want["networkAccess"] = json!(network.is_some());
+                assert_eq!(policy, &want, "{what}");
+                assert_eq!(
+                    reached(&server, &tag(turn)),
+                    network.is_some(),
+                    "{what}: {:?}\n{exchange}",
+                    server.seen()
+                );
+                assert_eq!(
+                    listing
+                        .lines()
+                        .any(|name| name == format!("written-{}.txt", tag(turn))),
+                    writes,
+                    "{what}: {listing}\n{exchange}"
+                );
+                assert!(
+                    exchange.contains(&format!("written-{}.txt", tag(turn))) || writes,
+                    "{what}: the write probe never ran:\n{exchange}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
+fn an_unsealed_controlled_codex_turn_keeps_each_modes_sandbox_on_real_codex() {
+    let world = World::new("snv");
+    let recorder = plant_codex_recorder(&world);
+    // The sealed journeys' configuration, run outside any domain on a
+    // dispatch's own app-server (a shared one would not run through `bin`).
+    let unsealed: String = std::fs::read_to_string(world.config())
+        .unwrap()
+        .replacen("domain = \"iso\"\n", "", 1)
+        .lines()
+        .filter(|line| !line.starts_with("allowed_tools = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let path = world.path("unsealed.toml");
+    std::fs::write(
+        &path,
+        codex_through(&unsealed, &recorder)
+            .replacen(
+                "[harness.codex.variant.api]\n",
+                "[harness.codex.variant.api]\napp_server = \"per-dispatch\"\n",
+                1,
+            )
+            .replacen(
+                "args = [\"-c\", 'openai_base_url",
+                &format!(
+                    "args = [{}, \"-c\", 'openai_base_url",
+                    http_only_provider(&world)
+                ),
+                1,
+            ),
+    )
+    .unwrap();
+    let work = world.path("plain-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work = std::fs::canonicalize(&work).unwrap();
+    let home = world.path("plain-home");
+    std::fs::create_dir_all(&home).unwrap();
+    world.model.script(&[]);
+    for (mode, want) in [
+        ("bypass", json!({"type": "dangerFullAccess"})),
+        (
+            "auto",
+            json!({"type": "workspaceWrite", "writableRoots": [work], "networkAccess": false}),
+        ),
+        ("default", json!({"type": "readOnly"})),
+        ("read-only", json!({"type": "readOnly"})),
+        ("plan", json!({"type": "readOnly"})),
+    ] {
+        for (turn, opened) in [("one", "thread/start"), ("two", "thread/resume")] {
+            let frames = world.path(&format!("frames-{mode}-{turn}.log"));
+            let output = world
+                .cli()
+                .env("HOME", &home)
+                .env("OH_FRAMES", &frames)
+                .args(["run", "--config"])
+                .arg(&path)
+                .args(["--harness", "codex:api", "--control", "--permit-prompts"])
+                .args(["--session", &format!("u-{mode}"), "--mode", mode, "--cwd"])
+                .arg(&work)
+                .args(["--prompt", &format!("unsealed turn {turn}")])
+                .args(["--format", "json", "--timeout", "240"])
+                .current_dir(&work)
+                .output()
+                .unwrap();
+            let report: Value =
+                serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+            assert_eq!(
+                report["results"][0]["status"], "ok",
+                "{mode} {turn}: {report}"
+            );
+            let turns = recorded_turns(&frames);
+            assert_eq!(turns.len(), 1, "{mode} {turn}: {turns:?}");
+            assert_eq!(turns[0].0, opened, "{mode} {turn}");
+            assert_eq!(turns[0].1, want, "{mode} {turn}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "drives the real Codex CLI; run by the skill-isolation target"]
+fn a_sealed_read_only_codex_exec_turn_reaches_an_open_domains_network_with_its_disk_read_only() {
+    let world = World::new("snr");
+    for (label, network) in [("open", Some("open")), ("closed", None)] {
+        let path = config(
+            &world,
+            &format!("ro-{label}.toml"),
+            network,
+            &http_only_provider(&world),
+        );
+        std::fs::write(&path, without_write_tool(&path)).unwrap();
+        let server = Server::start();
+        let tag = |turn: &str| format!("ro-{label}-{turn}");
+        world.model.script(
+            &[
+                reach_and_write(&server, &tag("one")),
+                reach_and_write(&server, &tag("two")),
+            ]
+            .concat(),
+        );
+        let output = world.in_area_of(
+            &path,
+            &format!(
+                r#"for turn in one two; do "$OH" run --config "$CFG" --harness codex:api --session ro --mode read-only --prompt "read-only turn $turn" --format json --timeout 240 > "$OUT/ro-{label}-$turn.json" || exit 1; done
+ls "$_ONEHARNESS_DOMAIN_LIVE/work" > "$OUT/listing-ro-{label}""#
+            ),
+        );
+        assert!(output.status.success(), "{label}: {output:?}");
+        let listing = std::fs::read_to_string(world.path(&format!("listing-ro-{label}"))).unwrap();
+        let exchange = exchange(&world);
+        let seen = world.model.seen();
+        assert!(
+            seen.contains("read-only turn one") && seen.contains("read-only turn two"),
+            "{label}: the second turn did not resume the first"
+        );
+        for turn in ["one", "two"] {
+            let what = format!("{label} {turn}");
+            let report = report(&world, &tag(turn));
+            assert_eq!(report["results"][0]["status"], "ok", "{what}: {report}");
+            assert_eq!(
+                reached(&server, &tag(turn)),
+                network.is_some(),
+                "{what}: {:?}\n{exchange}",
+                server.seen()
+            );
+            // The write ran and its sandbox refused it: the refusal names
+            // the file, and no such file is in the live area.
+            let file = format!("written-{}.txt", tag(turn));
+            assert!(
+                exchange.contains(&file),
+                "{what}: the write never ran:\n{exchange}"
+            );
+            assert!(
+                !listing.lines().any(|name| name == file),
+                "{what}: a read-only turn wrote its live area: {listing}"
+            );
+        }
+    }
+}

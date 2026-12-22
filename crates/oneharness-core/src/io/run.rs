@@ -1369,6 +1369,10 @@ fn run_inner(
     // driver leases the pooled server instead of spawning its own.
     let mut control_app_servers: Vec<Option<SharedAppServer>> = Vec::with_capacity(units.len());
     let mut control_hook_trust: Vec<bool> = Vec::with_capacity(units.len());
+    // Per plan entry beside it: the sealed sandbox a controlled Codex
+    // candidate's turns run in, `None` for an unsealed one.
+    let mut control_codex_sandbox: Vec<Option<crate::domain::sandbox::CodexSealedSandbox>> =
+        Vec::with_capacity(units.len());
     // Temp files backing off-argv system prompts, cleaned up on drop (covers every
     // return path below). Never populated under --print-command (nothing spawns).
     let mut temp_files = TempPromptFiles(Vec::new(), sealed.map(|sealed| sealed.live.tmp()));
@@ -1663,6 +1667,7 @@ fn run_inner(
         // the same trust on its thread instead (`Dialogue::trusting_hooks`).
         let app_server_turn = unit_control == Some(control::ControlShape::CodexAppServer);
         let mut unit_hook_trust = false;
+        let mut unit_codex_sandbox = None;
         if app_server_turn {
             let before = mock_args.len();
             mock_args.retain(|arg| arg != HOOK_TRUST_FLAG);
@@ -1838,17 +1843,21 @@ fn run_inner(
         // area its one writable root, and its guard holds every shell command
         // to the executables the run grants; both live in its own home.
         if let (Some(sealed), Some(home)) = (sealed, &sealed_codex_home) {
-            if !harness_plan.delivery.is_control_stream() {
-                harness_plan
-                    .extra
-                    .extend(crate::domain::sandbox::codex_args(
-                        mode,
-                        if harness_plan.resume.is_some() {
-                            crate::domain::sandbox::CodexTurn::Resumed
-                        } else {
-                            crate::domain::sandbox::CodexTurn::Fresh
-                        },
-                    ));
+            let sandbox = crate::domain::sandbox::CodexSealedSandbox::new(
+                control::AbsolutePath::new(sealed.live.path()).map_err(|_| sealed_error())?,
+                sealed.domain.declaration().network_access(),
+            );
+            if harness_plan.delivery.is_control_stream() {
+                unit_codex_sandbox = Some(sandbox);
+            } else {
+                harness_plan.extra.extend(sandbox.exec_args(
+                    mode,
+                    if harness_plan.resume.is_some() {
+                        crate::domain::sandbox::CodexTurn::Resumed
+                    } else {
+                        crate::domain::sandbox::CodexTurn::Fresh
+                    },
+                ));
             }
             if !args.print_command && billing_env.as_ref().is_some_and(Result::is_ok) {
                 let rules = match &unit_grant {
@@ -2312,6 +2321,7 @@ fn run_inner(
         control_prompts.push(unit_control_prompt);
         control_app_servers.push(unit_app_server);
         control_hook_trust.push(unit_hook_trust);
+        control_codex_sandbox.push(unit_codex_sandbox);
         #[cfg(unix)]
         unit_overlays.push(unit_overlay);
         unit_overlay_env.push(overlay_env);
@@ -2383,6 +2393,7 @@ fn run_inner(
             prompts: &control_prompts,
             app_servers: &control_app_servers,
             hook_trust: &control_hook_trust,
+            codex_sandboxes: &control_codex_sandbox,
             cwd: control_cwd(args)?,
             mode,
             // The same token the argv path puts on the anchor's `--resume`, on
@@ -4017,6 +4028,9 @@ struct ControlledRun<'a> {
     /// One entry per plan entry: whether that candidate's Codex thread runs
     /// the hooks its app-server loaded without their persisted trust.
     hook_trust: &'a [bool],
+    /// One entry per plan entry: the sealed sandbox that candidate's Codex
+    /// turns run in, `None` for an unsealed one.
+    codex_sandboxes: &'a [Option<crate::domain::sandbox::CodexSealedSandbox>],
     cwd: control::AbsolutePath,
     mode: PermissionMode,
     /// The stored conversation this run continues, and the identity that minted
@@ -4120,7 +4134,13 @@ impl ControlledRun<'_> {
             } else {
                 dialogue
             }
-        });
+        })
+        .map(
+            |dialogue| match self.codex_sandboxes.get(index).cloned().flatten() {
+                Some(sandbox) => dialogue.in_codex_sandbox(sandbox),
+                None => dialogue,
+            },
+        );
         // One arm per mechanism family, chosen from the shape right here: a
         // conversation binds as itself and carries its own protocol, so nothing
         // downstream is handed a shape that could contradict it.

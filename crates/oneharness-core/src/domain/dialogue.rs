@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 
 use crate::domain::control::{AbsolutePath, ControlShape, RedirectInput};
 use crate::domain::mode::{ApprovalPosture, PermissionMode};
+use crate::domain::sandbox::CodexSealedSandbox;
 use crate::domain::signals::Usage;
 
 /// What a run needs to open a turn over one of these protocols. The command
@@ -274,6 +275,9 @@ pub struct Dialogue {
     /// Whether the thread runs the hooks its server loaded without their
     /// persisted trust ([`Self::trusting_hooks`]).
     trusts_hooks: bool,
+    /// The sealed sandbox a Codex turn runs in ([`Self::in_codex_sandbox`]),
+    /// or `None` for an unsealed one.
+    codex_sandbox: Option<CodexSealedSandbox>,
 }
 
 /// Where the server's answer to a redirected turn's request is.
@@ -316,6 +320,7 @@ impl Dialogue {
             pending_redirect: None,
             redirect_answer: RedirectAnswer::None,
             trusts_hooks: false,
+            codex_sandbox: None,
         })
     }
 
@@ -331,6 +336,19 @@ impl Dialogue {
     #[must_use]
     pub fn trusting_hooks(mut self) -> Self {
         self.trusts_hooks = self.shape == ControlShape::CodexAppServer;
+        self
+    }
+
+    /// Have every Codex turn this dialogue opens run in `sandbox`, a sealed
+    /// turn's: its `turn/start` carries [`CodexSealedSandbox::turn_policy`]
+    /// for the run's mode in place of the mode's own policy, on a fresh
+    /// thread and a resumed one alike. A shape other than Codex's names no
+    /// sandbox on the wire and is unchanged.
+    #[must_use]
+    pub fn in_codex_sandbox(mut self, sandbox: CodexSealedSandbox) -> Self {
+        if self.shape == ControlShape::CodexAppServer {
+            self.codex_sandbox = Some(sandbox);
+        }
         self
     }
 
@@ -1002,7 +1020,13 @@ impl Dialogue {
     ///
     /// `auto` is the mode that genuinely wants the narrow grant — it promises to
     /// act on its own within the workspace, not to hand over the machine.
+    ///
+    /// A sealed turn's policy is its sandbox's instead
+    /// ([`Self::in_codex_sandbox`]).
     pub(crate) fn codex_sandbox_policy(&self) -> Value {
+        if let Some(sandbox) = &self.codex_sandbox {
+            return sandbox.turn_policy(self.config.mode);
+        }
         match self.config.mode {
             PermissionMode::Bypass => json!({"type": "dangerFullAccess"}),
             PermissionMode::Auto => json!({
@@ -1934,6 +1958,100 @@ mod tests {
                 "{mode:?} promises no mutation"
             );
         }
+    }
+
+    /// The `sandboxPolicy` a sealed controlled turn is handed on `turn/start`,
+    /// driven through the frames a real app-server answers with, first and
+    /// resumed, must say what the sealed home's `config.toml` says about the
+    /// writable root, the excluded temporary directories and the network: the
+    /// two are the one sandbox on its two delivery paths.
+    #[test]
+    fn a_sealed_turns_policy_and_its_homes_settings_are_one_sandbox() {
+        use crate::domain::config::DomainNetwork;
+        let live = absolute_for_test("/r/live/0123456789abcdef");
+        for network in [DomainNetwork::None, DomainNetwork::Open] {
+            let mut home = toml::Table::new();
+            crate::domain::sandbox::apply_codex_config_for(
+                &mut home,
+                &live.as_path().to_string_lossy(),
+                network,
+            );
+            let write = home["sandbox_workspace_write"].as_table().unwrap();
+            let roots: Vec<&str> = write["writable_roots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .collect();
+            for mode in [
+                PermissionMode::Default,
+                PermissionMode::Auto,
+                PermissionMode::ReadOnly,
+                PermissionMode::Plan,
+            ] {
+                for resume in [None, Some("th-stored")] {
+                    let mut d = Dialogue::new(
+                        ControlShape::CodexAppServer,
+                        DialogueConfig {
+                            mode,
+                            posture: ApprovalPosture::of(mode),
+                            resume: resume.and_then(|thread| {
+                                DialogueResume::new(
+                                    ControlShape::CodexAppServer,
+                                    thread.to_string(),
+                                )
+                            }),
+                            ..config()
+                        },
+                    )
+                    .unwrap()
+                    .in_codex_sandbox(CodexSealedSandbox::new(live.clone(), network));
+                    d.open();
+                    d.on_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+                    let step =
+                        d.on_line(r#"{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"th-1"}}}"#);
+                    let turn = parse(&step.frames()[0]);
+                    assert_eq!(turn["method"], "turn/start");
+                    let policy = &turn["params"]["sandboxPolicy"];
+                    let label = format!("{network:?} {mode:?} resumed={}", resume.is_some());
+                    assert_eq!(
+                        policy["networkAccess"].as_bool(),
+                        write["network_access"].as_bool(),
+                        "{label}: {policy}"
+                    );
+                    if matches!(mode, PermissionMode::Default | PermissionMode::Auto) {
+                        assert_eq!(policy["type"], "workspaceWrite", "{label}");
+                        assert_eq!(policy["writableRoots"], json!(roots), "{label}");
+                        assert_eq!(
+                            policy["excludeSlashTmp"].as_bool(),
+                            write["exclude_slash_tmp"].as_bool(),
+                            "{label}"
+                        );
+                        assert_eq!(
+                            policy["excludeTmpdirEnvVar"].as_bool(),
+                            write["exclude_tmpdir_env_var"].as_bool(),
+                            "{label}"
+                        );
+                    } else {
+                        assert_eq!(policy["type"], "readOnly", "{label}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// An unsealed turn keeps its mode's own policy, and a sandbox handed to
+    /// a shape that names none on the wire changes nothing.
+    #[test]
+    fn only_a_sealed_codex_turn_is_handed_the_sealed_policy() {
+        use crate::domain::config::DomainNetwork;
+        let sandbox = CodexSealedSandbox::new(absolute_for_test("/r/live/a"), DomainNetwork::Open);
+        let unsealed = Dialogue::new(ControlShape::CodexAppServer, config()).unwrap();
+        assert_eq!(unsealed.codex_sandbox_policy()["type"], "dangerFullAccess");
+        let acp = Dialogue::new(ControlShape::AcpCancel, config())
+            .unwrap()
+            .in_codex_sandbox(sandbox);
+        assert!(acp.codex_sandbox.is_none());
     }
 
     #[test]

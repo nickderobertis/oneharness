@@ -2188,15 +2188,24 @@ fn sets_codex_sandbox_mode(extra: &[String]) -> bool {
 /// resumed turn under a sandbox mode, the mode's override is stated again
 /// after them, and the mode governs a resumed turn exactly as it does a fresh
 /// one. Under `default` no mode sandbox exists and the caller's governs both.
+///
+/// A sealed read-only turn of an open domain is the one fresh turn spelled
+/// like a resumed one: its permission profile yields to `--sandbox`, so the
+/// flag becomes `-c sandbox_mode=` there, and is stated again after a
+/// caller's own override for the same reason.
 pub(crate) fn argv_with_caller_args(
     spec: &HarnessSpec,
     c: &BuildCtx,
     extra: &[String],
 ) -> Vec<String> {
     let mut argv = (spec.build_argv)(c);
+    let respelled = spec.id == "codex" && selects_sealed_read_only_profile(extra);
+    if respelled {
+        respell_codex_sandbox_flag(&mut argv);
+    }
     argv.extend(extra.iter().cloned());
     if spec.id == "codex"
-        && c.resume.is_some()
+        && (c.resume.is_some() || respelled)
         && !c.delivery.is_control_stream()
         && sets_codex_sandbox_mode(extra)
     {
@@ -2205,6 +2214,28 @@ pub(crate) fn argv_with_caller_args(
         }
     }
     argv
+}
+
+/// Whether `extra` selects the permission profile a sealed read-only turn of
+/// an open domain runs under ([`crate::domain::sandbox::CodexSealedSandbox::exec_args`]),
+/// spelled exactly as oneharness spells it: a sealed role's own arguments
+/// may name no permission profile at all (`sandbox::escape`).
+fn selects_sealed_read_only_profile(extra: &[String]) -> bool {
+    let selection = crate::domain::sandbox::codex_profile_selection();
+    extra
+        .windows(2)
+        .any(|pair| pair[0] == "-c" && pair[1] == selection)
+}
+
+/// `--sandbox S` in a built Codex argv respelled `-c sandbox_mode=S`: the flag
+/// beats a selected permission profile (codex 0.177.4 and 0.179.0, measured),
+/// the config spelling yields to it, and both name the same sandbox otherwise.
+fn respell_codex_sandbox_flag(argv: &mut Vec<String>) {
+    if let Some(at) = argv.iter().position(|arg| arg == "--sandbox") {
+        if let Some(sandbox) = argv.get(at + 1).cloned() {
+            argv.splice(at..at + 2, codex_sandbox_override(&sandbox));
+        }
+    }
 }
 
 /// `opencode run [--dangerously-skip-permissions] --format json [-m M]
@@ -3691,6 +3722,74 @@ mod tests {
         assert!(!argv.iter().any(|t| t == "--fork"), "{argv:?}");
     }
 
+    /// The documented table of a sealed Codex turn's sandbox is the one the
+    /// code hands it: each `codex exec` cell is the sandbox and permission
+    /// tokens of the argv a sealed turn is built with, and each controlled
+    /// cell the `sandboxPolicy` its `turn/start` carries.
+    #[test]
+    fn the_documented_sealed_codex_sandbox_table_is_the_one_built() {
+        use crate::domain::config::DomainNetwork;
+        use crate::domain::sandbox::{CodexSealedSandbox, CodexTurn};
+        let spec = by_id("codex").unwrap();
+        let live = crate::domain::control::absolute_for_test("/live");
+        let live_json = serde_json::to_string(&live.as_path().to_string_lossy()).unwrap();
+        let mut table = String::from(
+            "| Mode | Network | `codex exec` | `codex exec resume` | Controlled `sandboxPolicy` |\n\
+             | --- | --- | --- | --- | --- |\n",
+        );
+        for mode in [
+            PermissionMode::Default,
+            PermissionMode::Auto,
+            PermissionMode::ReadOnly,
+            PermissionMode::Plan,
+        ] {
+            for network in [DomainNetwork::None, DomainNetwork::Open] {
+                let sandbox = CodexSealedSandbox::new(live.clone(), network);
+                let exec = |resume: Option<&'static str>, turn: CodexTurn| {
+                    let ctx = BuildCtx {
+                        mode,
+                        resume,
+                        ..base_ctx(spec)
+                    };
+                    let argv = argv_with_caller_args(spec, &ctx, &sandbox.exec_args(mode, turn));
+                    let tokens: Vec<String> = argv
+                        .windows(2)
+                        .filter(|pair| {
+                            matches!(pair[0].as_str(), "-s" | "--sandbox")
+                                || (pair[0] == "-c"
+                                    && ["sandbox_mode=", "default_permissions=", "permissions."]
+                                        .iter()
+                                        .any(|key| pair[1].starts_with(key)))
+                        })
+                        .map(|pair| format!("{} {}", pair[0], pair[1]))
+                        .collect();
+                    format!("`{}`", tokens.join(" "))
+                };
+                let policy = serde_json::to_string(&sandbox.turn_policy(mode))
+                    .unwrap()
+                    .replace(&live_json, "\"<live>\"");
+                table.push_str(&format!(
+                    "| `{}` | {} | {} | {} | `{policy}` |\n",
+                    mode.as_str(),
+                    if network == DomainNetwork::Open {
+                        "open"
+                    } else {
+                        "closed"
+                    },
+                    exec(None, CodexTurn::Fresh),
+                    exec(Some("0199-thread"), CodexTurn::Resumed),
+                ));
+            }
+        }
+        // A Windows checkout may carry CRLF line endings.
+        let docs =
+            include_str!("../../../../docs/confidentiality-domains.md").replace("\r\n", "\n");
+        assert!(
+            docs.contains(&table),
+            "docs/confidentiality-domains.md wants:\n{table}"
+        );
+    }
+
     fn codex_argv(mode: PermissionMode, resume: Option<&'static str>) -> Vec<String> {
         let spec = by_id("codex").unwrap();
         (spec.build_argv)(&BuildCtx {
@@ -4005,6 +4104,59 @@ mod tests {
                 "{}",
                 other.id
             );
+        }
+    }
+
+    #[test]
+    fn a_sealed_open_read_only_codex_turn_never_spells_its_sandbox_as_the_flag() {
+        // The `--sandbox` flag beats the permission profile that gives a
+        // sealed read-only turn its network, so on that path the sandbox is
+        // the `-c sandbox_mode=` spelling, fresh and resumed, stated again
+        // after a caller's own override.
+        use crate::domain::config::DomainNetwork;
+        use crate::domain::sandbox::{CodexSealedSandbox, CodexTurn};
+        let spec = by_id("codex").unwrap();
+        let live = crate::domain::control::absolute_for_test("/r/live/a");
+        let open = CodexSealedSandbox::new(live.clone(), DomainNetwork::Open);
+        let closed = CodexSealedSandbox::new(live, DomainNetwork::None);
+        let caller = vec!["-c".to_string(), "sandbox_mode=workspace-write".to_string()];
+        for mode in [PermissionMode::ReadOnly, PermissionMode::Plan] {
+            for (resume, turn) in [
+                (None, CodexTurn::Fresh),
+                (Some("0199-thread"), CodexTurn::Resumed),
+            ] {
+                let ctx = BuildCtx {
+                    mode,
+                    resume,
+                    ..base_ctx(spec)
+                };
+                let sealed = open.exec_args(mode, turn);
+                for extra in [sealed.clone(), [caller.clone(), sealed.clone()].concat()] {
+                    let argv = argv_with_caller_args(spec, &ctx, &extra);
+                    assert!(
+                        !argv.iter().any(|t| t == "--sandbox" || t == "-s"),
+                        "{argv:?}"
+                    );
+                    let modes: Vec<&String> = argv
+                        .windows(2)
+                        .filter(|w| w[0] == "-c" && w[1].starts_with("sandbox_mode="))
+                        .map(|w| &w[1])
+                        .collect();
+                    assert_eq!(
+                        modes.last().map(|m| m.as_str()),
+                        Some("sandbox_mode=read-only")
+                    );
+                    assert!(
+                        argv.iter()
+                            .any(|t| t == "default_permissions=\"oneharness_sealed_read_only\""),
+                        "{argv:?}"
+                    );
+                }
+                // A closed domain's read-only turn adds nothing: its flag stays.
+                assert!(closed.exec_args(mode, turn).is_empty());
+                let argv = argv_with_caller_args(spec, &ctx, &closed.exec_args(mode, turn));
+                assert_eq!(argv, codex_argv(mode, resume));
+            }
         }
     }
 

@@ -305,11 +305,32 @@ spawned, `<bin> --version` is read: a release older than 2.1.314 (no
 `blockWritesOutsideWorkingDirectories`), or output naming no release at all,
 ends the turn `sandbox` unspawned.
 
-**Codex** gets sandbox mode `workspace-write` through the existing
-fresh/resumed handling — `-s workspace-write` on a fresh `codex exec`, `-c
-sandbox_mode=workspace-write` on `codex exec resume`, which rejects
-`--sandbox` (under `read-only`/`plan` the read-only sandbox stays) — and its
-sealed home's `config.toml` gains, merged key by key:
+**Codex** runs in one sealed sandbox, declared once
+(`sandbox::CodexSealedSandbox`): the live area is its one writable root,
+neither `/tmp` nor `$TMPDIR` is writable, and its commands reach a host
+exactly when the domain opens its network (see *Network*). Each delivery
+path reads it off that one declaration, on a first turn, a resumed one and a
+retry alike:
+
+| Mode | Network | `codex exec` | `codex exec resume` | Controlled `sandboxPolicy` |
+| --- | --- | --- | --- | --- |
+| `default` | closed | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `default` | open | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `auto` | closed | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `auto` | open | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `read-only` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
+| `read-only` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
+| `plan` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
+| `plan` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
+
+`bypass` is refused before spawn on both paths. The table is the code's own
+rendering: the core test
+`the_documented_sealed_codex_sandbox_table_is_the_one_built` builds each cell
+from the sealed turn's argv and `turn/start` policy and fails when this text
+differs (`<live>` is the live area).
+
+A `workspace-write` turn's root, exclusions and network come from the sealed
+home's `config.toml`, which gains, merged key by key:
 
 ```toml
 sandbox_mode = "workspace-write"
@@ -325,6 +346,19 @@ exclude_tmpdir_env_var = true
 [features]
 hooks = true
 ```
+
+A read-only `codex exec` turn of an open domain (a judge's, say) keeps its
+disk read-only and reaches the network through Codex's own `:read-only`
+permission profile with its network enabled (the `default_permissions` and
+`permissions.*` overrides in the table's open read-only rows).
+Its sandbox is spelled `-c sandbox_mode=read-only` on a fresh turn too,
+because the `--sandbox` flag beats a selected permission profile while the
+config spelling yields to it (codex-cli 0.177.4 and 0.179.0, measured; Codex
+has no other read-only sandbox with a network). A controlled turn needs none
+of this: the app-server's `readOnly` policy takes `networkAccess` itself. An
+unsealed controlled turn keeps each mode's own policy (`dangerFullAccess`
+under `bypass`, `workspaceWrite` on its working directory with no network
+under `auto`, `readOnly` otherwise).
 
 MCP is off through the `Setting::LoadMcp` lean mechanism, which disables each
 server the home and the working directory's project configuration declare (an
@@ -343,7 +377,9 @@ escapes the sandbox — `--dangerously-bypass-approvals-and-sandbox`, `-s` /
 Codex `-c` override of the tables the containment is made of
 (`sandbox_mode` other than `workspace-write` or `read-only`,
 `sandbox_workspace_write`, `approval_policy`, `features`, `hooks`,
-`mcp_servers`, `tools`, `profile`, `profiles`), a Codex `--enable` or
+`mcp_servers`, `tools`, `profile`, `profiles`, and `default_permissions` and
+`permissions`, since a selected permission profile replaces the sandbox
+outright), a Codex `--enable` or
 `--disable` feature switch, a directory the harness would treat as its own
 to write (`--add-dir`, Codex's `-C` / `--cd`), a non-empty
 `excludedCommands`, `--dangerously-skip-permissions`, `--permission-mode
@@ -445,10 +481,14 @@ requests to any host, on a first turn and on a resumed one. No host is named
 in any configuration. It is the simplest setting each harness's sandbox has:
 
 - **Codex:** `[sandbox_workspace_write] network_access = true` in the sealed
-  home's `config.toml`. Everything else above is unchanged: `workspace-write`
-  writable only inside the live area, `web_search = "disabled"`, no MCP
-  server, and the sealed home's `config.toml` and `hooks.json` read-only to
-  the agent under `<live>/.codex/`. Its commands reach servers on this
+  home's `config.toml`, `networkAccess: true` on a controlled turn's
+  `turn/start` policy under every mode, and under `read-only`/`plan` on
+  `codex exec` the permission profile above. No proxy is involved: Codex's
+  own sandbox lets its commands reach the host directly. Everything else
+  above is unchanged: `workspace-write` writable only inside the live area
+  (a read-only turn's disk stays read-only), `web_search = "disabled"`, no
+  MCP server, and the sealed home's `config.toml` and `hooks.json` read-only
+  to the agent under `<live>/.codex/`. Its commands reach servers on this
   machine too.
 - **Claude Code:** its own sandbox proxy refuses every host its settings do
   not list, and the list takes no wildcard. So for each run with a sealed

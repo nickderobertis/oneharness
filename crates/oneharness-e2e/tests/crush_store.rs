@@ -92,7 +92,6 @@ fn oh_command(dir: &ScratchDir, args: &[&str], envs: &[(&str, &str)]) -> (Comman
     (cmd, profiles)
 }
 
-/// The JSON report a finished `oneharness run` printed.
 fn report_of(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
         panic!(
@@ -639,7 +638,6 @@ fn a_concurrent_session_sent_the_same_prompt_leaves_the_runs_session_unidentifie
     assert!(!output_mentions(&output, "from-another-session"));
 }
 
-/// Whether the run's whole report or its stderr carries `needle`.
 fn output_mentions(output: &Output, needle: &str) -> bool {
     String::from_utf8_lossy(&output.stdout).contains(needle) || stderr(output).contains(needle)
 }

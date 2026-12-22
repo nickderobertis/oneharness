@@ -500,10 +500,12 @@ fn run_crush_beside(
     let log = dir.join("first-run.log");
     let (gate_s, log_s) = (gate.display().to_string(), log.display().to_string());
     let mut first_envs = envs.to_vec();
+    // llmlint: ignore-block[e2e_not_mocked] Two real `oneharness run`s overlap here; the gate only holds the first run's stand-in crush (the same mock `crush_bin` names, at the `--bin` seam) open after it has stored its turn, so the second run's session is made while the first is in flight. Without it the overlap is a race the test could lose either way; the real crush cannot be paused on demand, and `just live-crush` holds the real harness to the same path.
     first_envs.extend([
         ("MOCK_OUTPUT_GATE", gate_s.as_str()),
         ("MOCK_LOG_FILE", log_s.as_str()),
     ]);
+    // llmlint: ignore-end[e2e_not_mocked]
     let (mut cmd, _profiles) = oh_command(dir, &["run", "--prompt", "say the marker"], &first_envs);
     let first = cmd
         .stdout(Stdio::piped())

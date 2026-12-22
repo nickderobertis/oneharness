@@ -856,6 +856,214 @@ fn a_resumed_sealed_codex_turn_states_its_sandbox_as_a_config_override() {
     assert_codex_sealed_home(record);
 }
 
+/// The `sandboxPolicy` every `turn/start` in the frames `log` (a mock
+/// app-server's) carried, and the `thread/*` method that opened its thread.
+fn turn_policies(log: &Path) -> Vec<(String, Value)> {
+    let frames: Vec<Value> = std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let opened = frames
+        .iter()
+        .find_map(|frame| {
+            frame["method"]
+                .as_str()
+                .filter(|method| *method == "thread/start" || *method == "thread/resume")
+        })
+        .unwrap_or_default()
+        .to_string();
+    frames
+        .iter()
+        .filter(|frame| frame["method"] == "turn/start")
+        .map(|frame| (opened.clone(), frame["params"]["sandboxPolicy"].clone()))
+        .collect()
+}
+
+/// The configuration at `path` without its run-level `allowed_tools` grant.
+fn ungranted(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("allowed_tools = "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// A controlled Codex turn under `mode`, fresh and then resumed on the same
+/// `--session`, and the `sandboxPolicy` each one's `turn/start` carried. `run`
+/// runs the turns in order, each with its `oneharness run` arguments and the
+/// log its mock app-server records frames to, and answers each one's report.
+fn controlled_turns(
+    world: &World,
+    mode: &str,
+    run: impl Fn(&[(Vec<String>, PathBuf)]) -> Vec<Value>,
+) -> [Value; 2] {
+    let session = format!("ctl-{mode}");
+    let turns: Vec<(Vec<String>, PathBuf)> = ["first", "resumed"]
+        .iter()
+        .map(|turn| {
+            (
+                ["--control", "--session", &session, "--mode", mode]
+                    .map(str::to_string)
+                    .to_vec(),
+                world.path(&format!("frames-{mode}-{turn}.log")),
+            )
+        })
+        .collect();
+    let reports = run(&turns);
+    let mut policies = Vec::new();
+    for ((turn, want), ((_, log), report)) in
+        [("first", "thread/start"), ("resumed", "thread/resume")]
+            .iter()
+            .zip(turns.iter().zip(&reports))
+    {
+        assert_eq!(
+            report["results"][0]["status"], "ok",
+            "{mode} {turn}: {report}"
+        );
+        let seen = turn_policies(log);
+        assert_eq!(seen.len(), 1, "{mode} {turn}: {seen:?}");
+        let (opened, policy) = seen.into_iter().next().unwrap();
+        assert_eq!(&opened, want, "{mode} {turn}");
+        policies.push(policy);
+    }
+    assert_eq!(policies.len(), 2, "{mode}: {reports:?}");
+    [policies.remove(0), policies.remove(0)]
+}
+
+/// Both of `turns` run by `oneharness run` in one sealed live area, from a
+/// shell inside it, each report read back.
+#[cfg(unix)]
+fn sealed_controlled(world: &World, turns: &[(Vec<String>, PathBuf)]) -> Vec<Value> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let mut script = Vec::new();
+    for (index, (extra, log)) in turns.iter().enumerate() {
+        let report = world.path(&format!("controlled-{index}.json"));
+        let _ = std::fs::remove_file(&report);
+        let args: Vec<String> = extra.iter().map(|arg| quote(arg)).collect();
+        script.push(format!(
+            "MOCK_CODEX_APP_SERVER_LOG={log} {oh} run --config {config} --harness codex:api-key --prompt synthetic-prompt --timeout 60 --format json {args} > {report}",
+            log = quote(&log.to_string_lossy()),
+            oh = quote(&binary("oneharness").to_string_lossy()),
+            config = quote(&world.config().to_string_lossy()),
+            args = args.join(" "),
+            report = quote(&report.to_string_lossy()),
+        ));
+    }
+    // llmlint: ignore-block[e2e_not_mocked] Only Codex is doubled, through the variant's `bin`, since the paid CLI cannot run in the deterministic gate; the mock app-server records the frames the built `oneharness` sends it. The skill-isolation journey `a_sealed_controlled_codex_turn_reaches_what_its_domain_and_mode_grant_on_real_codex` asserts the same frames against the real `codex app-server`.
+    let output = world.in_area(
+        &["/bin/sh", "-c", &script.join(" && ")],
+        &[("MOCK_CODEX_COMPLETE_TURN", "1")],
+    );
+    // llmlint: ignore-end[e2e_not_mocked]
+    assert!(output.status.success(), "{output:?}");
+    (0..turns.len())
+        .map(|index| {
+            let text = std::fs::read_to_string(world.path(&format!("controlled-{index}.json")))
+                .unwrap_or_default();
+            serde_json::from_str(&text).unwrap_or_else(|_| panic!("no report {index}: {output:?}"))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sealed_controlled_codex_turn_is_handed_its_domains_sandbox_on_first_and_resumed_turns() {
+    for (label, open) in [("closed", false), ("open", true)] {
+        let world = World::new(&format!("ctl-{label}"));
+        // The run-level grant names a tool, which `read-only` refuses.
+        let mut text = ungranted(&world.config());
+        if open {
+            text = text.replacen(
+                "billing = \"api-key\"\nskills",
+                "billing = \"api-key\"\nnetwork = \"open\"\nskills",
+                1,
+            );
+        }
+        std::fs::write(world.config(), text).unwrap();
+        world.initialize();
+        let network = open;
+        let live = world.root().canonicalize().unwrap().join("live");
+        for mode in ["default", "auto", "read-only", "plan"] {
+            let policies = controlled_turns(&world, mode, |turns| sealed_controlled(&world, turns));
+            for policy in policies {
+                if matches!(mode, "default" | "auto") {
+                    assert_eq!(policy["type"], "workspaceWrite", "{label} {mode}: {policy}");
+                    let roots = policy["writableRoots"].as_array().unwrap();
+                    assert_eq!(roots.len(), 1, "{label} {mode}: {policy}");
+                    // The live area itself: `<root>/live/<16 hex>`.
+                    let root = Path::new(roots[0].as_str().unwrap());
+                    assert_eq!(
+                        root.parent(),
+                        Some(live.as_path()),
+                        "{label} {mode}: {policy}"
+                    );
+                    assert_eq!(
+                        root.file_name().unwrap().len(),
+                        16,
+                        "{label} {mode}: {policy}"
+                    );
+                    assert_eq!(policy["excludeSlashTmp"], true, "{label} {mode}: {policy}");
+                    assert_eq!(
+                        policy["excludeTmpdirEnvVar"], true,
+                        "{label} {mode}: {policy}"
+                    );
+                } else {
+                    assert_eq!(policy["type"], "readOnly", "{label} {mode}: {policy}");
+                }
+                assert_eq!(policy["networkAccess"], network, "{label} {mode}: {policy}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unsealed_controlled_codex_turn_keeps_each_modes_own_sandbox() {
+    let world = World::new("ctl-unsealed");
+    let unsealed = world.path("unsealed.toml");
+    world.write_config(&unsealed, "app_server = \"per-dispatch\"");
+    let text = ungranted(&unsealed).replace("domain = \"phi\"\n", "");
+    std::fs::write(&unsealed, text).unwrap();
+    let work = world.path("outside").canonicalize().unwrap();
+    for (mode, want) in [
+        ("bypass", json!({"type": "dangerFullAccess"})),
+        (
+            "auto",
+            json!({"type": "workspaceWrite", "writableRoots": [work], "networkAccess": false}),
+        ),
+        ("default", json!({"type": "readOnly"})),
+        ("read-only", json!({"type": "readOnly"})),
+        ("plan", json!({"type": "readOnly"})),
+    ] {
+        let policies = controlled_turns(&world, mode, |turns| {
+            turns
+                .iter()
+                .map(|(extra, log)| {
+                    // llmlint: ignore-block[e2e_not_mocked] Only Codex is doubled, through the variant's `bin`; the mock app-server records the frames the built `oneharness` sends it.
+                    let output = world
+                        .cli()
+                        .args(["run", "--config"])
+                        .arg(&unsealed)
+                        .args(["--prompt", "p", "--timeout", "60", "--format", "json"])
+                        .args(["--harness", "codex:api-key", "--permit-prompts"])
+                        .args(extra)
+                        .env("MOCK_CODEX_APP_SERVER_LOG", log)
+                        .env("MOCK_CODEX_COMPLETE_TURN", "1")
+                        .output()
+                        .unwrap();
+                    // llmlint: ignore-end[e2e_not_mocked]
+                    assert!(output.status.success(), "{mode}: {output:?}");
+                    report(&output)
+                })
+                .collect()
+        });
+        for policy in policies {
+            assert_eq!(policy, want, "{mode}");
+        }
+    }
+}
+
 #[test]
 fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns() {
     let world = World::new("refusals");
@@ -1975,6 +2183,95 @@ fn a_sealed_codex_turn_under_another_mode_keeps_that_modes_narrower_or_equal_san
         assert_eq!(after(argv, "--sandbox"), [sandbox], "{mode}: {argv:?}");
         assert!(!argv.iter().any(|arg| arg == "-s"), "{mode}: {argv:?}");
         assert_codex_sealed_home(&records[0]);
+    }
+}
+
+/// A sealed read-only `codex exec` turn's sandbox arguments, first and
+/// resumed: in an open domain the permission profile that opens its network
+/// with the disk read-only, its sandbox spelled `-c sandbox_mode=read-only`
+/// (the `--sandbox` flag would beat the profile); in a closed one the
+/// read-only flag alone, as before.
+#[cfg(unix)]
+#[test]
+fn a_sealed_read_only_exec_turn_opens_its_network_only_in_an_open_domain() {
+    let profile = [
+        "default_permissions=\"oneharness_sealed_read_only\"",
+        "permissions.oneharness_sealed_read_only.extends=\":read-only\"",
+        "permissions.oneharness_sealed_read_only.network.enabled=true",
+    ];
+    for (label, world) in [
+        ("closed", {
+            let world = World::new("ro-closed");
+            std::fs::write(world.config(), ungranted(&world.config())).unwrap();
+            world.initialize();
+            world
+        }),
+        ("open", {
+            let world = World::new("ro-open");
+            let text = ungranted(&world.config()).replacen(
+                "billing = \"api-key\"\nskills",
+                "billing = \"api-key\"\nnetwork = \"open\"\nskills",
+                1,
+            );
+            std::fs::write(world.config(), text).unwrap();
+            world.initialize();
+            world
+        }),
+    ] {
+        for resume in [None, Some("0198f0d0-7b31-7000-8000-00000000c0de")] {
+            let _ = std::fs::remove_file(world.record());
+            let mut extra = vec!["--mode", "read-only"];
+            extra.extend(resume.iter().flat_map(|thread| ["--resume", *thread]));
+            let output =
+                world.sealed_run(&["codex:api-key"], &extra, &[("MOCK_STDOUT", CODEX_TURN)]);
+            assert!(output.status.success(), "{label} {resume:?}: {output:?}");
+            let records = world.records();
+            let argv: Vec<&str> = records[0]["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let settings: Vec<&str> = argv
+                .windows(2)
+                .filter(|pair| pair[0] == "-c")
+                .map(|pair| pair[1])
+                .collect();
+            let flagged = argv
+                .windows(2)
+                .any(|pair| pair == ["--sandbox", "read-only"]);
+            if label == "open" {
+                for setting in profile {
+                    assert!(settings.contains(&setting), "{label} {resume:?}: {argv:?}");
+                }
+                assert!(
+                    !flagged && !argv.contains(&"-s"),
+                    "{label} {resume:?}: {argv:?}"
+                );
+                assert_eq!(
+                    settings.iter().rfind(|kv| kv.starts_with("sandbox_mode=")),
+                    Some(&"sandbox_mode=read-only"),
+                    "{label} {resume:?}: {argv:?}"
+                );
+            } else {
+                assert!(
+                    !settings.iter().any(|kv| kv.contains("permissions")),
+                    "{label} {resume:?}: {argv:?}"
+                );
+                assert_eq!(flagged, resume.is_none(), "{label} {resume:?}: {argv:?}");
+            }
+            // The home's own sandbox says the same network.
+            let home: toml::Table = records[0]["config"]["config.toml"]["file"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(
+                home["sandbox_workspace_write"]["network_access"].as_bool(),
+                Some(label == "open"),
+                "{label}: {home}"
+            );
+        }
     }
 }
 

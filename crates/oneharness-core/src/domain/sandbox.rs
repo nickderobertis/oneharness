@@ -312,30 +312,145 @@ pub fn codex_settings(live: &str) -> toml::Table {
 /// `open`, `network_access = true`, so commands reach any host.
 #[must_use]
 pub fn codex_settings_for(live: &str, network: DomainNetwork) -> toml::Table {
-    let table = |entries: Vec<(&str, toml::Value)>| {
-        entries
-            .into_iter()
-            .map(|(key, value)| (key.to_string(), value))
-            .collect::<toml::Table>()
-    };
-    table(vec![
-        ("sandbox_mode", "workspace-write".into()),
-        ("approval_policy", "never".into()),
-        ("web_search", "disabled".into()),
-        (
-            "sandbox_workspace_write",
-            toml::Value::Table(table(vec![
-                ("writable_roots", toml::Value::Array(vec![live.into()])),
-                ("network_access", (network == DomainNetwork::Open).into()),
-                ("exclude_slash_tmp", true.into()),
-                ("exclude_tmpdir_env_var", true.into()),
-            ])),
-        ),
-        (
-            "features",
-            toml::Value::Table(table(vec![("hooks", true.into())])),
-        ),
-    ])
+    CodexSealedSandbox::new(live, network).settings()
+}
+
+/// The sandbox a sealed Codex turn runs in, declared once for both ways a
+/// turn is delivered: the sealed home's `config.toml` ([`Self::settings`]),
+/// a `codex exec` turn's arguments ([`Self::exec_args`]) and a controlled
+/// turn's per-turn `sandboxPolicy` ([`Self::turn_policy`]) are each read off
+/// it. The live area is the one writable root, neither `/tmp` nor `$TMPDIR`
+/// is writable, and commands reach a host exactly when the domain opens its
+/// network — on a read-only turn too, whose disk stays read-only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexSealedSandbox {
+    writable_root: String,
+    network: DomainNetwork,
+}
+
+/// The Codex permission profile a sealed read-only `exec` turn of an open
+/// domain selects: Codex's own `:read-only` profile with its network on.
+/// `codex exec` has no other read-only sandbox with a network (0.177.4 and
+/// 0.179.0 refuse a `sandbox_read_only` table), and its `-s/--sandbox` flag
+/// beats a profile while the `-c sandbox_mode=` spelling yields to one, which
+/// is why [`crate::domain::harness`] respells that flag when this is selected.
+pub(crate) const CODEX_READ_ONLY_NETWORK_PROFILE: &str = "oneharness_sealed_read_only";
+
+impl CodexSealedSandbox {
+    /// The sandbox of a sealed turn whose live area is `live`, in a domain
+    /// whose `network` is `network`.
+    #[must_use]
+    pub fn new(live: &str, network: DomainNetwork) -> Self {
+        Self {
+            writable_root: live.to_string(),
+            network,
+        }
+    }
+
+    /// The one directory the turn may write: its live area.
+    #[must_use]
+    pub fn writable_root(&self) -> &str {
+        &self.writable_root
+    }
+
+    /// The network the turn's commands are given.
+    #[must_use]
+    pub fn network(&self) -> DomainNetwork {
+        self.network
+    }
+
+    fn network_access(&self) -> bool {
+        self.network == DomainNetwork::Open
+    }
+
+    /// The settings merged into the sealed home's `config.toml`:
+    /// `workspace-write` with this sandbox's root, network and excluded
+    /// temporary directories, approval `never`, no web search tool, and
+    /// hooks loaded (the guard).
+    #[must_use]
+    pub fn settings(&self) -> toml::Table {
+        let table = |entries: Vec<(&str, toml::Value)>| {
+            entries
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect::<toml::Table>()
+        };
+        table(vec![
+            ("sandbox_mode", "workspace-write".into()),
+            ("approval_policy", "never".into()),
+            ("web_search", "disabled".into()),
+            (
+                "sandbox_workspace_write",
+                toml::Value::Table(table(vec![
+                    (
+                        "writable_roots",
+                        toml::Value::Array(vec![self.writable_root.as_str().into()]),
+                    ),
+                    ("network_access", self.network_access().into()),
+                    ("exclude_slash_tmp", true.into()),
+                    ("exclude_tmpdir_env_var", true.into()),
+                ])),
+            ),
+            (
+                "features",
+                toml::Value::Table(table(vec![("hooks", true.into())])),
+            ),
+        ])
+    }
+
+    /// The argv a sealed `codex exec` turn under `mode` gains: [`codex_args`],
+    /// and under `read-only` or `plan` in an open domain the permission
+    /// profile ([`CODEX_READ_ONLY_NETWORK_PROFILE`]) that keeps the disk
+    /// read-only and opens the network, on a fresh turn and a resumed one alike
+    /// (`codex exec resume` takes `-c` overrides).
+    #[must_use]
+    pub fn exec_args(&self, mode: PermissionMode, turn: CodexTurn) -> Vec<String> {
+        let mut args = codex_args(mode, turn);
+        if self.network_access() && matches!(mode, PermissionMode::ReadOnly | PermissionMode::Plan)
+        {
+            let profile = CODEX_READ_ONLY_NETWORK_PROFILE;
+            for setting in [
+                codex_profile_selection(),
+                format!("permissions.{profile}.extends=\":read-only\""),
+                format!("permissions.{profile}.network.enabled=true"),
+            ] {
+                args.extend(["-c".to_string(), setting]);
+            }
+        }
+        args
+    }
+
+    /// A controlled turn's `sandboxPolicy` under `mode`, in the app-server's
+    /// own `SandboxPolicy` spelling: `workspaceWrite` on this sandbox under
+    /// `default` and `auto`, and `readOnly` with this sandbox's network under
+    /// every other mode. Only `read-only` and `plan` reach that arm in a run:
+    /// a sealed run refuses `bypass` before it spawns, and Codex declares no
+    /// `edit`, so the narrowest policy is what either would be handed.
+    #[must_use]
+    pub fn turn_policy(&self, mode: PermissionMode) -> Value {
+        match mode {
+            PermissionMode::Default | PermissionMode::Auto => json!({
+                "type": "workspaceWrite",
+                "writableRoots": [self.writable_root],
+                "networkAccess": self.network_access(),
+                "excludeSlashTmp": true,
+                "excludeTmpdirEnvVar": true,
+            }),
+            PermissionMode::ReadOnly
+            | PermissionMode::Plan
+            | PermissionMode::Edit
+            | PermissionMode::Bypass => json!({
+                "type": "readOnly",
+                "networkAccess": self.network_access(),
+            }),
+        }
+    }
+}
+
+/// The `-c` value selecting [`CODEX_READ_ONLY_NETWORK_PROFILE`], exactly as
+/// [`CodexSealedSandbox::exec_args`] spells it.
+pub(crate) fn codex_profile_selection() -> String {
+    format!("default_permissions=\"{CODEX_READ_ONLY_NETWORK_PROFILE}\"")
 }
 
 /// [`codex_settings`] as the TOML document a `config.toml` holds.
@@ -1229,5 +1344,49 @@ mod tests {
             ["-c", "sandbox_mode=workspace-write"]
         );
         assert!(codex_args(PermissionMode::ReadOnly, CodexTurn::Resumed).is_empty());
+    }
+
+    #[test]
+    fn a_sealed_exec_turn_opens_its_network_only_in_an_open_domain() {
+        let profile = [
+            "-c",
+            "default_permissions=\"oneharness_sealed_read_only\"",
+            "-c",
+            "permissions.oneharness_sealed_read_only.extends=\":read-only\"",
+            "-c",
+            "permissions.oneharness_sealed_read_only.network.enabled=true",
+        ];
+        for network in [DomainNetwork::None, DomainNetwork::Open] {
+            let sandbox = CodexSealedSandbox::new("/r/live/a", network);
+            assert_eq!(sandbox.writable_root(), "/r/live/a");
+            assert_eq!(sandbox.network(), network);
+            for turn in [CodexTurn::Fresh, CodexTurn::Resumed] {
+                // `default` is `workspace-write`, whose network the home's
+                // settings carry.
+                assert_eq!(
+                    sandbox.exec_args(PermissionMode::Default, turn),
+                    codex_args(PermissionMode::Default, turn)
+                );
+                assert!(sandbox.exec_args(PermissionMode::Auto, turn).is_empty());
+                for mode in [PermissionMode::ReadOnly, PermissionMode::Plan] {
+                    let args = sandbox.exec_args(mode, turn);
+                    if network == DomainNetwork::Open {
+                        assert_eq!(args, profile, "{mode:?} {turn:?}");
+                    } else {
+                        assert!(args.is_empty(), "{mode:?} {turn:?}");
+                    }
+                }
+            }
+            // The profile's three settings are TOML values Codex can parse.
+            for setting in profile.iter().skip(1).step_by(2) {
+                assert!(setting.parse::<toml::Table>().is_ok(), "{setting}");
+            }
+            for mode in [PermissionMode::Bypass, PermissionMode::Edit] {
+                assert_eq!(
+                    sandbox.turn_policy(mode),
+                    json!({"type": "readOnly", "networkAccess": network == DomainNetwork::Open})
+                );
+            }
+        }
     }
 }

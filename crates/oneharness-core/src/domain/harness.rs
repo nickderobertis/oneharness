@@ -3722,6 +3722,74 @@ mod tests {
         assert!(!argv.iter().any(|t| t == "--fork"), "{argv:?}");
     }
 
+    /// The documented table of a sealed Codex turn's sandbox is the one the
+    /// code hands it: each `codex exec` cell is the sandbox and permission
+    /// tokens of the argv a sealed turn is built with, and each controlled
+    /// cell the `sandboxPolicy` its `turn/start` carries.
+    #[test]
+    fn the_documented_sealed_codex_sandbox_table_is_the_one_built() {
+        use crate::domain::config::DomainNetwork;
+        use crate::domain::sandbox::{CodexSealedSandbox, CodexTurn};
+        let spec = by_id("codex").unwrap();
+        let live = crate::domain::control::absolute_for_test("/live");
+        let live_json = serde_json::to_string(&live.as_path().to_string_lossy()).unwrap();
+        let mut table = String::from(
+            "| Mode | Network | `codex exec` | `codex exec resume` | Controlled `sandboxPolicy` |\n\
+             | --- | --- | --- | --- | --- |\n",
+        );
+        for mode in [
+            PermissionMode::Default,
+            PermissionMode::Auto,
+            PermissionMode::ReadOnly,
+            PermissionMode::Plan,
+        ] {
+            for network in [DomainNetwork::None, DomainNetwork::Open] {
+                let sandbox = CodexSealedSandbox::new(live.clone(), network);
+                let exec = |resume: Option<&'static str>, turn: CodexTurn| {
+                    let ctx = BuildCtx {
+                        mode,
+                        resume,
+                        ..base_ctx(spec)
+                    };
+                    let argv = argv_with_caller_args(spec, &ctx, &sandbox.exec_args(mode, turn));
+                    let tokens: Vec<String> = argv
+                        .windows(2)
+                        .filter(|pair| {
+                            matches!(pair[0].as_str(), "-s" | "--sandbox")
+                                || (pair[0] == "-c"
+                                    && ["sandbox_mode=", "default_permissions=", "permissions."]
+                                        .iter()
+                                        .any(|key| pair[1].starts_with(key)))
+                        })
+                        .map(|pair| format!("{} {}", pair[0], pair[1]))
+                        .collect();
+                    format!("`{}`", tokens.join(" "))
+                };
+                let policy = serde_json::to_string(&sandbox.turn_policy(mode))
+                    .unwrap()
+                    .replace(&live_json, "\"<live>\"");
+                table.push_str(&format!(
+                    "| `{}` | {} | {} | {} | `{policy}` |\n",
+                    mode.as_str(),
+                    if network == DomainNetwork::Open {
+                        "open"
+                    } else {
+                        "closed"
+                    },
+                    exec(None, CodexTurn::Fresh),
+                    exec(Some("0199-thread"), CodexTurn::Resumed),
+                ));
+            }
+        }
+        // A Windows checkout may carry CRLF line endings.
+        let docs =
+            include_str!("../../../../docs/confidentiality-domains.md").replace("\r\n", "\n");
+        assert!(
+            docs.contains(&table),
+            "docs/confidentiality-domains.md wants:\n{table}"
+        );
+    }
+
     fn codex_argv(mode: PermissionMode, resume: Option<&'static str>) -> Vec<String> {
         let spec = by_id("codex").unwrap();
         (spec.build_argv)(&BuildCtx {

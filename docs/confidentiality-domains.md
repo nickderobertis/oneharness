@@ -312,13 +312,22 @@ exactly when the domain opens its network (see *Network*). Each delivery
 path reads it off that one declaration, on a first turn, a resumed one and a
 retry alike:
 
-| Mode | `codex exec` (fresh / `exec resume`) | Controlled turn (`codex app-server`, `turn/start` `sandboxPolicy`) |
-| --- | --- | --- |
-| `default` | `-s workspace-write` / `-c sandbox_mode=workspace-write` | `workspaceWrite`: `writableRoots` the live area, `excludeSlashTmp` and `excludeTmpdirEnvVar` true, `networkAccess` the domain's |
-| `auto` | `--sandbox workspace-write` / `-c sandbox_mode=workspace-write` | the same `workspaceWrite` |
-| `read-only`, `plan`, closed domain | `--sandbox read-only` / `-c sandbox_mode=read-only` | `readOnly`, `networkAccess` false |
-| `read-only`, `plan`, open domain | `-c sandbox_mode=read-only` on both, plus the permission profile below | `readOnly`, `networkAccess` true |
-| `bypass` | refused before spawn | refused before spawn |
+| Mode | Network | `codex exec` | `codex exec resume` | Controlled `sandboxPolicy` |
+| --- | --- | --- | --- | --- |
+| `default` | closed | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `default` | open | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `auto` | closed | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `auto` | open | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
+| `read-only` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
+| `read-only` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
+| `plan` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
+| `plan` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
+
+`bypass` is refused before spawn on both paths. The table is the code's own
+rendering: the core test
+`the_documented_sealed_codex_sandbox_table_is_the_one_built` builds each cell
+from the sealed turn's argv and `turn/start` policy and fails when this text
+differs (`<live>` is the live area).
 
 A `workspace-write` turn's root, exclusions and network come from the sealed
 home's `config.toml`, which gains, merged key by key:
@@ -340,14 +349,8 @@ hooks = true
 
 A read-only `codex exec` turn of an open domain (a judge's, say) keeps its
 disk read-only and reaches the network through Codex's own `:read-only`
-permission profile with its network enabled:
-
-```
--c default_permissions="oneharness_sealed_read_only"
--c permissions.oneharness_sealed_read_only.extends=":read-only"
--c permissions.oneharness_sealed_read_only.network.enabled=true
-```
-
+permission profile with its network enabled (the `default_permissions` and
+`permissions.*` overrides in the table's open read-only rows).
 Its sandbox is spelled `-c sandbox_mode=read-only` on a fresh turn too,
 because the `--sandbox` flag beats a selected permission profile while the
 config spelling yields to it (codex-cli 0.177.4 and 0.179.0, measured; Codex

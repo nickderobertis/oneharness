@@ -3947,12 +3947,12 @@ pub fn run() -> ! {
                 if let Ok(concurrent) = std::env::var("MOCK_CRUSH_CONCURRENT") {
                     let concurrent: serde_json::Value = serde_json::from_str(&concurrent)
                         .expect("MOCK_CRUSH_CONCURRENT is a {prompt, reply} object");
-                    record_crush_session_turn(
-                        &store,
-                        None,
-                        concurrent["prompt"].as_str().unwrap_or_default(),
-                        concurrent["reply"].as_str().unwrap_or_default(),
-                    );
+                    let field = |name: &str| {
+                        concurrent[name].as_str().unwrap_or_else(|| {
+                            panic!("MOCK_CRUSH_CONCURRENT's `{name}` is not a string")
+                        })
+                    };
+                    record_crush_session_turn(&store, None, field("prompt"), field("reply"));
                 }
             }
             _ => {}

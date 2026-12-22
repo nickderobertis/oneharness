@@ -316,6 +316,37 @@ fn a_resumed_run_reads_its_own_session_back_by_id() {
 }
 
 #[test]
+fn a_named_session_whose_last_turn_is_not_the_runs_keeps_stdout() {
+    let dir = scratch("named-other-turn");
+    let store = dir.join("store");
+    // An earlier turn of another prompt, whose reply begins with what the
+    // resumed run prints.
+    oh(
+        &dir,
+        &["run", "--prompt", "an earlier prompt"],
+        &[
+            ("MOCK_STDOUT", "earlier\n"),
+            ("MOCK_CRUSH_REPLY", OTHER_REPLY),
+        ],
+    );
+    let sid = listed_sessions(&store)[0]["uuid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The resumed run stores no turn of its own, so the session's last turn is
+    // still the earlier one.
+    let (resumed, output) = run_crush(&dir, &["--resume", &sid], &[("MOCK_STDOUT", CUT)]);
+    assert_eq!(resumed["text"], "ONEHARNESS-LIVE-3");
+    assert_eq!(resumed["text_source"], "raw:crush-session-unidentified");
+    assert!(
+        stderr(&output).contains("the named session's last turn is not the prompt this run sent"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!output_mentions(&output, "from-another-session"));
+}
+
+#[test]
 fn a_resumed_run_whose_session_is_shown_cut_off_keeps_stdout() {
     let dir = scratch("malformed-show");
     run_crush(

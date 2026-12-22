@@ -2606,6 +2606,9 @@ fn run_codex_app_server(log_path: &str) -> ! {
                 // A key the provider refuses mid-turn: Codex reports each
                 // retry as an `error` notification and holds the turn open.
                 if mock_var_os("MOCK_CODEX_KEY_REJECTED").is_some() {
+                    // Logged first: the gate stops the turn, killing this
+                    // process, as soon as it reads the frame.
+                    append("KEY_REJECTED");
                     send(&json!({
                         "jsonrpc": "2.0",
                         "method": "error",
@@ -2614,7 +2617,6 @@ fn run_codex_app_server(log_path: &str) -> ! {
                             "willRetry": true
                         }
                     }));
-                    append("KEY_REJECTED");
                     continue;
                 }
                 if attempt.is_some_and(|attempt| attempt <= overload_attempts) {
@@ -3256,10 +3258,12 @@ fn record_sealed(argv: &[String]) {
             .map(|value| ((*name).to_string(), serde_json::Value::String(value)))
     })
     .collect();
+    // The first `--settings` naming a file: an inline document beside it is
+    // the caller's own, and stays on the recorded argv.
     let settings = argv
         .windows(2)
-        .find(|pair| pair[0] == "--settings")
-        .and_then(|pair| std::fs::read_to_string(&pair[1]).ok())
+        .filter(|pair| pair[0] == "--settings")
+        .find_map(|pair| std::fs::read_to_string(&pair[1]).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     let config = std::env::var("CLAUDE_CONFIG_DIR")
         .or_else(|_| std::env::var("CODEX_HOME"))

@@ -398,8 +398,13 @@ DomainDeclarationDomainKeyDeclaration = Union[
 ]
 
 
+DomainDeclarationDomainNetwork = Union[Literal["none"], Literal["open"]]
+
+
 class _DomainDeclarationOptional(TypedDict, total=False):
     files: list[str]
+    harness_billing: dict[str, DomainDeclarationBilling]
+    network: DomainDeclarationDomainNetwork | None
     skills: list[str]
 
 

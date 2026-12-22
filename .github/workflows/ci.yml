@@ -229,6 +229,16 @@ jobs:
       - name: Install the pinned Claude Code and Codex (Seatbelt ships with macOS)
         if: matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true'
         run: npm install -g @anthropic-ai/claude-code@2.1.331 @openai/codex@0.177.4
+      # The Cursor journeys drive the real `cursor-agent`, at the build
+      # .harness-cli-versions pins, against a local scripted stand-in for its
+      # service. Its installer puts it in ~/.local/bin on Linux and macOS alike,
+      # which joins PATH for the skill-isolation step.
+      - name: Install the pinned Cursor (skill isolation)
+        if: matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true')
+        run: |
+          # llmlint: ignore[boundary_inputs_validated] Cursor's vendor installer over TLS remains the trust boundary; scripts/install-cursor-agent.sh pins the build it downloads and validates its version argument and the installer's download URL.
+          bash scripts/install-cursor-agent.sh 2026.11.22-e9042b2
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Skill isolation (just skill-isolation)
         if: matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true')
         run: just skill-isolation

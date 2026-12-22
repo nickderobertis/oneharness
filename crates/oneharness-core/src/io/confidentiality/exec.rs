@@ -100,7 +100,7 @@ impl Domain {
                     .any(|name| name == self.name())
                     && self
                         .declaration()
-                        .billing
+                        .billing_for(harness.base())
                         .is_none_or(|billing| variant.billing == Some(billing))
             });
             if !cleared {
@@ -263,6 +263,8 @@ impl Domain {
         };
         if harness.base() == "claude-code" {
             let config = named("CLAUDE_CONFIG_DIR").ok_or(DomainError::Invalid)?;
+            // A person's session keeps Claude Code's closed network in every
+            // domain: the open-network proxy lives only as long as a run.
             crate::io::billing::seal_claude_config(&config, live.path(), rules)
                 .map_err(|_| DomainError::Io)?;
         } else if harness.base() == "codex" {
@@ -286,6 +288,7 @@ impl Domain {
             crate::io::billing::seal_codex_home(
                 &home,
                 live.path(),
+                self.declaration().network_access(),
                 &super::sealed_codex_guard(&[], rules),
                 &untrusted,
             )

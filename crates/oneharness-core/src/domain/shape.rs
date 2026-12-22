@@ -52,7 +52,15 @@ pub fn result(full: &RunResult) -> RunResult {
     shaped.command.clear();
     shaped.stdout.clear();
     shaped.stderr.clear();
-    shaped.error = None;
+    // An `error` oneharness writes itself for a credential check (a
+    // `billing` ending, or a check that could not complete) names the harness
+    // and what was found, never a credential or what was said, and is the
+    // only word a sealed caller gets of why its turn stopped. It is kept only
+    // when it is one of those messages word for word.
+    shaped.error = full
+        .error
+        .clone()
+        .filter(|error| super::billing::authored_error(&full.harness, error));
     shaped.schema_error = None;
     shaped.structured = None;
     shaped.session_id = None;

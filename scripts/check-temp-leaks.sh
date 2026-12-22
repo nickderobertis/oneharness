@@ -250,6 +250,11 @@ if [ -n "$leaked" ]; then
       else
         left_out+="${left_out:+, }$dir (marked for run $token)"
       fi
+    # Retired between the check above and the marker read: the owner's
+    # removal renames it off the sweep first, so its marker went with it, and
+    # on Windows no maker's environment can be read to say whose it was.
+    elif [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+      continue
     elif named_for_a_live_process_lacking_the_run_token "$dir"; then
       left_out+="${left_out:+, }$dir (pid ${dir##*-}, alive without this run's $token_name)"
     else

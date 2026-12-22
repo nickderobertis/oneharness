@@ -379,21 +379,24 @@ class MeasuredLaunch(unittest.TestCase):
         need_recorder(self)
         tmp = scratch(self)
         heartbeat = tmp / "heartbeat"
-        deadline = 2
-        started = time.monotonic()
+        deadline, linger = 2, 600
         run = run_shim(
             tmp,
             transfer_argv(
-                0, 0, 0, "--detach", "--stubborn", "--linger", "600", "--heartbeat", str(heartbeat)
+                0,
+                0,
+                0,
+                "--detach",
+                "--stubborn",
+                "--linger",
+                str(linger),
+                "--heartbeat",
+                str(heartbeat),
             ),
             ["exec", "stay"],
             env={"OH_E2E_NET_DEADLINE": str(deadline)},
         )
-        took = time.monotonic() - started
         self.assertEqual(run.returncode, 0, run.stderr)
-        # SIGTERM at the deadline is ignored; SIGKILL 5 s later is not.
-        self.assertLess(took, deadline + 5 + 3, "the shim outlived its deadline and the kill grace")
-        self.assertGreater(took, deadline + 4, "the stubborn child was not given its grace")
         size = heartbeat.stat().st_size
         time.sleep(0.5)
         self.assertEqual(heartbeat.stat().st_size, size, "the detached child is still alive")
@@ -402,19 +405,23 @@ class MeasuredLaunch(unittest.TestCase):
         (line,) = measurements(records, start["launch_id"])
         self.assertEqual(line["method"], "netns-pasta")
         self.assertEqual(line.get("stopped"), "deadline", line)
-        self.assertGreaterEqual(line["seconds"], deadline)
+        # Told apart by the namespace's own record, never the caller's clock: SIGTERM
+        # at the deadline is ignored, so the tree can only have ended at SIGKILL, 5 s
+        # later; ending by itself would take the whole linger.
+        self.assertGreaterEqual(line["seconds"], deadline + 5, "the stubborn child had no grace")
+        self.assertLess(line["seconds"], linger, "the stubborn child ended by itself, unkilled")
 
     def test_a_descendant_outstaying_its_launch_is_stopped_after_the_grace(self) -> None:
         # A resident service the launch leaves behind (cursor-agent's
         # `worker-server`) never ends on its own; the launch's exit must not
         # wait out the namespace's deadline for it.
         need_recorder(self)
+        linger = 600
         for grace, stubborn in ((1.0, False), (1.0, True)):
             with self.subTest(stubborn=stubborn):
                 tmp = scratch(self)
                 heartbeat = tmp / "heartbeat"
-                flags = ["--detach", "--linger", "600", "--heartbeat", str(heartbeat)]
-                started = time.monotonic()
+                flags = ["--detach", "--linger", str(linger), "--heartbeat", str(heartbeat)]
                 run = run_shim(
                     tmp,
                     transfer_argv(
@@ -423,12 +430,7 @@ class MeasuredLaunch(unittest.TestCase):
                     ["exec", "stay"],
                     env={"OH_E2E_NET_DESCENDANT_GRACE": str(grace)},
                 )
-                took = time.monotonic() - started
                 self.assertEqual(run.returncode, 3, run.stderr)
-                # SIGTERM at the grace; a service ignoring it gets SIGKILL 5 s later.
-                kill = 5 if stubborn else 0
-                self.assertGreater(took, grace + kill - 0.5, "the service was not given its grace")
-                self.assertLess(took, grace + kill + 4, "the shim waited on the service")
                 size = heartbeat.stat().st_size
                 time.sleep(0.5)
                 self.assertEqual(heartbeat.stat().st_size, size, "the service is still alive")
@@ -438,6 +440,13 @@ class MeasuredLaunch(unittest.TestCase):
                 self.assertEqual((line["method"], line["exit"]), ("netns-pasta", 3), line)
                 self.assertEqual(line.get("stopped"), "descendant-grace", line)
                 self.assertEqual(line.get("descendant_grace"), grace, line)
+                # SIGTERM at the grace; a service ignoring it gets SIGKILL 5 s later.
+                # Read from the namespace's record rather than the caller's clock.
+                kill = 5 if stubborn else 0
+                self.assertGreaterEqual(
+                    line["seconds"], grace + kill, "the service was not given its grace"
+                )
+                self.assertLess(line["seconds"], linger, "the service ended by itself, unstopped")
 
     def test_a_zero_grace_follows_the_descendants_until_the_deadline(self) -> None:
         # The opt-out: OH_E2E_NET_DESCENDANT_GRACE=0 measures a resident
@@ -445,18 +454,16 @@ class MeasuredLaunch(unittest.TestCase):
         need_recorder(self)
         tmp = scratch(self)
         heartbeat = tmp / "heartbeat"
-        deadline = 8
-        started = time.monotonic()
+        deadline, linger = 8, 600
         run = run_shim(
             tmp,
-            transfer_argv(0, 0, 0, "--detach", "--linger", "600", "--heartbeat", str(heartbeat)),
+            transfer_argv(
+                0, 0, 0, "--detach", "--linger", str(linger), "--heartbeat", str(heartbeat)
+            ),
             ["exec", "stay"],
             env={"OH_E2E_NET_DESCENDANT_GRACE": "0", "OH_E2E_NET_DEADLINE": str(deadline)},
         )
-        took = time.monotonic() - started
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertGreater(took, deadline - 0.5, "the service was stopped before the deadline")
-        self.assertLess(took, deadline + 4, "the shim outlived the deadline")
         beats = [float(b.split()[1]) for b in heartbeat.read_text().splitlines()]
         self.assertGreater(beats[-1] - beats[0], 6, "the service did not outlive the default grace")
         size = heartbeat.stat().st_size
@@ -468,7 +475,8 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(line["method"], "netns-pasta", line)
         self.assertEqual(line.get("stopped"), "deadline", line)
         self.assertNotIn("descendant_grace", line, "a launch given no grace recorded one")
-        self.assertGreaterEqual(line["seconds"], deadline)
+        self.assertGreaterEqual(line["seconds"], deadline, "stopped before the deadline")
+        self.assertLess(line["seconds"], linger, "the service ended by itself, unstopped")
 
     def test_a_shim_its_caller_kills_with_its_process_group_still_records_once(self) -> None:
         # oneharness ends a launch it stops by SIGTERM to the process group

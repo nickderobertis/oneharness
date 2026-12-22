@@ -1372,6 +1372,10 @@ fn run_inner(
     // Temp files backing off-argv system prompts, cleaned up on drop (covers every
     // return path below). Never populated under --print-command (nothing spawns).
     let mut temp_files = TempPromptFiles(Vec::new(), sealed.map(|sealed| sealed.live.tmp()));
+    // The open-network proxy every sealed Claude Code turn of an open domain
+    // in this run is pointed at: started for the first such turn and stopped
+    // when the run returns, as `temp_files` is removed.
+    let mut open_proxy: Option<crate::io::proxy::OpenProxy> = None;
     let mut unit_calls: Vec<lean_io::CallsPlan> = Vec::with_capacity(units.len());
     // Per unit beside it: the store a plain `crush run` writes its turn to, read
     // back once the run ends in case crush's stdout cut the reply short.
@@ -1410,6 +1414,29 @@ fn run_inner(
             (sealed.is_some() && spec.id == "codex" && !args.print_command && resolved.available)
                 .then(seatbelt_refusal)
                 .flatten();
+        // A sealed Claude Code turn of an open domain reaches the network
+        // through the run's open-network proxy; one that cannot start ends
+        // the turn `sandbox`, before any prompt leaves.
+        let proxied = sealed.is_some_and(|sealed| {
+            sealed.domain.declaration().network_access()
+                == crate::domain::config::DomainNetwork::Open
+        }) && spec.id == "claude-code"
+            && !args.print_command
+            && resolved.available
+            && !too_old;
+        let proxy_refusal = if proxied && open_proxy.is_none() {
+            match crate::io::proxy::OpenProxy::start() {
+                Ok(proxy) => {
+                    open_proxy = Some(proxy);
+                    None
+                }
+                Err(error) => Some(format!(
+                    "the open domain's network proxy cannot start: {error}"
+                )),
+            }
+        } else {
+            None
+        };
         let sandbox_refusal = if too_old {
             Some(format!(
                 "a sealed Claude Code turn needs release {}.{}.{} or later",
@@ -1418,28 +1445,33 @@ fn run_inner(
                 crate::domain::sandbox::CLAUDE_MIN_VERSION.2
             ))
         } else {
-            seatbelt_refusal.map(|line| format!("the Seatbelt sandbox cannot start: {line}"))
+            proxy_refusal.or_else(|| {
+                seatbelt_refusal.map(|line| format!("the Seatbelt sandbox cannot start: {line}"))
+            })
         };
         let sandbox_refused = sandbox_refusal.is_some();
-        let billing_env = sealed.filter(|_| !sandbox_refused).map(|sealed| {
-            let identity = identity
-                .as_ref()
-                .ok_or(crate::domain::billing::BillingFailure)?;
-            crate::io::billing::prepare_in(
-                &sealed.domain,
-                identity,
-                &sealed.live,
-                if args.print_command {
-                    crate::io::billing::CredentialCheck::Planned
-                } else {
-                    crate::io::billing::CredentialCheck::Handshake
-                },
-                &project_start,
-                &cli_env,
-                Some(&resolved.bin),
-                &mut preflight,
-            )
-        });
+        let cursor_seal = sealed.filter(|_| spec.id == "cursor").map(cursor_seal);
+        let billing_env = sealed
+            .filter(|_| !sandbox_refused && cursor_seal.is_none())
+            .map(|sealed| {
+                let identity = identity
+                    .as_ref()
+                    .ok_or(crate::domain::billing::BillingFailure)?;
+                crate::io::billing::prepare_in(
+                    &sealed.domain,
+                    identity,
+                    &sealed.live,
+                    if args.print_command {
+                        crate::io::billing::CredentialCheck::Planned
+                    } else {
+                        crate::io::billing::CredentialCheck::Handshake
+                    },
+                    &project_start,
+                    &cli_env,
+                    Some(&resolved.bin),
+                    &mut preflight,
+                )
+            });
         if let (Some(writer), Some(identity), false) =
             (&history_writer, &identity, preflight.is_empty())
         {
@@ -1643,8 +1675,13 @@ fn run_inner(
         // A sealed Claude Code turn runs in its OS sandbox, writable only in
         // its live area, through the same one per-run settings document.
         if let Some(sealed) = sealed.filter(|_| spec.id == "claude-code") {
-            let sandbox =
-                crate::domain::sandbox::claude_settings(&sealed.live.path().to_string_lossy());
+            let sandbox = crate::domain::sandbox::claude_settings_for(
+                &sealed.live.path().to_string_lossy(),
+                open_proxy
+                    .as_ref()
+                    .filter(|_| proxied)
+                    .map(crate::io::proxy::OpenProxy::port),
+            );
             isolation_settings = Some(match isolation_settings {
                 Some(isolation) => crate::domain::sync::deep_merge(&isolation, &sandbox),
                 None => sandbox,
@@ -1821,6 +1858,7 @@ fn run_inner(
                 crate::io::billing::seal_codex_home(
                     home,
                     sealed.live.path(),
+                    sealed.domain.declaration().network_access(),
                     &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
                     &[],
                 )
@@ -1936,6 +1974,15 @@ fn run_inner(
                 result_prompt,
                 unit_model.clone(),
             ))));
+        } else if cursor_seal == Some(CursorSeal::NotSwitchedOn) {
+            plan.push(Plan::Ready(Box::new(cursor_passed_over(
+                spec,
+                &resolved.bin,
+                output_format,
+                result_prompt,
+                unit_model.clone(),
+                None,
+            ))));
         } else if !resolved.available {
             plan.push(Plan::Ready(Box::new(skipped_result(
                 spec,
@@ -1945,6 +1992,61 @@ fn run_inner(
                 result_prompt,
                 unit_model.clone(),
             ))));
+        } else if let (Some(sealed), Some(CursorSeal::SwitchedOn), Some(identity)) =
+            (sealed, cursor_seal, identity.as_ref())
+        {
+            let login = crate::io::billing::cursor_login(
+                &sealed.domain,
+                identity,
+                &sealed.live,
+                &project_start,
+                &cli_env,
+            );
+            plan.push(Plan::Ready(Box::new(match login {
+                Ok(crate::domain::billing::CursorLogin::Declared) => cursor_passed_over(
+                    spec,
+                    &resolved.bin,
+                    output_format,
+                    result_prompt,
+                    unit_model.clone(),
+                    Some(crate::domain::sandbox::CURSOR_UNMET_GUARANTEE),
+                ),
+                Ok(crate::domain::billing::CursorLogin::Absent) => {
+                    let mut result = skipped_result(
+                        spec,
+                        &resolved.bin,
+                        Vec::new(),
+                        output_format,
+                        result_prompt,
+                        unit_model.clone(),
+                    );
+                    result.available = true;
+                    result.failure_kind = Some(signals::FailureKind::Auth);
+                    // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); this is the sealed Cursor login check's one producer, pinned by the journey that reads it.
+                    result.failure_kind_source = Some("domain:cursor-login".to_string());
+                    result.error = Some(
+                        "this sealed Cursor variant holds no login in its live area; harness not run"
+                            .to_string(),
+                    );
+                    result
+                }
+                Ok(crate::domain::billing::CursorLogin::Other) => not_started_result(
+                    spec,
+                    &resolved.bin,
+                    output_format,
+                    result_prompt,
+                    unit_model.clone(),
+                    crate::io::billing::CheckFailure::Refused,
+                ),
+                Err(failure) => not_started_result(
+                    spec,
+                    &resolved.bin,
+                    output_format,
+                    result_prompt,
+                    unit_model.clone(),
+                    failure,
+                ),
+            })));
         } else if let Some(setting) = unsupported_input(
             &images,
             replace_system,
@@ -1976,22 +2078,15 @@ fn run_inner(
             result.failure_kind_source = Some("sandbox".to_string());
             result.error = Some(refusal);
             plan.push(Plan::Ready(Box::new(result)));
-        } else if billing_env.as_ref().is_some_and(|env| env.is_err()) {
-            let mut result = skipped_result(
+        } else if let Some(Err(failure)) = &billing_env {
+            plan.push(Plan::Ready(Box::new(not_started_result(
                 spec,
                 &resolved.bin,
-                Vec::new(),
                 output_format,
                 result_prompt,
                 unit_model.clone(),
-            );
-            result.available = true;
-            result.status = Status::Nonzero;
-            result.exit_code = Some(1);
-            result.failure_kind = Some(signals::FailureKind::Billing);
-            result.failure_kind_source = Some("billing".to_string());
-            result.error = Some("billing verification failed".to_string());
-            plan.push(Plan::Ready(Box::new(result)));
+                *failure,
+            ))));
         } else if let Some(identity) = sealed
             .is_none()
             .then(|| variant_unprovisioned_identity(cfg, selected_id))
@@ -2057,7 +2152,7 @@ fn run_inner(
             }
             if let Some(billing) = sealed
                 .filter(|_| spec.id == "claude-code")
-                .and_then(|sealed| sealed.domain.declaration().billing)
+                .and_then(|sealed| sealed.domain.declaration().billing_for("claude-code"))
             {
                 job_env.push(runner::ClaudeBillingGate::from(billing).environment());
             }
@@ -4229,9 +4324,24 @@ fn drive_controlled_candidate(
     spawn: SpawnControls<'_>,
 ) -> StreamedHarness {
     let spec = unit.spec;
-    let shape = spec
-        .control
-        .expect("validate_control refuses a controlled candidate with no mechanism");
+    // A chain's candidate with no control surface runs as it would without
+    // `--control`: nothing is bound, so an interrupt while it serves finds no
+    // active turn.
+    let Some(shape) = spec.control else {
+        let line = format!(
+            "oneharness: `{}` has no out-of-band turn control; this candidate ran without it",
+            unit.harness_id
+        );
+        eprintln!("{line}");
+        let mut streamed = stream_one_harness(unit, history, None, sink, spawn);
+        // The result says so in its own stderr, after what the harness wrote.
+        if !streamed.result.stderr.is_empty() && !streamed.result.stderr.ends_with('\n') {
+            streamed.result.stderr.push('\n');
+        }
+        streamed.result.stderr.push_str(&line);
+        streamed.result.stderr.push('\n');
+        return streamed;
+    };
     let prompt = chain.prompt(index);
     // A server-submitted candidate never spawns the harness CLI at all, so it
     // takes its own execution model here rather than the job the plan built for
@@ -4509,12 +4619,24 @@ fn validate_control(
     // differently is a chain of differing mechanisms served one at a time —
     // never two at once, and never one harness's mechanism bound to another's
     // turn.
+    // A fallback chain may hold a candidate with no control surface: when it
+    // is the one serving, it runs without turn control and an interrupt finds
+    // no active turn (its own stderr line says so); every candidate with one
+    // keeps it. A run with no candidate that has one has no lever at all.
+    let chain = run_mode == RunMode::Fallback && specs.len() > 1;
+    if let Some(spec) = specs
+        .iter()
+        .find(|spec| spec.control.is_none())
+        .filter(|_| !chain || specs.iter().all(|spec| spec.control.is_none()))
+    {
+        return Err(OneharnessError::ControlUnsupported {
+            id: spec.id.to_string(),
+            supported: control_capable_ids(),
+        });
+    }
     for spec in specs {
         let Some(shape) = spec.control else {
-            return Err(OneharnessError::ControlUnsupported {
-                id: spec.id.to_string(),
-                supported: control_capable_ids(),
-            });
+            continue;
         };
         // Almost no mode is refused here. Where the mode's policy travels on the
         // controlled launch itself — copilot's permission flags beside `--acp`,
@@ -4569,9 +4691,9 @@ fn validate_control(
     // and says so first) and ahead of the platform check below.
     validate_replace_system(replace_system, specs)?;
     let shape = specs
-        .first()
-        .and_then(|spec| spec.control)
-        .expect("a selection always has at least one harness, and each declares control here");
+        .iter()
+        .find_map(|spec| spec.control)
+        .expect("a selection always has at least one harness that declares control here");
     // Last, and only for a run that would actually open one. Every check above
     // states something about the REQUEST — this harness has no control surface,
     // this mode is not expressible, this format is incompatible — and each is
@@ -5481,6 +5603,39 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
         .collect()
 }
 
+/// A sealed candidate whose credential check did not pass, never started: a
+/// refusal ends `billing`, which no chain passes; a check that could not
+/// complete learned nothing about the credential, so it ends `spawn-error`, a
+/// candidate that could not be started, and a chain moves to its next entry,
+/// whose own check runs first. Either `error` names the harness and what was
+/// found, in words [`crate::domain::billing`] writes.
+fn not_started_result(
+    spec: &HarnessSpec,
+    bin: &str,
+    output_format: OutputFormat,
+    prompt: Option<String>,
+    model: Option<String>,
+    failure: crate::io::billing::CheckFailure,
+) -> RunResult {
+    let mut result = skipped_result(spec, bin, Vec::new(), output_format, prompt, model);
+    result.available = true;
+    match failure {
+        crate::io::billing::CheckFailure::Refused => {
+            result.status = Status::Nonzero;
+            result.exit_code = Some(1);
+            result.failure_kind = Some(signals::FailureKind::Billing);
+            result.failure_kind_source = Some("billing".to_string());
+            result.error =
+                Some(crate::domain::billing::BillingEnd::NotProven.error(&result.harness));
+        }
+        crate::io::billing::CheckFailure::Incomplete(step) => {
+            result.status = Status::SpawnError;
+            result.error = Some(step.error(&result.harness));
+        }
+    }
+    result.with_work_evidence()
+}
+
 /// End a sealed Claude Code candidate of a domain declaring a billing `billing` when the native
 /// transcript it left contradicts the credential its handshake reported.
 ///
@@ -5490,7 +5645,7 @@ fn earlier_stdouts(outcome: &Outcome) -> Vec<String> {
 /// candidate first.
 fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun>) {
     let Some(sealed) = sealed else { return };
-    let Some(billing) = sealed.domain.declaration().billing else {
+    let Some(billing) = sealed.domain.declaration().billing_for(&result.harness) else {
         return;
     };
     // A turn its sandbox refused never ran, so no transcript can say
@@ -5505,7 +5660,8 @@ fn refuse_contradicted_billing(result: &mut RunResult, sealed: Option<&SealedRun
         result.status = Status::Nonzero;
         result.failure_kind = Some(signals::FailureKind::Billing);
         result.failure_kind_source = Some("billing".to_string());
-        result.error = Some("billing verification failed".to_string());
+        result.error =
+            Some(crate::domain::billing::BillingEnd::TranscriptContradicts.error(&result.harness));
     }
 }
 
@@ -5908,6 +6064,64 @@ fn unsupported_input(
     .map(|(_, setting)| setting)
 }
 
+/// How a sealed run treats a Cursor entry: passed over, cleared for the
+/// domain or not, where the domain's `harness_billing` does not name Cursor,
+/// and gated by its login where it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CursorSeal {
+    NotSwitchedOn,
+    SwitchedOn,
+}
+
+fn cursor_seal(sealed: &SealedRun) -> CursorSeal {
+    if sealed.domain.declaration().switches_on("cursor") {
+        CursorSeal::SwitchedOn
+    } else {
+        CursorSeal::NotSwitchedOn
+    }
+}
+
+/// A sealed Cursor entry passed over at its place, unspawned and without the
+/// prompt: the domain does not switch Cursor on (`unmet` is `None`), or
+/// Cursor cannot meet the sealed guarantee `unmet` names. Classified
+/// `unsupported_input`, so a chain goes on to its next entry.
+fn cursor_passed_over(
+    spec: &HarnessSpec,
+    bin: &str,
+    output_format: OutputFormat,
+    prompt: Option<String>,
+    model: Option<String>,
+    unmet: Option<crate::domain::sandbox::SealedGuarantee>,
+) -> RunResult {
+    let (source, error) = match unmet.map(crate::domain::sandbox::SealedGuarantee::as_str) {
+        None => (
+            "domain:not-switched-on".to_string(),
+            "the domain's `harness_billing` does not name Cursor, so a sealed run passes it \
+             over; harness not run."
+                .to_string(),
+        ),
+        Some(guarantee) => (
+            format!("domain:unmet:{guarantee}"),
+            format!(
+                "Cursor cannot meet the sealed guarantee `{guarantee}`, so a sealed run passes \
+                 it over; harness not run."
+            ),
+        ),
+    };
+    RunResult {
+        domain: None,
+        text_chars: None,
+        available: true,
+        status: Status::Skipped,
+        failure_kind: Some(signals::FailureKind::UnsupportedInput),
+        // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); this is the sealed Cursor pass-over's one producer (`domain:not-switched-on` or `domain:unmet:<guarantee>`), pinned by the journeys that read it.
+        failure_kind_source: Some(source),
+        error: Some(error),
+        ..skipped_result(spec, bin, Vec::new(), output_format, prompt, model)
+    }
+    .with_work_evidence()
+}
+
 /// A candidate refused because the run asks for an input it cannot take —
 /// images it has no image input for, or a system prompt it cannot replace:
 /// classified `unsupported_input` and not run, so a fallback chain moves on
@@ -6262,7 +6476,14 @@ fn executed_result(
         None => failure_detail
             .as_ref()
             .map(|detail| refusal_error(spec.id, detail))
-            .or(billing_error),
+            .or(billing_error.map(|error| {
+                if error == "billing" {
+                    crate::domain::billing::started_billing_end(spec.id, &capture.stdout)
+                        .error(spec.id)
+                } else {
+                    error
+                }
+            })),
     };
     RunResult {
         domain: None,
@@ -7197,7 +7418,9 @@ fn plan_unit_grant(
     passthrough: &[String],
 ) -> Result<UnitGrant, OneharnessError> {
     let rules = cfg.allowed_tools_for(selected_id);
-    if rules.is_empty() {
+    // A sealed Cursor entry is passed over unspawned, so it has no grant to
+    // apply or withhold.
+    if rules.is_empty() || (policy == GrantPolicy::Sealed && spec.id == "cursor") {
         return Ok(UnitGrant::None);
     }
     let (env, env_remove) = unit_spawn_environment(
@@ -8058,14 +8281,23 @@ mod tests {
         let (status, kind, error) = classify(refusal, "", Some("billing"));
         assert_eq!(status, Status::Nonzero);
         assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
-        assert_ne!(error.as_deref(), Some("billing"));
+        assert!(
+            !error.as_deref().is_some_and(|e| e.starts_with("billing")),
+            "{error:?}"
+        );
         // Unsealed: no gate at all, the same refusal reads the same way.
         let (_, kind, _) = classify(refusal, "", None);
         assert_eq!(kind, Some(signals::FailureKind::SessionNotFound));
         // The gate unanswered with no refusal is still billing.
         let (_, kind, error) = classify("the harness ended", "", Some("billing"));
         assert_eq!(kind, Some(signals::FailureKind::Billing));
-        assert_eq!(error.as_deref(), Some("billing"));
+        assert_eq!(
+            error.as_deref(),
+            Some(
+                "billing: harness `claude-code` ended because it never answered the billing \
+                 handshake sent before the prompt, so no prompt was sent"
+            )
+        );
         // A gate that answered and then failed is billing, refusal or not.
         let (_, kind, _) = classify(refusal, &answered, Some("billing"));
         assert_eq!(kind, Some(signals::FailureKind::Billing));

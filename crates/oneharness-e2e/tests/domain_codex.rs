@@ -44,6 +44,16 @@ struct KeyCheck {
 impl KeyCheck {
     /// `{n}` in `body` is replaced by the request's ordinal, from 1.
     fn answering(status: u16, body: &'static str) -> KeyCheck {
+        KeyCheck::serving(status, body, 0)
+    }
+
+    /// Answers `status`, then closes after promising more body than it sent:
+    /// an answer whose transfer fails.
+    fn cut_short(status: u16) -> KeyCheck {
+        KeyCheck::serving(status, "{}", 64)
+    }
+
+    fn serving(status: u16, body: &'static str, unsent: usize) -> KeyCheck {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -68,7 +78,7 @@ impl KeyCheck {
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
+                    body.len() + unsent
                 );
             }
         });
@@ -312,7 +322,6 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
     let world = World::new("refusals");
     let passing = KeyCheck::answering(200, "{}");
     let refusing = KeyCheck::answering(401, "{}");
-    let unreachable = KeyCheck::unreachable();
     // Each refusal at a key check answering 200 is one the stored login or
     // the overlay gives before the check is reached; the rest are the check's.
     let cases: Vec<Refusal<'_>> = vec![
@@ -438,7 +447,6 @@ fn a_sealed_codex_turn_without_a_verified_key_ends_billing_before_exec() {
             &[("MOCK_CODEX_LOGIN_CONFIG", "[unclosed")],
         ),
         ("refused key", &refusing, &[]),
-        ("unreachable key check", &unreachable, &[]),
         (
             "tokens not an object",
             &passing,
@@ -623,6 +631,165 @@ fn each_batched_turn_of_one_identity_seals_its_own_preflight() {
 }
 
 #[test]
+fn a_credential_check_that_cannot_complete_is_no_billing_refusal() {
+    // Each case is a check that learned nothing about the key: the run says
+    // which step could not complete, naming the harness and no path or
+    // value, and ends `spawn-error` rather than `billing`, with no prompt
+    // sent on it. The chain then moves to its next entry, whose own check
+    // runs first. Missing or refused evidence still ends `billing`.
+    let world = World::new("incomplete");
+    let passing = KeyCheck::answering(200, "{}");
+    let config = std::fs::read_to_string(world.config()).unwrap();
+    let inline_key = format!("env = {{ OPENAI_API_KEY = \"{KEY}\" }}");
+    let key_file = world.path("key.env");
+    let with_key_file = config.replacen(
+        &inline_key,
+        &format!("env_file = '{}'", key_file.display()),
+        1,
+    );
+    let mock = binary("oneharness-mock-harness");
+    let no_interpreter = world.path("codex-no-interpreter");
+    std::fs::write(&no_interpreter, "#!/nonexistent/interpreter\n").unwrap();
+    std::fs::set_permissions(&no_interpreter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let unstartable = config.replacen(
+        &format!("bin = '{}'", mock.display()),
+        &format!("bin = '{}'", no_interpreter.display()),
+        1,
+    );
+    assert_ne!(with_key_file, config);
+    assert_ne!(unstartable, config);
+
+    // The first entry's result, after checking that it never reached exec
+    // and the chain went on past it as past a candidate that cannot start.
+    let incomplete = |label: &str, check: &KeyCheck, step: &str| {
+        let execs = world.execs();
+        let output = world.run(check, &[], &["--format", "json"]);
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{label}: no report: {output:?}"));
+        let first = &report["results"][0];
+        assert_eq!(first["harness_id"], "codex:api-key", "{label}: {report}");
+        assert_eq!(first["status"], "spawn-error", "{label}: {report}");
+        assert_eq!(first["failure_kind"], Value::Null, "{label}: {report}");
+        assert_eq!(
+            first["error"],
+            format!(
+                "harness `codex` was not run: its credential check could not complete ({step}); \
+                 this is no billing refusal, and no prompt was sent"
+            ),
+            "{label}"
+        );
+        assert_eq!(
+            report["fallback"]["fell_through"][0]["reason"], "spawn-error",
+            "{label}: {report}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains(KEY),
+            "{label}"
+        );
+        // A Codex turn started only for an entry whose own check passed.
+        let ran = report["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| result["status"] == "ok")
+            .count();
+        assert_eq!(world.execs() - execs, ran, "{label}: {report}");
+        assert_eq!(world.live_areas(), 0, "{label}");
+        report
+    };
+
+    // The variant's key file is there, private, but cannot be read. A
+    // process that reads it anyway (root) cannot meet this case.
+    std::fs::write(&key_file, format!("OPENAI_API_KEY={KEY}\n")).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::write(world.config(), &with_key_file).unwrap();
+    if !readable_without_permission(&world) {
+        let report = incomplete(
+            "unreadable key file",
+            &passing,
+            "the file its key is read from could not be read",
+        );
+        // The next entry, whose key is its own, passed its check and ran.
+        assert_eq!(report["fallback"]["ran"], "codex:later", "{report}");
+        assert_eq!(report["results"][1]["status"], "ok", "{report}");
+    }
+    // The same file absent is missing evidence: `billing`, which no chain
+    // passes.
+    std::fs::remove_file(&key_file).unwrap();
+    let output = world.run(&passing, &[], &["--format", "json"]);
+    let ended = result(&output);
+    assert_eq!(ended["failure_kind"], "billing", "{ended}");
+    assert!(
+        ended["error"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("billing: harness `codex` was not run"),
+        "{ended}"
+    );
+    // Present, private and readable but not text: malformed evidence,
+    // `billing`, never an incomplete read.
+    std::fs::write(&key_file, [0xff, 0xfe, 0x00]).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let output = world.run(&passing, &[], &["--format", "json"]);
+    assert_eq!(
+        result(&output)["failure_kind"],
+        "billing",
+        "not text: {output:?}"
+    );
+    // Readable, the same file runs the turn.
+    std::fs::write(&key_file, format!("OPENAI_API_KEY={KEY}\n")).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let output = world.run(&passing, &[], &["--format", "json"]);
+    assert_eq!(result(&output)["status"], "ok", "{output:?}");
+
+    // The provider's key check is never answered, for either entry.
+    std::fs::write(world.config(), &config).unwrap();
+    let report = incomplete(
+        "unreachable key check",
+        &KeyCheck::unreachable(),
+        "the provider's key check got no answer",
+    );
+    assert_eq!(report["results"][1]["status"], "spawn-error", "{report}");
+    // A key check the provider answers is a refusal unless it is a clean
+    // 200: a 401, and a 200 whose body is cut short, each end `billing`.
+    for (label, check) in [
+        ("answered 401", KeyCheck::answering(401, "{}")),
+        ("200 cut short", KeyCheck::cut_short(200)),
+    ] {
+        let output = world.run(&check, &[], &["--format", "json"]);
+        assert_eq!(
+            result(&output)["failure_kind"],
+            "billing",
+            "{label}: {output:?}"
+        );
+        assert!(
+            !check.served().is_empty(),
+            "{label}: the check was never asked"
+        );
+    }
+
+    // The first entry's login binary cannot start at all.
+    std::fs::write(world.config(), &unstartable).unwrap();
+    incomplete(
+        "login cannot start",
+        &passing,
+        "its login did not run to an exit",
+    );
+    std::fs::write(world.config(), &config).unwrap();
+}
+
+/// Whether this process reads a file whatever its mode (it runs as root),
+/// so a case that makes a file unreadable cannot be met.
+fn readable_without_permission(world: &World) -> bool {
+    let probe = world.path("unreadable-probe");
+    std::fs::write(&probe, "probe").unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read = std::fs::read(&probe).is_ok();
+    std::fs::remove_file(&probe).unwrap();
+    read
+}
+
+#[test]
 fn print_command_plans_a_sealed_codex_turn_without_logging_in() {
     let world = World::new("planned");
     let passing = KeyCheck::answering(200, "{}");
@@ -658,6 +825,14 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
     assert_eq!(ended["failure_kind"], "billing", "{output:?}");
     assert_eq!(ended["status"], "nonzero");
     assert!(ended["duration_ms"].as_u64().unwrap() < 10_000, "{ended}");
+    // The sealed report says why, naming the harness and what was found,
+    // and quotes nothing of the provider's answer.
+    let why = ended["error"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("`codex`") && why.contains("refused the domain's key"),
+        "{ended}"
+    );
+    assert!(!why.contains("sk-") && !why.contains("cf-ray"), "{ended}");
     let log = std::fs::read_to_string(&streamed).unwrap_or_default();
     assert!(!log.contains("COMPLETE"), "{log}");
     assert_eq!(world.execs(), 1);
@@ -698,6 +873,29 @@ fn a_key_revoked_after_the_check_stops_the_turn_and_ends_billing() {
         .collect();
     let output = world.run(&passing, &[("MOCK_STDOUT", &benign)], &["--format", "json"]);
     assert_eq!(result(&output)["status"], "ok", "{output:?}");
+}
+
+#[test]
+fn a_transport_retry_naming_a_port_that_holds_401_is_no_billing_refusal() {
+    // Codex 0.179 retries a refused websocket upgrade with an `error` event
+    // naming the model server's URL (these lines are its own, from a real turn
+    // against a server without websockets). Its port is random: one holding the digits 401 once ended
+    // a sealed turn `billing` with no reason given.
+    let world = World::new("port401");
+    let passing = KeyCheck::answering(200, "{}");
+    for port in ["40123", "34015", "54017"] {
+        let retry = format!(
+            r#"{{"type":"error","message":"Reconnecting... 2/5 (unexpected status 404 Not Found: Unknown error, url: ws://127.0.0.1:{port}/v1/responses)"}}"#
+        );
+        let fallback = format!(
+            r#"{{"type":"item.completed","item":{{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport. unexpected status 404 Not Found: Unknown error, url: ws://127.0.0.1:{port}/v1/responses","severity":"warning"}}}}"#
+        );
+        let stream = format!("{retry}\n{fallback}\n{TURN}");
+        let output = world.run(&passing, &[("MOCK_STDOUT", &stream)], &["--format", "json"]);
+        let ran = result(&output);
+        assert_eq!(ran["status"], "ok", "port {port}: {ran}");
+        assert_eq!(ran["failure_kind"], Value::Null, "port {port}: {ran}");
+    }
 }
 
 #[test]

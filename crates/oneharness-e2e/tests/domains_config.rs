@@ -368,6 +368,150 @@ fn domain_policy_rejects_invalid_export_sources_and_clearance_names() {
     assert!(call(&path, None, "config").status.success());
 }
 
+// llmlint: ignore-block[e2e_not_mocked] Only Claude Code's process is the mock harness, at its variant's `bin`, scripted to present a subscription or API-key credential at its handshake and to route its transcript on one or the other: the gate cannot run the paid, authenticated CLI, nor make it switch credentials on demand. The built `oneharness`, its config, domain and billing checks are real.
+#[test]
+fn a_harness_billing_entry_overrides_the_domains_billing_for_that_harness_alone() {
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-hb").unwrap();
+    let path = scratch.join("role.toml");
+    let mock = bin("oneharness-mock-harness");
+    // The domain bills an API key, but names Claude Code a subscription: its
+    // entries resolve to the cleared subscription twin, Codex's to the key.
+    let source = policy(&scratch)
+        .replace(
+            "billing = \"api-key\"\n[harness.claude-code]",
+            "billing = \"api-key\"\n[domains.synthetic.harness_billing]\nclaude-code = \"subscription\"\n[harness.claude-code]",
+        )
+        .replace(
+            "[harness.claude-code.variant.s2]\nbilling = \"subscription\"",
+            &format!(
+                "[harness.claude-code.variant.s2]\nbilling = \"subscription\"\ncleared_domains = [\"synthetic\"]\nbin = '{}'",
+                mock.display()
+            ),
+        )
+        .replace(
+            "[harness.claude-code.variant.k]",
+            "[harness.claude-code.variant.k]\nbin = 'api-key-twin-must-not-spawn'",
+        );
+    assert!(
+        source.contains("claude-code = \"subscription\""),
+        "{source}"
+    );
+    std::fs::write(&path, format!("domain = 'synthetic'\n{source}")).unwrap();
+    let output = call(&path, None, "config");
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["harnesses"]["value"],
+        serde_json::json!(["claude-code:s2", "codex:k"]),
+        "{report}"
+    );
+    assert_eq!(
+        report["domains"]["synthetic"]["harness_billing"]["claude-code"], "subscription",
+        "{report}"
+    );
+
+    // A run of it is held to a subscription, before and after its turn: an
+    // API-key credential at its handshake, or a request its transcript routed
+    // on the key (which the domain's own `api-key` would accept), ends it
+    // `billing`; a subscription's runs.
+    std::fs::write(scratch.join("key"), [7u8; 32]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(scratch.join("key"), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    let shared = scratch.join("shared");
+    let key_route = r#"{"type":"api-request-route","credential":"key"}"#;
+    let subscription_route = r#"{"type":"api-request-route","credential":"subscription"}"#;
+    for (account, transcript, ends) in [
+        (
+            r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
+            subscription_route,
+            "billing",
+        ),
+        (r#"{"apiProvider":"firstParty"}"#, key_route, "billing"),
+        (r#"{"apiProvider":"firstParty"}"#, subscription_route, "ok"),
+    ] {
+        let output = sealed(&path, &[("ONEHARNESS_HISTORY_DIR", &shared)])
+            .args(["run", "--config"])
+            .arg(&path)
+            .args(["--harness", "claude-code:s1"])
+            .args([
+                "--prompt",
+                "synthetic",
+                "--format",
+                "json",
+                "--timeout",
+                "5",
+            ])
+            .env_remove("ONEHARNESS_NO_CONFIG")
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env_remove("ONEHARNESS_HARNESSES")
+            .env_remove("ONEHARNESS_ALL")
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", account)
+            .env("MOCK_BILLING_TRANSCRIPT", transcript)
+            .env(
+                "MOCK_STDOUT",
+                r#"{"type":"result","result":"synthetic-reply"}"#,
+            )
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{transcript}: {output:?}"));
+        let result = &report["results"][0];
+        assert_eq!(
+            result["harness_id"], "claude-code:s2",
+            "{transcript}: {report}"
+        );
+        if ends == "ok" {
+            assert_eq!(result["status"], "ok", "{report}");
+        } else {
+            assert_eq!(result["failure_kind"], "billing", "{report}");
+        }
+    }
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
+#[test]
+fn a_domain_network_or_harness_billing_entry_it_cannot_read_is_refused_naming_it() {
+    let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-net").unwrap();
+    let path = scratch.join("oneharness.toml");
+    let base = format!(
+        "[domains.synthetic]\nroot = {:?}\nkey = {{file = {:?}}}\n",
+        scratch.join("private").to_string_lossy(),
+        scratch.join("key").to_string_lossy()
+    );
+    for (invalid, named) in [
+        (format!("{base}network = \"wide\""), "network"),
+        (format!("{base}network = true"), "network"),
+        (
+            format!("{base}[domains.synthetic.harness_billing]\nnot-a-harness = \"api-key\""),
+            "not-a-harness",
+        ),
+        (
+            format!("{base}[domains.synthetic.harness_billing]\ncursor = \"free\""),
+            "cursor = \"free\"",
+        ),
+    ] {
+        std::fs::write(&path, &invalid).unwrap();
+        let output = call(&path, None, "config");
+        assert_eq!(output.status.code(), Some(2), "{invalid}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(named), "{invalid}: {stderr}");
+    }
+    for valid in [
+        "network = \"none\"",
+        "network = \"open\"",
+        "[domains.synthetic.harness_billing]\ncursor = \"subscription\"",
+    ] {
+        std::fs::write(&path, format!("{base}{valid}")).unwrap();
+        let output = call(&path, None, "config");
+        assert!(output.status.success(), "{valid}: {output:?}");
+    }
+}
+
 #[test]
 fn domain_skills_and_files_are_refused_unless_each_names_one_plain_entry() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "dcf-skills").unwrap();

@@ -108,6 +108,31 @@ format unless you explicitly set `--output-format`/config `output_format`; an
 explicit format remains authoritative only when it can emit the id, otherwise the
 run fails with a usage error before spawning.
 
+**Cursor's command is `cursor-agent`.** That is the binary oneharness resolves
+and the one its sealed journeys drive (release 2026.12.15; the install also
+links `agent` to the same binary). No `grok` command is driven. In a
+[confidentiality domain](docs/confidentiality-domains.md#cursor-in-a-domain)
+Cursor is off unless the domain's `[domains.NAME.harness_billing]` names
+`cursor`. A chain passes over an entry that is off, says so in its result, and
+sends that entry no prompt. Measured on its real command, `cursor-agent` misses
+some sealed guarantees under either `network` setting, so even a domain that
+names it passes it over at its place, naming the guarantee it misses
+(`web-tools-off`). Before that, an absent Cursor or one with no login falls
+through (`auth`), and a login other than the declared one ends the run
+`billing` before any prompt leaves.
+
+**A domain's network.** A domain with `network = "open"` lets a sealed run's
+shell commands make ordinary HTTP and HTTPS requests to any host. Codex does
+this through its own sandbox setting. Claude Code does it through a proxy that
+oneharness runs on `127.0.0.1` for that run alone. The proxy filters nothing,
+passes HTTPS through undecrypted, and keeps nothing. Claude Code still sends
+`localhost`, `127.0.0.1` and private addresses past it, so those stay blocked.
+`network = "none"`, or no key, reaches no host. Only the domain's own
+declaration can open it. An open domain does not limit where an agent sends
+data, so a caller that needs a limit must set it in the agent's instructions
+and in review. See
+[Network](docs/confidentiality-domains.md#network).
+
 - **`model`** — ✓ means the harness takes a model flag. Goose selects its model
   from its own provider config, so `model` is intentionally not mapped for it.
 - **`system`** — "native flag" means the system prompt maps to a real flag
@@ -2078,9 +2103,17 @@ silently is not there is worse than none:
   list`). A fallback chain — the default mode — starts its candidates one at a
   time — it reaches candidate N+1 only because candidate N has finished — so it
   is already one turn and is accepted whatever its length, **whatever mechanisms
-  its candidates use**. Every candidate must declare one, because any of them can
-  end up serving and a supervisor told the lever exists must never find the
-  candidate serving them has none; they do *not* have to declare the same one.
+  its candidates use**. Candidates do *not* have to declare the same one, and one
+  may declare none (`cursor`) as long as at least one other candidate does; a
+  chain where no candidate declares one is refused like a single harness without
+  one. A candidate without a mechanism that ends up serving **runs without turn
+  control**, and the result says so: its own `stderr` carries the line
+  ``oneharness: `<harness>` has no out-of-band turn control; this candidate ran
+  without it`` (also printed on the run's stderr as the candidate starts). An
+  interrupt that arrives while it serves finds nothing bound and is recorded as
+  refused with `no_active_turn` in the run's existing `control` block. The other
+  candidates keep their control. The report has no field for it, so the stderr
+  line is the signal.
   The mechanism is **late-bound**: the socket address is the run's for its whole
   lifetime, and what sits behind it is whichever candidate is serving — bound as
   that candidate takes the turn, released when the turn ends, and re-bound by the

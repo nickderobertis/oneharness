@@ -32,6 +32,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
+#[path = "skill_isolation/cursor.rs"]
+mod cursor;
+#[path = "skill_isolation/network.rs"]
+mod network;
+
 fn binary(name: &str) -> PathBuf {
     std::env::current_exe()
         .unwrap()
@@ -74,7 +79,21 @@ struct Model {
 
 impl Model {
     fn start() -> Model {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Model::serving(TcpListener::bind("127.0.0.1:0").unwrap())
+    }
+
+    /// [`Model::start`] on a port whose number holds the digits `401`: what
+    /// Codex's transport retries name in the `error` events a sealed turn's
+    /// billing check reads.
+    fn start_on_a_port_holding_401() -> Model {
+        let listener = (40100..=40199)
+            .chain((0..=9).map(|lead| 4010 + lead * 10_000))
+            .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+            .expect("no free local port holding 401");
+        Model::serving(listener)
+    }
+
+    fn serving(listener: TcpListener) -> Model {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(Vec::new()));
@@ -130,6 +149,7 @@ impl Model {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] This is the local scripted model server the module doc describes: only the paid model API is doubled, since no credential may be used and every request must stay on this host; the real Claude Code and Codex CLIs and the built `oneharness` run unreplaced.
 fn serve(
     stream: TcpStream,
     seen: &Mutex<Vec<Value>>,
@@ -195,16 +215,26 @@ fn serve(
     let offered_tools = body["tools"]
         .as_array()
         .is_some_and(|tools| !tools.is_empty());
+    // `HOLD <path>` touches `<path>` and keeps the turn waiting on its model
+    // for a minute before answering with text: a live turn to interrupt.
+    let hold = |call: Option<String>| match call.as_deref().and_then(|c| c.strip_prefix("HOLD ")) {
+        Some(marker) => {
+            let _ = std::fs::write(marker, "held\n");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            None
+        }
+        None => call,
+    };
     let events = if path.ends_with("/messages") {
         let done = text.matches("\"tool_result\"").count();
         let call = offered_tools
             .then(|| script.lock().unwrap().get(done).cloned())
             .flatten();
-        anthropic_events(&body, call.as_deref())
+        anthropic_events(&body, hold(call).as_deref())
     } else if path.ends_with("/responses") {
         let done = text.matches("\"function_call_output\"").count();
         let call = script.lock().unwrap().get(done).cloned();
-        responses_events(&body, call.as_deref())
+        responses_events(&body, hold(call).as_deref())
     } else {
         return respond(&mut stream, "404 Not Found", "application/json", "{}");
     };
@@ -226,6 +256,7 @@ fn serve(
     }
     respond(&mut stream, "200 OK", "text/event-stream", &sse)
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// The live area's `work` directory a sealed turn's request names (its
 /// environment section states the working directory), if any.
@@ -244,30 +275,37 @@ fn work_dir_in(request: &str) -> Option<String> {
 /// Anthropic Messages stream events answering with `call` as a tool use, or
 /// with text; the whole message rides an unnamed `final` entry for a request
 /// that did not stream. `WRITE <path>` is a `Write` tool use of `<path>` (a
-/// relative one inside the turn's working directory); anything else is a
-/// Bash command.
+/// relative one inside the turn's working directory), `FETCH <url>` a
+/// `WebFetch` of `<url>`; anything else is a Bash command.
 fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
     let id = format!("msg_{}", uuid::Uuid::now_v7().simple());
     let (block, delta, stop) = match call {
         Some(call) => {
-            let (name, input) = match call.strip_prefix("WRITE ") {
-                Some(path) if path.starts_with('/') => {
-                    ("Write", json!({"file_path": path, "content": "written\n"}))
+            let (name, input) = if let Some(url) = call.strip_prefix("FETCH ") {
+                (
+                    "WebFetch",
+                    json!({"url": url, "prompt": "what does it say"}),
+                )
+            } else {
+                match call.strip_prefix("WRITE ") {
+                    Some(path) if path.starts_with('/') => {
+                        ("Write", json!({"file_path": path, "content": "written\n"}))
+                    }
+                    Some(path) => (
+                        "Write",
+                        json!({
+                            "file_path": format!(
+                                "{}/{path}",
+                                work_dir_in(&body.to_string()).unwrap_or_default()
+                            ),
+                            "content": "written\n",
+                        }),
+                    ),
+                    None => (
+                        "Bash",
+                        json!({"command": call, "description": "scripted probe"}),
+                    ),
                 }
-                Some(path) => (
-                    "Write",
-                    json!({
-                        "file_path": format!(
-                            "{}/{path}",
-                            work_dir_in(&body.to_string()).unwrap_or_default()
-                        ),
-                        "content": "written\n",
-                    }),
-                ),
-                None => (
-                    "Bash",
-                    json!({"command": call, "description": "scripted probe"}),
-                ),
             };
             let tool = format!("toolu_{}", uuid::Uuid::now_v7().simple());
             (
@@ -418,18 +456,23 @@ impl World {
         World::rooted(tag, |dir| dir.join("r"))
     }
 
+    /// [`World::new`], its scripted model served by `model`.
+    fn with_model(tag: &str, model: Model) -> World {
+        World::rooted_with(tag, |dir| dir.join("r"), model)
+    }
+
     /// [`World::new`], with the domain root `root` names under the world's
     /// directory (as the engine spells it: macOS resolves `/tmp`).
     fn rooted(tag: &str, root: impl FnOnce(&Path) -> PathBuf) -> World {
+        World::rooted_with(tag, root, Model::start())
+    }
+
+    fn rooted_with(tag: &str, root: impl FnOnce(&Path) -> PathBuf, model: Model) -> World {
         // Under `/tmp`: macOS's own temp directory is too deep for the
         // sandbox socket a live area's `tmp` holds.
         let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), tag).unwrap();
         let root = root(&std::fs::canonicalize(&*dir).unwrap());
-        let world = World {
-            dir,
-            model: Model::start(),
-            root,
-        };
+        let world = World { dir, model, root };
         for name in DOMAIN_SKILLS {
             let skill = world.path(&format!("skills/{name}"));
             std::fs::create_dir_all(&skill).unwrap();
@@ -666,7 +709,14 @@ args = ["-c", 'openai_base_url="{url}/v1"']
     /// [`World::in_area`] under the domain config `config` (`$CFG`), its
     /// exit status left to the caller.
     fn in_area_of(&self, config: &Path, script: &str) -> Output {
-        self.cli()
+        self.in_area_command(config, script).output().unwrap()
+    }
+
+    /// The command [`World::in_area_of`] runs, for a journey that launches it
+    /// itself.
+    fn in_area_command(&self, config: &Path, script: &str) -> Command {
+        let mut command = self.cli();
+        command
             .args(["domain", "exec", "iso", "--config"])
             .arg(config)
             .args(["--", "sh", "-c"])
@@ -675,9 +725,8 @@ args = ["-c", 'openai_base_url="{url}/v1"']
             ))
             .env("OUT", &*self.dir)
             .env("OH", binary("oneharness"))
-            .env("CFG", config)
-            .output()
-            .unwrap()
+            .env("CFG", config);
+        command
     }
 
     /// A sealed `oneharness run` of `harness` from inside a live area, its
@@ -1122,6 +1171,35 @@ cd "$h" && find . -name '*-canary.jsonl' | sort > "$OUT/canaries""#,
 
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_sealed_codex_turn_runs_when_its_models_port_holds_401() {
+    // The scripted model refuses Codex's websocket upgrade, so every turn
+    // first retries with an `error` event naming the model's URL. Its port
+    // holding the digits 401 is no refused key: the turn runs to its end.
+    let world = World::with_model("p401", Model::start_on_a_port_holding_401());
+    assert!(world.model.url.contains("401"), "{}", world.model.url);
+    world.model.script(&[]);
+    let output = world.in_area_of(
+        &world.config(),
+        r#""$OH" run --config "$CFG" --harness codex:api --prompt 'a plain turn' --format json --timeout 240 > "$OUT/report.json""#,
+    );
+    let written = std::fs::read_to_string(world.path("report.json")).unwrap_or_default();
+    let report: Value = serde_json::from_str(&written)
+        .unwrap_or_else(|_| panic!("no report: {output:?} {written}"));
+    assert!(output.status.success(), "{output:?} {report}");
+    assert_eq!(report["results"][0]["status"], "ok", "{report}");
+    assert_eq!(
+        report["results"][0]["failure_kind"],
+        Value::Null,
+        "{report}"
+    );
+    assert!(
+        world.model.seen().contains("a plain turn"),
+        "the prompt never reached the model"
+    );
+}
+
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell() {
     let world = World::new("six");
     let listener = Listener::start();
@@ -1155,7 +1233,8 @@ fn a_sealed_codex_turn_sees_only_the_domain_skills_and_its_guard_holds_its_shell
     world.in_area(&format!(
         r#"{mcp} && "$OH" run --config "$CFG" --harness codex:api --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
 cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$OUT/canary.log"
-find "$_ONEHARNESS_DOMAIN_LIVE/harness" -name '*.rules' > "$OUT/rules-files""#
+find "$_ONEHARNESS_DOMAIN_LIVE/.codex" -name '*.rules' > "$OUT/rules-files"
+test -n "$(find "$_ONEHARNESS_DOMAIN_LIVE/.codex" -name config.toml)" || echo 'no Codex home under .codex' >> "$OUT/rules-files""#
     ));
     let report: Value =
         serde_json::from_str(&std::fs::read_to_string(world.path("report.json")).unwrap()).unwrap();

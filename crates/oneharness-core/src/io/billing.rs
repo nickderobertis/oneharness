@@ -1,6 +1,6 @@
 //! Pre-prompt billing checks and isolated child environments.
 
-use crate::domain::billing::BillingFailure;
+use crate::domain::billing::{BillingFailure, IncompleteCheck};
 use crate::domain::config::Billing;
 use crate::io::confidentiality::{Domain, LiveArea};
 
@@ -57,6 +57,32 @@ pub const CODEX_API_KEY_HARNESS: &str = "codex";
 // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Codex publishes no schema for these three config.toml settings, and `domain::billing::codex_overlay_is_api_key_only` re-reads this file after the login, so a drift between the two refuses every sealed Codex run in the domain_codex journeys.
 const CODEX_API_KEY_OVERLAY: &str = "forced_login_method = \"api\"\ncli_auth_credentials_store = \"file\"\n\n[analytics]\nenabled = false\n";
 
+/// Why a sealed credential check did not pass, as this crate's run engine
+/// tells it apart. The public surface ([`prepare`]) still reports either as
+/// [`BillingFailure`]; a run reports only [`CheckFailure::Refused`] as
+/// `billing`, since a check that could not complete learned nothing about
+/// the credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckFailure {
+    /// The evidence refused the run: absent, malformed, refused by its
+    /// provider, or not the billing the domain declares.
+    Refused,
+    /// The check itself could not complete, at the step named.
+    Incomplete(IncompleteCheck),
+}
+
+impl From<BillingFailure> for CheckFailure {
+    fn from(_: BillingFailure) -> Self {
+        CheckFailure::Refused
+    }
+}
+
+impl From<CheckFailure> for BillingFailure {
+    fn from(_: CheckFailure) -> Self {
+        BillingFailure
+    }
+}
+
 /// Prepare a cleared variant's isolated environment. Errors carry classification only.
 // llmlint: ignore[invalid_states_unrepresentable] Task item 3 freezes billing::prepare(domain, variant: &str, live, interactive: bool) for the stacked boundary and Codex tasks; this boundary validates the selector and clearance.
 pub fn prepare(
@@ -84,6 +110,7 @@ pub fn prepare(
         None,
         &mut Vec::new(),
     )
+    .map_err(BillingFailure::from)
 }
 
 /// The environment every process sealed in `live` runs with, whatever it is:
@@ -201,8 +228,9 @@ pub(crate) fn copy_skills(
 /// `harness` variant `name`, with the sessions the earlier runs of that same
 /// variant left in the same live area (`<live>/harness/<harness>-<name>-<id>`,
 /// its siblings), so a resume finds the session an earlier run started. Only
-/// Claude Code's session store, `projects/`, is carried, never a setting, hook
-/// or login; every other harness inherits nothing.
+/// the session store is carried — Claude Code's `projects/`, Codex's
+/// `sessions/` — never a setting, hook or login; every other harness inherits
+/// nothing.
 ///
 /// A transcript is append-only, so of each file the longest copy any earlier
 /// run holds is taken: both sides of one conversation can run the same variant
@@ -216,7 +244,6 @@ pub(crate) fn copy_skills(
 fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    const STORE: &str = "projects";
     // llmlint: ignore[changed_behavior_has_e2e] An entry of an earlier run's store this process cannot read is skipped here, and no journey can reach that: the sealed run that would inherit it already exits 2 ("sealed domain operation failed") after its turn on any unreadable file in its live area, whatever was inherited, so the skip has no observable end-to-end outcome of its own. The best-effort carrying it shares is proven end to end by the colliding-stores turn of `a_sealed_claude_code_session_resumes_within_its_live_area_and_nowhere_else`.
     fn longest(dir: &Path, at: &Path, found: &mut BTreeMap<PathBuf, (u64, PathBuf)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -237,9 +264,13 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
             }
         }
     }
-    if harness != "claude-code" {
-        return;
-    }
+    // Each harness's own session store: Claude Code's transcripts by
+    // project, Codex's rollouts by date.
+    let store_name = match harness {
+        "claude-code" => "projects",
+        "codex" => "sessions",
+        _ => return,
+    };
     let (Some(parent), Some(own)) = (config.parent(), config.file_name()) else {
         return;
     };
@@ -254,7 +285,7 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
             .to_str()
             .and_then(|sibling| sibling.strip_prefix(&prefix))
             .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok());
-        let store = entry.path().join(STORE);
+        let store = entry.path().join(store_name);
         if sibling
             && file_name != own
             && entry.file_type().is_ok_and(|kind| kind.is_dir())
@@ -263,7 +294,7 @@ fn inherit_sessions(config: &std::path::Path, harness: &str, name: &str) {
             longest(&store, Path::new(""), &mut found);
         }
     }
-    let into = config.join(STORE);
+    let into = config.join(store_name);
     for (relative, (_, from)) in found {
         let to = into.join(relative);
         if to
@@ -300,6 +331,7 @@ pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathB
 pub(crate) fn seal_codex_home(
     home: &std::path::Path,
     live: &std::path::Path,
+    network: crate::domain::config::DomainNetwork,
     guard: &str,
     untrusted: &[std::path::PathBuf],
 ) -> std::io::Result<()> {
@@ -307,7 +339,7 @@ pub(crate) fn seal_codex_home(
     let mut config: toml::Table = std::fs::read_to_string(&path)?
         .parse()
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-    crate::domain::sandbox::apply_codex_config(&mut config, &live.to_string_lossy());
+    crate::domain::sandbox::apply_codex_config_for(&mut config, &live.to_string_lossy(), network);
     for project in untrusted {
         let projects = config
             .entry("projects")
@@ -399,7 +431,7 @@ pub(crate) fn prepare_in(
     explicit: &[(String, String)],
     bin: Option<&str>,
     evidence: &mut Vec<PreflightEvidence>,
-) -> Result<Vec<(String, String)>, BillingFailure> {
+) -> Result<Vec<(String, String)>, CheckFailure> {
     let variant = identity.as_str();
     let (harness, name) = (identity.base(), identity.variant().ok_or(BillingFailure)?);
     domain.live_at(live.path()).map_err(|_| BillingFailure)?;
@@ -410,7 +442,7 @@ pub(crate) fn prepare_in(
             .chain(name.bytes())
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
     let configured = domain.variant(variant).ok_or(BillingFailure)?;
     if !configured
@@ -420,23 +452,29 @@ pub(crate) fn prepare_in(
         .any(|name| name == domain.name())
         || domain
             .declaration()
-            .billing
+            .billing_for(harness)
             .is_some_and(|billing| configured.billing != Some(billing))
     {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
-    let api_key = domain.declaration().billing == Some(Billing::ApiKey);
+    let api_key = domain.declaration().billing_for(harness) == Some(Billing::ApiKey);
     let verified = CREDENTIAL_VERIFIED_HARNESSES.contains(&harness)
         || (api_key && harness == CODEX_API_KEY_HARNESS);
     if !verified {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
-    let config = live
-        .harness_dir(&format!("{harness}-{name}-{}", uuid::Uuid::now_v7()))
-        .map_err(|_| BillingFailure)?;
-    copy_skills(domain, &config).map_err(|_| BillingFailure)?;
+    let dir_name = format!("{harness}-{name}-{}", uuid::Uuid::now_v7());
+    // A run's Codex home sits where its sandbox keeps it read-only; a
+    // person's `domain exec` session keeps its home beside the others'.
+    let config = if harness == CODEX_API_KEY_HARNESS && check != CredentialCheck::Request {
+        live.codex_home_dir(&dir_name)
+    } else {
+        live.harness_dir(&dir_name)
+    }
+    .map_err(|_| CheckFailure::Refused)?;
+    copy_skills(domain, &config).map_err(|_| CheckFailure::Refused)?;
     inherit_sessions(&config, harness, name);
-    let mut env = sealed_environment(live).map_err(|_| BillingFailure)?;
+    let mut env = sealed_environment(live).map_err(|_| CheckFailure::Refused)?;
     if harness == "claude-code" {
         env.push((
             "CLAUDE_CONFIG_DIR".into(),
@@ -467,7 +505,7 @@ pub(crate) fn prepare_in(
                     .iter()
                     .any(|(name, _)| SCRUBBED_ENV.contains(&name.as_str()))
             {
-                return Err(BillingFailure);
+                return Err(CheckFailure::Refused);
             }
             check_openai_key(domain, &stored, evidence)?;
         }
@@ -476,6 +514,84 @@ pub(crate) fn prepare_in(
         env.push(("OPENAI_API_KEY".into(), key));
     }
     Ok(env)
+}
+
+/// The login stored in a sealed Cursor variant's own configuration,
+/// `<live>/harness/cursor-<name>/cursor/auth.json`: `XDG_CONFIG_HOME` and
+/// `CURSOR_CONFIG_DIR` both point inside that directory, in the live area, so
+/// its login, settings and sessions are kept there, encrypted with the rest of
+/// the area, and never the person's own. `None` is no stored login; a `name`
+/// that is not one directory component, or a link or non-directory anywhere
+/// on the way (`LiveArea::existing_file`), is a billing failure.
+fn cursor_stored_login(
+    live: &LiveArea,
+    name: &str,
+) -> Result<Option<std::path::PathBuf>, BillingFailure> {
+    if !crate::domain::config::valid_sealed_component(name) {
+        return Err(BillingFailure);
+    }
+    live.existing_file(
+        &["harness", &format!("cursor-{name}"), "cursor"],
+        "auth.json",
+    )
+    .map_err(|_| BillingFailure)
+}
+
+/// The login a sealed Cursor variant would run on, read before any prompt
+/// leaves from the key its run would pass (`CURSOR_API_KEY`, selected
+/// through every layer an unsealed run reads) and the login stored in its
+/// own configuration ([`cursor_stored_login`]) — never the person's own, and
+/// never by asking the service. A variant the domain does not clear, or an
+/// unreadable stored login, is a billing failure.
+pub(crate) fn cursor_login(
+    domain: &Domain,
+    identity: &crate::domain::harness::HarnessIdentity,
+    live: &LiveArea,
+    project: &std::path::Path,
+    explicit: &[(String, String)],
+) -> Result<crate::domain::billing::CursorLogin, CheckFailure> {
+    let name = identity.variant().ok_or(BillingFailure)?;
+    let auth = cursor_stored_login(live, name)?;
+    let declared = domain
+        .declaration()
+        .billing_for(identity.base())
+        .ok_or(BillingFailure)?;
+    let configured = domain.variant(identity.as_str()).ok_or(BillingFailure)?;
+    if configured.billing != Some(declared)
+        || !configured
+            .cleared_domains
+            .iter()
+            .flatten()
+            .any(|cleared| cleared == domain.name())
+    {
+        return Err(CheckFailure::Refused);
+    }
+    // An absent key is no key; a key source that cannot be read, or a key
+    // that is empty or spans lines, is a billing failure, never "no key".
+    let key = match find_key(
+        domain,
+        identity.as_str(),
+        project,
+        explicit,
+        "CURSOR_API_KEY",
+    )? {
+        Some(_) => crate::domain::billing::CursorKey::Passed,
+        None => crate::domain::billing::CursorKey::NotPassed,
+    };
+    let stored = match auth {
+        None => None,
+        Some(auth) => Some(
+            std::fs::read(auth)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .ok_or(CheckFailure::Refused)?,
+        ),
+    };
+    Ok(crate::domain::billing::cursor_login(
+        declared,
+        key,
+        stored.as_ref(),
+    ))
 }
 
 /// The key `name` a sealed child bills, through the layering an unsealed
@@ -488,24 +604,53 @@ fn selected_key(
     project: &std::path::Path,
     explicit: &[(String, String)],
     name: &str,
-) -> Result<String, BillingFailure> {
+) -> Result<String, CheckFailure> {
+    find_key(domain, variant, project, explicit, name)?.ok_or(CheckFailure::Refused)
+}
+
+/// [`selected_key`], telling a key no layer names (`None`) from a failure: a
+/// variant the domain does not declare, an environment source that is
+/// missing, too widely readable or malformed, or a key that is empty or spans
+/// lines, each [`CheckFailure::Refused`] (an `env_file` that is not text is
+/// malformed); one that exists but cannot be read is
+/// [`IncompleteCheck::KeySource`].
+fn find_key(
+    domain: &Domain,
+    variant: &str,
+    project: &std::path::Path,
+    explicit: &[(String, String)],
+    name: &str,
+) -> Result<Option<String>, CheckFailure> {
     let configured = domain.variant(variant).ok_or(BillingFailure)?;
     let mut selected =
-        crate::io::identity::variant_environment(domain.environment(), variant, project)
-            .map_err(|_| BillingFailure)?;
+        crate::io::identity::variant_environment(domain.environment(), variant, project).map_err(
+            |error| match error {
+                crate::errors::OneharnessError::VariantEnvFile { source, .. }
+                    if !matches!(
+                        source.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    CheckFailure::Incomplete(IncompleteCheck::KeySource)
+                }
+                _ => CheckFailure::Refused,
+            },
+        )?;
     selected.extend(explicit.iter().cloned());
-    let key = selected
+    let Some(key) = selected
         .into_iter()
         .rev()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value)
         .or_else(|| std::env::var(name).ok())
         .filter(|_| !configured.unset_env.iter().any(|unset| unset == name))
-        .ok_or(BillingFailure)?;
+    else {
+        return Ok(None);
+    };
     if key.is_empty() || key.contains(['\r', '\n']) {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
-    Ok(key)
+    Ok(Some(key))
 }
 
 /// Write the API-key overlay into a fresh sealed Codex home and log `key`
@@ -518,14 +663,17 @@ fn log_codex_in(
     env: &[(String, String)],
     key: &str,
     evidence: &mut Vec<PreflightEvidence>,
-) -> Result<(), BillingFailure> {
-    std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY).map_err(|_| BillingFailure)?;
+) -> Result<(), CheckFailure> {
+    std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY)
+        .map_err(|_| CheckFailure::Refused)?;
     let capture = codex_api_key_login(bin, home, env, key);
     seal_evidence(domain, PreflightStep::Login, &capture, evidence)?;
-    if capture.exit_code == Some(0) {
-        Ok(())
-    } else {
-        Err(BillingFailure)
+    // A login that never exited (it could not start, or hung) said nothing
+    // about the key; one that exited non-zero refused it.
+    match capture.exit_code {
+        Some(0) => Ok(()),
+        Some(_) => Err(CheckFailure::Refused),
+        None => Err(CheckFailure::Incomplete(IncompleteCheck::Login)),
     }
 }
 
@@ -533,26 +681,29 @@ fn log_codex_in(
 /// `config.toml` both say Codex can bill nothing else
 /// (`domain::billing::codex_stored_api_key`, `codex_overlay_is_api_key_only`).
 /// A link at either file is refused rather than followed.
-fn codex_stored_login(home: &std::path::Path) -> Result<String, BillingFailure> {
+fn codex_stored_login(home: &std::path::Path) -> Result<String, CheckFailure> {
+    // The login made `auth.json` private an instant ago, so a read that
+    // fails here is no permission a person set: it refuses, like a file that
+    // is missing, not a regular file or not text.
     let read = |name: &str| {
         let path = home.join(name);
         let kind = std::fs::symlink_metadata(&path)
-            .map_err(|_| BillingFailure)?
+            .map_err(|_| CheckFailure::Refused)?
             .file_type();
         if !kind.is_file() {
-            return Err(BillingFailure);
+            return Err(CheckFailure::Refused);
         }
-        std::fs::read_to_string(path).map_err(|_| BillingFailure)
+        std::fs::read_to_string(path).map_err(|_| CheckFailure::Refused)
     };
     let config: toml::Table = read("config.toml")?.parse().map_err(|_| BillingFailure)?;
     if !crate::domain::billing::codex_overlay_is_api_key_only(&config) {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
     let auth: serde_json::Value =
         serde_json::from_str(&read("auth.json")?).map_err(|_| BillingFailure)?;
     crate::domain::billing::codex_stored_api_key(&auth)
         .map(str::to_string)
-        .ok_or(BillingFailure)
+        .ok_or(CheckFailure::Refused)
 }
 
 /// Which billing preflight process a [`PreflightEvidence`] captured.
@@ -583,20 +734,24 @@ fn seal_evidence(
     step: PreflightStep,
     capture: &crate::domain::report::Capture,
     evidence: &mut Vec<PreflightEvidence>,
-) -> Result<(), BillingFailure> {
+) -> Result<(), CheckFailure> {
+    // Evidence that cannot be sealed refuses the run: the store makes and
+    // re-permissions its own directories, so what keeps a write out is a
+    // planted link or non-directory, or the disk itself.
+    let unsealed = CheckFailure::Refused;
     let record = PreflightEvidence {
         step,
         stdout: capture.stdout.clone(),
         stderr: capture.stderr.clone(),
         error: capture.error.clone(),
     };
-    let bytes = serde_json::to_vec(&record).map_err(|_| BillingFailure)?;
+    let bytes = serde_json::to_vec(&record).map_err(|_| unsealed)?;
     evidence.push(record);
     domain
         .store()
-        .map_err(|_| BillingFailure)?
+        .map_err(|_| unsealed)?
         .put("billing", &uuid::Uuid::now_v7().to_string(), &bytes)
-        .map_err(|_| BillingFailure)?;
+        .map_err(|_| unsealed)?;
     Ok(())
 }
 
@@ -605,7 +760,7 @@ fn check_anthropic_key(
     domain: &Domain,
     key: &str,
     evidence: &mut Vec<PreflightEvidence>,
-) -> Result<(), BillingFailure> {
+) -> Result<(), CheckFailure> {
     // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] Task item 3 fixes the prompt-less GET /v1/models preflight; https://platform.claude.com/docs/en/api/models/list is the provider source, and domains_billing observes the real HTTP request without a credentialed live probe.
     let url = std::env::var("ONEHARNESS_ANTHROPIC_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.anthropic.com/v1/models".into());
@@ -626,7 +781,7 @@ fn check_openai_key(
     domain: &Domain,
     key: &str,
     evidence: &mut Vec<PreflightEvidence>,
-) -> Result<(), BillingFailure> {
+) -> Result<(), CheckFailure> {
     // llmlint: ignore[contracts_have_one_source_or_a_drift_gate] https://platform.openai.com/docs/api-reference/models/list is this request's provider source, which publishes no machine-readable schema, and domain_codex observes the real HTTP request at a local stub.
     let url = std::env::var("ONEHARNESS_CODEX_KEY_CHECK_URL")
         .unwrap_or_else(|_| "https://api.openai.com/v1/models".into());
@@ -640,14 +795,16 @@ fn check_openai_key(
 
 /// One prompt-less authenticated GET. curl receives the credential through
 /// stdin, never a process argument, and its whole capture is sealed in the
-/// domain record. A missing client, redirect, non-200, malformed URL or
-/// transport error refuses.
+/// domain record. A malformed URL, or any answer but a clean 200 (a redirect,
+/// another status, or a 200 whose body was cut short), refuses; a missing
+/// client or a transport that got no status at all is a check that could not
+/// complete ([`IncompleteCheck::KeyCheck`]).
 fn check_key(
     domain: &Domain,
     url: &str,
     headers: &[&str],
     evidence: &mut Vec<PreflightEvidence>,
-) -> Result<(), BillingFailure> {
+) -> Result<(), CheckFailure> {
     use crate::io::runner::{run_job, Job};
     use std::time::Duration;
     let authority = url
@@ -661,13 +818,13 @@ fn check_key(
     if !(url.starts_with("https://") || (url.starts_with("http://") && loopback_http))
         || url.contains(['\r', '\n', '"', '\\'])
     {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
     if headers
         .iter()
         .any(|header| header.contains(['"', '\\', '\r', '\n']))
     {
-        return Err(BillingFailure);
+        return Err(CheckFailure::Refused);
     }
     let mut config = format!("url = \"{url}\"\n");
     for header in headers {
@@ -693,10 +850,19 @@ fn check_key(
     };
     let capture = run_job(&job);
     seal_evidence(domain, PreflightStep::KeyCheck, &capture, evidence)?;
-    if capture.exit_code == Some(0) && capture.stdout.ends_with("\n200") {
-        Ok(())
-    } else {
-        Err(BillingFailure)
+    // The status curl's `--write-out` printed last: `000`, or nothing at all
+    // when curl never ran, is no answer; any other the provider gave is one,
+    // and only a clean 200 passes.
+    let status = capture
+        .stdout
+        .rsplit_once('\n')
+        .map(|(_, status)| status)
+        .filter(|status| status.len() == 3 && status.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|status| *status != "000");
+    match (capture.exit_code, status) {
+        (Some(0), Some("200")) => Ok(()),
+        (_, Some(_)) => Err(CheckFailure::Refused),
+        (_, None) => Err(CheckFailure::Incomplete(IncompleteCheck::KeyCheck)),
     }
 }
 
@@ -905,7 +1071,7 @@ fn codex_api_key_login(
             .chain(&["OPENAI_API_KEY"])
             .map(|name| name.to_string())
             .collect(),
-        // llmlint: ignore[changed_behavior_has_e2e] A hung login is proven only by waiting out this 30-second deadline in the gate; a timed-out capture has no exit code, so it takes the same `exit_code != Some(0)` refusal the domain_codex "failed login" journey drives through the built binary.
+        // llmlint: ignore[changed_behavior_has_e2e] A hung login is proven only by waiting out this 30-second deadline in the gate; a timed-out capture has no exit code, so `log_codex_in` reads it as `IncompleteCheck::Login`, the same no-exit arm a login binary that cannot start takes, which the domain_codex journey `a_credential_check_that_cannot_complete_is_no_billing_refusal` drives through the built binary.
         timeout: std::time::Duration::from_secs(30),
         stdin: Some(format!("{key}\n")),
     };
@@ -1052,14 +1218,28 @@ mod tests {
         );
         assert!(!fresh.join("settings.json").exists());
 
-        // Only Claude Code's store is carried: another harness inherits
-        // nothing, even beside its own earlier runs.
+        // Codex carries its own rollouts, and only those.
         let earlier = run(&format!("codex-api-{}", id()));
+        fs::create_dir_all(earlier.join("sessions/2026")).unwrap();
+        fs::write(earlier.join("sessions/2026/rollout.jsonl"), "{}\n").unwrap();
+        fs::write(earlier.join("config.toml"), "x = 1\n").unwrap();
+        let next = harness.join(format!("codex-api-{}", id()));
+        fs::create_dir_all(&next).unwrap();
+        inherit_sessions(&next, "codex", "api");
+        assert_eq!(
+            fs::read_to_string(next.join("sessions/2026/rollout.jsonl")).unwrap(),
+            "{}\n"
+        );
+        assert!(!next.join("config.toml").exists());
+
+        // A harness with no known store inherits nothing, even beside its
+        // own earlier runs.
+        let earlier = run(&format!("opencode-api-{}", id()));
         fs::create_dir_all(earlier.join("sessions")).unwrap();
         fs::write(earlier.join("sessions/rollout.jsonl"), "{}\n").unwrap();
-        let plain = harness.join(format!("codex-api-{}", id()));
+        let plain = harness.join(format!("opencode-api-{}", id()));
         fs::create_dir_all(&plain).unwrap();
-        inherit_sessions(&plain, "codex", "api");
+        inherit_sessions(&plain, "opencode", "api");
         assert_eq!(fs::read_dir(&plain).unwrap().count(), 0);
     }
 }

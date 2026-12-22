@@ -12,6 +12,7 @@
 //! (sandboxing docs and `codex-rs` config types), each confirmed present in
 //! the installed release.
 
+use crate::domain::config::DomainNetwork;
 use crate::domain::grant::{Arguments, ResolvedRule, RuleKind};
 use crate::domain::mode::PermissionMode;
 use serde_json::{json, Value};
@@ -107,6 +108,29 @@ pub const CODEX_SEATBELT_UNAVAILABLE: [&str; 1] = ["failed to prepare Seatbelt s
 /// held to the working directories.
 #[must_use]
 pub fn claude_settings(live: &str) -> Value {
+    claude_settings_for(live, None)
+}
+
+/// [`claude_settings`], with every tool command's HTTP and HTTPS request sent
+/// to the open-network proxy on this machine's `proxy_port` when it is
+/// `Some` (an `open` domain's turn). Claude Code's own proxy refuses every
+/// host its settings do not list, and its list takes no wildcard; with
+/// `httpProxyPort` set it starts none and its sandbox sends that traffic to
+/// the given port instead, naming no host anywhere. `None` is the closed
+/// network. The key is drift-gated against the installed release by the
+/// `skill-isolation` journeys on `check (ubuntu-latest)` and `check
+/// (macos-latest)`: an open domain's real turn must reach a remote host
+/// through it, and a closed one's must not.
+#[must_use]
+pub fn claude_settings_for(live: &str, proxy_port: Option<std::num::NonZeroU16>) -> Value {
+    let mut settings = claude_closed_settings(live);
+    if let Some(port) = proxy_port {
+        settings["sandbox"]["network"]["httpProxyPort"] = json!(port.get());
+    }
+    settings
+}
+
+fn claude_closed_settings(live: &str) -> Value {
     json!({
         "sandbox": {
             "enabled": true,
@@ -281,6 +305,13 @@ pub const SEALED_TMP_OVERHEAD: usize = "/live/".len() + 16 + "/tmp".len();
 /// `live` path text is one string value, whatever characters it holds.
 #[must_use]
 pub fn codex_settings(live: &str) -> toml::Table {
+    codex_settings_for(live, DomainNetwork::None)
+}
+
+/// [`codex_settings`] for a domain whose `network` is `network`: under
+/// `open`, `network_access = true`, so commands reach any host.
+#[must_use]
+pub fn codex_settings_for(live: &str, network: DomainNetwork) -> toml::Table {
     let table = |entries: Vec<(&str, toml::Value)>| {
         entries
             .into_iter()
@@ -295,7 +326,7 @@ pub fn codex_settings(live: &str) -> toml::Table {
             "sandbox_workspace_write",
             toml::Value::Table(table(vec![
                 ("writable_roots", toml::Value::Array(vec![live.into()])),
-                ("network_access", false.into()),
+                ("network_access", (network == DomainNetwork::Open).into()),
                 ("exclude_slash_tmp", true.into()),
                 ("exclude_tmpdir_env_var", true.into()),
             ])),
@@ -317,6 +348,11 @@ pub fn codex_config(live: &str) -> String {
 /// settings merged in: each table key by key, so the home's own tables keep
 /// what they hold and the sandbox settings stay top-level keys.
 pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
+    apply_codex_config_for(config, live, DomainNetwork::None);
+}
+
+/// [`apply_codex_config`] for a domain whose `network` is `network`.
+pub fn apply_codex_config_for(config: &mut toml::Table, live: &str, network: DomainNetwork) {
     fn merge(into: &mut toml::Table, from: toml::Table) {
         for (key, value) in from {
             match (into.get_mut(&key), value) {
@@ -329,7 +365,7 @@ pub fn apply_codex_config(config: &mut toml::Table, live: &str) {
             }
         }
     }
-    merge(config, codex_settings(live));
+    merge(config, codex_settings_for(live, network));
 }
 
 /// Which `codex exec` invocation a sealed turn is.
@@ -356,6 +392,30 @@ pub fn codex_args(mode: PermissionMode, turn: CodexTurn) -> Vec<String> {
             vec!["-c".into(), "sandbox_mode=workspace-write".into()]
         }
         _ => Vec::new(),
+    }
+}
+
+/// The sealed guarantee Cursor cannot meet, which a sealed run names when it
+/// passes over a Cursor entry `harness_billing` switches on: its web fetch
+/// tool runs any address the service sends outside its sandbox, under every
+/// setting its command offers (`docs/confidentiality-domains.md`).
+pub(crate) const CURSOR_UNMET_GUARANTEE: SealedGuarantee = SealedGuarantee::WebToolsOff;
+
+/// A sealed guarantee a harness's command can fail to meet, named where a
+/// sealed run passes that harness over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SealedGuarantee {
+    /// No web tool reaches a host: the guarantee a web fetch run outside the
+    /// harness's sandbox breaks.
+    WebToolsOff,
+}
+
+impl SealedGuarantee {
+    /// The guarantee's name as a result's `failure_kind_source` spells it.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::WebToolsOff => "web-tools-off",
+        }
     }
 }
 
@@ -434,6 +494,15 @@ pub fn escape(args: &[String]) -> Option<String> {
         if let Some(escaping) = config.and_then(config_escape) {
             return Some(escaping);
         }
+        // Claude Code merges a second settings document into the per-run one
+        // whose sandbox and permissions hold the turn.
+        let settings = match arg.as_str() {
+            "--settings" => next,
+            other => other.strip_prefix("--settings="),
+        };
+        if settings.is_some_and(settings_widen) {
+            return Some("--settings".into());
+        }
         if arg.contains("excludedCommands") && !excluded_commands_empty(arg) {
             return Some("excludedCommands".into());
         }
@@ -481,6 +550,23 @@ fn config_escape(override_: &str) -> Option<String> {
         [root, ..] if CODEX_SEALED_KEYS.contains(root) => Some(format!("{key}={value}")),
         _ => None,
     }
+}
+
+/// Whether a Claude Code `--settings` value could change what holds a sealed
+/// turn: a path (whose content is not known here), text that is not a JSON
+/// object, or a document naming `permissions` or a `sandbox` key other than
+/// `excludedCommands` (which [`excluded_commands_empty`] judges on its own).
+fn settings_widen(value: &str) -> bool {
+    serde_json::from_str::<Value>(value).map_or(true, |document| {
+        document.as_object().is_none_or(|fields| {
+            fields.contains_key("permissions")
+                || fields.get("sandbox").is_some_and(|sandbox| {
+                    sandbox
+                        .as_object()
+                        .is_none_or(|keys| keys.keys().any(|key| key != "excludedCommands"))
+                })
+        })
+    })
 }
 
 /// Whether an argument mentioning `excludedCommands` is an inline settings
@@ -851,8 +937,25 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_document_naming_neither_sandbox_nor_permissions_does_not_escape() {
+        assert_eq!(
+            escape(&["--settings".into(), r#"{"model":"x"}"#.into()]),
+            None
+        );
+    }
+
+    #[test]
     fn every_listed_escape_is_named() {
-        let cases: [(&[&str], &str); 24] = [
+        let cases: [(&[&str], &str); 27] = [
+            (
+                &[
+                    "--settings",
+                    r#"{"sandbox":{"network":{"strictAllowlist":false}}}"#,
+                ],
+                "--settings",
+            ),
+            (&["--settings={\"permissions\":{}}"], "--settings"),
+            (&["--settings", "/elsewhere/settings.json"], "--settings"),
             (
                 &["--permission-mode=bypassPermissions"],
                 "--permission-mode=bypassPermissions",

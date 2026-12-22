@@ -307,6 +307,7 @@ fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged()
     );
 }
 
+// llmlint: ignore-block[e2e_not_mocked] Each unverified harness and the Claude Code twin behind it are the mock harness at their variant's `bin`: the deterministic gate cannot run the paid, authenticated CLIs, so only the harness subprocess is the repository's mock harness, at each variant's `bin` seam; the built `oneharness`, its config, domain, key and every file are real. What is proven is that the unverified one never spawns and the chain goes on, which that seam observes in full.
 #[test]
 fn sealed_harnesses_without_a_credential_verifier_refuse_before_spawn() {
     // Every registered harness but the one whose credential this crate
@@ -386,15 +387,29 @@ env = {{ MOCK_ARGV_FILE = '{}' }}
                 .output()
                 .unwrap();
             let label = format!("{harness} under {billing}: {output:?}");
-            assert!(!output.status.success(), "{label}");
             let report: Value = serde_json::from_slice(&output.stdout).expect(&label);
             let results = report["results"].as_array().expect(&label);
-            assert_eq!(results.len(), 1, "{label}");
-            assert_eq!(results[0]["failure_kind"], "billing", "{label}");
             assert_eq!(results[0]["harness"], harness, "{label}");
             assert!(!spawned.exists(), "{label}");
-            assert!(!input.exists(), "{label}");
-            assert!(!scratch.join("later-spawned").exists(), "{label}");
+            if harness == "cursor" {
+                // A domain whose `harness_billing` does not name Cursor passes
+                // a Cursor entry over, cleared for it or not, saying why, and
+                // the chain goes on to the twin behind it.
+                assert_eq!(results.len(), 2, "{label}");
+                assert_eq!(results[0]["status"], "skipped", "{label}");
+                assert_eq!(
+                    results[0]["failure_kind_source"], "domain:not-switched-on",
+                    "{label}"
+                );
+                assert_eq!(report["fallback"]["ran"], "claude-code:later", "{label}");
+                assert!(scratch.join("later-spawned").exists(), "{label}");
+            } else {
+                assert!(!output.status.success(), "{label}");
+                assert_eq!(results.len(), 1, "{label}");
+                assert_eq!(results[0]["failure_kind"], "billing", "{label}");
+                assert!(!input.exists(), "{label}");
+                assert!(!scratch.join("later-spawned").exists(), "{label}");
+            }
             assert!(
                 !String::from_utf8_lossy(&output.stdout).contains("synthetic-prompt"),
                 "{label}"
@@ -402,6 +417,7 @@ env = {{ MOCK_ARGV_FILE = '{}' }}
         }
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 #[test]
 #[ignore = "driven in a child process by the interactive billing journey"]

@@ -39,6 +39,20 @@ type Result<T> = std::result::Result<T, DomainError>;
 fn safe(value: &str) -> bool {
     crate::domain::config::valid_sealed_component(value)
 }
+/// Whether `path`, a component of a domain-owned tree, stands as a real
+/// directory (`true`) or not at all (`false`). A link, or anything that is not
+/// a directory, is refused rather than followed or read through: every walk
+/// below the live area, creating or reading, holds each component to this.
+fn owned_directory(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            Err(DomainError::Invalid)
+        }
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(DomainError::Io),
+    }
+}
 fn directory(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         // Ancestors may be platform aliases (for example macOS /var). Check
@@ -47,15 +61,8 @@ fn directory(path: &Path) -> Result<()> {
             directory(parent)?;
         }
     }
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            return Err(DomainError::Invalid);
-        }
-        Ok(_) => (),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path).map_err(|_| DomainError::Io)?;
-        }
-        Err(_) => return Err(DomainError::Io),
+    if !owned_directory(path)? {
+        fs::create_dir(path).map_err(|_| DomainError::Io)?;
     }
     #[cfg(unix)]
     {
@@ -731,6 +738,56 @@ impl LiveArea {
         directory(&path)?;
         Ok(path)
     }
+    /// A sealed Codex home, `<live>/.codex/<name>`: Codex's own sandbox keeps
+    /// a writable root's `.codex` directory read-only, so the commands of the
+    /// turn it holds cannot rewrite the settings that hold that turn, as they
+    /// could anywhere else in the live area.
+    // llmlint: ignore[invalid_states_unrepresentable] The sibling of `harness_dir`, taking the same directory name its one caller (`prepare_in`) builds from a validated identity; like it, the name is checked as one safe component before any directory is made.
+    pub(crate) fn codex_home_dir(&self, name: &str) -> Result<PathBuf> {
+        if !safe(name) {
+            return Err(DomainError::Invalid);
+        }
+        directory(&self.path)?;
+        directory(&self.path.join(".codex"))?;
+        let path = self.path.join(".codex").join(name);
+        directory(&path)?;
+        Ok(path)
+    }
+    /// The regular file `file` below `components` of the live area, found
+    /// without creating anything: `None` where any of them does not exist, and
+    /// a refusal, before anything is read, where the area itself, a component
+    /// or the file is a link, or a component is not a directory or the file
+    /// not a regular file.
+    pub(crate) fn existing_file(&self, components: &[&str], file: &str) -> Result<Option<PathBuf>> {
+        let mut path = self.path.clone();
+        if !owned_directory(&path)? {
+            return Ok(None);
+        }
+        for component in components {
+            if !safe(component) {
+                return Err(DomainError::Invalid);
+            }
+            path.push(component);
+            if !owned_directory(&path)? {
+                return Ok(None);
+            }
+        }
+        // A file name may carry an extension the directory grammar refuses,
+        // so it is held only to being one ordinary path component.
+        if !matches!(
+            Path::new(file).components().collect::<Vec<_>>()[..],
+            [std::path::Component::Normal(_)]
+        ) {
+            return Err(DomainError::Invalid);
+        }
+        path.push(file);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => Ok(Some(path)),
+            Ok(_) => Err(DomainError::Invalid),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(DomainError::Io),
+        }
+    }
     pub(crate) fn child_directory(&self, components: &[&str]) -> Result<PathBuf> {
         directory(&self.path)?;
         let mut path = self.path.clone();
@@ -1093,6 +1150,40 @@ mod tests {
             serde_json::from_value(declaration).unwrap()
         )
         .is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_file_is_found_through_real_directories_and_never_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let scratch = ScratchDir::new("domain-existing-file").unwrap();
+        let domain = domain(&scratch);
+        domain.init().unwrap();
+        let live = domain.open_live("turn").unwrap();
+        let find = |dirs: &[&str], file: &str| live.existing_file(dirs, file);
+        assert!(find(&["a", "b"], "login.json").unwrap().is_none());
+        let dir = live.child_directory(&["a", "b"]).unwrap();
+        assert!(find(&["a", "b"], "login.json").unwrap().is_none());
+        fs::write(dir.join("login.json"), "{}").unwrap();
+        assert_eq!(
+            find(&["a", "b"], "login.json").unwrap(),
+            Some(dir.join("login.json"))
+        );
+        assert!(find(&["a", "../a"], "login.json").is_err());
+        assert!(find(&["a", "b"], "../login.json").is_err());
+        fs::rename(&dir, live.path().join("a/real")).unwrap();
+        symlink(live.path().join("a/real"), &dir).unwrap();
+        assert!(find(&["a", "b"], "login.json").is_err());
+        fs::remove_file(&dir).unwrap();
+        fs::write(&dir, "").unwrap();
+        assert!(find(&["a", "b"], "login.json").is_err());
+        fs::create_dir(live.path().join("c")).unwrap();
+        symlink(
+            live.path().join("a/real/login.json"),
+            live.path().join("c/login.json"),
+        )
+        .unwrap();
+        assert!(find(&["c"], "login.json").is_err());
     }
 
     #[cfg(unix)]

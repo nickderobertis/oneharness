@@ -525,8 +525,73 @@ pub struct DomainDeclaration {
     /// encrypted in the domain store and materialized in each live area.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// How far a sealed run's tool commands reach the network: absent or
+    /// `none`, no host; `open`, any host, for each harness whose own sandbox
+    /// can open its network (see `docs/confidentiality-domains.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<DomainNetwork>,
+    /// A billing per harness id, beating `billing` for that harness. Naming
+    /// Cursor here is what switches it on in the domain; a chain in a domain
+    /// that does not name it passes over it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub harness_billing: BTreeMap<String, Billing>,
 }
 // llmlint: ignore-end[invalid_states_unrepresentable]
+
+/// The harness a domain runs sealed only when its `harness_billing` names
+/// it: a chain in a domain that does not passes over it.
+pub const HARNESS_BILLING_OPT_IN: &str = "cursor";
+
+/// A domain's `network` setting.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum DomainNetwork {
+    /// A sealed run's tool commands reach no host.
+    #[default]
+    None,
+    /// A sealed run's tool commands make ordinary HTTP and HTTPS requests to
+    /// any host, this machine's servers included. Nothing else about the
+    /// seal changes.
+    Open,
+}
+
+impl DomainDeclaration {
+    /// The network a sealed run of this domain is given: `none` unless the
+    /// domain says `open`.
+    #[must_use]
+    pub fn network_access(&self) -> DomainNetwork {
+        self.network.unwrap_or_default()
+    }
+
+    /// The billing a sealed run of `harness` must use: its `harness_billing`
+    /// entry, else the domain's `billing`. A composed identity
+    /// (`cursor:sub`) is read as its harness id.
+    // llmlint: ignore[invalid_states_unrepresentable] Every caller holds a registry id (a spec's `id`, a resolved entry's base, a result's `harness`) or a literal one; a composed identity is reduced to its base here, and an id no registry harness has finds no `harness_billing` entry (validation refuses one), so no text widens a domain's billing.
+    pub(crate) fn billing_for(&self, harness: &str) -> Option<Billing> {
+        self.harness_billing
+            .get(base_id(harness))
+            .copied()
+            .or(self.billing)
+    }
+
+    /// Whether `harness` may run sealed in this domain at all: every harness
+    /// may but [`HARNESS_BILLING_OPT_IN`], which only a `harness_billing`
+    /// entry naming it switches on. A composed identity (`cursor:sub`) is
+    /// read as its harness id, so a variant never stands in for its harness.
+    // llmlint: ignore[invalid_states_unrepresentable] As for `billing_for`: callers hold a registry id or a literal one, and reducing a composed identity to its base is what keeps `cursor:<variant>` from reading as switched on.
+    pub(crate) fn switches_on(&self, harness: &str) -> bool {
+        let base = base_id(harness);
+        base != HARNESS_BILLING_OPT_IN || self.harness_billing.contains_key(base)
+    }
+}
+
+/// A harness entry's registry id, without any `:<variant>`.
+fn base_id(harness: &str) -> &str {
+    harness.split_once(':').map_or(harness, |(base, _)| base)
+}
 
 // llmlint: ignore-block[invalid_states_unrepresentable] Task item 1 freezes this configuration DTO and its serialized fields; parsing validates the exclusive sources, paths, identities and durations before resolution.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -1098,6 +1163,16 @@ pub(crate) fn validate(config: &FileConfig) -> Result<(), String> {
         {
             return Err(format!(
                 "domain `{name}` declares two skills with one directory name"
+            ));
+        }
+        if let Some(id) = declaration
+            .harness_billing
+            .keys()
+            .find(|id| harness::by_id(id).is_none())
+        {
+            return Err(format!(
+                "domain `{name}` names unknown harness id `{id}` in `harness_billing`. valid ids: {}",
+                harness::valid_ids()
             ));
         }
         let mut file_names = BTreeSet::new();
@@ -1718,15 +1793,20 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
     let mut replacements = Vec::new();
     let mut resolved = Vec::new();
     let mut errors = Vec::new();
+    let mut passed_over = Vec::new();
     for original in config.harnesses.clone().unwrap_or_default() {
         let (base, _) = config.split_harness_id(&original);
+        // A harness the domain does not switch on keeps its place — resolved
+        // to its cleared twin where it has one, as itself where not — to be
+        // passed over there, saying so, without receiving the prompt.
+        let switched_on = declaration.switches_on(base);
         let eligible = |variant: &VariantConfig| {
             variant
                 .cleared_domains
                 .as_ref()
                 .is_some_and(|domains| domains.contains(&name))
                 && declaration
-                    .billing
+                    .billing_for(base)
                     .is_none_or(|billing| variant.billing == Some(billing))
         };
         if config.variant_for(&original).is_some_and(|variant| {
@@ -1736,7 +1816,14 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
                 .is_some_and(|domains| domains.contains(&name))
                 && !eligible(variant)
         }) {
-            errors.push(original);
+            if switched_on {
+                errors.push(original);
+            } else {
+                passed_over.push(original.clone());
+                if !resolved.contains(&original) {
+                    resolved.push(original);
+                }
+            }
             continue;
         }
         let selected = if config.variant_for(&original).is_some_and(eligible) {
@@ -1760,6 +1847,9 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
             }
         };
         if let Some(selected) = selected {
+            if !switched_on {
+                passed_over.push(selected.clone());
+            }
             replacements.push(DomainReplacement {
                 original,
                 resolved: selected.clone(),
@@ -1767,9 +1857,21 @@ pub fn resolve_domain(config: &mut FileConfig) -> Result<Vec<DomainReplacement>,
             if !resolved.contains(&selected) {
                 resolved.push(selected);
             }
-        } else {
+        } else if switched_on {
             errors.push(original);
+        } else {
+            passed_over.push(original.clone());
+            if !resolved.contains(&original) {
+                resolved.push(original);
+            }
         }
+    }
+    // A chain of nothing but entries passed over is refused, as before.
+    if errors.is_empty()
+        && !resolved.is_empty()
+        && resolved.iter().all(|entry| passed_over.contains(entry))
+    {
+        errors = resolved.clone();
     }
     if !errors.is_empty() {
         return Err(format!(
@@ -2697,6 +2799,8 @@ mod tests {
             "cleared_domains",
             "skills",
             "files",
+            "network",
+            "harness_billing",
             "ONEHARNESS_DOMAIN",
         ] {
             assert!(
@@ -2768,6 +2872,30 @@ mod tests {
             "pointer schema **{}**",
             crate::domain::history::POINTER_SCHEMA_VERSION
         )));
+    }
+
+    #[test]
+    fn a_composed_identity_is_read_as_its_harness_for_billing_and_switching_on() {
+        let declared = |extra: &str| {
+            let text = format!(
+                "[domains.secret]\nroot = \"/private\"\nkey = {{ file = \"/private/key\" }}\nbilling = \"api-key\"\n{extra}"
+            );
+            let text = if cfg!(windows) {
+                text.replace("/private", "C:/private")
+            } else {
+                text
+            };
+            parse(&text).unwrap().domains.remove("secret").unwrap()
+        };
+        let off = declared("");
+        assert!(!off.switches_on("cursor"));
+        assert!(!off.switches_on("cursor:sub"));
+        assert!(off.switches_on("claude-code:alt"));
+        let on = declared("[domains.secret.harness_billing]\ncursor = \"subscription\"");
+        assert!(on.switches_on("cursor:sub"));
+        assert_eq!(on.billing_for("cursor:sub"), Some(Billing::Subscription));
+        assert_eq!(on.billing_for("cursor"), Some(Billing::Subscription));
+        assert_eq!(on.billing_for("codex:k"), Some(Billing::ApiKey));
     }
 
     #[test]

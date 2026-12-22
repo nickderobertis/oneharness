@@ -900,6 +900,17 @@ fn a_sealed_run_that_would_escape_its_sandbox_is_refused_before_anything_spawns(
     refused(&bypass, "`bypass`");
     // Each escaping flag or setting, as a run passes it to its harness.
     for (harness, args, named) in [
+        // A selected permission profile replaces the sandbox outright.
+        (
+            "codex:api-key",
+            vec!["-c", "default_permissions=\":danger-full-access\""],
+            "default_permissions=:danger-full-access",
+        ),
+        (
+            "codex:api-key",
+            vec!["-c", "permissions.wide.network.enabled=true"],
+            "permissions.wide.network.enabled=true",
+        ),
         (
             "codex:api-key",
             vec!["--dangerously-bypass-approvals-and-sandbox"],

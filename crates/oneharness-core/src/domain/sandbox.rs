@@ -512,8 +512,11 @@ pub fn escape(args: &[String]) -> Option<String> {
 
 /// The Codex config tables a sealed turn's containment is made of: its
 /// sandbox and approval, the hooks its guard runs through, its MCP servers
-/// and tools, and the profiles any of those could be selected from.
-const CODEX_SEALED_KEYS: [&str; 10] = [
+/// and tools, the profiles any of those could be selected from, and the
+/// permission profiles that replace the sandbox outright (a selected
+/// `default_permissions` beats `sandbox_mode`, so `":danger-full-access"`
+/// would lift it).
+const CODEX_SEALED_KEYS: [&str; 12] = [
     "sandbox_mode",
     "sandbox_workspace_write",
     "approval_policy",
@@ -524,6 +527,8 @@ const CODEX_SEALED_KEYS: [&str; 10] = [
     "tools",
     "profile",
     "profiles",
+    "default_permissions",
+    "permissions",
 ];
 
 /// How a Codex `-c key=value` override escapes a sealed turn's sandbox, as the
@@ -946,7 +951,15 @@ mod tests {
 
     #[test]
     fn every_listed_escape_is_named() {
-        let cases: [(&[&str], &str); 27] = [
+        let cases: [(&[&str], &str); 29] = [
+            (
+                &["-c", "default_permissions=\":danger-full-access\""],
+                "default_permissions=:danger-full-access",
+            ),
+            (
+                &["-c", "permissions.wide.network.enabled=true"],
+                "permissions.wide.network.enabled=true",
+            ),
             (
                 &[
                     "--settings",

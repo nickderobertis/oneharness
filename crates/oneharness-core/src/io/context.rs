@@ -129,7 +129,13 @@ pub fn session_context(
             record.token.escape_debug()
         )),
         "claude-code" => claude_conversation(&record, &env, &env_remove, project),
-        "codex" => codex_conversation(&record, &env, &env_remove, project),
+        "codex" => codex_conversation(
+            &record,
+            cfg.keeps_stored_login(identity.as_str()),
+            &env,
+            &env_remove,
+            project,
+        ),
         other => Err(format!(
             "`{other}` keeps its conversations where oneharness does not read them, so \
              whether session `{}` can be resumed is not known; only claude-code's and \
@@ -293,11 +299,12 @@ fn claude_conversation(
 
 fn codex_conversation(
     record: &SessionRecord,
+    stored_login: bool,
     env: &[(String, String)],
     env_remove: &[String],
     cwd: &Path,
 ) -> Result<Conversation, String> {
-    let home = crate::io::billing::codex_api_key_identity(env, env_remove)
+    let home = crate::io::billing::codex_api_key_identity(stored_login, env, env_remove)
         .map_err(|error| format!("cannot locate the Codex API-key identity: {error}"))?
         .or_else(|| codex_home(env, env_remove, Some(cwd)))
         .ok_or("no codex home: neither CODEX_HOME nor a home directory is set")?;

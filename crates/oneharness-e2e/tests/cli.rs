@@ -194,6 +194,159 @@ fn codex_login_failure_is_classified_as_auth() {
     assert_eq!(report["results"][0]["failure_kind"], "auth");
 }
 
+/// What one `codex:sub` turn and its usage probe did under a configuration
+/// whose variant declares `billing` (or nothing).
+#[cfg(unix)]
+struct CodexBillingJourney {
+    /// The report `oneharness run` printed; the journey asserts it exited 0.
+    report: Value,
+    /// Every `codex login` oneharness ran: its argv after the binary, and the
+    /// `CODEX_HOME` it logged into.
+    logins: Vec<(Vec<String>, PathBuf)>,
+    /// The `CODEX_HOME` the variant selects, holding the caller's stored login.
+    caller_home: PathBuf,
+    /// The `CODEX_HOME` the turn ran in; the usage probe ran in the same one.
+    turn_home: PathBuf,
+    /// What the shell command the turn ran saw as `OPENAI_API_KEY`.
+    command_saw: String,
+}
+
+#[cfg(unix)]
+const CODEX_ENVIRONMENT_KEY: &str = "sk-for-the-turns-commands";
+
+/// Run `codex:sub` and probe its usage through the real CLI, the Codex double
+/// standing in for `codex`: the variant's `env` selects a caller home holding
+/// a stored login, `OPENAI_API_KEY` is in the environment, and the turn runs
+/// `printenv OPENAI_API_KEY` as its one shell command. The double refuses a
+/// turn whose home is not logged in with `required`.
+#[cfg(unix)]
+fn codex_billing_journey(billing: Option<&str>, required: &str) -> CodexBillingJourney {
+    let scratch = ScratchDir::new(&format!("codex-billing-{}", uuid::Uuid::now_v7())).unwrap();
+    let caller_home = scratch.join("caller-home");
+    std::fs::create_dir(&caller_home).unwrap();
+    let auth = br#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-stored"}"#;
+    std::fs::write(caller_home.join("auth.json"), auth).unwrap();
+    let declared = billing.map_or_else(String::new, |billing| format!("billing = \"{billing}\"\n"));
+    let config = scratch.join("oneharness.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[harness.codex.variant.sub]\n{declared}env = {{ CODEX_HOME = {} }}\n",
+            toml::Value::String(caller_home.display().to_string())
+        ),
+    )
+    .unwrap();
+    let (log, turn_home, shell_log) = (
+        scratch.join("login.jsonl"),
+        scratch.join("turn-home"),
+        scratch.join("shell.jsonl"),
+    );
+    let launch = |verb: &str, extra: &[(&str, String)]| {
+        let mut cmd = Command::new(oneharness_bin());
+        for (var, _) in std::env::vars().filter(|(var, _)| var.starts_with("ONEHARNESS_")) {
+            cmd.env_remove(var);
+        }
+        cmd.args([verb, "--config"])
+            .arg(&config)
+            .args(["--harness", "codex:sub", "--format", "json", "--bin"])
+            .arg(format!("codex={}", mock_bin().display()))
+            .env_remove("CODEX_HOME")
+            .env_remove("CODEX_API_KEY")
+            .env_remove("CODEX_ACCESS_TOKEN")
+            .env("OPENAI_API_KEY", CODEX_ENVIRONMENT_KEY)
+            .env("XDG_STATE_HOME", scratch.join("state"))
+            .env("LOCALAPPDATA", scratch.join("state"))
+            .env("MOCK_CODEX_REQUIRE_LOGIN", required)
+            .env("MOCK_CODEX_LOGIN_LOG", &log)
+            .env("MOCK_CODEX_TURN_HOME", &turn_home);
+        if verb == "run" {
+            cmd.args(["--prompt", "echo credential ready"]);
+        }
+        for (name, value) in extra {
+            cmd.env(name, value);
+        }
+        cmd.output().unwrap()
+    };
+    let output = launch(
+        "run",
+        &[
+            (
+                "MOCK_STDOUT",
+                "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"credential ready\"}}\n".into(),
+            ),
+            ("MOCK_CODEX_SHELL_CALLS", "printenv OPENAI_API_KEY".into()),
+            ("MOCK_CODEX_SHELL_LOG", shell_log.display().to_string()),
+        ],
+    );
+    let report = json_stdout(&output);
+    assert!(output.status.success(), "{report}");
+    let turn = PathBuf::from(std::fs::read_to_string(&turn_home).unwrap());
+    let probed = launch("usage", &[("MOCK_STDOUT", codex_usage_response())]);
+    assert!(probed.status.success(), "{probed:?}");
+    let identity = usage_identity(&json_stdout(&probed), "codex");
+    assert_eq!(identity["availability"]["state"], "available", "{identity}");
+    assert_eq!(
+        PathBuf::from(std::fs::read_to_string(&turn_home).unwrap()),
+        turn,
+        "usage must probe the identity its runs bill"
+    );
+    assert_eq!(std::fs::read(caller_home.join("auth.json")).unwrap(), auth);
+    let command_saw = std::fs::read_to_string(&shell_log)
+        .ok()
+        .and_then(|log| serde_json::from_str::<Value>(log.lines().next()?).ok())
+        .and_then(|call| Some(call["output"].as_str()?.trim_end().to_string()))
+        .unwrap_or_default();
+    CodexBillingJourney {
+        report,
+        logins: std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let login: Value = serde_json::from_str(line).unwrap();
+                let argv = login["argv"].as_array().unwrap()[1..]
+                    .iter()
+                    .map(|arg| arg.as_str().unwrap().to_string())
+                    .collect();
+                (argv, resolved(login["home"].as_str().unwrap()))
+            })
+            .collect(),
+        caller_home: resolved(&caller_home),
+        turn_home: resolved(&turn),
+        command_saw,
+    }
+}
+
+// llmlint: ignore-block[e2e_not_mocked] The shipped oneharness CLI runs unmocked through its config, run and usage paths; only the external Codex process is the credential-enforcing stand-in.
+#[cfg(unix)]
+#[test]
+fn a_codex_variant_billed_to_its_subscription_keeps_its_stored_login_beside_an_environment_key() {
+    let stored = codex_billing_journey(Some("subscription"), "sk-stored");
+    assert_eq!(stored.report["results"][0]["text"], "credential ready");
+    assert!(
+        stored.logins.is_empty(),
+        "a declared stored login must not be logged in with the environment key: {:?}",
+        stored.logins
+    );
+    assert_eq!(stored.turn_home, stored.caller_home);
+    assert_eq!(stored.command_saw, CODEX_ENVIRONMENT_KEY);
+
+    // Declaring nothing keeps the environment-key login 0.40.2 introduced.
+    let undeclared = codex_billing_journey(None, CODEX_ENVIRONMENT_KEY);
+    // The run and the usage probe each log the key into the one home both use.
+    let login = (
+        vec!["login".to_string(), "--with-api-key".to_string()],
+        undeclared.turn_home.clone(),
+    );
+    assert_eq!(undeclared.logins, [login.clone(), login]);
+    assert_ne!(undeclared.turn_home, undeclared.caller_home);
+    assert!(undeclared
+        .turn_home
+        .components()
+        .any(|part| part.as_os_str() == "codex-api-keys"));
+    assert_eq!(undeclared.command_saw, CODEX_ENVIRONMENT_KEY);
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
 #[cfg(unix)]
 #[test]
 fn codex_login_does_not_follow_an_auth_file_symlink() {

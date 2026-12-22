@@ -78,6 +78,7 @@ fn a_crush_store_shared_by_concurrent_runs_lists_every_session_they_create() {
                 .env("MOCK_CRUSH_STORE", &store)
                 .env("MOCK_CRUSH_REPLY", REPLY)
                 .env("MOCK_STDOUT", "ONEHARNESS-LIVE-3\n")
+                .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .expect("spawn a mock crush run")

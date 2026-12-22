@@ -1516,10 +1516,15 @@ fn crush_prompt(argv: &[String]) -> String {
             args.next();
         }
     }
+    let args = words.join(" ");
+    // Crush reads no stdin from a terminal, and neither does the mock.
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        return args;
+    }
     let mut piped = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut piped)
         .expect("mock harness: read the prompt piped to crush run");
-    format!("{piped}\n\n{}", words.join(" "))
+    format!("{piped}\n\n{args}")
 }
 
 /// Record one `crush run` turn the way crush's store does: the session it

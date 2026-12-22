@@ -139,6 +139,9 @@ fn a_reply_crush_printed_only_the_start_of_is_read_back_from_its_session_store()
     assert_eq!(result["text_source"], "crush-session");
     // The envelope keeps what crush actually printed.
     assert_eq!(result["stdout"], CUT);
+    // The session read back is the run's, and the report names it.
+    let sessions = listed_sessions(&dir.join("store"));
+    assert_eq!(result["session_id"], sessions[0]["uuid"]);
 }
 
 #[test]
@@ -381,11 +384,121 @@ fn a_run_that_created_no_session_keeps_stdout_and_says_its_session_is_unidentifi
     );
 }
 
+/// The prompt the session `sid` in the mock's store holds, read the way
+/// oneharness reads it (crush stores a piped prompt followed by a blank line).
+// llmlint: ignore-block[e2e_not_mocked] Like `listed_sessions`, this reads back the journey's own stand-in store through the mock's `session show --json` — the command oneharness spawns at the `--bin` seam — to name which prompt a session holds; the behavior under test is still the real `oneharness` binary's.
+fn shown_prompt(store: &Path, sid: &str) -> String {
+    let output = Command::new(workspace_bin("oneharness-mock-harness"))
+        .args(["session", "show", sid, "--json"])
+        .env("MOCK_CRUSH_STORE", store)
+        .output()
+        .expect("run the mock's `session show`");
+    assert!(output.status.success(), "{output:?}");
+    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    shown["messages"][0]["parts"][0]["text"]
+        .as_str()
+        .unwrap()
+        .trim()
+        .to_string()
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
+/// A reply another session's turn stored, which stdout's cut text begins — so
+/// only telling the sessions apart keeps it out of this run's `text`.
+const OTHER_REPLY: &str = "ONEHARNESS-LIVE-3-from-another-session";
+
 #[test]
-fn runs_sharing_a_store_at_once_cannot_be_told_apart_and_keep_stdout() {
+fn a_session_created_concurrently_in_the_same_store_is_told_apart_by_its_prompt() {
+    let dir = scratch("concurrent");
+    let store = dir.join("store");
+    let concurrent =
+        serde_json::json!({"prompt": "someone else's prompt", "reply": OTHER_REPLY}).to_string();
+    let (result, output) = run_crush(
+        &dir,
+        &[],
+        &[
+            ("MOCK_STDOUT", CUT),
+            ("MOCK_CRUSH_REPLY", REPLY),
+            ("MOCK_CRUSH_CONCURRENT", &concurrent),
+        ],
+    );
+    let sessions = listed_sessions(&store);
+    assert_eq!(
+        sessions.len(),
+        2,
+        "both sessions were created during the run"
+    );
+    assert_eq!(result["text"], REPLY, "{output:?}");
+    assert_eq!(result["text_source"], "crush-session");
+    // The identified session is the one holding this run's prompt.
+    let sid = result["session_id"].as_str().expect("the run's session id");
+    assert!(sessions.iter().any(|session| session["uuid"] == sid));
+    assert_eq!(shown_prompt(&store, sid), "say the marker");
+}
+
+#[test]
+fn a_concurrent_session_alone_in_the_store_is_never_taken_for_the_runs() {
+    let dir = scratch("concurrent-only");
+    let concurrent =
+        serde_json::json!({"prompt": "someone else's prompt", "reply": OTHER_REPLY}).to_string();
+    // The run stored no turn of its own; the one session created meanwhile is
+    // another's, and its reply begins with what this run printed.
+    let (result, output) = run_crush(
+        &dir,
+        &[],
+        &[("MOCK_STDOUT", CUT), ("MOCK_CRUSH_CONCURRENT", &concurrent)],
+    );
+    assert_eq!(listed_sessions(&dir.join("store")).len(), 1);
+    assert_eq!(result["text"], "ONEHARNESS-LIVE-3");
+    assert_eq!(result["text_source"], "raw:crush-session-unidentified");
+    assert_eq!(result["session_id"], Value::Null);
+    assert!(
+        stderr(&output).contains("no session created since the run began holds the prompt"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!output_mentions(&output, "from-another-session"));
+}
+
+#[test]
+fn a_concurrent_session_sent_the_same_prompt_leaves_the_runs_session_unidentified() {
+    let dir = scratch("concurrent-same");
+    let concurrent =
+        serde_json::json!({"prompt": "say the marker", "reply": OTHER_REPLY}).to_string();
+    let (result, output) = run_crush(
+        &dir,
+        &[],
+        &[
+            ("MOCK_STDOUT", CUT),
+            ("MOCK_CRUSH_REPLY", REPLY),
+            ("MOCK_CRUSH_CONCURRENT", &concurrent),
+        ],
+    );
+    assert_eq!(listed_sessions(&dir.join("store")).len(), 2);
+    assert_eq!(result["text"], "ONEHARNESS-LIVE-3");
+    assert_eq!(result["text_source"], "raw:crush-session-unidentified");
+    assert_eq!(result["session_id"], Value::Null);
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("crush run's session not identified")
+            && stderr.contains(
+                "more than one session created since the run began holds the prompt this run sent"
+            ),
+        "{stderr}"
+    );
+    assert!(!output_mentions(&output, "from-another-session"));
+}
+
+/// Whether the run's whole report or its stderr carries `needle`.
+fn output_mentions(output: &Output, needle: &str) -> bool {
+    String::from_utf8_lossy(&output.stdout).contains(needle) || stderr(output).contains(needle)
+}
+
+#[test]
+fn runs_sharing_a_store_at_once_each_read_their_own_session() {
     let dir = scratch("batch");
     // A batch's two turns each create a session in the one store while both
-    // runs are in flight, so neither can say which is its own.
+    // runs are in flight; each run's prompt names its own.
     let (report, output) = oh(
         &dir,
         &["run", "--prompt", "say one", "--prompt", "say two"],
@@ -393,23 +506,21 @@ fn runs_sharing_a_store_at_once_cannot_be_told_apart_and_keep_stdout() {
     );
     let results = report["results"].as_array().expect("a batch of results");
     assert_eq!(results.len(), 2, "{output:?}");
+    let store = dir.join("store");
     // The stand-in store keeps every session concurrent runs create, as
     // crush's database does: the mock's own fixture test
     // (`crates/oneharness-mock-harness/tests/fixture.rs`) holds it to that.
     assert_eq!(
-        listed_sessions(&dir.join("store")).len(),
+        listed_sessions(&store).len(),
         2,
         "the store lists both turns' sessions, as crush's own does"
     );
-    for result in results {
-        assert_eq!(result["text"], "ONEHARNESS-LIVE-3");
-        assert_eq!(result["text_source"], "raw:crush-session-unidentified");
+    for (result, prompt) in results.iter().zip(["say one", "say two"]) {
+        assert_eq!(result["text"], REPLY, "{output:?}");
+        assert_eq!(result["text_source"], "crush-session");
+        let sid = result["session_id"].as_str().expect("the run's session id");
+        assert_eq!(shown_prompt(&store, sid), prompt);
     }
-    assert!(
-        stderr(&output).contains("more than one session created since the run began"),
-        "{}",
-        stderr(&output)
-    );
 }
 
 #[test]
@@ -556,8 +667,8 @@ fn a_re_asked_schema_run_holds_a_session_per_attempt_and_keeps_its_last_stdout()
     )
     .unwrap();
     let schema_arg = schema.display().to_string();
-    // Each re-ask is a fresh `crush run`, so the run's attempts leave one
-    // session each and none of them is the run's alone.
+    // Each re-ask is a fresh `crush run` with a prompt of its own, so the
+    // run's first prompt names a session that is not its last attempt's.
     let (result, output) = run_crush(
         &dir,
         &["--schema", &schema_arg, "--schema-max-retries", "1"],
@@ -571,6 +682,11 @@ fn a_re_asked_schema_run_holds_a_session_per_attempt_and_keeps_its_last_stdout()
     assert_eq!(result["text"], "{\"ok\":");
     assert_eq!(result["text_source"], "raw:crush-session-unidentified");
     assert_eq!(result["schema_valid"], false);
+    assert!(
+        stderr(&output).contains("a `--schema` re-ask is a fresh `crush run`"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

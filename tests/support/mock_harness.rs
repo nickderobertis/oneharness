@@ -160,6 +160,9 @@
 //!                   list one session whose id or creation time is invalid;
 //!                   =silent-fail exits 1 with nothing on stderr.
 //!                   `-c`/`--cwd` moves the store to `<cwd>/.crush`.
+//!                   MOCK_CRUSH_CONCURRENT=`{"prompt":P,"reply":R}` makes the
+//!                   `run` also create another session in the store holding the
+//!                   turn P → R, as a concurrent crush session would.
 //!   MOCK_DELIVERY_FILE appends delivery JSON before normal scripted output.
 //!   MOCK_CAPTURE_DELIVERY records stdin and the native Claude system file as JSON.
 //!   MOCK_ECHO_STDIN if set, read ALL of stdin and write it verbatim to stdout,
@@ -1482,29 +1485,74 @@ fn write_whole(path: &std::path::Path, contents: &str) {
     std::fs::rename(&temporary, path).expect("publish the mock crush store file");
 }
 
+/// The prompt a `crush run` sends, as crush stores it: what was piped to its
+/// stdin and a blank line, then its positional arguments joined with spaces,
+/// everything past crush's own `--` included (`MaybePrependStdin`). Reading
+/// stdin here consumes it, so a run recording a crush turn pipes nothing to
+/// the mock's other stdin readers.
+fn crush_prompt(argv: &[String]) -> String {
+    const VALUED: [&str; 12] = [
+        "-m",
+        "--model",
+        "--small-model",
+        "--reasoning-effort",
+        "-s",
+        "--session",
+        "-D",
+        "--data-dir",
+        "-c",
+        "--cwd",
+        "-H",
+        "--host",
+    ];
+    let mut words = Vec::new();
+    let mut args = argv.iter().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            words.extend(args.by_ref().cloned());
+        } else if !arg.starts_with('-') {
+            words.push(arg.clone());
+        } else if VALUED.contains(&arg.as_str()) {
+            args.next();
+        }
+    }
+    let mut piped = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut piped)
+        .expect("mock harness: read the prompt piped to crush run");
+    format!("{piped}\n\n{}", words.join(" "))
+}
+
 /// Record one `crush run` turn the way crush's store does: the session it
 /// continues (`--session`) or a new one created now, gaining the prompt as a
 /// user message and the whole reply as an assistant message — whatever the run
 /// then prints.
 fn record_crush_turn(store: &str, argv: &[String], reply: &str) {
+    record_crush_session_turn(
+        store,
+        crush_flag(argv, ["--session", "-s"]),
+        &crush_prompt(argv),
+        reply,
+    );
+}
+
+/// Record one turn of `prompt` and `reply` in the session `sid`, or in a new
+/// session created now.
+fn record_crush_session_turn(store: &str, sid: Option<String>, prompt: &str, reply: &str) {
     let listed = crush_listed_dir(store);
     std::fs::create_dir_all(&listed).expect("create the mock crush session store");
-    let sid = crush_flag(argv, ["--session", "-s"]).map_or_else(
-        || {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            let sid = format!("mock-{nanos}-{}", std::process::id());
-            let created = oneharness_core::domain::history::format_rfc3339(
-                i64::try_from(epoch_ms() / 1_000).expect("seconds fit"),
-            );
-            let entry = serde_json::json!({"id": sid, "uuid": sid, "title": "mock",
-                "created": created, "modified": created});
-            write_whole(&listed.join(format!("{sid}.json")), &entry.to_string());
-            sid
-        },
-        |sid| sid,
-    );
+    let sid = sid.unwrap_or_else(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let sid = format!("mock-{nanos}-{}", std::process::id());
+        let created = oneharness_core::domain::history::format_rfc3339(
+            i64::try_from(epoch_ms() / 1_000).expect("seconds fit"),
+        );
+        let entry = serde_json::json!({"id": sid, "uuid": sid, "title": "mock",
+            "created": created, "modified": created});
+        write_whole(&listed.join(format!("{sid}.json")), &entry.to_string());
+        sid
+    });
     let path = crush_session_path(store, &sid);
     let mut session = std::fs::read_to_string(&path)
         .ok()
@@ -1517,10 +1565,7 @@ fn record_crush_turn(store: &str, argv: &[String], reply: &str) {
     let messages = session["messages"]
         .as_array_mut()
         .expect("the mock crush session holds a message list");
-    messages.push(
-        serde_json::json!({"role": "user", "parts": [{"type": "text",
-        "text": argv.last().cloned().unwrap_or_default()}]}),
-    );
+    messages.push(serde_json::json!({"role": "user", "parts": [{"type": "text", "text": prompt}]}));
     for (index, text) in replies.iter().enumerate() {
         if index > 0 {
             messages.push(
@@ -3891,6 +3936,18 @@ pub fn run() -> ! {
             Some("run") => {
                 if let Ok(reply) = std::env::var("MOCK_CRUSH_REPLY") {
                     record_crush_turn(&store, &argv, &reply);
+                }
+                // Another session someone else creates in the store while
+                // this run is in flight.
+                if let Ok(concurrent) = std::env::var("MOCK_CRUSH_CONCURRENT") {
+                    let concurrent: serde_json::Value = serde_json::from_str(&concurrent)
+                        .expect("MOCK_CRUSH_CONCURRENT is a {prompt, reply} object");
+                    record_crush_session_turn(
+                        &store,
+                        None,
+                        concurrent["prompt"].as_str().unwrap_or_default(),
+                        concurrent["reply"].as_str().unwrap_or_default(),
+                    );
                 }
             }
             _ => {}

@@ -6,7 +6,10 @@
 //! finishes, even if deltas are still queued (crush v0.102.0's
 //! `RunNonInteractive` `select`s between both at random). The store still holds
 //! the whole turn, so a reply whose stdout is a strict prefix of what the store
-//! holds is read from the store. Crush has no JSON output on `run`, so the store
+//! holds is read from the store. The run's session is the one whose last turn
+//! began with the prompt the run sent: crush names the session it creates
+//! nowhere it prints, and another session created in the same store meanwhile
+//! is told apart by its prompt, never guessed at. Crush has no JSON output on `run`, so the store
 //! is reached through `crush session list --json` and `crush session show <id>
 //! --json`, which crush documents for agents to read. Both read the `sessions`
 //! and `messages` tables of `<data-dir>/crush.db`. The shapes read here are
@@ -77,6 +80,8 @@ pub enum SessionChoice {
 pub struct RunStore {
     pub session: SessionChoice,
     flags: Vec<StoreFlag>,
+    /// The positional arguments, which crush joins with spaces into the prompt.
+    prompt_args: Vec<String>,
 }
 
 /// Read the store-selecting flags off a `crush run` argv (`argv[0]` is the
@@ -92,7 +97,13 @@ pub fn run_store(argv: &[String]) -> Result<RunStore, StoreMiss> {
     let mut args = argv[2..].iter();
     while let Some(arg) = args.next() {
         if arg == "--" {
+            // Past crush's own `--` every argument is prompt text.
+            store.prompt_args.extend(args.cloned());
             break;
+        }
+        if !arg.starts_with('-') {
+            store.prompt_args.push(arg.clone());
+            continue;
         }
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with('-') => (flag, Some(value.to_string())),
@@ -164,6 +175,12 @@ impl SessionId {
         }
         Ok(Self(id.to_string()))
     }
+
+    /// The id as crush prints it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] Crush publishes no schema for `session list|show --json` to generate these from. They read the fields of crush v0.87.0's real output, captured byte for byte in tests/fixtures/crush-0.87.0-session-*.json and unit-tested below, and the producer is gated live: ci.yml's `check` job runs `just live-crush` against the real installed crush on every pull request that changes crates/**, and scripts/e2e-crush.sh fails it when the run cannot be read back from the store.
@@ -202,30 +219,103 @@ pub enum StoreMiss {
     Unidentified(String),
 }
 
-/// The session a fresh `crush run` created: the one top-level session the
-/// store lists as created no earlier than the second the run was planned in.
-/// `crush run` creates its session before it prints anything and names it
-/// nowhere it prints, so creation time is the one mark the run leaves. Two
-/// such sessions (another run in the same store meanwhile) leave this run's
-/// unknown, never guessed.
+/// Every top-level session the store lists as created no earlier than the
+/// second a fresh `crush run` was planned in (crush records creation to the
+/// second), oldest first as crush lists them. `crush run` creates its session
+/// before it prints anything and names it nowhere it prints, so one of these is
+/// the run's; any other session created in the store meanwhile — another run,
+/// or a person's own — is listed beside it, and [`own_turn`] tells them apart.
 ///
 /// # Errors
 /// [`StoreMiss::Unreadable`] when `list_json` is not the session list;
-/// [`StoreMiss::Unidentified`] when no single session qualifies.
-pub fn created_session(list_json: &str, since_ms: i64) -> Result<SessionId, StoreMiss> {
+/// [`StoreMiss::Unidentified`] when no session qualifies.
+pub fn created_sessions(list_json: &str, since_ms: i64) -> Result<Vec<SessionId>, StoreMiss> {
     let listed: Vec<ListedSession> = serde_json::from_str(list_json.trim())
         .map_err(|err| StoreMiss::Unreadable(format!("`crush session list --json`: {err}")))?;
     let since_second = since_ms.div_euclid(1_000) * 1_000;
-    let mut created = listed
+    let created: Vec<SessionId> = listed
         .into_iter()
-        .filter(|session| session.created >= since_second);
-    match (created.next(), created.next()) {
-        (Some(session), None) => Ok(session.uuid),
-        (None, _) => Err(StoreMiss::Unidentified(
+        .filter(|session| session.created >= since_second)
+        .map(|session| session.uuid)
+        .collect();
+    if created.is_empty() {
+        return Err(StoreMiss::Unidentified(
             "the store lists no session created since the run began".to_string(),
+        ));
+    }
+    Ok(created)
+}
+
+/// The prompt a `crush run` sent, as crush stores it as the turn's user
+/// message: its positional arguments joined with spaces, after whatever was
+/// piped to its stdin and a blank line (`MaybePrependStdin` in crush's
+/// `internal/cmd/root.go`). Leading and trailing whitespace is not compared,
+/// so a closed stdin's empty prefix reads the same as none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentPrompt(String);
+
+impl SentPrompt {
+    /// The prompt of the run whose argv read as `store`, given what the run
+    /// piped to crush's stdin (`None` when stdin was closed).
+    #[must_use]
+    pub fn of(store: &RunStore, stdin: Option<&str>) -> Self {
+        let args = store.prompt_args.join(" ");
+        Self(match stdin {
+            Some(piped) => format!("{piped}\n\n{args}"),
+            None => args,
+        })
+    }
+
+    fn is(&self, stored: &str) -> bool {
+        self.0.trim() == stored.trim()
+    }
+}
+
+/// A session's last turn as `crush session show --json` holds it: the prompt
+/// that began it and the reply that followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredTurn {
+    /// The last user message's text; `None` when the session holds none.
+    prompt: Option<String>,
+    reply: String,
+}
+
+impl StoredTurn {
+    /// The turn's reply, as `crush run` prints it (see [`stored_turn`]).
+    #[must_use]
+    pub fn reply(&self) -> &str {
+        &self.reply
+    }
+
+    /// Whether `sent` began this turn.
+    #[must_use]
+    pub fn began_with(&self, sent: &SentPrompt) -> bool {
+        self.prompt.as_deref().is_some_and(|prompt| sent.is(prompt))
+    }
+}
+
+/// The run's own turn among the sessions created since it began: the one whose
+/// last turn began with the prompt the run sent. Concurrent sessions sent other
+/// prompts, so they are passed over; when none, or more than one, holds the
+/// run's prompt (a session it never stored, or another run in the same store
+/// sending the same prompt at once), the run's session is unknown, never
+/// guessed, and no other session's reply is returned.
+///
+/// # Errors
+/// [`StoreMiss::Unidentified`] when not exactly one turn began with `sent`.
+pub fn own_turn(
+    turns: Vec<(SessionId, StoredTurn)>,
+    sent: &SentPrompt,
+) -> Result<(SessionId, StoredTurn), StoreMiss> {
+    let mut own = turns.into_iter().filter(|(_, turn)| turn.began_with(sent));
+    match (own.next(), own.next()) {
+        (Some(turn), None) => Ok(turn),
+        (None, _) => Err(StoreMiss::Unidentified(
+            "no session created since the run began holds the prompt this run sent".to_string(),
         )),
         (Some(_), Some(_)) => Err(StoreMiss::Unidentified(
-            "the store lists more than one session created since the run began".to_string(),
+            "more than one session created since the run began holds the prompt this run sent"
+                .to_string(),
         )),
     }
 }
@@ -264,36 +354,44 @@ enum ShownPart {
     Other,
 }
 
-/// The reply of the session's last turn, as `crush run` prints it: the text of
-/// every assistant message after the last user message, in order, each with
-/// the leading newline and indentation crush drops before printing a message.
+/// The session's last turn: the text of its last user message, and its reply
+/// as `crush run` prints it — the text of every assistant message after the
+/// last user message, in order, each with the leading newline and indentation
+/// crush drops before printing a message.
 ///
 /// # Errors
 /// [`StoreMiss::Unreadable`] when `show_json` is not a shown session.
-pub fn turn_reply(show_json: &str) -> Result<String, StoreMiss> {
+pub fn stored_turn(show_json: &str) -> Result<StoredTurn, StoreMiss> {
     let shown: ShownSession = serde_json::from_str(show_json.trim())
         .map_err(|err| StoreMiss::Unreadable(format!("`crush session show --json`: {err}")))?;
-    let turn_start = shown
+    let last_user = shown
         .messages
         .iter()
-        .rposition(|message| message.role == Role::User)
-        .map_or(0, |user| user + 1);
-    Ok(shown.messages[turn_start..]
+        .rposition(|message| message.role == Role::User);
+    let prompt = last_user.map(|user| message_text(&shown.messages[user]));
+    let turn_start = last_user.map_or(0, |user| user + 1);
+    let reply = shown.messages[turn_start..]
         .iter()
         .filter(|message| message.role == Role::Assistant)
         .map(|message| {
-            let text: String = message
-                .parts
-                .iter()
-                .filter_map(|part| match part {
-                    ShownPart::Text { text } => Some(text.as_str()),
-                    ShownPart::Other => None,
-                })
-                .collect();
+            let text = message_text(message);
             let text = text.strip_prefix('\n').unwrap_or(&text);
             text.trim_start_matches([' ', '\t']).to_string()
         })
-        .collect())
+        .collect();
+    Ok(StoredTurn { prompt, reply })
+}
+
+/// The text parts of one stored message, joined as crush prints them.
+fn message_text(message: &ShownMessage) -> String {
+    message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            ShownPart::Text { text } => Some(text.as_str()),
+            ShownPart::Other => None,
+        })
+        .collect()
 }
 // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
@@ -366,57 +464,128 @@ mod tests {
     }
 
     #[test]
-    fn created_session_is_the_one_session_created_since_the_run_began() {
+    fn created_sessions_are_those_created_since_the_run_began() {
         // The capture's one session was created at 2026-11-22T23:10:09Z; a run
         // planned half a second into that second still finds it, because crush
         // records the second without its fraction.
         let created = epoch_millis_from_rfc3339("2026-11-22T23:10:09Z").unwrap();
         assert_eq!(
-            created_session(LIST, created + 500),
-            SessionId::new("eb0eee6a-6bb0-4ee0-a505-6b882d77fb71")
+            created_sessions(LIST, created + 500),
+            Ok(vec![
+                SessionId::new("eb0eee6a-6bb0-4ee0-a505-6b882d77fb71").unwrap()
+            ])
         );
         assert!(matches!(
-            created_session(LIST, created + 1_000),
+            created_sessions(LIST, created + 1_000),
             Err(StoreMiss::Unidentified(why)) if why.contains("no session")
         ));
-        let two = r#"[{"uuid":"a","created":"2026-11-22T23:10:09Z"},
-                      {"uuid":"b","created":"2026-11-22T23:10:10Z"}]"#;
+        let two = r#"[{"uuid":"a","created":"2026-11-22T23:10:08Z"},
+                      {"uuid":"b","created":"2026-11-22T23:10:09Z"},
+                      {"uuid":"c","created":"2026-11-22T23:10:10Z"}]"#;
+        assert_eq!(
+            created_sessions(two, created),
+            Ok(vec![
+                SessionId::new("b").unwrap(),
+                SessionId::new("c").unwrap()
+            ])
+        );
         assert!(matches!(
-            created_session(two, created),
-            Err(StoreMiss::Unidentified(why)) if why.contains("more than one")
-        ));
-        assert!(matches!(
-            created_session("not json", created),
+            created_sessions("not json", created),
             Err(StoreMiss::Unreadable(_))
         ));
         // A malformed creation time is an unreadable list, not a session left out.
         assert!(matches!(
-            created_session(r#"[{"uuid":"a","created":"yesterday"}]"#, created),
+            created_sessions(r#"[{"uuid":"a","created":"yesterday"}]"#, created),
             Err(StoreMiss::Unreadable(why)) if why.contains("yesterday")
         ));
         assert!(matches!(
-            created_session(r#"[{"uuid":"--help","created":"2026-11-22T23:10:09Z"}]"#, created),
+            created_sessions(r#"[{"uuid":"--help","created":"2026-11-22T23:10:09Z"}]"#, created),
             Err(StoreMiss::Unreadable(why)) if why.contains("--help")
         ));
     }
 
     #[test]
-    fn turn_reply_is_what_crush_printed_for_the_captured_turn() {
-        // The capture's turn is two assistant messages around a tool call, each
-        // stored with leading whitespace crush did not print.
-        assert_eq!(turn_reply(SHOW), Ok(STDOUT.trim().to_string()));
-        assert!(matches!(turn_reply("{}"), Err(StoreMiss::Unreadable(_))));
+    fn the_sent_prompt_is_the_positionals_after_any_piped_stdin() {
+        let store = run_store(&argv(&[
+            "crush", "run", "-q", "-m", "sonnet", "say", "the", "--cwd=/w", "marker", "--", "-D",
+            "x",
+        ]))
+        .unwrap();
+        // A store flag is no prompt text; past `--`, a flag is.
+        assert_eq!(
+            SentPrompt::of(&store, None),
+            SentPrompt("say the marker -D x".into())
+        );
+        let piped = run_store(&argv(&["crush", "run", "-q"])).unwrap();
+        assert_eq!(
+            SentPrompt::of(&piped, Some("big prompt")),
+            SentPrompt("big prompt\n\n".into())
+        );
+        // Whitespace at either end is not compared.
+        assert!(SentPrompt("big prompt\n\n".into()).is("big prompt"));
+        assert!(!SentPrompt("say one".into()).is("say two"));
     }
 
     #[test]
-    fn turn_reply_reads_only_the_last_turn() {
+    fn own_turn_is_the_one_created_session_that_began_with_the_sent_prompt() {
+        let turn = |prompt: Option<&str>, reply: &str| StoredTurn {
+            prompt: prompt.map(String::from),
+            reply: reply.to_string(),
+        };
+        let id = |id: &str| SessionId::new(id).unwrap();
+        let sent = SentPrompt("say the marker".into());
+        let own = own_turn(
+            vec![
+                (id("other"), turn(Some("someone else's"), "theirs")),
+                (id("mine"), turn(Some("say the marker"), "mine")),
+                (id("empty"), turn(None, "")),
+            ],
+            &sent,
+        );
+        assert_eq!(own, Ok((id("mine"), turn(Some("say the marker"), "mine"))));
+        assert!(matches!(
+            own_turn(vec![(id("other"), turn(Some("someone else's"), "theirs"))], &sent),
+            Err(StoreMiss::Unidentified(why)) if why.starts_with("no session")
+        ));
+        assert!(matches!(
+            own_turn(
+                vec![
+                    (id("a"), turn(Some("say the marker"), "a")),
+                    (id("b"), turn(Some("say the marker"), "b")),
+                ],
+                &sent,
+            ),
+            Err(StoreMiss::Unidentified(why)) if why.starts_with("more than one")
+        ));
+    }
+
+    #[test]
+    fn stored_turn_is_what_crush_printed_for_the_captured_turn() {
+        // The capture's turn is two assistant messages around a tool call, each
+        // stored with leading whitespace crush did not print.
+        let turn = stored_turn(SHOW).unwrap();
+        assert_eq!(turn.reply(), STDOUT.trim());
+        assert!(turn.began_with(&SentPrompt(
+            "Check the directory, then reply with the marker".into()
+        )));
+        assert!(matches!(stored_turn("{}"), Err(StoreMiss::Unreadable(_))));
+        // A session holding no user message began with no prompt.
+        let bare = stored_turn(r#"{"messages":[]}"#).unwrap();
+        assert!(!bare.began_with(&SentPrompt(String::new())));
+    }
+
+    #[test]
+    fn stored_turn_reads_only_the_last_turn() {
         let show = r#"{"messages":[
             {"role":"user","parts":[{"type":"text","text":"first"}]},
             {"role":"assistant","parts":[{"type":"text","text":"earlier turn"}]},
             {"role":"user","parts":[{"type":"text","text":"second"}]},
             {"role":"assistant","parts":[{"type":"reasoning","thinking":"hm"},{"type":"text","text":"\n  Later."}]}
         ]}"#;
-        assert_eq!(turn_reply(show), Ok("Later.".to_string()));
+        let turn = stored_turn(show).unwrap();
+        assert_eq!(turn.reply(), "Later.");
+        assert!(turn.began_with(&SentPrompt("second".into())));
+        assert!(!turn.began_with(&SentPrompt("first".into())));
     }
 
     #[test]

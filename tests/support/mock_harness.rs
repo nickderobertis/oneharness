@@ -41,7 +41,10 @@
 //!                   `config.toml`; MOCK_CODEX_LOGIN_BREAK, `FILE:HOW`, then
 //!                   leaves that file (`auth.json` or `config.toml`)
 //!                   `missing`, a `directory` or `not-utf8` (unreadable as
-//!                   text); nothing else
+//!                   text); MOCK_CODEX_LOGIN_HOLD_MS, the login held that
+//!                   long after its argv line, then a `{"ended":home}` line
+//!                   appended to MOCK_CODEX_LOGIN_LOG as it exits, so two
+//!                   logins can be seen overlapping or not; nothing else
 //!                   is honoured
 //!   MOCK_CODEX_EXEC_COUNT  if set, one line is appended here by every
 //!                   invocation whose argv holds `exec` (a Codex turn)
@@ -3626,6 +3629,12 @@ fn codex_login() -> ! {
             );
         }
     }
+    let hold = std::env::var("MOCK_CODEX_LOGIN_HOLD_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok());
+    if let Some(ms) = hold {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
     let Some(home) = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from) else {
         eprintln!("CODEX_HOME is not set");
         std::process::exit(1);
@@ -3699,6 +3708,15 @@ fn codex_login() -> ! {
         eprint!("{text}");
     }
     let _ = std::io::stdout().flush();
+    if let (Some(_), Ok(path)) = (hold, std::env::var("MOCK_CODEX_LOGIN_LOG")) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(file, "{}", serde_json::json!({ "ended": home }));
+        }
+    }
     std::process::exit(
         std::env::var("MOCK_CODEX_LOGIN_EXIT")
             .ok()

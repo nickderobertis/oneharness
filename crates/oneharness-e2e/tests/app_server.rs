@@ -1345,17 +1345,32 @@ fn each_pooled_dispatch_s_commands_see_exactly_its_own_environment() {
 /// home wrote its `config.toml` in place and read it back unlocked, so the
 /// second dispatch could read the first's freshly created, still empty file
 /// and refuse it as invalid. Each round is a key of its own, a home no round
-/// prepared before, so every round races that first preparation again.
+/// prepared before, so every round races that first preparation again. Each
+/// login is held a moment, so two logins of one home would overlap unless the
+/// hold on the home lasts through them; and the first round's home starts
+/// with the partial temp file a run killed mid-write leaves, which must
+/// neither be published nor outlive the next preparation.
+// llmlint: ignore-block[e2e_not_mocked] This drives the real built `oneharness run --control` through the real pool and the real API-key home preparation and lock; only codex is the repository's subprocess double, whose turns can be held live until both dispatches share one server and whose `codex login` can be held to show two logins never overlap — real Codex can be held for neither within the deterministic gate. Real Codex's pooled API-key dispatches are held by scripts/e2e-control.sh's pooled-env phase.
 #[test]
 fn concurrent_pooled_dispatches_under_a_fresh_api_key_each_keep_a_valid_home() {
     use sha2::{Digest, Sha256};
     let pool = Pool::new("pool-api-key-home");
     for round in 0..8 {
         let key = format!("sk-fresh-{round}");
+        let home = pool
+            .path("state/oneharness/codex-api-keys")
+            .join(format!("{:x}", Sha256::digest(key.as_bytes())));
+        if round == 0 {
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join("config.toml.tmp"), "forced_login_me").unwrap();
+        }
         let release = pool.file(&format!("release-{round}"));
+        let logins = pool.file(&format!("logins-{round}.jsonl"));
         let envs = [
             ("OPENAI_API_KEY", key.as_str()),
             ("MOCK_CODEX_HOLD_UNTIL", release.as_str()),
+            ("MOCK_CODEX_LOGIN_LOG", logins.as_str()),
+            ("MOCK_CODEX_LOGIN_HOLD_MS", "300"),
         ];
         let mut first = pool.command(&format!("key-a-{round}"), &["--mode", "bypass"], &envs);
         let mut second = pool.command(&format!("key-b-{round}"), &["--mode", "bypass"], &envs);
@@ -1391,9 +1406,24 @@ fn concurrent_pooled_dispatches_under_a_fresh_api_key_each_keep_a_valid_home() {
             reported_server(&report_b),
             "round {round}: the two dispatches did not share one server"
         );
-        let home = pool
-            .path("state/oneharness/codex-api-keys")
-            .join(format!("{:x}", Sha256::digest(key.as_bytes())));
+        // Each login ends before the next begins: started, ended, in turn.
+        let kinds: Vec<&str> = std::fs::read_to_string(&logins)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let line: Value = serde_json::from_str(line).unwrap();
+                if line.get("ended").is_some() {
+                    "ended"
+                } else {
+                    "started"
+                }
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["started", "ended", "started", "ended"],
+            "round {round}: two logins of one home overlapped"
+        );
         let config: toml::Table = std::fs::read_to_string(home.join("config.toml"))
             .unwrap()
             .parse()
@@ -1422,6 +1452,7 @@ fn concurrent_pooled_dispatches_under_a_fresh_api_key_each_keep_a_valid_home() {
         );
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 /// Fail naming `session`'s stderr if its dispatch has already ended — before
 /// its turn started, a refusal at launch.

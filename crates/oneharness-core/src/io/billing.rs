@@ -1020,13 +1020,10 @@ fn prepare_codex_api_key_home(home: &std::path::Path) -> std::io::Result<()> {
         }
     }
     if !home.join("config.toml").exists() {
-        // Whole or not at all: a run ended mid-write leaves no partial
-        // overlay to be refused as invalid by every later run.
+        // Whole or not at all: a run ended mid-write leaves only a partial
+        // temp file, which the next write truncates, never a partial overlay
+        // every later run would refuse as invalid.
         let partial = home.join("config.toml.tmp");
-        match std::fs::remove_file(&partial) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
         std::fs::write(&partial, CODEX_API_KEY_OVERLAY)?;
         std::fs::rename(&partial, home.join("config.toml"))?;
     }

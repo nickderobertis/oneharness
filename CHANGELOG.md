@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.7](https://github.com/nickderobertis/oneharness/compare/v0.40.6...v0.40.7) - 2026-12-23
+
+### Fixed
+
+- *(network-telemetry)* record the other launch's quiet measurement in the usage-probe test ([#1794](https://github.com/nickderobertis/oneharness/pull/1794))
+
 ## [0.40.6](https://github.com/nickderobertis/oneharness/compare/v0.40.5...v0.40.6) - 2026-12-22
 
 ### Fixed

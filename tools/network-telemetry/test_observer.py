@@ -93,6 +93,26 @@ class Observer(unittest.TestCase):
         seen = sum(frame.length for frame in captured.frames)
         self.assertGreater(seen, 2 * PAYLOAD, "the capture holds less than the transfer")
         self.assertEqual(captured.packets_seen, len(captured.frames))
+        # Each frame's TCP header is decoded: the sender's FIN, at the end of
+        # whatever data rides with it, sits exactly the payload past its SYN
+        # whatever a busy host made it resend, its data segments carry at
+        # least the payload, and both SYNs offer an MSS.
+        segments = [f.tcp for f in captured.frames if f.direction == "tx" and f.tcp is not None]
+        syns = [segment for segment in segments if segment.syn]
+        self.assertEqual(len(syns), 2, syns)
+        self.assertTrue(all(syn.mss for syn in syns), syns)
+        sender = next(
+            syn
+            for syn in syns
+            if not any(s.payload for s in segments if s.source == syn.destination)
+        )
+        fins = {
+            (s.seq + s.payload) % 2**32 for s in segments if s.fin and s.source == sender.source
+        }
+        self.assertEqual(fins, {(sender.seq + 1 + PAYLOAD) % 2**32})
+        self.assertGreaterEqual(
+            sum(s.payload for s in segments if s.source == sender.source), PAYLOAD
+        )
 
 
 if __name__ == "__main__":

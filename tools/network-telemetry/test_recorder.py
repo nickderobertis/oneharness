@@ -22,8 +22,9 @@ import time
 import unittest
 from pathlib import Path
 from types import ModuleType
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
+from observer import Frame, Segment, read_capture
 from support import (
     BASH,
     NETMEASURE,
@@ -59,16 +60,78 @@ UNRELATED = 7_777_777
 USERNS_LEVELS = 33
 
 
-class Frame(NamedTuple):
-    """One frame the observer captured (observer.py's Frame, read back)."""
-
-    stamp_ns: int
-    direction: Literal["rx", "tx"]
-    length: int
+# The least MSS Linux sends with (net.ipv4.tcp_min_snd_mss's default), for a
+# connection whose SYNs the capture shows no MSS option on.
+TCP_MIN_SND_MSS = 48
+# The most TCP options a segment carries, which its MSS is reduced by.
+TCP_OPTIONS_MAX = 40
 
 
 def frame_sums(frames: list[Frame], direction: str, low: int, high: int) -> int:
     return sum(f.length for f in frames if f.direction == direction and low <= f.stamp_ns <= high)
+
+
+class Window(NamedTuple):
+    """A counter read's wall-clock bracket (OH_E2E_NET_WINDOWS's start or end)."""
+
+    before_ns: int
+    after_ns: int
+
+
+class Resent(NamedTuple):
+    """A namespace-sent frame whose sequence space was already sent."""
+
+    stamp_ns: int
+    # The most segments the kernel can have counted for it: a GSO frame is
+    # several, each at least the connection's least MSS long.
+    segments: int
+
+
+def resent(frames: list[Frame]) -> list[Resent]:
+    """Every frame the namespace sent (tx) that carries sequence space its
+    connection had already sent, in capture order: what /proc/net/snmp's
+    RetransSegs counts. A segment occupying no sequence space (a pure ACK, a
+    keepalive or zero-window probe, a RST) is never one."""
+    sent: dict[tuple[str, str], tuple[int, int]] = {}  # connection -> (first seq, end offset)
+    mss: dict[frozenset[str], int] = {}
+    out: list[Resent] = []
+    for frame in sorted(frames, key=lambda f: f.stamp_ns):
+        segment = frame.tcp
+        if segment is None:
+            continue
+        if segment.syn and segment.mss is not None:
+            pair = frozenset((segment.source, segment.destination))
+            mss[pair] = min(mss.get(pair, segment.mss), segment.mss)
+        if frame.direction != "tx" or segment.seq_length == 0:
+            continue
+        key = (segment.source, segment.destination)
+        first, end = sent.setdefault(key, (segment.seq, 0))
+        # Offsets from the connection's first sequence number, modulo 2**32.
+        offset = (segment.seq - first) % 2**32
+        if offset < end:
+            least = mss.get(frozenset(key), TCP_MIN_SND_MSS + TCP_OPTIONS_MAX) - TCP_OPTIONS_MAX
+            least = max(least, TCP_MIN_SND_MSS)
+            out.append(Resent(frame.stamp_ns, max(1, -(-segment.seq_length // least))))
+        sent[key] = (first, max(end, offset + segment.seq_length))
+    return out
+
+
+def assert_retransmissions_bounded(
+    case: unittest.TestCase, frames: list[Frame], recorded: int, start: Window, end: Window
+) -> None:
+    """The recorded RetransSegs delta against the capture, bounded as the byte
+    counters are: at least one segment for each resent frame stamped between
+    the two counter reads (inner), at most the segments of those stamped from
+    the start of the first read to the end of the last (outer)."""
+    again = resent(frames)
+    inner = sum(1 for r in again if start.after_ns <= r.stamp_ns <= end.before_ns)
+    outer = sum(r.segments for r in again if start.before_ns <= r.stamp_ns <= end.after_ns)
+    case.assertLessEqual(
+        inner, recorded, "retransmits: the counter missed segments the capture shows resent"
+    )
+    case.assertLessEqual(
+        recorded, outer, "retransmits: the counter exceeds every segment the capture shows resent"
+    )
 
 
 async def read_from_loopback(port: int, *, deadline: float) -> int:
@@ -270,21 +333,21 @@ class MeasuredLaunch(unittest.TestCase):
         # had exited, and they are in the figure.
         beats = heartbeat.read_text().splitlines()
         self.assertGreater(len(beats), 2)
-        observed = json.loads(capture.read_text())
-        frames = [Frame(f["stamp_ns"], f["direction"], f["length"]) for f in observed["frames"]]
+        observed = read_capture(capture)
+        frames = observed.frames
         window = json.loads(windows.read_text())
         start, end = window["start"], window["end"]
         self.assertEqual(
-            observed["drops"], 0, "the capture dropped frames, so it cannot vouch for the counters"
+            observed.drops, 0, "the capture dropped frames, so it cannot vouch for the counters"
         )
-        self.assertEqual(observed["truncated"], 0)
+        self.assertEqual(observed.truncated, 0)
         self.assertLess(
-            observed["ready_ns"],
+            observed.ready_ns,
             start["before_ns"],
             "the capture began after the first counter read",
         )
         self.assertGreater(
-            observed["stopped_ns"],
+            observed.stopped_ns,
             end["after_ns"],
             "the capture ended before the last counter read",
         )
@@ -309,8 +372,9 @@ class MeasuredLaunch(unittest.TestCase):
             line["rx_bytes"], DOWN + UNRELATED // 2, "the unrelated transfer was counted"
         )
         self.assertLess(line["tx_bytes"], UP + UNRELATED // 2)
-        # The payload estimates are the counters less 54 B per captured frame,
-        # and nothing was retransmitted on the namespace's lossless link.
+        # The payload estimates are the counters less 54 B per captured frame.
+        # A resent segment is a frame like any other here: it adds its bytes
+        # and one frame, so these hold with retransmits as without them.
         for direction, total, estimate in (
             ("rx", "rx_bytes", "payload_rx_estimate"),
             ("tx", "tx_bytes", "payload_tx_estimate"),
@@ -325,7 +389,22 @@ class MeasuredLaunch(unittest.TestCase):
                 self.assertEqual(line[estimate], line[total] - 54 * len(counted), direction)
         self.assertGreaterEqual(line["payload_rx_estimate"], DOWN)
         self.assertGreaterEqual(line["payload_tx_estimate"], UP)
-        self.assertEqual(line["namespace_tcp_retrans_segs"], 0)
+        # The capture decoded the launch's TCP, so it can vouch for resends.
+        self.assertGreaterEqual(
+            sum(f.tcp.payload for f in frames if f.direction == "tx" and f.tcp is not None),
+            UP,
+            "the capture decoded less TCP payload than the launch sent",
+        )
+        # A loaded host resends segments even on the namespace's lossless link
+        # (seven on one hosted runner), so the figure is held to what the
+        # capture shows resent in the same window, not to zero.
+        assert_retransmissions_bounded(
+            self,
+            frames,
+            line["namespace_tcp_retrans_segs"],
+            Window(start["before_ns"], start["after_ns"]),
+            Window(end["before_ns"], end["after_ns"]),
+        )
         self.assertFalse(list((tmp / ".pending").glob("*")), "a pending marker outlived its line")
 
     def test_the_launch_resolves_through_the_hosts_upstream_resolvers(self) -> None:
@@ -612,6 +691,82 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(written[0]["method"], "netns-pasta", written)
         self.assertEqual(written[0].get("stopped"), "requested", written)
         self.assertEqual(left, [], "its marker was left")
+
+
+def tx(stamp_ns: int, seq: int, payload: int, *, syn: bool = False, fin: bool = False) -> Frame:
+    """A frame the namespace sent on one connection, as the observer records it."""
+    segment = Segment(
+        "10.0.2.15:40000", "10.0.2.2:8080", seq, payload, syn, fin, 65480 if syn else None
+    )
+    return Frame(stamp_ns, "tx", 54 + payload, segment)
+
+
+def ack(stamp_ns: int, seq: int, *, syn: bool = False) -> Frame:
+    """A frame the namespace received on that connection carrying no data."""
+    segment = Segment("10.0.2.2:8080", "10.0.2.15:40000", seq, 0, syn, False, 1500 if syn else None)
+    return Frame(stamp_ns, "rx", 54, segment)
+
+
+# The counter reads' windows the frames below are judged in.
+START, END = Window(100, 200), Window(900, 1000)
+# SYN, the answering SYN-ACK (MSS 1500), then three 1000-byte segments.
+SENT_ONCE = [
+    tx(10, 4_294_967_000, 0, syn=True),
+    ack(20, 7, syn=True),
+    tx(300, 4_294_967_001, 1000),
+    tx(310, 705, 1000),  # its sequence number wrapped past 2**32
+    ack(320, 8),
+    tx(330, 1705, 1000),
+]
+
+
+class RetransmissionBounds(unittest.TestCase):
+    """The self-check's retransmission comparison, given frames whose resends are known."""
+
+    def test_a_resent_segment_inside_the_window_fails_a_figure_of_zero(self) -> None:
+        frames = [*SENT_ONCE, tx(500, 4_294_967_001, 1000)]
+        with self.assertRaisesRegex(AssertionError, "missed segments the capture shows resent"):
+            assert_retransmissions_bounded(self, frames, 0, START, END)
+        assert_retransmissions_bounded(self, frames, 1, START, END)
+
+    def test_a_figure_above_every_resent_segment_fails(self) -> None:
+        frames = [*SENT_ONCE, tx(500, 705, 1000)]
+        with self.assertRaisesRegex(AssertionError, "exceeds every segment"):
+            assert_retransmissions_bounded(self, frames, 2, START, END)
+        with self.assertRaisesRegex(AssertionError, "exceeds every segment"):
+            assert_retransmissions_bounded(self, SENT_ONCE, 1, START, END)
+
+    def test_data_sent_once_and_segments_occupying_no_sequence_space_bound_zero(self) -> None:
+        # A keepalive re-sends the last acknowledged byte's sequence number
+        # with no data: it is not a retransmission.
+        frames = [*SENT_ONCE, tx(500, 2704, 0), ack(510, 8)]
+        assert_retransmissions_bounded(self, frames, 0, START, END)
+        with self.assertRaisesRegex(AssertionError, "exceeds every segment"):
+            assert_retransmissions_bounded(self, frames, 1, START, END)
+
+    def test_a_resend_inside_only_the_outer_window_may_or_may_not_be_counted(self) -> None:
+        frames = [*SENT_ONCE, tx(950, 705, 1000)]
+        assert_retransmissions_bounded(self, frames, 0, START, END)
+        assert_retransmissions_bounded(self, frames, 1, START, END)
+
+    def test_a_resent_gso_frame_may_count_as_each_segment_it_carries(self) -> None:
+        # 3000 bytes at the connection's least MSS (1500 less 40 B of options)
+        # are at most three segments.
+        frames = [*SENT_ONCE, tx(500, 4_294_967_001, 3000)]
+        assert_retransmissions_bounded(self, frames, 3, START, END)
+        with self.assertRaisesRegex(AssertionError, "exceeds every segment"):
+            assert_retransmissions_bounded(self, frames, 4, START, END)
+
+    def test_a_resent_syn_and_fin_count(self) -> None:
+        frames = [
+            tx(150, 50, 0, syn=True),
+            tx(300, 50, 0, syn=True),
+            tx(400, 51, 10, fin=True),
+            tx(600, 61, 0, fin=True),
+        ]
+        with self.assertRaisesRegex(AssertionError, "missed segments"):
+            assert_retransmissions_bounded(self, frames, 1, START, END)
+        assert_retransmissions_bounded(self, frames, 2, START, END)
 
 
 class EarlyStop(unittest.TestCase):

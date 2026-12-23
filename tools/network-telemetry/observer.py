@@ -17,7 +17,12 @@ reads the socket's PACKET_STATISTICS and writes OUT:
 
 A frame is "tx" when the namespace sent it (PACKET_OUTGOING) and "rx" otherwise,
 the directions the TAP's tx_bytes/rx_bytes counters count. Each frame is written
-as {"stamp_ns", "direction", "length"}.
+as {"stamp_ns", "direction", "length"[, "tcp"]}: `tcp` is there only for a TCP
+segment over IPv4 or IPv6 (no extension headers, not a fragment), as
+{"source", "destination", "seq", "payload", "syn", "fin"[, "mss"]} — the
+"address:port" endpoints as sent, its sequence number, its payload bytes, its
+SYN and FIN flags and the MSS option it carries — which is what lets a reader
+tell a segment sent again from one sent once.
 
 Why a ring: a plain packet socket queues frames against SO_RCVBUF, which the
 kernel caps at twice net.core.rmem_max — about 416 KiB on a stock runner, a
@@ -41,7 +46,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 
 ETH_P_ALL = 0x0003
 SOL_PACKET = 263
@@ -61,12 +66,35 @@ RETIRE_MS = 10
 # struct tpacket_block_desc: version, offset_to_priv, then tpacket_hdr_v1's
 # block_status, num_pkts, offset_to_first_pkt.
 BLOCK_HEADER = struct.Struct("=IIIII")
-# struct tpacket3_hdr: tp_next_offset, tp_sec, tp_nsec, tp_snaplen, tp_len.
-PACKET_HEADER = struct.Struct("=IIIII")
+# struct tpacket3_hdr: tp_next_offset, tp_sec, tp_nsec, tp_snaplen, tp_len,
+# tp_status, then the offsets of the link and network headers, tp_mac, tp_net.
+PACKET_HEADER = struct.Struct("=IIIIIIHH")
 # struct sockaddr_ll, which follows the 48-byte tpacket3_hdr: family,
 # protocol, ifindex, hatype, pkttype.
 LINK_ADDRESS = struct.Struct("=HHiHB")
 LINK_ADDRESS_AT = 48
+IPPROTO_TCP = 6
+TCP_FIN = 0x01
+TCP_SYN = 0x02
+TCP_OPTION_MSS = 2
+
+
+@dataclass(frozen=True)
+class Segment:
+    """The TCP header of one captured frame."""
+
+    source: str
+    destination: str
+    seq: int
+    payload: int
+    syn: bool
+    fin: bool
+    mss: Optional[int] = None
+
+    @property
+    def seq_length(self) -> int:
+        """The sequence space it occupies: its payload, plus one each for SYN and FIN."""
+        return self.payload + self.syn + self.fin
 
 
 @dataclass(frozen=True)
@@ -74,6 +102,18 @@ class Frame:
     stamp_ns: int
     direction: Literal["rx", "tx"]
     length: int
+    tcp: Optional[Segment] = None
+
+    def to_json(self) -> dict[str, object]:
+        """The frame as main() writes it, leaving out what it does not carry."""
+        out: dict[str, object] = {
+            "stamp_ns": self.stamp_ns,
+            "direction": self.direction,
+            "length": self.length,
+        }
+        if self.tcp is not None:
+            out["tcp"] = {k: v for k, v in asdict(self.tcp).items() if v is not None}
+        return out
 
 
 @dataclass
@@ -93,6 +133,34 @@ def _count(raw: dict[str, object], key: str, path: Path) -> int:
             f"{path}: {key} is {value!r}, not a non-negative integer; rerun observer.py to rewrite it"
         )
     return value
+
+
+def _segment(raw: object, path: Path) -> Optional[Segment]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"{path}: a frame's tcp is {raw!r}, not an object; rerun observer.py to rewrite it"
+        )
+    for key in ("source", "destination"):
+        if not isinstance(raw.get(key), str):
+            raise ValueError(
+                f"{path}: a segment's {key} is {raw.get(key)!r}, not a string; rerun observer.py to rewrite it"
+            )
+    for key in ("syn", "fin"):
+        if not isinstance(raw.get(key), bool):
+            raise ValueError(
+                f"{path}: a segment's {key} is {raw.get(key)!r}, not a boolean; rerun observer.py to rewrite it"
+            )
+    return Segment(
+        raw["source"],
+        raw["destination"],
+        _count(raw, "seq", path),
+        _count(raw, "payload", path),
+        raw["syn"],
+        raw["fin"],
+        _count(raw, "mss", path) if "mss" in raw else None,
+    )
 
 
 def read_capture(path: Path) -> Capture:
@@ -117,7 +185,12 @@ def read_capture(path: Path) -> Capture:
                 f"{path}: a frame's direction is {direction!r}, not rx or tx; rerun observer.py to rewrite it"
             )
         frames.append(
-            Frame(_count(frame, "stamp_ns", path), direction, _count(frame, "length", path))
+            Frame(
+                _count(frame, "stamp_ns", path),
+                direction,
+                _count(frame, "length", path),
+                _segment(frame.get("tcp"), path),
+            )
         )
     return Capture(
         ready_ns=_count(raw, "ready_ns", path),
@@ -127,6 +200,72 @@ def read_capture(path: Path) -> Capture:
         truncated=_count(raw, "truncated", path),
         frames=frames,
     )
+
+
+def _endpoint(address: bytes, port: int) -> str:
+    family = socket.AF_INET if len(address) == 4 else socket.AF_INET6
+    return f"{socket.inet_ntop(family, address)}:{port}"
+
+
+def parse_segment(packet: bytes) -> Optional[Segment]:
+    """The TCP header of PACKET (starting at its IP header), or None when it is
+    not a TCP segment this reads: not IPv4/IPv6, an IPv6 extension header, a
+    fragment, or cut short."""
+    if not packet:
+        return None
+    # The project's Python 3.9 floor has no `match`.
+    version = packet[0] >> 4
+    if version == 4 and len(packet) >= 20:
+        header = (packet[0] & 0x0F) * 4
+        total, fragment = struct.unpack_from("!H2xH", packet, 2)
+        if packet[9] != IPPROTO_TCP or fragment & 0x3FFF:
+            return None
+        source, destination = packet[12:16], packet[16:20]
+        # A GSO frame past 64 KiB carries no length of its own (BIG TCP).
+        ip_payload = (total or len(packet)) - header
+    elif version == 6 and len(packet) >= 40:
+        header = 40
+        if packet[6] != IPPROTO_TCP:
+            return None
+        (length,) = struct.unpack_from("!H", packet, 4)
+        ip_payload = length or len(packet) - header
+        source, destination = packet[8:24], packet[24:40]
+    else:
+        return None
+    tcp = packet[header:]
+    if len(tcp) < 20:
+        return None
+    sport, dport, seq, offset, flags = struct.unpack_from("!HHI4xBB", tcp)
+    tcp_header = (offset >> 4) * 4
+    if tcp_header < 20 or len(tcp) < tcp_header:
+        return None
+    return Segment(
+        _endpoint(source, sport),
+        _endpoint(destination, dport),
+        seq,
+        max(ip_payload - tcp_header, 0),
+        bool(flags & TCP_SYN),
+        bool(flags & TCP_FIN),
+        _mss(tcp[20:tcp_header]),
+    )
+
+
+def _mss(options: bytes) -> Optional[int]:
+    at = 0
+    while at < len(options):
+        kind = options[at]
+        if kind == 0:
+            return None
+        if kind == 1:
+            at += 1
+            continue
+        if at + 1 >= len(options) or options[at + 1] < 2:
+            return None
+        size = options[at + 1]
+        if kind == TCP_OPTION_MSS and size == 4 and at + 4 <= len(options):
+            return int.from_bytes(options[at + 2 : at + 4], "big")
+        at += size
+    return None
 
 
 def main() -> int:
@@ -178,7 +317,9 @@ def main() -> int:
                 return
             at = base + offset
             for _ in range(count):
-                step, seconds, nanoseconds, snapped, length = PACKET_HEADER.unpack_from(ring, at)
+                step, seconds, nanoseconds, snapped, length, _, mac, net = (
+                    PACKET_HEADER.unpack_from(ring, at)
+                )
                 _, _, index, _, kind = LINK_ADDRESS.unpack_from(ring, at + LINK_ADDRESS_AT)
                 if index in indices:
                     if snapped < length:
@@ -188,6 +329,7 @@ def main() -> int:
                             seconds * 1_000_000_000 + nanoseconds,
                             "tx" if kind == PACKET_OUTGOING else "rx",
                             length,
+                            parse_segment(ring[at + net : at + mac + snapped]),
                         )
                     )
                 at += step
@@ -211,7 +353,13 @@ def main() -> int:
         "III", sock.getsockopt(SOL_PACKET, PACKET_STATISTICS, 12)
     )
     with open(out, "w") as handle:
-        json.dump(asdict(capture), handle)
+        json.dump(
+            {
+                **{k: v for k, v in asdict(capture).items() if k != "frames"},
+                "frames": [frame.to_json() for frame in capture.frames],
+            },
+            handle,
+        )
     return 0
 
 

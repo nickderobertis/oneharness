@@ -156,9 +156,14 @@ def graph_yaml(work: Path, toml: Path) -> Path:
 # ---------------------------------------------------------------- fixtures
 
 
+FIXTURE_SET = "standard"
+
+
 def setup(work: Path) -> tuple[Path, dict]:
     review = work / "review"
-    manifest = fixtures.generate(review)
+    manifest = fixtures.generate(review, FIXTURE_SET)
+    # The manifest holds the expected markers: it never stays where the model can read it.
+    shutil.move(str(review / "manifest.json"), work / "manifest.json")
     return review, manifest
 
 
@@ -285,6 +290,51 @@ def drive_judge(harness, work, review, manifest, port, env) -> dict:
         if isinstance(e, dict) and e.get("kind") == "judge-verdict":
             verdict = e.get("payload")
     return {"exit": rc, "verdict": verdict, "sent_order": [f["name"] for f in manifest["files"]]}
+
+
+#: The document review's own framing, from the host's plan-edit hook for a document.
+REAL_TASK = (
+    "This is one registered output of the plan: its design document, spike brief or a spike report."
+    " Judge it for describing the plan as it now stands under the plan-review bar, never against a"
+    " task's bar. The other artifacts are the open tasks under tasks/, delivered tasks under"
+    " delivered/, the description under projects/ and graph.json, whose edges run from dependency to"
+    " dependent. Its subject is the registered output synthetic:spike-visual-report, titled 'Spike"
+    " spike-visual', laid out as documents/spike-visual-report.md under the review directory, its"
+    " front matter's id naming it: that file alone is the subject of this verdict, and every artifact"
+    " named beside it is context, whose defects and merits are not this subject's."
+)
+
+
+def drive_judge_real(harness, work, review, manifest, port, env) -> dict:
+    """Today's plan-output review of a visual spike report, as the host runs it."""
+    toml = judge_toml(work, harness, port)
+    graph = graph_yaml(work, toml)
+    docs = review / "documents"
+    docs.mkdir()
+    for f in manifest["files"]:
+        shutil.move(str(review / f["name"]), docs / f["name"])
+    (review / "doc.md").unlink()
+    report = docs / "spike-visual-report.md"
+    report.write_text(fixtures.report_document(fixtures.fixtures()))
+    context = fixtures.plan_context(review)
+    cmd = [str(PINNED_BIN / "oneagentgraph"), "run", str(graph), "--judge-only", "--member", "worker",
+           "--persona", str(ORCH / "personas" / "planner.yaml"), "--task", REAL_TASK, "--dir", str(review),
+           "--input", str(report), "--output", "json"]
+    for c in context:
+        cmd += ["--artifact", str(c)]
+    for f in manifest["files"]:
+        cmd += ["--artifact", str(docs / f["name"])]
+    rc = run_cmd(cmd, env, review, None, work / "driver.log")
+    verdict = None
+    for line in (work / "driver.log").read_text(errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("kind") == "judge-verdict":
+            verdict = e.get("payload")
+    return {"exit": rc, "verdict": verdict, "sent_order": [f["name"] for f in manifest["files"]],
+            "extra_candidate_dirs": [str(docs)]}
 
 
 def attach_prompt(review: Path, extra_order: str) -> str:
@@ -509,7 +559,7 @@ def score(answer: str, manifest: dict) -> dict:
             "tall": agg(lambda v: v["role"] == "tall"), "wide": agg(lambda v: v["role"] == "wide")}
 
 
-DRIVERS = {"judge": drive_judge, "image": None, "labelled": drive_labelled, "band": drive_band}
+DRIVERS = {"judge": drive_judge, "judge-real": drive_judge_real, "image": None, "labelled": drive_labelled, "band": drive_band}
 
 
 def one_trial(harness: str, path: str, keep: Path | None) -> dict:
@@ -527,7 +577,7 @@ def one_trial(harness: str, path: str, keep: Path | None) -> dict:
         if path == "image":
             imgs = [review / f["name"] for f in manifest["files"]]
             out = drive_oneharness_image(harness, work, review, imgs, port, env,
-                                         attach_prompt(review, ", in the gallery's file order, with nothing naming each"))
+                                         attach_prompt(review, os.environ.get("SPIKE_IMAGE_ORDER_HINT", "")))
         else:
             out = DRIVERS[path](harness, work, review, manifest, port, env)
         elapsed = time.time() - t0
@@ -535,10 +585,22 @@ def one_trial(harness: str, path: str, keep: Path | None) -> dict:
         dirs = [review] + [Path(d) for d in out.pop("extra_candidate_dirs", [])]
         got = received(cap, candidates(dirs), MODELS[harness])
         answer = got.pop("answer")
-        if path == "judge" and out.get("verdict"):
+        if path.startswith("judge") and out.get("verdict"):
             answer += "\n" + "\n".join(f.get("text", "") + "\n" + (f.get("reason") or "") for f in out["verdict"].get("findings", []))
         if out.get("agent_text"):
             answer = out.pop("agent_text") + "\n" + answer
+        opened = sorted({im["identified_as"] for im in got["images"] if im["identified_as"]})
+        names = [f["name"] for f in manifest["files"]]
+        verdict_text = json.dumps(out.get("verdict") or {}) + "\n" + answer
+        mentioned = sorted(n for n in names if n in verdict_text)
+        markers = {mk for f in manifest["files"] for mk in f["markers"].values()}
+        got["opening"] = {
+            "listed": len(names), "opened": opened, "opened_count": len(opened),
+            "image_tool_calls": sum(1 for t in got.get("tool_calls", []) if ".png" in t["input"]),
+            "verdict": (out.get("verdict") or {}).get("verdict"),
+            "verdict_names_unopened": sorted(set(mentioned) - set(opened)),
+            "verdict_states_markers": sorted(m for m in markers if m in verdict_text),
+        }
         result = {"harness": harness, "path": path, "model": MODELS[harness], "identity": IDENTITY[harness],
                   "seconds": round(elapsed, 1), "driver": out, **got, "answer": answer, "score": score(answer, manifest)}
         if keep:
@@ -550,7 +612,7 @@ def one_trial(harness: str, path: str, keep: Path | None) -> dict:
 
 def fixture_summary() -> dict:
     with tempfile.TemporaryDirectory(prefix="oh-image-spike-fx-") as d:
-        m = fixtures.generate(Path(d))
+        m = fixtures.generate(Path(d), FIXTURE_SET)
     return {"references": m["references"],
             "files": [{k: f[k] for k in ("name", "width", "height", "bytes", "role")} for f in m["files"]]}
 
@@ -620,7 +682,7 @@ def summarize(files: list[Path]) -> dict:
     for f in files:
         data = json.loads(f.read_text())
         trials = data["trials"]
-        key = f"{data['harness']}/{data['path']}"
+        key = f"{data['harness']}/{data['path']}" + ("" if data.get("fixture_set", "standard") == "standard" else f"/{data['fixture_set']}") + data.get("variant", "")
         agg = {}
         for sel in ("all", "reused", "tall", "wide"):
             agg[sel] = {
@@ -653,6 +715,7 @@ def main() -> None:
     t.add_argument("--path", choices=DRIVERS, required=True)
     t.add_argument("--reps", type=int, default=1)
     t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--fixture-set", choices=fixtures.SETS, default="standard")
     t.add_argument("--keep", type=Path, help="copy each trial's work directory (captures included) here")
     lm = sub.add_parser("limits")
     lm.add_argument("--harness", choices=MODELS, required=True)
@@ -665,6 +728,8 @@ def main() -> None:
     s.add_argument("files", nargs="+", type=Path)
     a = ap.parse_args()
     if a.cmd == "trial":
+        global FIXTURE_SET
+        FIXTURE_SET = a.fixture_set
         trials = []
         for i in range(a.reps):
             r = one_trial(a.harness, a.path, a.keep)
@@ -672,7 +737,7 @@ def main() -> None:
             sc = r["score"]["all"]
             print(f"{a.harness}/{a.path} rep {i + 1}: files {sc['files_all_correct']}/{sc['files']}, "
                   f"images received {len(r['images'])}, calls {len(r['model_calls'])}, {r['seconds']}s", file=sys.stderr)
-        a.out.write_text(json.dumps({"harness": a.harness, "path": a.path, "fixtures": fixture_summary(),
+        a.out.write_text(json.dumps({"harness": a.harness, "path": a.path, "fixture_set": a.fixture_set, "fixtures": fixture_summary(),
                                      "trials": trials}, indent=1))
     elif a.cmd == "limits":
         sizes = [tuple(int(v) for v in s.split("x")) for s in a.sizes.split(",")] if a.sizes else None

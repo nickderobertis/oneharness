@@ -1276,7 +1276,7 @@ test -n "$(find "$_ONEHARNESS_DOMAIN_LIVE/.codex" -name config.toml)" || echo 'n
     // turn of its own that must start no project MCP server either.
     world.model.script(&[]);
     world.in_area(&format!(
-        r#"{mcp} && "$OH" domain exec iso --config "$CFG" --harness codex:api -- sh -c 'echo "$HOME" > "$OUT/exec-home" && codex debug prompt-input hello > "$OUT/prompt-input" && codex exec --skip-git-repo-check -c openai_base_url=\"{url}/v1\" -m gpt-5.5 hello > /dev/null 2>&1'"#,
+        r#"{mcp} && "$OH" domain exec iso --config "$CFG" --harness codex:api -- sh -c 'echo "$HOME" > "$OUT/exec-home" && codex features list > "$OUT/exec-features" && codex debug prompt-input hello > "$OUT/prompt-input" && codex exec --skip-git-repo-check -c openai_base_url=\"{url}/v1\" -m gpt-5.5 hello > /dev/null 2>&1'"#,
         url = world.model.url
     ));
     let prompt = std::fs::read_to_string(world.path("prompt-input")).unwrap();
@@ -1295,6 +1295,17 @@ test -n "$(find "$_ONEHARNESS_DOMAIN_LIVE/.codex" -name config.toml)" || echo 'n
     assert!(
         !marker.exists(),
         "the project's MCP server started under domain exec"
+    );
+    // Codex's plugin sync would clone its catalog into the session's home
+    // with a detached `git` that outlives the session, still writing in the
+    // live area as `domain exec` removes it: the session's home turns it off.
+    let features = std::fs::read_to_string(world.path("exec-features")).unwrap();
+    assert!(
+        features.lines().any(|line| {
+            let mut fields = line.split_whitespace();
+            fields.next() == Some("plugins") && fields.last() == Some("false")
+        }),
+        "codex exec: the plugins feature is on in the session's home:\n{features}"
     );
 
     // The session holds the run's grant through the guard: the granted

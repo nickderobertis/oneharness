@@ -650,6 +650,11 @@ jobs:
       # What either budgets step above saved in budget-reports/, whatever its
       # verdict, for budget-results to collect. Only the ubuntu-latest leg
       # measures them (the Mac leg's Linux carrier must not claim the name).
+      # Not integration-tested: the upload runs only on GitHub Actions' artifact
+      # service, which the local suite cannot reproduce. Instead graph.test.mjs
+      # asserts this step exists, runs on always() after the measuring steps and
+      # holds every saved report the budget list names, and the real
+      # budget-results run on the pull request that added it collected them.
       - name: Upload the budget reports
         if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
@@ -663,6 +668,11 @@ jobs:
   # on no budget, so no required check waits for it. A push to main collects
   # in budget-history.yml, which no later push cancels; this workflow's would.
   # .github/tests/graph.test.mjs holds this wiring and its list of budgets.
+  # Not integration-tested: collecting runs only against GitHub Actions'
+  # artifact service, which the local suite cannot reproduce. Instead
+  # graph.test.mjs asserts this job's trigger, needs, permissions, collect-only
+  # input and artifact pattern, and the real run on the pull request that added
+  # it collected check's reports and wrote its comment.
   budget-results:
     needs: check
     if: always() && github.event_name == 'pull_request'

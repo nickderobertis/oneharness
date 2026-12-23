@@ -291,6 +291,7 @@ impl Domain {
                 self.declaration().network_access(),
                 &super::sealed_codex_guard(&[], rules),
                 &untrusted,
+                self.environment().plugins_for(harness.as_str()),
             )
             .map_err(|_| DomainError::Io)?;
         }

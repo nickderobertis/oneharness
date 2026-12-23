@@ -100,7 +100,7 @@ libc = { workspace = true }
 # `oneharness-core`, so no extra download.
 jsonschema = { version = "0.33", default-features = false }
 # Generates and decodes the PNGs the image-delivery tests attach and receive.
-image = { workspace = true, features = ["png"] }
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = [

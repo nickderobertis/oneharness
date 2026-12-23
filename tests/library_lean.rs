@@ -792,12 +792,18 @@ fn labelled_region(label: &str) -> (ImageRegion, u32, u32) {
 /// labelled with its region, within each of the harness's declared limits,
 /// exactly that region's pixels, overlapping each neighbour by the declared
 /// overlap, in reading order, and together covering every pixel.
-fn assert_cut(id: &str, named: &str, original: &image::RgbImage, received: &[Received]) {
+fn assert_cut(
+    id: &str,
+    named: &str,
+    original: &image::RgbImage,
+    received: &[Received],
+) -> (usize, usize) {
     let cap = image_capacity(id).expect("a measured capacity");
     let (width, height) = original.dimensions();
     let count = received.len();
     assert!(count > 1, "{id}: {named} {width}x{height} was not cut");
-    let mut covered = vec![false; (width * height) as usize];
+    // Per pixel row, the column spans the parts put over it.
+    let mut covered: Vec<Vec<(u32, u32)>> = vec![Vec::new(); height as usize];
     let mut rows: Vec<Vec<ImageRegion>> = Vec::new();
     for (index, part) in received.iter().enumerate() {
         let (region, w, h) = labelled_region(&part.label);
@@ -839,20 +845,25 @@ fn assert_cut(id: &str, named: &str, original: &image::RgbImage, received: &[Rec
             "{}: its pixels are that region of the original",
             part.label
         );
-        for y in region.y0..region.y1 {
-            for x in region.x0..region.x1 {
-                covered[(y * width + x) as usize] = true;
-            }
+        for spans in &mut covered[region.y0 as usize..region.y1 as usize] {
+            spans.push((region.x0, region.x1));
         }
         match rows.last_mut() {
             Some(row) if row[0].y0 == region.y0 => row.push(region),
             _ => rows.push(vec![region]),
         }
     }
-    assert!(
-        covered.iter().all(|c| *c),
-        "{id}: {named}: every pixel is in a part"
-    );
+    for (y, spans) in covered.iter_mut().enumerate() {
+        spans.sort_unstable();
+        let reached = spans
+            .iter()
+            .try_fold(0, |end, &(x0, x1)| (x0 <= end).then_some(end.max(x1)));
+        assert_eq!(
+            reached,
+            Some(width),
+            "{id}: {named}: every pixel of row {y} is in a part"
+        );
+    }
     assert_eq!(rows[0][0].y0, 0);
     assert_eq!(rows.last().unwrap()[0].y1, height);
     for pair in rows.windows(2) {
@@ -874,6 +885,7 @@ fn assert_cut(id: &str, named: &str, original: &image::RgbImage, received: &[Rec
             );
         }
     }
+    (rows[0].len(), rows.len())
 }
 
 /// Each image reaches Claude Code labelled with `image_label` of its path, the
@@ -934,7 +946,15 @@ fn the_cli_labels_each_image_with_the_path_as_typed_in_order_and_once() {
     write_png(&scratch.join("one.png"), 5, 5);
     std::fs::create_dir_all(scratch.join("shots")).unwrap();
     write_png(&scratch.join("shots").join("two.png"), 7, 3);
-    let typed = ["./shots/two.png", "one.png", "./shots/two.png"];
+    // Three spellings of one file and two of another: each is delivered once,
+    // under the spelling it was first named by.
+    let typed = [
+        "./shots/two.png",
+        "one.png",
+        "shots/two.png",
+        "./one.png",
+        "./shots/two.png",
+    ];
     let unique = ["./shots/two.png", "one.png"];
     for (id, key) in [
         ("claude-code", "ONEHARNESS_BIN_CLAUDE_CODE"),
@@ -993,12 +1013,17 @@ fn an_image_over_a_harness_s_limits_arrives_cut_into_full_resolution_labelled_pa
         // edges, over the area.
         let side = (cap.max_area as f64).sqrt() as u32 + 2;
         assert!(side < cap.max_width && side < cap.max_height);
-        let shapes = [
+        let mut shapes = vec![
             ("tall", 64, cap.max_height * 2 + 100),
             ("wide", cap.max_width * 2 + 100, 64),
             ("square", side, side),
             ("small", 40, 30),
         ];
+        if id == "claude-code" {
+            // Past both edges: a grid of columns and rows. Codex cuts by the
+            // same rule, whose smallest grid would be some 20 Mpx to generate.
+            shapes.push(("grid", cap.max_width + 100, cap.max_height + 100));
+        }
         let mut originals = Vec::new();
         for (name, width, height) in shapes {
             let path = scratch.join(format!("{id}-{name}.png"));
@@ -1036,7 +1061,10 @@ fn an_image_over_a_harness_s_limits_arrives_cut_into_full_resolution_labelled_pa
                 })
             })
             .collect();
-            assert_cut(id, named, original, &parts);
+            let (columns, rows) = assert_cut(id, named, original, &parts);
+            if named.ends_with("-grid.png") {
+                assert!(columns > 1 && rows > 1, "{id}: several columns and rows");
+            }
         }
         assert!(received.next().is_none(), "{id}: nothing else was attached");
     }
@@ -1148,12 +1176,12 @@ fn a_run_whose_images_no_harness_carries_fails_naming_the_count_and_spawns_nothi
             refusals,
             vec![
                 ImageCountRefusal {
-                    harness: "claude-code",
+                    harness: "claude-code".parse().unwrap(),
                     count: codex_cap + 1,
                     cap: claude_cap,
                 },
                 ImageCountRefusal {
-                    harness: "codex",
+                    harness: "codex".parse().unwrap(),
                     count: codex_cap + 1,
                     cap: codex_cap,
                 },
@@ -1237,4 +1265,58 @@ fn a_dry_run_names_each_cut_part_by_a_placeholder() {
         ],
         "{command:?}"
     );
+}
+
+/// A JPEG, GIF or WebP over Claude Code's edge is cut from its decoded pixels
+/// into lossless PNG parts, each exactly its region of what that file decodes
+/// to.
+#[test]
+fn an_oversized_jpeg_gif_or_webp_arrives_as_lossless_png_parts_of_its_pixels() {
+    let scratch = ScratchDir::new("library-lean-cut-formats").unwrap();
+    let height = image_capacity("claude-code").unwrap().max_height + 300;
+    let pixels = pattern(48, height);
+    let mut originals = Vec::new();
+    for (name, format) in [
+        ("page.jpg", image::ImageFormat::Jpeg),
+        ("page.gif", image::ImageFormat::Gif),
+        ("page.webp", image::ImageFormat::WebP),
+    ] {
+        let path = scratch.join(name);
+        let mut bytes = Vec::new();
+        let source = if format == image::ImageFormat::WebP {
+            image::DynamicImage::ImageRgba8(
+                image::DynamicImage::ImageRgb8(pixels.clone()).to_rgba8(),
+            )
+        } else {
+            image::DynamicImage::ImageRgb8(pixels.clone())
+        };
+        source
+            .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+            .unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        // What the file decodes to, not what was encoded: a JPEG is lossy.
+        let decoded = image::load_from_memory_with_format(&bytes, format)
+            .unwrap()
+            .to_rgb8();
+        originals.push((path, decoded));
+    }
+    let got = deliver_through_library(
+        "claude-code",
+        originals.iter().map(|(p, _)| p.clone()).collect(),
+        &scratch,
+    );
+    let mut received = got.images.into_iter().peekable();
+    for (path, decoded) in &originals {
+        let named = path.to_str().unwrap();
+        let prefix = format!("Image: {named} (part ");
+        let mut parts = Vec::new();
+        while received
+            .peek()
+            .is_some_and(|r| r.label.starts_with(&prefix))
+        {
+            parts.push(received.next().unwrap());
+        }
+        assert_cut("claude-code", named, decoded, &parts);
+    }
+    assert!(received.next().is_none());
 }

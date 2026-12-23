@@ -11,6 +11,7 @@ use std::io::Cursor;
 use serde_json::Value;
 
 use super::{translation, Knob, Setting, CODEX};
+use crate::domain::harness::HarnessIdentity;
 
 /// How far each part overlaps its neighbour, in pixels, so text crossing a
 /// seam is whole in at least one part. Beside the limits it serves: the cut
@@ -88,10 +89,10 @@ pub fn image_capacity(id: &str) -> Option<ImageCapacity> {
 
 /// One harness refused a run's images because, counted after cutting, they
 /// are more than it carries in one turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageCountRefusal {
-    /// The harness's registry id.
-    pub harness: &'static str,
+    /// The registry harness that refused them.
+    pub harness: HarnessIdentity,
     /// How many images the run's images make for it, once cut.
     pub count: usize,
     /// How many it carries in one turn ([`ImageCount::cap`]).
@@ -103,7 +104,9 @@ impl std::fmt::Display for ImageCountRefusal {
         write!(
             f,
             "`{}` carries at most {} images in one turn, and this run's images make {} once cut",
-            self.harness, self.cap, self.count
+            self.harness.as_str(),
+            self.cap,
+            self.count
         )
     }
 }
@@ -111,7 +114,7 @@ impl std::fmt::Display for ImageCountRefusal {
 /// Whether harness `id` refuses `images` for their count: `None` when it
 /// carries them all in one turn, has no measured count, or takes no images.
 #[must_use]
-pub fn image_count_refusal(id: &'static str, images: &[ImageInput]) -> Option<ImageCountRefusal> {
+pub fn image_count_refusal(id: &str, images: &[ImageInput]) -> Option<ImageCountRefusal> {
     if images.is_empty() || !super::supports(id, Setting::Images) {
         return None;
     }
@@ -121,8 +124,9 @@ pub fn image_count_refusal(id: &'static str, images: &[ImageInput]) -> Option<Im
         .map(|image| image.part_count(Some(&capacity)))
         .sum();
     let cap = capacity.per_turn.cap();
+    let harness = id.parse::<HarnessIdentity>().ok()?;
     (count > cap).then_some(ImageCountRefusal {
-        harness: id,
+        harness,
         count,
         cap,
     })

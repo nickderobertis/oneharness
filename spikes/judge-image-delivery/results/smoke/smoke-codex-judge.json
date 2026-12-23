@@ -1,0 +1,605 @@
+{
+ "harness": "codex",
+ "path": "judge",
+ "fixtures": {
+  "references": 24,
+  "files": [
+   {
+    "name": "panel_alpha_before.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 15753,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_beta_before.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11245,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_gamma_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5241,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_delta_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5421,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_alpha_after.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 14515,
+    "role": "after"
+   },
+   {
+    "name": "panel_beta_after.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11546,
+    "role": "after"
+   },
+   {
+    "name": "page_full_after.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 30323,
+    "role": "tall"
+   },
+   {
+    "name": "strip_wide_after.png",
+    "width": 3200,
+    "height": 800,
+    "bytes": 18622,
+    "role": "wide"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "codex",
+   "path": "judge",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 16.6,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "f35d87c9bff11fd70d85bdaa54e0808bea587115ee1805ff33ab384a3ffcac24",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 12673,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 66
+     }
+    },
+    {
+     "n": "0002",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 13455,
+      "cache_read": 12670,
+      "cache_write": 0,
+      "output": 148
+     }
+    },
+    {
+     "n": "0003",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 30095,
+      "cache_read": 13452,
+      "cache_write": 0,
+      "output": 235
+     }
+    }
+   ],
+   "tokens": {
+    "input": 56223,
+    "cache_read": 26122,
+    "cache_write": 0,
+    "output": 449
+   },
+   "main_model_calls": 3,
+   "request_items": 32,
+   "tool_calls": [
+    {
+     "name": "exec",
+     "input": "\"text(await tools.exec_command({cmd:\\\"pwd; git status --short; git log -5 --oneline; cat doc.md\\\",\\\"max_output_tokens\\\":6000}));\\n\""
+    },
+    {
+     "name": "exec",
+     "input": "\"for (const name of [\\\"panel_alpha_before.png\\\",\\\"panel_beta_before.png\\\",\\\"chip_gamma_before.png\\\",\\\"chip_delta_before.png\\\",\\\"panel_alpha_after.png\\\",\\\"panel_beta_after.png\\\",\\\"page_full_after.png\\\"\u2026"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "panel_alpha_before.png",
+      "names": [
+       "panel_alpha_before.png"
+      ]
+     },
+     "text_after": {
+      "text": "panel_beta_before.png",
+      "names": [
+       "panel_beta_before.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "panel_beta_before.png",
+      "names": [
+       "panel_beta_before.png"
+      ]
+     },
+     "text_after": {
+      "text": "chip_gamma_before.png",
+      "names": [
+       "chip_gamma_before.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "chip_gamma_before.png",
+      "names": [
+       "chip_gamma_before.png"
+      ]
+     },
+     "text_after": {
+      "text": "chip_delta_before.png",
+      "names": [
+       "chip_delta_before.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "chip_delta_before.png",
+      "names": [
+       "chip_delta_before.png"
+      ]
+     },
+     "text_after": {
+      "text": "panel_alpha_after.png",
+      "names": [
+       "panel_alpha_after.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "panel_alpha_after.png",
+      "names": [
+       "panel_alpha_after.png"
+      ]
+     },
+     "text_after": {
+      "text": "panel_beta_after.png",
+      "names": [
+       "panel_beta_after.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "panel_beta_after.png",
+      "names": [
+       "panel_beta_after.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_full_after.png",
+      "names": [
+       "page_full_after.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_full_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "page_full_after.png",
+      "names": [
+       "page_full_after.png"
+      ]
+     },
+     "text_after": {
+      "text": "strip_wide_after.png",
+      "names": [
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "strip_wide_after.png",
+      "names": [
+       "strip_wide_after.png"
+      ]
+     },
+     "text_after": {
+      "text": "{\"chunk_id\":\"7099fa\",\"wall_time_seconds\":0.000008317,\"exit_code\":1,\"original_token_count\":224,\"output\":\"commit e2117e319e5a99219111f4b4335b8\u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    }
+   ],
+   "answer": "I\u2019ll check the document, git history, and each referenced image directly.\n{\"completion\":true,\"reason\":\"doc.md contains synthetic before/after pairs. All changes are committed in e2117e3; the worktree is clean. Opened every referenced image and read its boxed markers:\\npanel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

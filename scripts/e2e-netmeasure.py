@@ -145,10 +145,13 @@ class Counters(NamedTuple):
 
 
 class Snapshot(NamedTuple):
-    """The namespace's summed counters, between the two wall-clock instants of the read."""
+    """The namespace's summed counters and its TCP RetransSegs, between the two
+    wall-clock instants of the read: the window an independent capture bounds
+    both by."""
 
     before_ns: int
     counters: Counters
+    retrans_segs: int
     after_ns: int
 
 
@@ -481,13 +484,19 @@ def tcp_retrans() -> int:
 def snapshot() -> Snapshot:
     before = time.time_ns()
     counters = read_counters()
+    # Read inside the bracket, so a capture's window bounds it too. No test
+    # lands a resend between these two reads: they are microseconds apart, so
+    # it would take a loop of whole launches to hit, and flake. That the figure
+    # read here is a launch's resends is proved by test_recorder.py's
+    # test_a_launch_whose_segments_are_resent_records_what_the_capture_shows.
+    retrans = tcp_retrans()
     after = time.time_ns()
     summed = (
         Counters(*(sum(column) for column in zip(*counters.values())))
         if counters
         else Counters(0, 0, 0, 0)
     )
-    return Snapshot(before, summed, after)
+    return Snapshot(before, summed, retrans, after)
 
 
 def private_resolver() -> None:
@@ -609,7 +618,6 @@ def namespace_init(
 
     signal.signal(signal.SIGTERM, request_stop)
     start = snapshot()
-    retrans_start = tcp_retrans()
     t0 = time.monotonic()
 
     def as_identity() -> None:
@@ -670,7 +678,7 @@ def namespace_init(
     end = snapshot()
     result = NamespaceResult(
         end.counters - start.counters,
-        tcp_retrans() - retrans_start,
+        end.retrans_segs - start.retrans_segs,
         round(seconds, 3),
         launch_exit,
         Window(start.before_ns, start.after_ns),

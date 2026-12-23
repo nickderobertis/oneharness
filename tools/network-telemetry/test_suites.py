@@ -89,13 +89,54 @@ SUITES = {
 }
 
 
+# How long a stopped suite's process group gets to exit after each signal.
+STOP_GRACE = 15
+
+
+def group_alive(group: int) -> bool:
+    """Whether any process of `group` is still running. Darwin answers EPERM,
+    not ESRCH, for a group left with only unreaped members, which run nothing."""
+    try:
+        os.killpg(group, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def end_group(process: subprocess.Popen[bytes]) -> None:
+    """Return once every process in the suite's process group has exited —
+    stopped with SIGTERM if its leader is still running, SIGKILL after
+    STOP_GRACE. Waiting on the leader alone is not enough: oneharness takes
+    SIGTERM as a request to cancel, so a dispatch finishes the step it is in
+    and can go on launching (the pool's `--version` probe, then its shared
+    app-server) after the suite's shell has exited, with no pending marker
+    yet for `wait_until_recorded` to see."""
+    group = process.pid
+    if process.poll() is None:
+        os.killpg(group, signal.SIGTERM)
+    for signum in (signal.SIGKILL, None):
+        deadline = time.monotonic() + STOP_GRACE
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=STOP_GRACE)
+        while group_alive(group) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if process.poll() is not None and not group_alive(group):
+            return
+        if signum is None:
+            raise AssertionError(
+                f"process group {group} outlived SIGKILL by {STOP_GRACE} s; check `ps -g {group}`"
+            )
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(group, signum)
+
+
 def run_until_recorded(suite: str, env: dict[str, str], harness: str, limit: float = 120) -> str:
     """Run a suite until it has recorded a measured launch of `harness`, or
     exits; then stop it — by its own process group, as a runner would — wait
-    until the recorder has recorded every launch it started
-    (`wait_until_recorded`), and return its stderr. A first phase the double
-    cannot satisfy may otherwise wait out minutes of live-tier timeouts nobody
-    here is testing."""
+    for every process in that group to exit (`end_group`) and then until the
+    recorder has recorded every launch they started (`wait_until_recorded`),
+    and return its stderr. A first phase the double cannot satisfy may
+    otherwise wait out minutes of live-tier timeouts nobody here is testing."""
     telemetry = Path(env["OH_E2E_TELEMETRY_DIR"]) / f"{suite}.jsonl"
     err = Path(env["TMPDIR"]) / "suite.err"
     with err.open("wb") as sink:
@@ -117,13 +158,7 @@ def run_until_recorded(suite: str, env: dict[str, str], harness: str, limit: flo
                 time.sleep(1)
                 break
             time.sleep(0.2)
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+        end_group(process)
     # A launch the stop cut short is still recorded, by the recorder's own
     # supervisor, in its own session, once its namespace has wound down.
     wait_until_recorded(telemetry.parent, suite)
@@ -357,6 +392,61 @@ class StoppedSuiteRecording(unittest.TestCase):
         self.assertFalse(running(supervisor), "the held recorder never finished")
         records = lines(stopped.telemetry / "control.jsonl")
         self.assertEqual(len(measurements(records, recording[0])), 1, records)
+
+
+# How long the held probe outlasts the stop, which comes a second after the
+# first measured launch; and how long the test then watches for a late line —
+# past the shared app-server's one-second linger and its recorder's reaping.
+PROBE_HOLD = 3
+SETTLE = 3
+
+
+@unittest.skipIf(
+    WINDOWS, "the suites' doubles are bash scripts; Windows runs the recorder's fallback tests"
+)
+class StoppedSuiteCancellation(unittest.TestCase):
+    """oneharness takes the stop as a request to cancel, not to exit: a
+    dispatch whose step was in flight finishes it and goes on launching —
+    here, the shared app-server after its pool's `--version` probe — after the
+    suite's own shell is gone. The helper's reading must already hold them."""
+
+    def test_launches_a_cancelled_dispatch_makes_after_the_stop_are_recorded_by_return(
+        self,
+    ) -> None:
+        need_builds(self)
+        tmp = scratch(self)
+        env = suite_env(tmp, *EXECUTABLES, OH_E2E_PHASE_LIMIT="1", **SUITES["control"].auth)
+        # The pool's `--version` probe runs under the server's scrubbed
+        # environment, which keeps no OH_E2E_PHASE: held past the stop, its
+        # dispatch goes on to start the shared app-server after it.
+        held = tmp / "held-bin"
+        held.mkdir()
+        released = tmp / "probe-released"
+        (held / "codex").write_text(
+            "#!/usr/bin/env bash\n"
+            'if [ "${1:-}" = --version ] && [ -z "${OH_E2E_PHASE:-}" ]; then\n'
+            f"  sleep {PROBE_HOLD}; touch {shlex.quote(str(released))}\n"
+            "fi\n"
+            f'exec {shlex.quote(str(tmp / "double-bin" / "codex"))} "$@"\n'
+        )
+        (held / "codex").chmod(0o755)
+        env["PATH"] = f"{held}{os.pathsep}{env['PATH']}"
+        telemetry = tmp / "telemetry" / "control.jsonl"
+        run_until_recorded("control", env, "codex")
+        self.assertTrue(released.exists(), "the helper returned before the held probe ended")
+        records = lines(telemetry)
+        launched = starts(records)
+        for launch in launched:
+            self.assertEqual(len(measurements(records, launch["launch_id"])), 1, launch)
+        # The held probe was recorded, and the dispatch launched on after it.
+        probes = [s for s in launched if s["phase"] == "unphased" and s["argv"] == ["--version"]]
+        self.assertTrue(probes, launched)
+        self.assertIn("shared-app-server", [s["kind"] for s in launched], launched)
+        # Nothing the stopped suite started is still to be recorded.
+        time.sleep(SETTLE)
+        self.assertEqual(
+            lines(telemetry), records, "a launch was recorded after the helper returned"
+        )
 
 
 class HangGuard(unittest.TestCase):

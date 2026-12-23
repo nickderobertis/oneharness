@@ -1912,6 +1912,7 @@ fn run_inner(
                     sealed.domain.declaration().network_access(),
                     &crate::io::confidentiality::sealed_codex_guard(&config_files, rules),
                     &[],
+                    cfg.plugins_for(selected_id),
                 )
                 .map_err(|_| sealed_error())?;
             }

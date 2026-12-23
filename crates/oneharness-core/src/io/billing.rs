@@ -968,11 +968,7 @@ impl CodexApiKeyHomeLock {
         use fs2::FileExt;
         let mut lock = home.as_os_str().to_owned();
         lock.push(".lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(lock)?;
+        let file = open_private_regular_file(std::path::Path::new(&lock))?;
         file.lock_exclusive()?;
         Ok(CodexApiKeyHomeLock { file })
     }
@@ -1023,8 +1019,12 @@ fn prepare_codex_api_key_home(home: &std::path::Path) -> std::io::Result<()> {
         // Whole or not at all: a run ended mid-write leaves only a partial
         // temp file, which the next write truncates, never a partial overlay
         // every later run would refuse as invalid.
+        use std::io::Write;
         let partial = home.join("config.toml.tmp");
-        std::fs::write(&partial, CODEX_API_KEY_OVERLAY)?;
+        let mut file = open_private_regular_file(&partial)?;
+        file.set_len(0)?;
+        file.write_all(CODEX_API_KEY_OVERLAY.as_bytes())?;
+        drop(file);
         std::fs::rename(&partial, home.join("config.toml"))?;
     }
     let config = std::fs::read_to_string(home.join("config.toml"))?;
@@ -1039,6 +1039,37 @@ fn prepare_codex_api_key_home(home: &std::path::Path) -> std::io::Result<()> {
         ));
     }
     private_codex_file(&home.join("config.toml"))
+}
+
+/// Open `path` for writing, creating it owner-only, without following a link
+/// or waiting on a FIFO, and refuse anything there but a regular file, so a
+/// planted link or special file is never written through or blocked on.
+fn open_private_regular_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() => {
+            return Err(std::io::Error::other(
+                "Codex API-key home files must be regular files",
+            ))
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other(
+            "Codex API-key home files must be regular files",
+        ));
+    }
+    Ok(file)
 }
 
 fn private_codex_file(path: &std::path::Path) -> std::io::Result<()> {

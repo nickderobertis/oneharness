@@ -484,7 +484,17 @@ fn codex_preparation_refuses_invalid_keys_and_state_before_login_or_exec() {
 #[test]
 fn codex_preparation_refuses_existing_home_links_and_nonregular_credentials() {
     use sha2::{Digest, Sha256};
-    for entry in ["home-link", "auth.json", "config.toml", "invalid-config"] {
+    // `lock-link`, `temp-link` and `temp-fifo` plant what preparing the home
+    // writes through: its lock beside it and the overlay's temporary file.
+    for entry in [
+        "home-link",
+        "auth.json",
+        "config.toml",
+        "invalid-config",
+        "lock-link",
+        "temp-link",
+        "temp-fifo",
+    ] {
         let scratch = ScratchDir::new("codex-existing-credential").unwrap();
         let state = scratch.join("state");
         let home = state
@@ -497,7 +507,20 @@ fn codex_preparation_refuses_existing_home_links_and_nonregular_credentials() {
             std::os::unix::fs::symlink(&outside, &home).unwrap();
         } else {
             std::fs::create_dir(&home).unwrap();
-            if entry == "invalid-config" {
+            if entry == "lock-link" {
+                let mut lock = home.clone().into_os_string();
+                lock.push(".lock");
+                std::os::unix::fs::symlink(outside.join("lock"), lock).unwrap();
+            } else if entry == "temp-link" {
+                std::os::unix::fs::symlink(outside.join("victim"), home.join("config.toml.tmp"))
+                    .unwrap();
+            } else if entry == "temp-fifo" {
+                let made = Command::new("mkfifo")
+                    .arg(home.join("config.toml.tmp"))
+                    .status()
+                    .unwrap();
+                assert!(made.success());
+            } else if entry == "invalid-config" {
                 std::fs::write(
                     home.join("config.toml"),
                     "forced_login_method = \"chatgpt\"\ncli_auth_credentials_store = \"keyring\"\n",

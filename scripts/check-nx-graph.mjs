@@ -240,8 +240,8 @@ for (const name of shellTests) {
 // check (`just budgets`, after the release pull request's sweep).
 const runsBudgetCheck = /e2e-network-budget|onebudgetspec check|just live-codex/u;
 const offlineWorkflowBudget = new Set([
-	JSON.stringify("onebudgetspec check .github/budgets.yaml"),
-	JSON.stringify("uv tool run --from onebudgetspec-cli==0.1.4 onebudgetspec check .github/budgets.yaml"),
+	JSON.stringify("onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json"),
+	JSON.stringify("uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json"),
 ]);
 const poolBudgetCheck = /onebudgetspec check pool-maintenance\/budgets\.yaml/u;
 for (const [name, node] of Object.entries(graph.nodes)) {
@@ -249,7 +249,7 @@ for (const [name, node] of Object.entries(graph.nodes)) {
 		const commands = JSON.stringify(spec.options?.commands ?? spec.options?.command ?? "");
 		const owner = `${name}:${target}`;
 		if (owner === "github-workflows:budgets" && !offlineWorkflowBudget.has(commands)) {
-			failures.push(`${owner} must run exactly onebudgetspec check .github/budgets.yaml, bare or through uv tool run --from onebudgetspec-cli==0.1.4`);
+			failures.push(`${owner} must run exactly onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json, bare or through uv tool run --from onebudgetspec-cli==0.3.4`);
 		} else if (poolBudgetCheck.test(commands)) {
 			if (owner !== "pool-maintenance:budgets-host") {
 				failures.push(`${owner} runs the pool maintenance budget check, which builds the repository twice; keep it in pool-maintenance:budgets-host (just budgets) alone`);

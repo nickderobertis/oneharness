@@ -41,12 +41,11 @@
     "budgets-host": {
       "executor": "nx:run-commands",
       "options": {
-        "commands": [
-          "uv sync --project python --frozen --no-install-workspace --quiet",
-          "uv run --project python --frozen --no-sync onebudgetspec check pool-maintenance/budgets.yaml --label host"
-        ],
-        "parallel": false
-      }
+        "command": "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check pool-maintenance/budgets.yaml --label host --save-results budget-reports/pool-maintenance.json"
+      },
+      "outputs": [
+        "{workspaceRoot}/budget-reports/pool-maintenance.json"
+      ]
     }
   }
 }

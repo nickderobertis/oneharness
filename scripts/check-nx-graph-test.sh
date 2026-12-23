@@ -198,8 +198,8 @@ grep -qF "network-telemetry:test runs the network budget check" "$tmp/err" ||
   fail "the check failed but did not name network-telemetry:test as running the budget check"
 cp "$ws/.github/project.json" "$tmp/saved-github.json"
 for command in \
-  "onebudgetspec check .github/budgets.yaml" \
-  "uv tool run --from onebudgetspec-cli==0.1.4 onebudgetspec check .github/budgets.yaml"; do
+  "onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json" \
+  "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json"; do
   node -e '
     const fs = require("fs");
     const [file, command] = process.argv.slice(1);
@@ -211,7 +211,8 @@ for command in \
   [ "$status" -eq 0 ] || fail "the exact offline workflow budget command should pass: $command"
 done
 for command in \
-  "uv tool run --from onebudgetspec-cli==0.1.5 onebudgetspec check .github/budgets.yaml" \
+  "uv tool run --from onebudgetspec-cli==0.3.5 onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json" \
+  "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check .github/budgets.yaml" \
   "uv tool run --from onebudgetspec-cli onebudgetspec check .github/budgets.yaml" \
   "bunx onebudgetspec check .github/budgets.yaml" \
   "bash -c 'onebudgetspec check .github/budgets.yaml'" \

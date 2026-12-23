@@ -1,0 +1,39 @@
+# The budget-results job alone, on every push to main: ci.yml cancels a push's
+# run when the next push arrives, and this job's history entry would go with it.
+# It needs no other job, because a push takes the merged pull request's figures
+# (README of nickderobertis/onebudgetspec-github-action). Pull requests collect
+# in ci.yml's budget-results job; .github/tests/graph.test.mjs holds both.
+name: Budget history
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One group per pushed commit, so no later push cancels or replaces this run.
+concurrency:
+  group: budget-history-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  budget-results:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: budget-results-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      # Full history: onevcs proves each saved base commit's ancestry from it.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: nickderobertis/onebudgetspec-github-action@v0.5.0
+        with:
+          token: ${{ github.token }}
+          collect-only: true
+          saved-results-artifacts: budget-check-results-*

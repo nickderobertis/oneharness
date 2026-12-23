@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.9](https://github.com/nickderobertis/oneharness/compare/v0.40.8...v0.40.9) - 2026-12-23
+
+### Fixed
+
+- *(codex)* keep each pooled Codex dispatch's API-key home valid ([#1796](https://github.com/nickderobertis/oneharness/pull/1796))
+
 ## [0.40.8](https://github.com/nickderobertis/oneharness/compare/v0.40.7...v0.40.8) - 2026-12-23
 
 ### Fixed

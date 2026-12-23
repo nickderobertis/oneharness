@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.7](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.6...oneharness-core-v0.43.7) - 2026-12-23
+
+### Fixed
+
+- *(codex)* keep each pooled Codex dispatch's API-key home valid ([#1796](https://github.com/nickderobertis/oneharness/pull/1796))
+
 ## [0.43.6](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.5...oneharness-core-v0.43.6) - 2026-12-22
 
 ### Fixed

@@ -1218,6 +1218,60 @@ fn a_run_whose_images_no_harness_carries_fails_naming_the_count_and_spawns_nothi
     assert!(!input.exists(), "no harness was started");
 }
 
+/// A PNG of a few dozen bytes whose header declares a `width`×`height` image:
+/// its size reads, though it holds no pixels.
+fn write_png_header_alone(path: &Path, width: u32, height: u32) {
+    let mut header = b"IHDR".to_vec();
+    header.extend(width.to_be_bytes());
+    header.extend(height.to_be_bytes());
+    header.extend([8, 0, 0, 0, 0]); // 8-bit greyscale, not interlaced
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0d".to_vec();
+    let crc = !header.iter().fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |c, _| {
+            (c >> 1) ^ (0xedb8_8320 * (c & 1))
+        })
+    });
+    bytes.extend(&header);
+    bytes.extend(crc.to_be_bytes());
+    // An empty IDAT, where a decoder stops reading the header.
+    bytes.extend(b"\0\0\0\0IDAT\x35\xaf\x06\x1e");
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// A tiny file whose header declares an enormous size, one that would make
+/// billions of parts, is refused for its count, never listed part by part into
+/// the caller's memory.
+#[test]
+fn a_tiny_file_declaring_an_enormous_size_is_refused_for_its_count() {
+    use oneharness_core::errors::OneharnessError;
+    use oneharness_core::io::lean::images_fitting;
+    let scratch = ScratchDir::new("library-lean-enormous").unwrap();
+    let image = scratch.join("enormous.png");
+    // The tallest a PNG can state, no wider than a decoder's row limit allows.
+    write_png_header_alone(&image, 1 << 24, i32::MAX as u32);
+    let chain = ["claude-code", "codex"];
+    assert_eq!(images_fitting(&chain, &[&image]).unwrap(), 0);
+    let input = scratch.join("input.json");
+    let req = RunRequest {
+        harness: chain.map(str::to_string).to_vec(),
+        prompt: vec!["hi".to_string()],
+        bin: chain.map(bin_override).to_vec(),
+        env: vec![format!("MOCK_INPUT_FILE={}", input.display())],
+        no_config: true,
+        images: vec![image],
+        ..RunRequest::default()
+    };
+    match run(&req, RunControls::default()) {
+        Err(OneharnessError::ImageCountExceeded { refusals }) => {
+            assert_eq!(refusals.len(), chain.len());
+            assert!(refusals.iter().all(|r| r.count > r.cap), "{refusals:?}");
+        }
+        Err(other) => panic!("expected ImageCountExceeded, got {other}"),
+        Ok(outcome) => panic!("the run was not refused: {:?}", outcome.report.results),
+    }
+    assert!(!input.exists(), "no harness was started");
+}
+
 /// `images_fitting` over a chain of Claude Code and Codex (and Goose, which
 /// takes no images and so bounds nothing) answers the longest leading run of
 /// images every image-capable harness carries, each cut image counted as its

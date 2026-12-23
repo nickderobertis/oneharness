@@ -132,7 +132,7 @@ pub fn images_fitting(
         }
         let image = read_image(path, &absolute)?;
         for (capacity, carried) in &mut bounded {
-            *carried += image.part_count(Some(capacity));
+            *carried = carried.saturating_add(image.part_count(Some(capacity)));
             if *carried > capacity.per_turn.cap() {
                 return Ok(index);
             }

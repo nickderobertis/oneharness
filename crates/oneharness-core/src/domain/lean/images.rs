@@ -122,7 +122,7 @@ pub fn image_count_refusal(id: &str, images: &[ImageInput]) -> Option<ImageCount
     let count = images
         .iter()
         .map(|image| image.part_count(Some(&capacity)))
-        .sum();
+        .fold(0, usize::saturating_add);
     let cap = capacity.per_turn.cap();
     let harness = id.parse::<HarnessIdentity>().ok()?;
     (count > cap).then_some(ImageCountRefusal {
@@ -186,27 +186,86 @@ pub fn image_label(path: &str, part: Option<&PartPosition>) -> String {
 
 /// Spans covering `0..len`, each at most `max` long and overlapping its
 /// neighbour by exactly `overlap`, as evenly sized as that allows (the last may
-/// be shorter). One span when `len` fits.
-fn spans(len: u32, max: u32, overlap: u32) -> Vec<(u32, u32)> {
-    if len <= max {
-        return vec![(0, len)];
+/// be shorter). One span when `len` fits. Held as arithmetic, never as a list,
+/// so an image file whose header declares an enormous size costs nothing to
+/// count.
+#[derive(Debug, Clone, Copy)]
+struct Spans {
+    len: u32,
+    count: u32,
+    size: u32,
+    step: u32,
+}
+
+impl Spans {
+    fn new(len: u32, max: u32, overlap: u32) -> Spans {
+        // One no longer than the overlap has nothing to cut at: only a limit
+        // under the overlap, which no declared capacity has, would ask for it.
+        if len <= max.max(overlap) {
+            return Spans {
+                len,
+                count: 1,
+                size: len,
+                step: len,
+            };
+        }
+        let (wide, max, overlap) = (u64::from(len), u64::from(max), u64::from(overlap));
+        // A limit no wider than the overlap could never advance; one pixel past
+        // it always does. No declared capacity comes near it
+        // (`every_declared_capacity_cuts_into_parts_within_it_that_cover_the_image`).
+        let max = max.max(overlap + 1);
+        let count = (wide - overlap).div_ceil(max - overlap);
+        let even = (wide + (count - 1) * overlap).div_ceil(count);
+        // Rounding up once per span can carry a very long run past the end
+        // before its last span; spans of `max` never do, by the choice of
+        // `count`.
+        let size = if (count - 1) * (even - overlap) < wide - overlap {
+            even
+        } else {
+            max
+        };
+        // Each is at most `len`, which came from a u32.
+        Spans {
+            len,
+            count: count as u32,
+            size: size as u32,
+            step: (size - overlap) as u32,
+        }
     }
-    let (len, max, overlap) = (u64::from(len), u64::from(max), u64::from(overlap));
-    // A limit no wider than the overlap could never advance; one pixel past it
-    // always does. No declared capacity comes near it
-    // (`every_declared_capacity_cuts_into_parts_that_advance`).
-    let max = max.max(overlap + 1);
-    let count = (len - overlap).div_ceil(max - overlap);
-    let size = (len + (count - 1) * overlap).div_ceil(count);
-    let step = size - overlap;
-    (0..count)
-        .map(|i| {
-            let start = i * step;
-            let end = if i + 1 == count { len } else { start + size };
-            // Both ends lie within `len`, which came from a u32.
-            (start as u32, end as u32)
+
+    fn iter(self) -> impl Iterator<Item = (u32, u32)> {
+        (0..self.count).map(move |i| {
+            let start = i * self.step;
+            let end = if i + 1 == self.count {
+                self.len
+            } else {
+                start + self.size
+            };
+            (start, end)
         })
-        .collect()
+    }
+}
+
+/// The columns and rows a `width`×`height` image is cut into under `capacity`:
+/// the one cutting rule, which [`image_regions`] lists and
+/// [`ImageInput::part_count`] counts.
+fn image_grid(width: u32, height: u32, capacity: Option<&ImageCapacity>) -> (Spans, Spans) {
+    let whole = |len| Spans::new(len, len, IMAGE_PART_OVERLAP);
+    let Some(cap) = capacity.filter(|_| width > 0 && height > 0) else {
+        return (whole(width), whole(height));
+    };
+    if width <= cap.max_width
+        && height <= cap.max_height
+        && u64::from(width) * u64::from(height) <= cap.max_area
+    {
+        return (whole(width), whole(height));
+    }
+    let columns = Spans::new(width, cap.max_width, IMAGE_PART_OVERLAP);
+    // The first column is the widest, so its height bound holds every column
+    // within the area.
+    let tallest = u32::try_from(cap.max_area / u64::from(columns.size)).unwrap_or(u32::MAX);
+    let rows = Spans::new(height, cap.max_height.min(tallest), IMAGE_PART_OVERLAP);
+    (columns, rows)
 }
 
 /// The regions a `width`×`height` image is delivered as under `capacity`, in
@@ -220,32 +279,12 @@ pub fn image_regions(
     height: u32,
     capacity: Option<&ImageCapacity>,
 ) -> Vec<ImageRegion> {
-    let whole = vec![ImageRegion {
-        x0: 0,
-        x1: width,
-        y0: 0,
-        y1: height,
-    }];
-    let Some(cap) = capacity.filter(|_| width > 0 && height > 0) else {
-        return whole;
-    };
-    if width <= cap.max_width
-        && height <= cap.max_height
-        && u64::from(width) * u64::from(height) <= cap.max_area
-    {
-        return whole;
-    }
-    let columns = spans(width, cap.max_width, IMAGE_PART_OVERLAP);
-    // The first column is the widest, so its height bound holds every column
-    // within the area.
-    let widest = u64::from(columns[0].1 - columns[0].0);
-    let tallest = u32::try_from(cap.max_area / widest).unwrap_or(u32::MAX);
-    let rows = spans(height, cap.max_height.min(tallest), IMAGE_PART_OVERLAP);
+    let (columns, rows) = image_grid(width, height, capacity);
     rows.iter()
-        .flat_map(|&(y0, y1)| {
+        .flat_map(|(y0, y1)| {
             columns
                 .iter()
-                .map(move |&(x0, x1)| ImageRegion { x0, x1, y0, y1 })
+                .map(move |(x0, x1)| ImageRegion { x0, x1, y0, y1 })
         })
         .collect()
 }
@@ -354,10 +393,14 @@ impl ImageInput {
         (self.width, self.height)
     }
 
-    /// How many images this one is delivered as under `capacity`.
+    /// How many images this one is delivered as under `capacity`. Computed
+    /// from its size alone, without listing the parts: a small file can declare
+    /// a size that makes billions, which the count refusal must meet first.
     #[must_use]
     pub fn part_count(&self, capacity: Option<&ImageCapacity>) -> usize {
-        image_regions(self.width, self.height, capacity).len()
+        let (columns, rows) = image_grid(self.width, self.height, capacity);
+        let count = u64::from(columns.count) * u64::from(rows.count);
+        usize::try_from(count).unwrap_or(usize::MAX)
     }
 }
 
@@ -718,6 +761,8 @@ mod tests {
                 (cap.max_width - 1, cap.max_width - 1),
             ] {
                 let regions = image_regions(w, h, Some(&cap));
+                let (columns, rows) = image_grid(w, h, Some(&cap));
+                assert_eq!(regions.len(), (columns.count * rows.count) as usize);
                 let mut covered = 0u64;
                 for r in &regions {
                     assert!(r.width() <= cap.max_width && r.height() <= cap.max_height);
@@ -728,6 +773,20 @@ mod tests {
                 assert_eq!(regions.first().map(|r| (r.x0, r.y0)), Some((0, 0)));
                 assert_eq!(regions.last().map(|r| (r.x1, r.y1)), Some((w, h)));
             }
+        }
+    }
+
+    #[test]
+    fn spans_too_many_to_size_evenly_still_overlap_and_end_at_the_edge() {
+        let max = image_capacity(CLAUDE).unwrap().max_height;
+        for len in [5_000_003, 40_000_001] {
+            let spans: Vec<_> = Spans::new(len, max, IMAGE_PART_OVERLAP).iter().collect();
+            assert_eq!(spans.first().map(|s| s.0), Some(0));
+            assert_eq!(spans.last().map(|s| s.1), Some(len));
+            assert!(spans.iter().all(|(a, b)| a < b && b - a <= max));
+            assert!(spans
+                .windows(2)
+                .all(|pair| pair[0].1 - pair[1].0 == IMAGE_PART_OVERLAP));
         }
     }
 

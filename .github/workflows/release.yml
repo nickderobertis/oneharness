@@ -488,7 +488,8 @@ jobs:
   # declared `requires-python` floor, read from its own pyproject.toml rather
   # than restated here. uv installs it (a portable python-build-standalone
   # build), because actions/setup-python only offers what the runner image's
-  # manifest lists, and the image dropped 3.9.
+  # manifest lists, and the image dropped 3.9. scripts/python-sdk-floor.sh does
+  # that and is proven by scripts/check-python-sdk-floor.sh (release-tooling).
   verify-python-sdk:
     needs: publish-python-sdk
     if: ${{ vars.PYPI_PUBLISH == 'true' }}
@@ -497,15 +498,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
       - name: Install the SDK's declared minimum Python
-        run: |
-          floor="$(sed -n 's/^requires-python = ">=\([0-9][0-9.]*\)"$/\1/p' python/oneharness-sdk/pyproject.toml)"
-          if [ -z "$floor" ]; then
-            echo "::error file=python/oneharness-sdk/pyproject.toml::no 'requires-python = \">=X.Y\"' line to read the SDK's minimum Python from" >&2
-            exit 1
-          fi
-          venv="$RUNNER_TEMP/python-sdk-floor"
-          uv venv --seed --python "$floor" --managed-python "$venv"
-          echo "$venv/bin" >> "$GITHUB_PATH"
+        run: scripts/python-sdk-floor.sh "$RUNNER_TEMP/python-sdk-floor"
       - name: Install the SDK from PyPI and exercise its exact CLI dependency
         run: scripts/verify-published.sh pypi-sdk "${GITHUB_REF_NAME#v}"
 

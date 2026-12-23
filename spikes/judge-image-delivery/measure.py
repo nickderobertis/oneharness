@@ -317,8 +317,18 @@ def drive_judge_real(harness, work, review, manifest, port, env) -> dict:
     report = docs / "spike-visual-report.md"
     report.write_text(fixtures.report_document(fixtures.fixtures()))
     context = fixtures.plan_context(review)
+    task = REAL_TASK
+    n_code = int(os.environ.get("SPIKE_REAL_CODE_FILES", "0"))
+    if n_code:
+        # A synthetic checkout of the repository the plan changes, framed as the hook frames one.
+        code = fixtures.code_checkout(work / "checkout", n_code)
+        context.append(code)
+        task += (" These directories, also named beside it as artifacts, are the current code of the"
+                 " repositories this plan changes, each at its publication checkout; open them under the"
+                 " plan-review bar, to find what that code already provides, or could provide more simply"
+                 f" or by reuse, for anything the plan builds or adds: {code}.")
     cmd = [str(PINNED_BIN / "oneagentgraph"), "run", str(graph), "--judge-only", "--member", "worker",
-           "--persona", str(ORCH / "personas" / "planner.yaml"), "--task", REAL_TASK, "--dir", str(review),
+           "--persona", str(ORCH / "personas" / "planner.yaml"), "--task", task, "--dir", str(review),
            "--input", str(report), "--output", "json"]
     for c in context:
         cmd += ["--artifact", str(c)]
@@ -334,7 +344,7 @@ def drive_judge_real(harness, work, review, manifest, port, env) -> dict:
         if isinstance(e, dict) and e.get("kind") == "judge-verdict":
             verdict = e.get("payload")
     return {"exit": rc, "verdict": verdict, "sent_order": [f["name"] for f in manifest["files"]],
-            "extra_candidate_dirs": [str(docs)]}
+            "code_files": n_code, "extra_candidate_dirs": [str(docs)]}
 
 
 def attach_prompt(review: Path, extra_order: str) -> str:
@@ -601,7 +611,7 @@ def one_trial(harness: str, path: str, keep: Path | None) -> dict:
             "verdict_names_unopened": sorted(set(mentioned) - set(opened)),
             "verdict_states_markers": sorted(m for m in markers if m in verdict_text),
         }
-        result = {"harness": harness, "path": path, "model": MODELS[harness], "identity": IDENTITY[harness],
+        result = {"harness": harness, "path": path, "variant": os.environ.get("SPIKE_VARIANT", ""), "model": MODELS[harness], "identity": IDENTITY[harness],
                   "seconds": round(elapsed, 1), "driver": out, **got, "answer": answer, "score": score(answer, manifest)}
         if keep:
             shutil.copytree(work, keep / work.name)
@@ -737,7 +747,7 @@ def main() -> None:
             sc = r["score"]["all"]
             print(f"{a.harness}/{a.path} rep {i + 1}: files {sc['files_all_correct']}/{sc['files']}, "
                   f"images received {len(r['images'])}, calls {len(r['model_calls'])}, {r['seconds']}s", file=sys.stderr)
-        a.out.write_text(json.dumps({"harness": a.harness, "path": a.path, "fixture_set": a.fixture_set, "fixtures": fixture_summary(),
+        a.out.write_text(json.dumps({"harness": a.harness, "path": a.path, "variant": os.environ.get("SPIKE_VARIANT", ""), "fixture_set": a.fixture_set, "fixtures": fixture_summary(),
                                      "trials": trials}, indent=1))
     elif a.cmd == "limits":
         sizes = [tuple(int(v) for v in s.split("x")) for s in a.sizes.split(",")] if a.sizes else None

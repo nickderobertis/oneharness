@@ -263,3 +263,15 @@ def plan_context(root: Path) -> list[Path]:
     (projects / "plan.md").write_text("# Synthetic plan\n\nRestyle three views; the visual spike shows each change.\n")
     (root / "graph.json").write_text('{"edges": []}\n')
     return [tasks, root / "delivered", projects / "plan.md", root / "graph.json"]
+
+
+def code_checkout(root: Path, n: int) -> Path:
+    """A synthetic source tree of `n` small modules, standing in for a repository checkout."""
+    src = root / "src" / "views"
+    src.mkdir(parents=True, exist_ok=True)
+    for i in range(n):
+        (src / f"view_{i:03d}.ts").write_text(
+            f"// Synthetic view {i}.\nexport function renderView{i}(props: {{ title: string }}): string {{\n"
+            f"  return `<section class=\"view-{i}\"><h2>${{props.title}}</h2></section>`;\n}}\n")
+    (root / "README.md").write_text("# Synthetic views\n\nEach view renders a titled section.\n")
+    return root

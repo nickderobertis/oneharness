@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.6](https://github.com/nickderobertis/oneharness/compare/v0.40.5...v0.40.6) - 2026-12-22
+
+### Fixed
+
+- *(domain)* give a supervised sealed Codex turn its domain's network and workspace ([#1789](https://github.com/nickderobertis/oneharness/pull/1789))
+
 ## [0.40.5](https://github.com/nickderobertis/oneharness/compare/v0.40.4...v0.40.5) - 2026-12-22
 
 ### Fixed

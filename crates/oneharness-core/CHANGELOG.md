@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.6](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.5...oneharness-core-v0.43.6) - 2026-12-22
+
+### Fixed
+
+- *(domain)* give a supervised sealed Codex turn its domain's network and workspace ([#1789](https://github.com/nickderobertis/oneharness/pull/1789))
+
 ## [0.43.5](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.4...oneharness-core-v0.43.5) - 2026-12-22
 
 ### Fixed

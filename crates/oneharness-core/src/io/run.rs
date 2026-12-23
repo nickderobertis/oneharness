@@ -320,10 +320,16 @@ pub struct RunRequest {
     /// [`crate::domain::signals::FailureKind::UnsupportedInput`], never handed
     /// the text to append.
     pub replace_system: Option<bool>,
-    /// Image files attached to the prompt as images the model sees. A missing
-    /// or unreadable file is refused before any harness starts; a harness
-    /// without image input is refused for this run as
-    /// [`crate::domain::signals::FailureKind::UnsupportedInput`].
+    /// Image files attached to the prompt as images the model sees, in this
+    /// order, a file named twice attached once. Each is labelled with its path
+    /// as given ([`crate::domain::lean::image_label`]) and, past its harness's
+    /// unscaled limit, cut into full-resolution parts
+    /// ([`crate::domain::lean::cut_image`]). A missing or unreadable file is
+    /// refused before any harness starts; a harness without image input, or
+    /// one whose per-turn count the images exceed once cut, is refused for
+    /// this run as [`crate::domain::signals::FailureKind::UnsupportedInput`];
+    /// when no harness of the run can carry them, the run is
+    /// [`OneharnessError::ImageCountExceeded`] and nothing spawns.
     pub images: Vec<PathBuf>,
     /// Repository skills, by name, each delivered into every candidate's
     /// context in this order. Each is found from [`RunRequest::cwd`] with
@@ -428,6 +434,18 @@ impl TempPromptFiles {
         contents: &str,
         extension: &str,
     ) -> Result<PathBuf, OneharnessError> {
+        self.write_bytes(id, index, contents.as_bytes(), extension)
+    }
+
+    /// [`TempPromptFiles::write_as`] for content that is not text (an image
+    /// part).
+    fn write_bytes(
+        &mut self,
+        id: &str,
+        index: usize,
+        contents: &[u8],
+        extension: &str,
+    ) -> Result<PathBuf, OneharnessError> {
         use std::io::Write;
         let path = self
             .1
@@ -443,7 +461,7 @@ impl TempPromptFiles {
         };
         let mut file = create_private_prompt_file(&path).map_err(error)?;
         self.0.push(path.clone());
-        file.write_all(contents.as_bytes()).map_err(error)?;
+        file.write_all(contents).map_err(error)?;
         Ok(path)
     }
 }
@@ -1167,6 +1185,7 @@ fn run_inner(
     };
     let images = lean_io::read_images(&args.images)?;
     validate_images(&images, &specs, explicit_format)?;
+    refuse_uncarried_image_count(&images, &specs)?;
     let required_skills = load_required_skills(&args.required_skills, &project_start)?;
     // A run naming no skills must leave the session store exactly as before,
     // so it never touches the ledger.
@@ -1550,6 +1569,16 @@ fn run_inner(
             .native_schema
             .filter(|n| schema.as_ref().is_some_and(|sch| n.accepts(sch)));
         let image_frame = !images.is_empty() && lean::images_ride_stdin_frame(spec.id);
+        // The images as this harness receives them: each labelled, and cut into
+        // parts within its measured limits. None for a harness that takes no
+        // images or cannot carry this many, which is refused below instead.
+        let image_count_refusal = lean::image_count_refusal(spec.id, &images);
+        let unit_parts =
+            if image_count_refusal.is_some() || !lean::supports(spec.id, lean::Setting::Images) {
+                Vec::new()
+            } else {
+                cut_images(&images, lean::image_capacity(spec.id).as_ref())?
+            };
         let output_format = if image_frame {
             // A stream-json input frame is read only beside stream-json output,
             // where Claude Code's `structured_output` rides the `result` event.
@@ -1634,7 +1663,24 @@ fn run_inner(
         // Ahead of every caller-supplied arg, so a caller's own later override
         // of the same key still wins.
         let mut extra: Vec<String> = lean_delivery.args.clone();
-        extra.extend(lean::image_args(spec.id, &images));
+        // A cut part rides a file written only for a runnable unit; until then
+        // (and in a dry run) its path is a placeholder.
+        let attached: Vec<lean::AttachedImage> = if image_frame {
+            Vec::new()
+        } else {
+            unit_parts
+                .iter()
+                .enumerate()
+                .map(|(index, part)| {
+                    let path = match part.origin() {
+                        lean::PartOrigin::File(path) => path.clone(),
+                        lean::PartOrigin::Cut => planned_image_part(index),
+                    };
+                    lean::AttachedImage::new(part, path)
+                })
+                .collect()
+        };
+        extra.extend(lean::image_args(spec.id, &attached));
         let mut plan_model = unit_model.clone();
         if let Some(value) = args
             .reasoning
@@ -1829,10 +1875,11 @@ fn run_inner(
             tools: lean_settings.tool_set.clone(),
             allowed_tools: unit_grant.claude().cloned(),
             images: if image_frame {
-                images.clone()
+                unit_parts.clone()
             } else {
                 Vec::new()
             },
+            attached,
             plugins: cfg.plugins_for(selected_id),
             apps: cfg.apps_for(selected_id),
             skip_git_repo_check: cfg.skip_git_repo_check_for(selected_id),
@@ -2056,6 +2103,15 @@ fn run_inner(
                     failure,
                 ),
             })));
+        } else if let Some(refusal) = image_count_refusal {
+            plan.push(Plan::Ready(Box::new(image_count_result(
+                spec,
+                &refusal,
+                &resolved.bin,
+                output_format,
+                result_prompt,
+                unit_model.clone(),
+            ))));
         } else if let Some(setting) = unsupported_input(
             &images,
             replace_system,
@@ -2128,6 +2184,7 @@ fn run_inner(
                 &mut temp_files,
                 false,
             )?;
+            write_image_parts(&mut harness_plan, &unit_parts, spec.id, &mut temp_files)?;
             if let Some(settings) = &isolation_settings {
                 let path =
                     temp_files.write_as(spec.id, job_index, &settings.to_string(), "json")?;
@@ -6246,6 +6303,113 @@ fn validate_images(
     Ok(())
 }
 
+/// Refuse, before anything spawns, a run whose images no image-capable
+/// harness of it carries in one turn once they are cut. A harness that alone
+/// cannot carry them is refused at its place in the chain instead, so the run
+/// falls through to one that can.
+fn refuse_uncarried_image_count(
+    images: &[lean::ImageInput],
+    specs: &[&'static HarnessSpec],
+) -> Result<(), OneharnessError> {
+    let capable: Vec<&'static str> = specs
+        .iter()
+        .map(|spec| spec.id)
+        .filter(|id| lean::supports(id, lean::Setting::Images))
+        .collect();
+    if images.is_empty() || capable.is_empty() {
+        return Ok(());
+    }
+    let refusals: Vec<lean::ImageCountRefusal> = capable
+        .iter()
+        .filter_map(|id| lean::image_count_refusal(id, images))
+        .collect();
+    if refusals.len() == capable.len() {
+        return Err(OneharnessError::ImageCountExceeded { refusals });
+    }
+    Ok(())
+}
+
+/// Every image as one harness receives it under `capacity`, in order.
+fn cut_images(
+    images: &[lean::ImageInput],
+    capacity: Option<&lean::ImageCapacity>,
+) -> Result<Vec<lean::ImagePart>, OneharnessError> {
+    let mut parts = Vec::with_capacity(images.len());
+    for image in images {
+        parts.extend(lean::cut_image(image, capacity).map_err(|reason| {
+            OneharnessError::ImageUnreadable {
+                path: image.named().to_string(),
+                reason,
+            }
+        })?);
+    }
+    Ok(parts)
+}
+
+/// What `--print-command` (and a unit not yet runnable) shows in place of the
+/// file the `index`-th image part is written to.
+fn planned_image_part(index: usize) -> String {
+    format!("<private-image-part-{index}>")
+}
+
+/// Write each cut part a path-taking unit reads to its own private file, and
+/// point the unit's argv at it in place of [`planned_image_part`].
+fn write_image_parts(
+    plan: &mut HarnessPlan,
+    parts: &[lean::ImagePart],
+    id: &str,
+    temp_files: &mut TempPromptFiles,
+) -> Result<(), OneharnessError> {
+    if plan.attached.is_empty() {
+        return Ok(());
+    }
+    for (index, part) in parts.iter().enumerate() {
+        if *part.origin() != lean::PartOrigin::Cut {
+            continue;
+        }
+        let path = temp_files
+            .write_bytes(&format!("{id}-image"), index, part.bytes(), "png")?
+            .display()
+            .to_string();
+        let planned = planned_image_part(index);
+        for arg in &mut plan.extra {
+            if arg.ends_with(&planned) {
+                *arg = arg.replace(&planned, &path);
+            }
+        }
+        plan.attached[index] = lean::AttachedImage::new(part, path);
+    }
+    Ok(())
+}
+
+/// A candidate refused because the run's images, once cut, are more than it
+/// carries in one turn: classified `unsupported_input` like a harness with no
+/// image input, so a chain falls through rather than sending a turn the
+/// harness would refuse, or dropping an image.
+fn image_count_result(
+    spec: &HarnessSpec,
+    refusal: &lean::ImageCountRefusal,
+    bin: &str,
+    output_format: OutputFormat,
+    prompt: Option<String>,
+    model: Option<String>,
+) -> RunResult {
+    RunResult {
+        domain: None,
+        text_chars: None,
+        available: true,
+        status: Status::Skipped,
+        failure_kind: Some(signals::FailureKind::UnsupportedInput),
+        // llmlint: ignore[invalid_states_unrepresentable] `failure_kind_source` is an open serialized string by contract (see its field doc); a count refusal shares the image refusal's `request:images`, pinned by the tests that read it.
+        failure_kind_source: Some(format!("request:{}", lean::Setting::Images.as_str())),
+        error: Some(format!(
+            "{refusal}, so a run with these `images` was not sent to it; harness not run."
+        )),
+        ..skipped_result(spec, bin, Vec::new(), output_format, prompt, model)
+    }
+    .with_work_evidence()
+}
+
 /// Re-check a schema run's answer after its `text` was read back from the
 /// harness's own store: the check `executed_result` made read the stdout that
 /// was cut short.
@@ -6629,9 +6793,12 @@ struct HarnessPlan {
     /// The run-level allowlist's Claude Code grant, carried to
     /// [`BuildCtx::allowed_tools`]; `None` for every other harness.
     allowed_tools: Option<grant::ClaudeGrant>,
-    /// The images a [`PromptDelivery::MessageFrame`] carries (claude-code);
-    /// empty otherwise — a path-taking harness has them in `extra`.
-    images: Vec<lean::ImageInput>,
+    /// The images a [`PromptDelivery::MessageFrame`] carries (claude-code),
+    /// labelled and cut; empty otherwise.
+    images: Vec<lean::ImagePart>,
+    /// The images a path-taking harness reads from the files `extra` names,
+    /// whose labels open its prompt; empty otherwise.
+    attached: Vec<lean::AttachedImage>,
 }
 
 /// The planned file a unit's system text rides ([`HarnessPlan::system_file`]),
@@ -6727,6 +6894,9 @@ impl HarnessPlan {
         // Registry folding preserves the six existing prependers' separators;
         // Goose deliberately shares that user-turn route. Claude's system stays
         // in its separate native file slot.
+        // A harness whose input admits no text between its images reads every
+        // label, numbered in attachment order, at the head of its prompt.
+        prompt = lean::labelled_prompt(&self.attached, &prompt);
         let stdin = if self.delivery.is_message_frame() {
             Some(lean::claude_image_frame(&prompt, &self.images))
         } else if self.delivery.is_stdin_blob() {
@@ -8092,6 +8262,7 @@ mod tests {
             tools: None,
             allowed_tools: None,
             images: Vec::new(),
+            attached: Vec::new(),
         }
     }
 

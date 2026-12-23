@@ -5,40 +5,124 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::lean::{self, Diagnostic, ImageInput, Setting};
+use crate::domain::harness::{self, HarnessIdentity};
+use crate::domain::lean::{self, Diagnostic, ImageCapacity, ImageInput, Setting};
 use crate::domain::report::{OutputFormat, RunResult, Status};
 use crate::domain::signals::{self, Usage};
 use crate::errors::OneharnessError;
 
-/// Read and check every image a run attaches, before anything spawns. A
-/// relative path is resolved against the process's working directory (where
-/// the caller named it), so a harness running elsewhere (`--cwd`) still finds
-/// it.
+/// Read and check every image a run attaches, before anything spawns, in the
+/// order named; a file named more than once (by any spelling of its path) is
+/// kept once, at its first position. A relative path is resolved against the
+/// process's working directory (where the caller named it), so a harness
+/// running elsewhere (`--cwd`) still finds it; its label keeps the path as
+/// named.
 ///
 /// # Errors
 ///
 /// [`OneharnessError::ImageUnreadable`] for a file that is missing,
 /// unreadable, named by a path that is not UTF-8, or not a PNG, JPEG, GIF or
-/// WebP image.
+/// WebP image whose size can be read.
 pub fn read_images(paths: &[PathBuf]) -> Result<Vec<ImageInput>, OneharnessError> {
-    paths
-        .iter()
-        .map(|path| {
-            let unreadable = |reason: String| OneharnessError::ImageUnreadable {
-                path: path.display().to_string(),
-                reason,
-            };
-            let absolute = std::path::absolute(path).map_err(|e| unreadable(e.to_string()))?;
-            // A path-taking harness is handed this path as text; a lossy
-            // conversion would hand it a different file than the one read here.
-            let text = absolute
-                .to_str()
-                .ok_or_else(|| unreadable("the path is not valid UTF-8".to_string()))?;
-            let bytes = std::fs::read(&absolute).map_err(|e| unreadable(e.to_string()))?;
-            ImageInput::from_bytes(text, &bytes)
-                .ok_or_else(|| unreadable("not a PNG, JPEG, GIF or WebP image".to_string()))
-        })
-        .collect()
+    let mut seen: Vec<PathBuf> = Vec::with_capacity(paths.len());
+    let mut images = Vec::with_capacity(paths.len());
+    for path in paths {
+        if let Some(absolute) = first_naming(path, &mut seen)? {
+            images.push(read_image(path, &absolute)?);
+        }
+    }
+    Ok(images)
+}
+
+/// `path` made absolute, or `None` when an earlier path in `seen` already
+/// named the same file; a new one joins `seen`.
+fn first_naming(path: &Path, seen: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, OneharnessError> {
+    let absolute = std::path::absolute(path).map_err(|e| unreadable(path, e.to_string()))?;
+    if seen.contains(&absolute) {
+        return Ok(None);
+    }
+    seen.push(absolute.clone());
+    Ok(Some(absolute))
+}
+
+fn unreadable(path: &Path, reason: String) -> OneharnessError {
+    OneharnessError::ImageUnreadable {
+        path: path.display().to_string(),
+        reason,
+    }
+}
+
+fn read_image(named: &Path, absolute: &Path) -> Result<ImageInput, OneharnessError> {
+    // A path-taking harness is handed this path as text, and the label quotes
+    // the caller's; a lossy conversion would name a different file than the
+    // one read here.
+    let not_utf8 = || unreadable(named, "the path is not valid UTF-8".to_string());
+    let text = absolute.to_str().ok_or_else(not_utf8)?;
+    let named_text = named.to_str().ok_or_else(not_utf8)?;
+    let bytes = std::fs::read(absolute).map_err(|e| unreadable(named, e.to_string()))?;
+    ImageInput::from_bytes(named_text, text, &bytes).ok_or_else(|| {
+        unreadable(
+            named,
+            "not a PNG, JPEG, GIF or WebP image whose size can be read".to_string(),
+        )
+    })
+}
+
+/// How many of `paths`, taken from the front in order, every harness in
+/// `harnesses` carries in one turn, each image counted as the parts it is cut
+/// into for that harness ([`lean::image_regions`]) and a file named again
+/// counted once, as a run delivers it. `harnesses` are ids as a oneharness
+/// configuration's chain names them (`codex`, `claude-code:alternate`); a
+/// harness without image input is left out of the count, and one with no
+/// measured count carries any number. So every path fits when none of them
+/// bounds it.
+///
+/// The one place a caller learns the cap: it never restates a harness's limit
+/// or its cutting rule.
+///
+/// # Errors
+///
+/// [`OneharnessError::UnknownHarness`] for an id that names no harness, and
+/// [`OneharnessError::ImageUnreadable`] for an image within the counted
+/// prefix (or the first past it) that cannot be read.
+pub fn images_fitting(
+    harnesses: &[impl AsRef<str>],
+    paths: &[impl AsRef<Path>],
+) -> Result<usize, OneharnessError> {
+    let mut bounded: Vec<(ImageCapacity, usize)> = Vec::new();
+    for id in harnesses {
+        let id = id.as_ref();
+        let identity: HarnessIdentity =
+            id.parse().map_err(|_| OneharnessError::UnknownHarness {
+                id: id.to_string(),
+                valid: harness::valid_ids(),
+            })?;
+        let base = identity.base();
+        if !lean::supports(base, Setting::Images) {
+            continue;
+        }
+        if let Some(capacity) = lean::image_capacity(base) {
+            bounded.push((capacity, 0));
+        }
+    }
+    let mut seen: Vec<PathBuf> = Vec::with_capacity(paths.len());
+    for (index, path) in paths.iter().enumerate() {
+        let path = path.as_ref();
+        let Some(absolute) = first_naming(path, &mut seen)? else {
+            continue;
+        };
+        if bounded.is_empty() {
+            continue;
+        }
+        let image = read_image(path, &absolute)?;
+        for (capacity, carried) in &mut bounded {
+            *carried += image.part_count(Some(capacity));
+            if *carried > capacity.per_turn.cap() {
+                return Ok(index);
+            }
+        }
+    }
+    Ok(paths.len())
 }
 
 /// The codex home a launch with `env`, `env_remove` and `cwd` uses — the

@@ -26,6 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use oneharness_core::domain::lean::image_label;
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 
@@ -881,16 +882,33 @@ fn images_reach_each_harness_as_its_own_image_input() {
                 );
                 let frame: Value = serde_json::from_str(stdin.trim()).unwrap();
                 let content = frame["message"]["content"].as_array().unwrap();
-                assert_eq!(content.len(), 3);
+                // Each image's label is a text block immediately before it.
+                assert_eq!(content.len(), 5);
                 let bytes = std::fs::read(&one).unwrap();
-                assert_eq!(content[0]["type"], "image");
-                assert_eq!(content[0]["source"]["media_type"], "image/png");
+                assert_eq!(content[0]["text"], image_label(&one_s, None));
+                assert_eq!(content[1]["type"], "image");
+                assert_eq!(content[1]["source"]["media_type"], "image/png");
                 assert_eq!(
-                    content[0]["source"]["data"].as_str().unwrap().len(),
+                    content[1]["source"]["data"].as_str().unwrap().len(),
                     bytes.len().div_ceil(3) * 4
                 );
-                assert_eq!(content[2]["text"], "describe");
+                assert_eq!(content[2]["text"], image_label(&two_s, None));
+                assert_eq!(content[4]["text"], "describe");
+                continue;
             }
+            _ => {}
+        }
+        // A path-taking harness admits no text between its images, so its
+        // prompt opens with one numbered label per image, in attachment order.
+        assert!(
+            stdin.starts_with(&format!(
+                "1. {}\n2. {}\n\n",
+                image_label(&one_s, None),
+                image_label(&two_s, None)
+            )),
+            "{id}: {stdin}"
+        );
+        match *id {
             "codex" => {
                 assert!(argv.contains(&format!("--image={one_s}")), "{argv:?}");
                 assert!(argv.contains(&format!("--image={two_s}")), "{argv:?}");
@@ -2436,15 +2454,31 @@ fn a_claude_message_repeated_per_block_is_one_call_read_from_its_last_emission()
 #[test]
 fn jpeg_gif_and_webp_images_reach_claude_under_their_own_media_types() {
     let scratch = ScratchDir::new("lean-image-formats").unwrap();
+    let encoded = |format: image::ImageFormat| {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(3, 2))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+            .unwrap();
+        bytes
+    };
+    let gif89 = encoded(image::ImageFormat::Gif);
+    // The same file under the older signature, which the size read accepts too.
+    let gif87 = [b"GIF87a".as_slice(), &gif89[6..]].concat();
+    let jpeg = {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(3, 2))
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        bytes
+    };
     let files = [
-        ("a.jpg", b"\xff\xd8\xff\xe0jpeg".to_vec(), "image/jpeg"),
-        ("b.gif", b"GIF87a....".to_vec(), "image/gif"),
-        ("c.gif", b"GIF89a....".to_vec(), "image/gif"),
-        (
-            "d.webp",
-            b"RIFF\x10\x00\x00\x00WEBPVP8 ".to_vec(),
-            "image/webp",
-        ),
+        ("a.jpg", jpeg, "image/jpeg"),
+        ("b.gif", gif87, "image/gif"),
+        ("c.gif", gif89, "image/gif"),
+        ("d.webp", encoded(image::ImageFormat::WebP), "image/webp"),
     ];
     let mut args: Vec<String> = [
         "run",
@@ -2849,8 +2883,12 @@ fn a_large_prompt_and_an_image_ride_one_claude_frame() {
         "{argv:?}"
     );
     let frame: Value = serde_json::from_str(stdin.trim()).unwrap();
-    assert_eq!(frame["message"]["content"][0]["type"], "image");
-    assert_eq!(frame["message"]["content"][1]["text"], prompt.as_str());
+    assert_eq!(
+        frame["message"]["content"][0]["text"],
+        image_label(&image, None)
+    );
+    assert_eq!(frame["message"]["content"][1]["type"], "image");
+    assert_eq!(frame["message"]["content"][2]["text"], prompt.as_str());
 }
 
 /// `--timeout 0` lifts a configured compaction deadline, as it does for run.
@@ -4090,8 +4128,8 @@ fn claude_takes_an_image_and_a_schema_together_and_re_asks_an_invalid_answer() {
             let frame: Value =
                 serde_json::from_str(call["stdin"].as_str().unwrap().trim()).unwrap();
             let content = frame["message"]["content"].as_array().unwrap();
-            assert_eq!(content[0]["type"], "image", "{label} attempt {attempt}");
-            let text = content[1]["text"].as_str().unwrap();
+            assert_eq!(content[1]["type"], "image", "{label} attempt {attempt}");
+            let text = content[2]["text"].as_str().unwrap();
             assert!(text.starts_with("who is this?"), "{text}");
             assert!(!text.contains(PROMPT_SCHEMA_INSTRUCTION), "native: {text}");
         }

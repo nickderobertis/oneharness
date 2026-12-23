@@ -52,6 +52,14 @@ const retiredCodexLogin = (file, job, step) => codexLoginRetirements[file]?.incl
     "printenv OPENAI_API_KEY | codex login --with-api-key || true",
     'if [ -n "${OPENAI_API_KEY:-}" ]; then\n  printenv OPENAI_API_KEY | codex login --with-api-key\nfi',
   ].includes(step.run?.trim());
+// The runner image (ubuntu-26.04) no longer offers Python 3.9 to
+// actions/setup-python, so verify-python-sdk installs the SDK's declared
+// requires-python floor with uv instead. Retire only that exact install.
+const stepRetirements = [
+  { file: "release.yml", job: "verify-python-sdk", step: { uses: "actions/setup-python@v5", with: { "python-version": "3.9" } } },
+];
+const retiredStep = (file, job, step) => stepRetirements.some(retirement =>
+  retirement.file === file && retirement.job === job && isDeepStrictEqual(stepSignature(step), retirement.step));
 const retired = (file, kind, name) => retirements[file]?.[kind].includes(name) ?? false;
 const laneKey = row => JSON.stringify([row.job, row.name, row.runner, row.target]);
 const retained = rows => rows.filter(row => /^(ubuntu-|windows-)/.test(row.runner));
@@ -128,7 +136,7 @@ function compareSteps(file, before, after, row, scenario) {
     const current = selected(newJob, newContext).map(step => stepSignature(step));
     let offset = 0;
     for (const step of selected(oldJob, oldContext)) {
-      if (retiredCodexLogin(file, row.job, step)) continue;
+      if (retiredCodexLogin(file, row.job, step) || retiredStep(file, row.job, step)) continue;
       const signature = stepSignature(step);
       const index = current.findIndex((candidate, position) => position >= offset && isDeepStrictEqual(candidate, signature));
       assert.ok(index >= 0, `${file}/${row.name}: removed or changed retained assertion/install step ${step.name ?? step.run ?? step.uses}`);
@@ -145,6 +153,9 @@ function compare(before, after) {
         `${file}/${job}: retired Codex API-key login is still declared`);
     }
   }
+  for (const { file, job } of stepRetirements)
+    assert.ok(!(after[file]?.jobs[job]?.steps ?? []).some(step => retiredStep(file, job, step)),
+      `${file}/${job}: retired step is still declared`);
   for (const [file, { triggers, jobs }] of Object.entries(retirements)) {
     for (const event of triggers) assert.ok(!(event in (after[file]?.on ?? {})), `${file}: retired trigger ${event} is still declared`);
     for (const id of jobs) assert.ok(!(id in (after[file]?.jobs ?? {})), `${file}: retired job ${id} is still declared`);
@@ -231,6 +242,9 @@ test("preservation rejects a removed live assertion, a removed aggregate depende
     run: "printenv OPENAI_API_KEY | codex login --with-api-key",
   });
   assert.throws(() => compare(original, returnedLogin), /retired Codex API-key login is still declared/);
+  const returnedPython = structuredClone(current);
+  returnedPython["release.yml"].jobs["verify-python-sdk"].steps.splice(1, 0, { uses: "actions/setup-python@v5", with: { "python-version": "3.9" } });
+  assert.throws(() => compare(original, returnedPython), /release\.yml\/verify-python-sdk: retired step is still declared/);
   const missingDependency = structuredClone(current);
   assert.equal(missingDependency["release-plz.yml"].jobs["release-plz"].needs, "guard");
   delete missingDependency["release-plz.yml"].jobs["release-plz"].needs;

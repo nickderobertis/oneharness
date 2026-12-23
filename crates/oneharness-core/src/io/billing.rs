@@ -953,7 +953,40 @@ fn codex_api_key_path(key: &str) -> std::io::Result<std::path::PathBuf> {
     Ok(home)
 }
 
-fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
+/// An exclusive hold on one API-key home, taken before it is prepared and
+/// kept through its login. Concurrent runs under one key (two pooled
+/// dispatches started together) share that home, so without the hold one
+/// could read the other's `config.toml` between its creation and its
+/// contents and refuse it as invalid, or log in over the other's login.
+struct CodexApiKeyHomeLock {
+    file: std::fs::File,
+}
+
+impl CodexApiKeyHomeLock {
+    /// Lock `<home>.lock`, beside the home rather than in the one Codex reads.
+    fn acquire(home: &std::path::Path) -> std::io::Result<Self> {
+        use fs2::FileExt;
+        let mut lock = home.as_os_str().to_owned();
+        lock.push(".lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(lock)?;
+        file.lock_exclusive()?;
+        Ok(CodexApiKeyHomeLock { file })
+    }
+}
+
+impl Drop for CodexApiKeyHomeLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
+/// Create the API-key home for `key` (and its private parents), locked, then
+/// prepare it. The hold is returned so it can outlast the login.
+fn codex_api_key_home(key: &str) -> std::io::Result<(std::path::PathBuf, CodexApiKeyHomeLock)> {
     let home = codex_api_key_path(key)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -963,7 +996,14 @@ fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
         builder.mode(0o700);
     }
     builder.create(&home)?;
-    if std::fs::symlink_metadata(&home)?.file_type().is_symlink() {
+    let lock = CodexApiKeyHomeLock::acquire(&home)?;
+    prepare_codex_api_key_home(&home)?;
+    Ok((home, lock))
+}
+
+/// Validate a locked API-key home, writing its overlay if it has none.
+fn prepare_codex_api_key_home(home: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(home)?.file_type().is_symlink() {
         return Err(std::io::Error::other(
             "Codex API-key home must not be a symlink",
         ));
@@ -980,7 +1020,15 @@ fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
         }
     }
     if !home.join("config.toml").exists() {
-        std::fs::write(home.join("config.toml"), CODEX_API_KEY_OVERLAY)?;
+        // Whole or not at all: a run ended mid-write leaves no partial
+        // overlay to be refused as invalid by every later run.
+        let partial = home.join("config.toml.tmp");
+        match std::fs::remove_file(&partial) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        std::fs::write(&partial, CODEX_API_KEY_OVERLAY)?;
+        std::fs::rename(&partial, home.join("config.toml"))?;
     }
     let config = std::fs::read_to_string(home.join("config.toml"))?;
     if !config
@@ -993,8 +1041,7 @@ fn codex_api_key_home(key: &str) -> std::io::Result<std::path::PathBuf> {
             "Codex API-key config must force API-key login and the private file credential store; remove the invalid oneharness-owned config.toml and retry",
         ));
     }
-    private_codex_file(&home.join("config.toml"))?;
-    Ok(home)
+    private_codex_file(&home.join("config.toml"))
 }
 
 fn private_codex_file(path: &std::path::Path) -> std::io::Result<()> {
@@ -1056,7 +1103,7 @@ pub(crate) fn prepare_codex_api_key(
     let Some(key) = codex_environment_key(billing, env, env_remove) else {
         return Ok(None);
     };
-    let home = codex_api_key_home(&key)?;
+    let (home, _preparing) = codex_api_key_home(&key)?;
     env.push(("CODEX_HOME".into(), home.display().to_string()));
     env_remove.retain(|name| name != "CODEX_HOME");
     Ok(Some(codex_api_key_login(bin, &home, env, &key)))

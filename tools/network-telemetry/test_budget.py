@@ -31,6 +31,7 @@ from support import (
     LIB,
     NETSHIM,
     ROOT,
+    THROUGH,
     WINDOWS,
     LaunchId,
     Record,
@@ -40,11 +41,13 @@ from support import (
     measurements,
     need_builds,
     need_recorder,
+    pasta_stand_in,
     run_suite,
     scratch,
     server,
     starts,
     suite_env,
+    wait_until_recorded,
     write_lines,
 )
 
@@ -675,9 +678,21 @@ class SmallCannotCarryLarge(BudgetCase):
 class CodexSuite(BudgetCase):
     """scripts/e2e-codex.sh itself, `codex` the mock codex harness behind the shim."""
 
-    def run_codex(self, tmp: Path, **extra: str) -> subprocess.CompletedProcess[str]:
+    def run_codex(
+        self, tmp: Path, first_on_path: Optional[Path] = None, **extra: str
+    ) -> subprocess.CompletedProcess[str]:
+        """The suite stopped after its three budget phases, once the recorder
+        has written every launch's line: stopping waits only for its shared
+        app-servers, and a launch whose caller stopped waiting on it — the usage
+        probe, terminated 500 ms after its answer while its namespace still
+        winds down — is recorded by the recorder's own supervisor after that."""
         need_builds(self)
-        return run_suite("codex", suite_env(tmp, "codex", OH_E2E_PHASE_LIMIT="3", **extra))
+        env = suite_env(tmp, "codex", OH_E2E_PHASE_LIMIT="3", **extra)
+        if first_on_path is not None:
+            env["PATH"] = f"{first_on_path}{os.pathsep}{env['PATH']}"
+        run = run_suite("codex", env)
+        wait_until_recorded(tmp / "telemetry", "codex")
+        return run
 
     def test_its_three_budget_phases_each_record_an_expectation_a_start_and_one_measurement(
         self,
@@ -710,10 +725,29 @@ class CodexSuite(BudgetCase):
 
     def test_the_usage_probe_phase_carries_its_launchs_own_download(self) -> None:
         need_recorder(self)
+        self.assert_the_probe_carries_its_own_download(scratch(self))
+
+    def test_a_probe_recorded_after_the_suite_stopped_still_carries_its_download(self) -> None:
+        # The usage probe's namespace held past the probe's 500 ms exit grace,
+        # as a loaded runner holds it: oneharness terminates the probe, and its
+        # line is written after the stopped suite has exited.
+        need_recorder(self)
         tmp = scratch(self)
+        hold = (
+            'if [ "${OH_E2E_PHASE:-}" = usage-probe ]; then '
+            '"$real" "$@"; code=$?; sleep 2; exit "$code"; fi; ' + THROUGH
+        )
+        self.assert_the_probe_carries_its_own_download(tmp, pasta_stand_in(tmp, hold, hold))
+
+    def assert_the_probe_carries_its_own_download(
+        self, tmp: Path, first_on_path: Optional[Path] = None
+    ) -> None:
         serving = server(self)
         run = self.run_codex(
-            tmp, OH_TEST_TRANSFER=f"{serving.port} 800000 0", OH_TEST_TRANSFER_PHASE="usage-probe"
+            tmp,
+            first_on_path,
+            OH_TEST_TRANSFER=f"{serving.port} 800000 0",
+            OH_TEST_TRANSFER_PHASE="usage-probe",
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         records = lines(tmp / "telemetry" / "codex.jsonl")

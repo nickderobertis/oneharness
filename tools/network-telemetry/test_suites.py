@@ -15,7 +15,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -28,7 +27,9 @@ from typing import Callable, NamedTuple
 
 from support import (
     BASH,
+    HANG_GUARD,
     ROOT,
+    THROUGH,
     WINDOWS,
     LaunchId,
     Record,
@@ -37,14 +38,19 @@ from support import (
     measurements,
     need_builds,
     need_recorder,
+    owners,
+    pasta_stand_in,
     path_without,
+    recorder_bounds,
     recorder_unavailable,
     run_shim,
     run_suite,
+    running,
     scratch,
     starts,
     suite_env,
     transfer_argv,
+    wait_until_recorded,
 )
 
 EXECUTABLES = ("claude", "codex", "copilot", "crush", "cursor-agent", "goose", "opencode", "qwen")
@@ -81,124 +87,6 @@ SUITES = {
         },
     ),
 }
-
-
-# llmlint: ignore-block[shared_internals_are_a_project_not_a_reach_in] scripts/e2e-netmeasure.py is this project's own code under test, not a sibling's internals: network-telemetry declares it as an input and formats, lints and type-checks it in its own targets, and its existing tests load it by path the same way (test_recorder's netmeasure_module). The hang guard must be derived from the bounds the recorder itself enforces, so it reads them from the recorder rather than restating them.
-def recorder_bounds() -> ModuleType:
-    """The recorder's own module, loaded once from its script, for the bounds
-    it enforces on itself."""
-    name = "netmeasure_bounds"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / "e2e-netmeasure.py")
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        # Its dataclasses resolve their annotations through sys.modules.
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
-
-
-# llmlint: ignore-end[shared_internals_are_a_project_not_a_reach_in]
-
-
-def recorder_lifetime() -> float:
-    """The longest a stopped launch's recorder can take to write its line, by
-    the recorder's own constants: every inbound-TCP trial timing out, then the
-    stopped tree's kill grace — or a direct launch's grace and reaping — and
-    the counters' settle."""
-    bounds = recorder_bounds()
-    return float(
-        len(bounds.INBOUND_TCP) * bounds.TRIAL_TIMEOUT
-        + bounds.KILL_GRACE
-        + bounds.REAP_WAIT
-        + bounds.SETTLE
-    )
-
-
-# The one fixed bound on waiting for a stopped suite's launches to be
-# recorded: a hang guard against a recorder that never exits. Twice the
-# recorder's own maximum, so a loaded runner's scheduling cannot make it
-# reject a launch the recorder can still record.
-HANG_GUARD = 2 * recorder_lifetime()
-
-
-# A pid as a marker spells it: ASCII decimal, positive — 0 would name a
-# process group, not a recorder — and within pid_t.
-PID = re.compile(r"[1-9][0-9]{0,9}")
-PID_MAX = 2**31 - 1
-
-
-def owners(marker: Path) -> list[int] | None:
-    """The pids a pending marker names as able to still record its launch, or
-    None while that is not known: the marker is still being written, is no
-    longer there to read, or names anything but pids."""
-    try:
-        words = marker.read_text().split()
-    except OSError:
-        return None
-    pids = [int(word) for word in words if PID.fullmatch(word) and int(word) <= PID_MAX]
-    return pids if pids and len(pids) == len(words) else None
-
-
-def running(pid: int) -> bool:
-    """Whether `pid` is still running; a zombie has already exited."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
-        # Gone between the two looks where there is a procfs; without one
-        # (macOS), kill's answer stands.
-        return not Path("/proc/self/stat").exists()
-    except OSError:
-        return True
-    return stat.rsplit(")", 1)[-1].split()[:1] not in (["Z"], ["X"])
-
-
-def wait_until_recorded(telemetry: Path, suite: str) -> None:
-    """Return once every launch the stopped suite started is recorded — its
-    pending marker gone — however long the recorder takes. Fail at once, naming
-    them, on the launches whose markers outlived every recorder process they
-    name, which can no longer record them, whatever other launches are still
-    being recorded; and at HANG_GUARD on a recorder that has not exited."""
-    pending = telemetry / ".pending"
-    deadline = time.monotonic() + HANG_GUARD
-    while True:
-        markers = sorted(pending.glob("*"))
-        if not markers:
-            return
-        named = {marker.name: owners(marker) for marker in markers}
-        # Looked for again once its owners are seen gone: a recorder removes
-        # the marker before it exits, so one still there now is lost.
-        lost = {
-            launch: pids
-            for launch, pids in named.items()
-            if pids is not None
-            and not any(running(pid) for pid in pids)
-            and (pending / launch).exists()
-        }
-        if lost:
-            # Each lost launch's start line, so the failure says which launch
-            # (phase, kind, argv) went unrecorded, not only its id.
-            launched = [
-                s for s in starts(lines(telemetry / f"{suite}.jsonl")) if s["launch_id"] in lost
-            ]
-            raise AssertionError(
-                f"{suite}: launch(es) {', '.join(lost)} never recorded: every recorder process "
-                f"their pending markers name ({lost}) has exited with the marker still there; "
-                f"their start lines: {launched}"
-            )
-        if time.monotonic() >= deadline:
-            raise AssertionError(
-                f"{suite}: launch(es) {', '.join(named)} still pending {HANG_GUARD:.0f} s after "
-                f"the suite stopped, over the recorder's own {recorder_lifetime():.0f} s maximum "
-                f"(the pids each marker names: {named})"
-            )
-        time.sleep(0.1)
 
 
 def run_until_recorded(suite: str, env: dict[str, str], harness: str, limit: float = 120) -> str:
@@ -365,10 +253,9 @@ class Failure(NamedTuple):
     took: float  # seconds from the suite's start to the failure
 
 
-# What the stand-in pasta does with a namespace: start it as pasta itself
-# would, or SIGKILL its measurer and supervisor before it starts, so nothing
+# What the stand-in pasta does with a namespace (beside pasta_stand_in's
+# THROUGH): SIGKILL its measurer and supervisor before it starts, so nothing
 # is left that can write its line or clear its marker.
-THROUGH = 'exec "$real" "$@"'
 LOSE = 'kill -KILL "$(ps -o ppid= -p "$PPID" | tr -d " ")" "$PPID"; exit 1'
 
 
@@ -385,21 +272,8 @@ class StoppedSuiteRecording(unittest.TestCase):
     def stopped_with(self, later: str, first: str = THROUGH) -> StoppedSuite:
         need_builds(self)
         need_recorder(self)
-        real = shutil.which("pasta")
-        assert real is not None  # need_recorder measured through it
         tmp = scratch(self)
-        stand_in = tmp / "pasta-bin"
-        stand_in.mkdir()
-        claimed = shlex.quote(str(tmp / "first-namespace"))
-        (stand_in / "pasta").write_text(
-            "#!/usr/bin/env bash\n"
-            f"real={shlex.quote(real)}\n"
-            "# The recorder's inbound-TCP trials run `:`; they are pasta's own.\n"
-            f'if [ "${{*: -1}}" = : ]; then {THROUGH}; fi\n'
-            f"if mkdir {claimed} 2>/dev/null; then {first}; fi\n"
-            f"{later}\n"
-        )
-        (stand_in / "pasta").chmod(0o755)
+        stand_in = pasta_stand_in(tmp, first, later)
         env = suite_env(tmp, *EXECUTABLES, OH_E2E_PHASE_LIMIT="1", **SUITES["control"].auth)
         env["PATH"] = f"{stand_in}{os.pathsep}{env['PATH']}"
         return StoppedSuite(tmp / "telemetry", env)

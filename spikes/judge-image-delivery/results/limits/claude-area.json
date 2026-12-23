@@ -1,0 +1,139 @@
+{
+ "harness": "claude-code",
+ "kind": "attach",
+ "probe": "size",
+ "sent": [
+  "probe01_2000x1800.png",
+  "probe02_2000x1860.png",
+  "probe03_2000x1900.png",
+  "probe04_1940x1940.png",
+  "probe05_1900x1900.png"
+ ],
+ "driver": {
+  "exit": 0,
+  "sent_order": [
+   "probe01_2000x1800.png",
+   "probe02_2000x1860.png",
+   "probe03_2000x1900.png",
+   "probe04_1940x1940.png",
+   "probe05_1900x1900.png"
+  ]
+ },
+ "received": [
+  {
+   "position": 1,
+   "identified_as": "probe01_2000x1800.png",
+   "on_disk": {
+    "width": 2000,
+    "height": 1800,
+    "bytes": 17560
+   },
+   "received": {
+    "width": 2000,
+    "height": 1800,
+    "bytes": 17560,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 2,
+   "identified_as": "probe02_2000x1860.png",
+   "on_disk": {
+    "width": 2000,
+    "height": 1860,
+    "bytes": 18871
+   },
+   "received": {
+    "width": 1988,
+    "height": 1849,
+    "bytes": 30299,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 3,
+   "identified_as": "probe02_2000x1860.png",
+   "on_disk": {
+    "width": 2000,
+    "height": 1860,
+    "bytes": 18871
+   },
+   "received": {
+    "width": 1975,
+    "height": 1876,
+    "bytes": 29707,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 4,
+   "identified_as": "probe04_1940x1940.png",
+   "on_disk": {
+    "width": 1940,
+    "height": 1940,
+    "bytes": 18839
+   },
+   "received": {
+    "width": 1932,
+    "height": 1932,
+    "bytes": 34764,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 5,
+   "identified_as": "probe05_1900x1900.png",
+   "on_disk": {
+    "width": 1900,
+    "height": 1900,
+    "bytes": 18300
+   },
+   "received": {
+    "width": 1900,
+    "height": 1900,
+    "bytes": 18300,
+    "format": "PNG"
+   },
+   "resampled": false
+  }
+ ],
+ "not_received": [
+  "probe03_2000x1900.png"
+ ],
+ "model_calls": [
+  {
+   "n": "0001",
+   "model": "claude-sonnet-5",
+   "status": "200",
+   "usage": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 24985,
+    "output": 4
+   }
+  },
+  {
+   "n": "0002",
+   "model": "claude-sonnet-5",
+   "status": "200",
+   "usage": {
+    "input": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "output": 0
+   }
+  }
+ ],
+ "tokens": {
+  "input": 2,
+  "cache_read": 13683,
+  "cache_write": 24985,
+  "output": 4
+ },
+ "answer": "OK",
+ "driver_log_tail": "prompt: Reply with the single word OK. mode: read-only fallback: ran claude-code:alternate3 claude-code:alternate3 [model claude-sonnet-5]: ok \u00b7 exit 0 \u00b7 6513 ms text (stream-json:result): OK session id: 335ec60c-6314-4b3e-bbc5-c4e7a6d4d4a8 usage: in 2 \u00b7 out 4 \u00b7 cache read 13683 \u00b7 cache write 24985 \u00b7 cost $0.1027206 events: 1 (stream-json:content-blocks)"
+}

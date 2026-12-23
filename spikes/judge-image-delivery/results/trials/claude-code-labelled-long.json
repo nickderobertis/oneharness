@@ -1,0 +1,3022 @@
+{
+ "harness": "claude-code",
+ "path": "labelled",
+ "fixture_set": "long",
+ "fixtures": {
+  "references": 4,
+  "files": [
+   {
+    "name": "page_h04200.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 27823,
+    "role": "tall"
+   },
+   {
+    "name": "page_h08000.png",
+    "width": 1280,
+    "height": 8000,
+    "bytes": 48759,
+    "role": "tall"
+   },
+   {
+    "name": "page_h12000.png",
+    "width": 1280,
+    "height": 12000,
+    "bytes": 68756,
+    "role": "tall"
+   },
+   {
+    "name": "page_h16000.png",
+    "width": 1280,
+    "height": 16000,
+    "bytes": 90856,
+    "role": "tall"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "claude-code",
+   "path": "labelled",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 7.6,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.part1.png",
+     "page_h04200.part2.png",
+     "page_h04200.part3.png",
+     "page_h08000.part1.png",
+     "page_h08000.part2.png",
+     "page_h08000.part3.png",
+     "page_h08000.part4.png",
+     "page_h08000.part5.png",
+     "page_h12000.part1.png",
+     "page_h12000.part2.png",
+     "page_h12000.part3.png",
+     "page_h12000.part4.png",
+     "page_h12000.part5.png",
+     "page_h12000.part6.png",
+     "page_h12000.part7.png",
+     "page_h16000.part1.png",
+     "page_h16000.part2.png",
+     "page_h16000.part3.png",
+     "page_h16000.part4.png",
+     "page_h16000.part5.png",
+     "page_h16000.part6.png",
+     "page_h16000.part7.png",
+     "page_h16000.part8.png",
+     "page_h16000.part9.png",
+     "page_h16000.part10.png"
+    ],
+    "labels": [
+     "Image file ./page_h04200.png, part 1 of 3: pixels x 0-1280, y 0-1571 of the 1280x4200 px image:",
+     "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+     "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+     "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+     "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+     "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 7703,
+      "cache_write": 79951,
+      "output": 156
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 7703,
+    "cache_write": 79951,
+    "output": 156
+   },
+   "main_model_calls": 2,
+   "request_items": 78,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11759,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11759
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 1 of 3: pixels x 0-1280, y 0-1571 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11471,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11471
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 12039,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 12039
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 12893,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 12893
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13761,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13761
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13452,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13452
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 9,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13783,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13783
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 10,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12212,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12212
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 11,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12035,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12035
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 12,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12631,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12631
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 13,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12020,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12020
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 14,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part6.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12218,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12218
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 15,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part7.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13832,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13832
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 16,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13337,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13337
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 17,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11568,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11568
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 18,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11569,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11569
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 19,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11524,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11524
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 20,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13172,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13172
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 21,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part6.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13040,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13040
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 22,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part7.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11518,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11518
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 23,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part8.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11574,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11574
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 24,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part9.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11572,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11572
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 25,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part10.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 12840,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 12840
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown after the images) references image files by `./<name>.png` links. For EVERY distinct image fil\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "labelled",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 7.2,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.part1.png",
+     "page_h04200.part2.png",
+     "page_h04200.part3.png",
+     "page_h08000.part1.png",
+     "page_h08000.part2.png",
+     "page_h08000.part3.png",
+     "page_h08000.part4.png",
+     "page_h08000.part5.png",
+     "page_h12000.part1.png",
+     "page_h12000.part2.png",
+     "page_h12000.part3.png",
+     "page_h12000.part4.png",
+     "page_h12000.part5.png",
+     "page_h12000.part6.png",
+     "page_h12000.part7.png",
+     "page_h16000.part1.png",
+     "page_h16000.part2.png",
+     "page_h16000.part3.png",
+     "page_h16000.part4.png",
+     "page_h16000.part5.png",
+     "page_h16000.part6.png",
+     "page_h16000.part7.png",
+     "page_h16000.part8.png",
+     "page_h16000.part9.png",
+     "page_h16000.part10.png"
+    ],
+    "labels": [
+     "Image file ./page_h04200.png, part 1 of 3: pixels x 0-1280, y 0-1571 of the 1280x4200 px image:",
+     "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+     "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+     "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+     "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+     "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 7703,
+      "cache_write": 79849,
+      "output": 156
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 7703,
+    "cache_write": 79849,
+    "output": 156
+   },
+   "main_model_calls": 2,
+   "request_items": 78,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11759,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11759
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 1 of 3: pixels x 0-1280, y 0-1571 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11471,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11471
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 12039,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 12039
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 12893,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 12893
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13761,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13761
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13452,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13452
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 9,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13783,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13783
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 10,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12212,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12212
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 11,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12035,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12035
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 12,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12631,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12631
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 13,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12020,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12020
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 14,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part6.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12218,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12218
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 15,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part7.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13832,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13832
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 16,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13337,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13337
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 17,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11568,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11568
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 18,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11569,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11569
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 19,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11524,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11524
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 20,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13172,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13172
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 21,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part6.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13040,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13040
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 22,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part7.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11518,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11518
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 23,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part8.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11574,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11574
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 24,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part9.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11572,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11572
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 25,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part10.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 12840,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 12840
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown after the images) references image files by `./<name>.png` links. For EVERY distinct image fil\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "labelled",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 6.6,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.part1.png",
+     "page_h04200.part2.png",
+     "page_h04200.part3.png",
+     "page_h08000.part1.png",
+     "page_h08000.part2.png",
+     "page_h08000.part3.png",
+     "page_h08000.part4.png",
+     "page_h08000.part5.png",
+     "page_h12000.part1.png",
+     "page_h12000.part2.png",
+     "page_h12000.part3.png",
+     "page_h12000.part4.png",
+     "page_h12000.part5.png",
+     "page_h12000.part6.png",
+     "page_h12000.part7.png",
+     "page_h16000.part1.png",
+     "page_h16000.part2.png",
+     "page_h16000.part3.png",
+     "page_h16000.part4.png",
+     "page_h16000.part5.png",
+     "page_h16000.part6.png",
+     "page_h16000.part7.png",
+     "page_h16000.part8.png",
+     "page_h16000.part9.png",
+     "page_h16000.part10.png"
+    ],
+    "labels": [
+     "Image file ./page_h04200.png, part 1 of 3: pixels x 0-1280, y 0-1571 of the 1280x4200 px image:",
+     "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+     "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+     "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+     "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+     "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 7703,
+      "cache_write": 79950,
+      "output": 156
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 7703,
+    "cache_write": 79950,
+    "output": 156
+   },
+   "main_model_calls": 2,
+   "request_items": 78,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11759,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11759
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 1 of 3: pixels x 0-1280, y 0-1571 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11471,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 11471
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 2 of 3: pixels x 0-1280, y 1314-2885 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 12039,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1571,
+      "bytes": 12039
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h04200.png, part 3 of 3: pixels x 0-1280, y 2629-4200 of the 1280x4200 px image:",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 12893,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 12893
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 1 of 5: pixels x 0-1280, y 0-1805 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 2 of 5: pixels x 0-1280, y 1549-3354 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13761,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13761
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 3 of 5: pixels x 0-1280, y 3098-4903 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 11349
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 4 of 5: pixels x 0-1280, y 4646-6451 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13452,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1805,
+      "bytes": 13452
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h08000.png, part 5 of 5: pixels x 0-1280, y 6195-8000 of the 1280x8000 px image:",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 9,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13783,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13783
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 1 of 7: pixels x 0-1280, y 0-1934 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 10,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12212,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12212
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 2 of 7: pixels x 0-1280, y 1678-3612 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 11,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12035,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12035
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 3 of 7: pixels x 0-1280, y 3355-5289 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 12,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12631,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12631
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 4 of 7: pixels x 0-1280, y 5033-6967 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 13,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12020,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12020
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 5 of 7: pixels x 0-1280, y 6711-8645 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 14,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part6.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12218,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 12218
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 6 of 7: pixels x 0-1280, y 8388-10322 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 15,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.part7.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13832,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1934,
+      "bytes": 13832
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h12000.png, part 7 of 7: pixels x 0-1280, y 10066-12000 of the 1280x12000 px image:",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 16,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13337,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13337
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 1 of 10: pixels x 0-1280, y 0-1831 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 17,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11568,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11568
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 2 of 10: pixels x 0-1280, y 1574-3405 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 18,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11569,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11569
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 3 of 10: pixels x 0-1280, y 3149-4980 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 19,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part4.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11524,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11524
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 4 of 10: pixels x 0-1280, y 4723-6554 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 20,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part5.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13172,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13172
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 5 of 10: pixels x 0-1280, y 6297-8128 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 21,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part6.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13040,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 13040
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 6 of 10: pixels x 0-1280, y 7872-9703 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 22,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part7.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11518,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11518
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 7 of 10: pixels x 0-1280, y 9446-11277 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 23,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part8.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11574,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11574
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 8 of 10: pixels x 0-1280, y 11020-12851 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 24,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part9.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11572,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 11572
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 9 of 10: pixels x 0-1280, y 12595-14426 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 25,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.part10.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 12840,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 1831,
+      "bytes": 12840
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "Image file ./page_h16000.png, part 10 of 10: pixels x 0-1280, y 14169-16000 of the 1280x16000 px image:",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown after the images) references image files by `./<name>.png` links. For EVERY distinct image fil\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

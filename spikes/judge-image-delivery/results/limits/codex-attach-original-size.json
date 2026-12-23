@@ -1,0 +1,189 @@
+{
+ "harness": "codex",
+ "kind": "attach-original",
+ "probe": "size",
+ "sent": [
+  "probe01_2048x300.png",
+  "probe02_6000x300.png",
+  "probe03_8000x300.png",
+  "probe04_300x6000.png",
+  "probe05_300x8000.png",
+  "probe06_3000x3000.png",
+  "probe07_3200x3200.png",
+  "probe08_3300x3300.png",
+  "probe09_6000x6000.png"
+ ],
+ "driver": {
+  "exit": 0,
+  "agent_text": "OK"
+ },
+ "received": [
+  {
+   "position": 1,
+   "identified_as": "probe01_2048x300.png",
+   "on_disk": {
+    "width": 2048,
+    "height": 300,
+    "bytes": 4694
+   },
+   "received": {
+    "width": 2048,
+    "height": 300,
+    "bytes": 4694,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 2,
+   "identified_as": "probe02_6000x300.png",
+   "on_disk": {
+    "width": 6000,
+    "height": 300,
+    "bytes": 9078
+   },
+   "received": {
+    "width": 6000,
+    "height": 300,
+    "bytes": 9078,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 3,
+   "identified_as": "probe03_8000x300.png",
+   "on_disk": {
+    "width": 8000,
+    "height": 300,
+    "bytes": 11009
+   },
+   "received": {
+    "width": 6000,
+    "height": 225,
+    "bytes": 35619,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 4,
+   "identified_as": "probe04_300x6000.png",
+   "on_disk": {
+    "width": 300,
+    "height": 6000,
+    "bytes": 15113
+   },
+   "received": {
+    "width": 300,
+    "height": 6000,
+    "bytes": 15113,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 5,
+   "identified_as": "probe05_300x8000.png",
+   "on_disk": {
+    "width": 300,
+    "height": 8000,
+    "bytes": 19888
+   },
+   "received": {
+    "width": 225,
+    "height": 6000,
+    "bytes": 55940,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 6,
+   "identified_as": "probe06_3000x3000.png",
+   "on_disk": {
+    "width": 3000,
+    "height": 3000,
+    "bytes": 38179
+   },
+   "received": {
+    "width": 3000,
+    "height": 3000,
+    "bytes": 38179,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 7,
+   "identified_as": "probe07_3200x3200.png",
+   "on_disk": {
+    "width": 3200,
+    "height": 3200,
+    "bytes": 41472
+   },
+   "received": {
+    "width": 3200,
+    "height": 3200,
+    "bytes": 41472,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 8,
+   "identified_as": "probe08_3300x3300.png",
+   "on_disk": {
+    "width": 3300,
+    "height": 3300,
+    "bytes": 44703
+   },
+   "received": {
+    "width": 3200,
+    "height": 3200,
+    "bytes": 252198,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 9,
+   "identified_as": "probe09_6000x6000.png",
+   "on_disk": {
+    "width": 6000,
+    "height": 6000,
+    "bytes": 128001
+   },
+   "received": {
+    "width": 3200,
+    "height": 3200,
+    "bytes": 291632,
+    "format": "PNG"
+   },
+   "resampled": true
+  }
+ ],
+ "not_received": [],
+ "model_calls": [
+  {
+   "n": "0003",
+   "model": "gpt-6.1-sol",
+   "status": "200",
+   "usage": {
+    "input": 67029,
+    "cache_read": 4224,
+    "cache_write": 0,
+    "output": 5
+   }
+  }
+ ],
+ "tokens": {
+  "input": 67029,
+  "cache_read": 4224,
+  "cache_write": 0,
+  "output": 5
+ },
+ "answer": "OK",
+ "driver_log_tail": "l\":{\"totalTokens\":67034,\"inputTokens\":67029,\"cachedInputTokens\":4224,\"cacheWriteInputTokens\":0,\"outputTokens\":5,\"reasoningOutputTokens\":0},\"last\":{\"totalTokens\":67034,\"inputTokens\":67029,\"cachedInputTokens\":4224,\"cacheWriteInputTokens\":0,\"outputTokens\":5,\"reasoningOutputTokens\":0},\"modelContextWindow\":475000}},\"emittedAtMs\":1798022750281} {\"method\":\"account/rateLimits/updated\",\"params\":{\"rateLimits\":{\"limitId\":\"codex\",\"limitName\":null,\"normalModelSlug\":null,\"primary\":{\"usedPercent\":60,\"windowDurationMins\":10080,\"resetsAt\":1798322362},\"secondary\":null,\"credits\":{\"hasCredits\":false,\"unlimited\":false,\"balance\":\"0\"},\"individualLimit\":null,\"spendControlReached\":null,\"planType\":null,\"rateLimitReachedType\":null}},\"emittedAtMs\":1798022750281} {\"method\":\"thread/status/changed\",\"params\":{\"threadId\":\"01a2a281-bf1e-7553-8e90-5da1b404c17f\",\"status\":{\"type\":\"idle\"}},\"emittedAtMs\":1798022750282} {\"method\":\"turn/completed\",\"params\":{\"threadId\":\"01a2a281-bf1e-7553-8e90-5da1b404c17f\",\"turn\":{\"id\":\"01a2a281-c738-7b80-99de-6e59263e28b6\",\"rootTurnId\":\"01a2a281-c738-7b80-99de-6e59263e28b6\",\"items\":[{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_0e1ecae20e167faa016b2ba65e2be087d0a63abf3470c36109\",\"text\":\"OK\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798022750218,\"completedAtMs\":1798022750274}],\"itemsView\":\"summary\",\"status\":\"completed\",\"error\":null,\"startedAt\":1798022743,\"completedAt\":1798022750,\"durationMs\":6415}},\"emittedAtMs\":1798022750282}",
+ "driver_errors": []
+}

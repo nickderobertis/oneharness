@@ -1,0 +1,301 @@
+{
+ "harness": "claude-code",
+ "kind": "tool",
+ "probe": "size",
+ "sent": [
+  "probe01_1000x300.png",
+  "probe02_2000x300.png",
+  "probe03_2048x300.png",
+  "probe04_2560x300.png",
+  "probe05_4000x300.png",
+  "probe06_6000x300.png",
+  "probe07_8000x300.png",
+  "probe08_12000x300.png",
+  "probe09_300x2000.png",
+  "probe10_300x2048.png",
+  "probe11_300x4000.png",
+  "probe12_300x8000.png",
+  "probe13_300x12000.png",
+  "probe14_3000x3000.png",
+  "probe15_6000x6000.png"
+ ],
+ "driver": {
+  "exit": 0,
+  "sent_order": []
+ },
+ "received": [
+  {
+   "position": 1,
+   "identified_as": "probe01_1000x300.png",
+   "on_disk": {
+    "width": 1000,
+    "height": 300,
+    "bytes": 3327
+   },
+   "received": {
+    "width": 1000,
+    "height": 300,
+    "bytes": 3327,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 2,
+   "identified_as": "probe02_2000x300.png",
+   "on_disk": {
+    "width": 2000,
+    "height": 300,
+    "bytes": 5360
+   },
+   "received": {
+    "width": 2000,
+    "height": 300,
+    "bytes": 5360,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 3,
+   "identified_as": "probe03_2048x300.png",
+   "on_disk": {
+    "width": 2048,
+    "height": 300,
+    "bytes": 5649
+   },
+   "received": {
+    "width": 2000,
+    "height": 293,
+    "bytes": 9412,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 4,
+   "identified_as": "probe04_2560x300.png",
+   "on_disk": {
+    "width": 2560,
+    "height": 300,
+    "bytes": 5459
+   },
+   "received": {
+    "width": 1997,
+    "height": 234,
+    "bytes": 6162,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 5,
+   "identified_as": "probe05_4000x300.png",
+   "on_disk": {
+    "width": 4000,
+    "height": 300,
+    "bytes": 7311
+   },
+   "received": {
+    "width": 2000,
+    "height": 150,
+    "bytes": 4184,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 6,
+   "identified_as": "probe06_6000x300.png",
+   "on_disk": {
+    "width": 6000,
+    "height": 300,
+    "bytes": 9435
+   },
+   "received": {
+    "width": 2000,
+    "height": 100,
+    "bytes": 3082,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 7,
+   "identified_as": "probe07_8000x300.png",
+   "on_disk": {
+    "width": 8000,
+    "height": 300,
+    "bytes": 10461
+   },
+   "received": {
+    "width": 2000,
+    "height": 75,
+    "bytes": 2035,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 8,
+   "identified_as": "probe08_12000x300.png",
+   "on_disk": {
+    "width": 12000,
+    "height": 300,
+    "bytes": 14901
+   },
+   "received": {
+    "width": 2000,
+    "height": 50,
+    "bytes": 1520,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 9,
+   "identified_as": "probe09_300x2000.png",
+   "on_disk": {
+    "width": 300,
+    "height": 2000,
+    "bytes": 7114
+   },
+   "received": {
+    "width": 300,
+    "height": 2000,
+    "bytes": 7114,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 10,
+   "identified_as": "probe10_300x2048.png",
+   "on_disk": {
+    "width": 300,
+    "height": 2048,
+    "bytes": 6290
+   },
+   "received": {
+    "width": 293,
+    "height": 2000,
+    "bytes": 11397,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 11,
+   "identified_as": "probe11_300x4000.png",
+   "on_disk": {
+    "width": 300,
+    "height": 4000,
+    "bytes": 9555
+   },
+   "received": {
+    "width": 150,
+    "height": 2000,
+    "bytes": 5803,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 12,
+   "identified_as": "probe12_300x8000.png",
+   "on_disk": {
+    "width": 300,
+    "height": 8000,
+    "bytes": 18989
+   },
+   "received": {
+    "width": 75,
+    "height": 2000,
+    "bytes": 4226,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 13,
+   "identified_as": "probe13_300x12000.png",
+   "on_disk": {
+    "width": 300,
+    "height": 12000,
+    "bytes": 27851
+   },
+   "received": {
+    "width": 50,
+    "height": 2000,
+    "bytes": 3422,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 14,
+   "identified_as": "probe14_3000x3000.png",
+   "on_disk": {
+    "width": 3000,
+    "height": 3000,
+    "bytes": 36380
+   },
+   "received": {
+    "width": 1932,
+    "height": 1932,
+    "bytes": 33991,
+    "format": "PNG"
+   },
+   "resampled": true
+  },
+  {
+   "position": 15,
+   "identified_as": "probe15_6000x6000.png",
+   "on_disk": {
+    "width": 6000,
+    "height": 6000,
+    "bytes": 126758
+   },
+   "received": {
+    "width": 1932,
+    "height": 1932,
+    "bytes": 41783,
+    "format": "PNG"
+   },
+   "resampled": true
+  }
+ ],
+ "not_received": [],
+ "model_calls": [
+  {
+   "n": "0001",
+   "model": "claude-sonnet-5",
+   "status": "200",
+   "usage": {
+    "input": 2,
+    "cache_read": 0,
+    "cache_write": 15151,
+    "output": 2007
+   }
+  },
+  {
+   "n": "0002",
+   "model": "claude-sonnet-5",
+   "status": "200",
+   "usage": {
+    "input": 2,
+    "cache_read": 15151,
+    "cache_write": 18589,
+    "output": 4
+   }
+  }
+ ],
+ "tokens": {
+  "input": 4,
+  "cache_read": 15151,
+  "cache_write": 33740,
+  "output": 2011
+ },
+ "answer": "OK",
+ "driver_log_tail": "prompt: Open each of these image files with your own image-viewing tool, one call per file, then reply with the single word OK. Do not describe them. mode: read-only fallback: ran claude-code:alternate3 claude-code:alternate3 [model claude-sonnet-5]: ok \u00b7 exit 0 \u00b7 21735 ms text (json:result): OK session id: e4368a8c-883c-455f-a8ec-4d331feb3c2f usage: in 4 \u00b7 out 2011 \u00b7 cache read 15151 \u00b7 cache write 33740 \u00b7 cost $0.1581082"
+}

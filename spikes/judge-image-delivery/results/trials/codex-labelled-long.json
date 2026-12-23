@@ -1,0 +1,1342 @@
+{
+ "harness": "codex",
+ "path": "labelled",
+ "fixture_set": "long",
+ "fixtures": {
+  "references": 4,
+  "files": [
+   {
+    "name": "page_h04200.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 27823,
+    "role": "tall"
+   },
+   {
+    "name": "page_h08000.png",
+    "width": 1280,
+    "height": 8000,
+    "bytes": 48759,
+    "role": "tall"
+   },
+   {
+    "name": "page_h12000.png",
+    "width": 1280,
+    "height": 12000,
+    "bytes": 68756,
+    "role": "tall"
+   },
+   {
+    "name": "page_h16000.png",
+    "width": 1280,
+    "height": 16000,
+    "bytes": 90856,
+    "role": "tall"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "codex",
+   "path": "labelled",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 9.0,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.part1.png",
+     "page_h08000.part2.png",
+     "page_h12000.part1.png",
+     "page_h12000.part2.png",
+     "page_h12000.part3.png",
+     "page_h16000.part1.png",
+     "page_h16000.part2.png",
+     "page_h16000.part3.png"
+    ],
+    "labels": [
+     "Image file ./page_h04200.png (1280x4200 px, the whole image):",
+     "Image file ./page_h08000.png, part 1 of 2: pixels x 0-1280, y 0-4128 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 2 of 2: pixels x 0-1280, y 3872-8000 of the 1280x8000 px image:",
+     "Image file ./page_h12000.png, part 1 of 3: pixels x 0-1280, y 0-4171 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 2 of 3: pixels x 0-1280, y 3914-8085 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 3 of 3: pixels x 0-1280, y 7829-12000 of the 1280x12000 px image:",
+     "Image file ./page_h16000.png, part 1 of 3: pixels x 0-1280, y 0-5504 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 2 of 3: pixels x 0-1280, y 5248-10752 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 3 of 3: pixels x 0-1280, y 10496-16000 of the 1280x16000 px image:"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0003",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 74433,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 101
+     }
+    }
+   ],
+   "tokens": {
+    "input": 74433,
+    "cache_read": 9728,
+    "cache_write": 0,
+    "output": 101
+   },
+   "main_model_calls": 1,
+   "request_items": 43,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #1] path=\"/tmp/oh-image-spike-zvh0jvd2/review/page_h04200.png\">",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 2,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30014,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30014
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #2] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h08000.part1.png\">",
+      "names": [
+       "page_h08000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 3,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30583,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30583
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #3] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h08000.part2.png\">",
+      "names": [
+       "page_h08000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 4,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27842,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27842
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #4] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h12000.part1.png\">",
+      "names": [
+       "page_h12000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 5,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 26614,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 26614
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #5] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h12000.part2.png\">",
+      "names": [
+       "page_h12000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 6,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27894,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27894
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #6] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h12000.part3.png\">",
+      "names": [
+       "page_h12000.part3.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 7,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 36423,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 36423
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #7] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h16000.part1.png\">",
+      "names": [
+       "page_h16000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 8,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35662,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35662
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #8] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h16000.part2.png\">",
+      "names": [
+       "page_h16000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 9,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35892,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35892
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #9] path=\"/tmp/oh-image-spike-zvh0jvd2/parts/page_h16000.part3.png\">",
+      "names": [
+       "page_h16000.part3.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "codex",
+   "path": "labelled",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 7.8,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.part1.png",
+     "page_h08000.part2.png",
+     "page_h12000.part1.png",
+     "page_h12000.part2.png",
+     "page_h12000.part3.png",
+     "page_h16000.part1.png",
+     "page_h16000.part2.png",
+     "page_h16000.part3.png"
+    ],
+    "labels": [
+     "Image file ./page_h04200.png (1280x4200 px, the whole image):",
+     "Image file ./page_h08000.png, part 1 of 2: pixels x 0-1280, y 0-4128 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 2 of 2: pixels x 0-1280, y 3872-8000 of the 1280x8000 px image:",
+     "Image file ./page_h12000.png, part 1 of 3: pixels x 0-1280, y 0-4171 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 2 of 3: pixels x 0-1280, y 3914-8085 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 3 of 3: pixels x 0-1280, y 7829-12000 of the 1280x12000 px image:",
+     "Image file ./page_h16000.png, part 1 of 3: pixels x 0-1280, y 0-5504 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 2 of 3: pixels x 0-1280, y 5248-10752 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 3 of 3: pixels x 0-1280, y 10496-16000 of the 1280x16000 px image:"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0003",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 74433,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 101
+     }
+    }
+   ],
+   "tokens": {
+    "input": 74433,
+    "cache_read": 9728,
+    "cache_write": 0,
+    "output": 101
+   },
+   "main_model_calls": 1,
+   "request_items": 43,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #1] path=\"/tmp/oh-image-spike-wvqwifc9/review/page_h04200.png\">",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 2,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30014,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30014
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #2] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h08000.part1.png\">",
+      "names": [
+       "page_h08000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 3,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30583,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30583
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #3] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h08000.part2.png\">",
+      "names": [
+       "page_h08000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 4,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27842,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27842
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #4] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h12000.part1.png\">",
+      "names": [
+       "page_h12000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 5,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 26614,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 26614
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #5] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h12000.part2.png\">",
+      "names": [
+       "page_h12000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 6,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27894,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27894
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #6] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h12000.part3.png\">",
+      "names": [
+       "page_h12000.part3.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 7,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 36423,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 36423
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #7] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h16000.part1.png\">",
+      "names": [
+       "page_h16000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 8,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35662,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35662
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #8] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h16000.part2.png\">",
+      "names": [
+       "page_h16000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 9,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35892,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35892
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #9] path=\"/tmp/oh-image-spike-wvqwifc9/parts/page_h16000.part3.png\">",
+      "names": [
+       "page_h16000.part3.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "codex",
+   "path": "labelled",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 7.8,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.part1.png",
+     "page_h08000.part2.png",
+     "page_h12000.part1.png",
+     "page_h12000.part2.png",
+     "page_h12000.part3.png",
+     "page_h16000.part1.png",
+     "page_h16000.part2.png",
+     "page_h16000.part3.png"
+    ],
+    "labels": [
+     "Image file ./page_h04200.png (1280x4200 px, the whole image):",
+     "Image file ./page_h08000.png, part 1 of 2: pixels x 0-1280, y 0-4128 of the 1280x8000 px image:",
+     "Image file ./page_h08000.png, part 2 of 2: pixels x 0-1280, y 3872-8000 of the 1280x8000 px image:",
+     "Image file ./page_h12000.png, part 1 of 3: pixels x 0-1280, y 0-4171 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 2 of 3: pixels x 0-1280, y 3914-8085 of the 1280x12000 px image:",
+     "Image file ./page_h12000.png, part 3 of 3: pixels x 0-1280, y 7829-12000 of the 1280x12000 px image:",
+     "Image file ./page_h16000.png, part 1 of 3: pixels x 0-1280, y 0-5504 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 2 of 3: pixels x 0-1280, y 5248-10752 of the 1280x16000 px image:",
+     "Image file ./page_h16000.png, part 3 of 3: pixels x 0-1280, y 10496-16000 of the 1280x16000 px image:"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0003",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 74433,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 101
+     }
+    }
+   ],
+   "tokens": {
+    "input": 74433,
+    "cache_read": 9728,
+    "cache_write": 0,
+    "output": 101
+   },
+   "main_model_calls": 1,
+   "request_items": 43,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #1] path=\"/tmp/oh-image-spike-iuiz7k_f/review/page_h04200.png\">",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 2,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30014,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30014
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #2] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h08000.part1.png\">",
+      "names": [
+       "page_h08000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 3,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30583,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4128,
+      "bytes": 30583
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #3] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h08000.part2.png\">",
+      "names": [
+       "page_h08000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 4,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27842,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27842
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #4] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h12000.part1.png\">",
+      "names": [
+       "page_h12000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 5,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 26614,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 26614
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #5] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h12000.part2.png\">",
+      "names": [
+       "page_h12000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 6,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27894,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4171,
+      "bytes": 27894
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #6] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h12000.part3.png\">",
+      "names": [
+       "page_h12000.part3.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 7,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part1.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 36423,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 36423
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #7] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h16000.part1.png\">",
+      "names": [
+       "page_h16000.part1.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 8,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part2.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35662,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35662
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #8] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h16000.part2.png\">",
+      "names": [
+       "page_h16000.part2.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 9,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.part3.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35892,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 5504,
+      "bytes": 35892
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #9] path=\"/tmp/oh-image-spike-iuiz7k_f/parts/page_h16000.part3.png\">",
+      "names": [
+       "page_h16000.part3.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

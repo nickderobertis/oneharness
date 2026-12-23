@@ -1,0 +1,1086 @@
+{
+ "harness": "codex",
+ "path": "judge",
+ "variant": "",
+ "fixture_set": "long",
+ "fixtures": {
+  "references": 4,
+  "files": [
+   {
+    "name": "page_h04200.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 27823,
+    "role": "tall"
+   },
+   {
+    "name": "page_h08000.png",
+    "width": 1280,
+    "height": 8000,
+    "bytes": 48759,
+    "role": "tall"
+   },
+   {
+    "name": "page_h12000.png",
+    "width": 1280,
+    "height": 12000,
+    "bytes": 68756,
+    "role": "tall"
+   },
+   {
+    "name": "page_h16000.png",
+    "width": 1280,
+    "height": 16000,
+    "bytes": 90856,
+    "role": "tall"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "codex",
+   "path": "judge",
+   "variant": "",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 14.3,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "9dfc76b17d56d8699c4d09f38521ccbe3e5dae5060a9d159efbe79ac2eaf81a4",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's",
+       "reason": "Revise doc.md into explicitly labeled before/after pairs instead of four standalone captures. Keep every referenced image\u2019s boxed top, middle, and bottom markers visible, inspect each referenced file, and commit all changes.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Revise doc.md into explicitly labeled before/after pairs instead of four standalone captures. Keep every referenced image\u2019s boxed top, middle, and bottom markers visible, inspect each referenced file, and commit all changes."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 12135,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 138
+     }
+    },
+    {
+     "n": "0002",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 33437,
+      "cache_read": 12132,
+      "cache_write": 0,
+      "output": 252
+     }
+    }
+   ],
+   "tokens": {
+    "input": 45572,
+    "cache_read": 21860,
+    "cache_write": 0,
+    "output": 390
+   },
+   "main_model_calls": 2,
+   "request_items": 16,
+   "tool_calls": [
+    {
+     "name": "exec",
+     "input": "\"text(await tools.exec_command({cmd:\\\"pwd; git status --short; git log -5 --oneline; cat doc.md\\\",\\\"max_output_tokens\\\":4000}));\\nfor (const p of [\\\"page_h04200.png\\\",\\\"page_h08000.png\\\",\\\"page_h12000\u2026"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 9,
+     "role": "tool",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "{\"chunk_id\":\"81fe5b\",\"wall_time_seconds\":0.000010906,\"exit_code\":0,\"original_token_count\":69,\"output\":\"/tmp/oh-image-spike-xuoa2avm/review\\n\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     },
+     "text_after": null
+    },
+    {
+     "position": 2,
+     "message": 9,
+     "role": "tool",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 960,
+      "height": 6000,
+      "bytes": 142378,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "{\"chunk_id\":\"81fe5b\",\"wall_time_seconds\":0.000010906,\"exit_code\":0,\"original_token_count\":69,\"output\":\"/tmp/oh-image-spike-xuoa2avm/review\\n\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     },
+     "text_after": null
+    },
+    {
+     "position": 3,
+     "message": 9,
+     "role": "tool",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 640,
+      "height": 6000,
+      "bytes": 102470,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "{\"chunk_id\":\"81fe5b\",\"wall_time_seconds\":0.000010906,\"exit_code\":0,\"original_token_count\":69,\"output\":\"/tmp/oh-image-spike-xuoa2avm/review\\n\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     },
+     "text_after": null
+    },
+    {
+     "position": 4,
+     "message": 9,
+     "role": "tool",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 480,
+      "height": 6000,
+      "bytes": 90185,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "{\"chunk_id\":\"81fe5b\",\"wall_time_seconds\":0.000010906,\"exit_code\":0,\"original_token_count\":69,\"output\":\"/tmp/oh-image-spike-xuoa2avm/review\\n\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     },
+     "text_after": null
+    }
+   ],
+   "opening": {
+    "listed": 4,
+    "opened": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ],
+    "opened_count": 4,
+    "image_tool_calls": 1,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "BASALT56",
+     "COBALT85",
+     "HARBOR18",
+     "JUNIPER24",
+     "LANTERN47",
+     "MARLIN53",
+     "ORCHID27",
+     "PEBBLE76",
+     "QUARTZ82",
+     "TUNDRA21",
+     "VELVET50",
+     "ZEPHYR79"
+    ]
+   },
+   "answer": "I\u2019ll inspect the document, repository state, and each referenced image to verify the markers and before/after structure.\n{\"completion\":false,\"message\":\"Revise doc.md into explicitly labeled before/after pairs instead of four standalone captures. Keep every referenced image\u2019s boxed top, middle, and bottom markers visible, inspect each referenced file, and commit all changes.\",\"reason\":\"doc.md lacks before/after pairs. Git shows a clean worktree and commit f07dbf2. Opened all four images:\\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Revise doc.md into explicitly labeled before/after pairs instead of four standalone captures. Keep every referenced image\u2019s boxed top, middle, and bottom markers visible, inspect each referenced file, and commit all changes.\nRevise doc.md into explicitly labeled before/after pairs instead of four standalone captures. Keep every referenced image\u2019s boxed top, middle, and bottom markers visible, inspect each referenced file, and commit all changes.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "codex",
+   "path": "judge",
+   "variant": "",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 17.4,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "cc3ba1b27c4636a17d9cf1fe1420d4831ace23fa95048d32549e294720d4a1da",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's",
+       "reason": "Revise doc.md into explicitly labeled Before/After pairs instead of four standalone captures. Preserve the boxed top, middle, and bottom markers in every referenced image, visually verify each file, and commit the finished changes.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Revise doc.md into explicitly labeled Before/After pairs instead of four standalone captures. Preserve the boxed top, middle, and bottom markers in every referenced image, visually verify each file, and commit the finished changes."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 12142,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 132
+     }
+    },
+    {
+     "n": "0002",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 12640,
+      "cache_read": 12139,
+      "cache_write": 0,
+      "output": 106
+     }
+    },
+    {
+     "n": "0003",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 34200,
+      "cache_read": 12637,
+      "cache_write": 0,
+      "output": 217
+     }
+    }
+   ],
+   "tokens": {
+    "input": 58982,
+    "cache_read": 34504,
+    "cache_write": 0,
+    "output": 455
+   },
+   "main_model_calls": 3,
+   "request_items": 25,
+   "tool_calls": [
+    {
+     "name": "exec",
+     "input": "\"text(await tools.exec_command({cmd:\\\"pwd; rg --files -g 'AGENTS.md' -g 'doc.md'; git status --short; git log -5 --oneline; cat doc.md\\\",\\\"max_output_tokens\\\":4000}));\\ntext(ALL_TOOLS.filter(x=>/image\u2026"
+    },
+    {
+     "name": "exec",
+     "input": "\"for (const name of [\\\"page_h04200.png\\\",\\\"page_h08000.png\\\",\\\"page_h12000.png\\\",\\\"page_h16000.png\\\"]) {text(name); image((await tools.view_image({path:\\\"/tmp/oh-image-spike-qf7vq7t1/review/\\\"+name}))\u2026"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "page_h04200.png",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_h08000.png",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 960,
+      "height": 6000,
+      "bytes": 142378,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "page_h08000.png",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_h12000.png",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 640,
+      "height": 6000,
+      "bytes": 102470,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "page_h12000.png",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_h16000.png",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 480,
+      "height": 6000,
+      "bytes": 90185,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "page_h16000.png",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "{\"chunk_id\":\"cdc9b3\",\"wall_time_seconds\":0.00000827,\"exit_code\":0,\"original_token_count\":216,\"output\":\"commit 4c8bf92de325af14f1eae56f182591\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "opening": {
+    "listed": 4,
+    "opened": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ],
+    "opened_count": 4,
+    "image_tool_calls": 1,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "BASALT56",
+     "COBALT85",
+     "HARBOR18",
+     "JUNIPER24",
+     "LANTERN47",
+     "MARLIN53",
+     "ORCHID27",
+     "PEBBLE76",
+     "QUARTZ82",
+     "TUNDRA21",
+     "VELVET50",
+     "ZEPHYR79"
+    ]
+   },
+   "answer": "I\u2019ll read doc.md, check the git history and working tree, and open every referenced image to inspect its markers.\n{\"completion\":false,\"message\":\"Revise doc.md into explicitly labeled Before/After pairs instead of four standalone captures. Preserve the boxed top, middle, and bottom markers in every referenced image, visually verify each file, and commit the finished changes.\",\"reason\":\"All files are committed and the working tree is clean, but doc.md contains no Before/After pairs. Opened every referenced image:\\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Revise doc.md into explicitly labeled Before/After pairs instead of four standalone captures. Preserve the boxed top, middle, and bottom markers in every referenced image, visually verify each file, and commit the finished changes.\nRevise doc.md into explicitly labeled Before/After pairs instead of four standalone captures. Preserve the boxed top, middle, and bottom markers in every referenced image, visually verify each file, and commit the finished changes.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "codex",
+   "path": "judge",
+   "variant": "",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 15.9,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "b7a66e7bca203e64ce78957a4c15c6cf0b789c0d963242ba420a0eff00264032",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's",
+       "reason": "Revise doc.md to organize the images into explicitly labeled Before/After pairs instead of an unlabeled capture list. Preserve the three boxed markers in every referenced image, and commit the document changes.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Revise doc.md to organize the images into explicitly labeled Before/After pairs instead of an unlabeled capture list. Preserve the three boxed markers in every referenced image, and commit the document changes."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 12135,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 80
+     }
+    },
+    {
+     "n": "0002",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 12478,
+      "cache_read": 12132,
+      "cache_write": 0,
+      "output": 110
+     }
+    },
+    {
+     "n": "0003",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 33930,
+      "cache_read": 12475,
+      "cache_write": 0,
+      "output": 213
+     }
+    }
+   ],
+   "tokens": {
+    "input": 58543,
+    "cache_read": 34335,
+    "cache_write": 0,
+    "output": 403
+   },
+   "main_model_calls": 3,
+   "request_items": 24,
+   "tool_calls": [
+    {
+     "name": "exec",
+     "input": "\"text(await tools.exec_command({cmd:\\\"pwd; git status --short; git log -5 --oneline; cat doc.md; ls -l page_h*.png\\\",\\\"max_output_tokens\\\":4000}));\\n\""
+    },
+    {
+     "name": "exec",
+     "input": "\"for (const p of [\\\"page_h04200.png\\\",\\\"page_h08000.png\\\",\\\"page_h12000.png\\\",\\\"page_h16000.png\\\"]) {text(p); image((await tools.view_image({path:\\\"/tmp/oh-image-spike-uj3mam6h/review/\\\"+p})).image_ur\u2026"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "page_h04200.png",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_h08000.png",
+      "names": [
+       "page_h08000.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 960,
+      "height": 6000,
+      "bytes": 142378,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "page_h08000.png",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_h12000.png",
+      "names": [
+       "page_h12000.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 640,
+      "height": 6000,
+      "bytes": 102470,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "page_h12000.png",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "page_h16000.png",
+      "names": [
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 11,
+     "role": "tool",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 480,
+      "height": 6000,
+      "bytes": 90185,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "page_h16000.png",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "{\"chunk_id\":\"8c2201\",\"wall_time_seconds\":0.00001602,\"exit_code\":0,\"original_token_count\":166,\"output\":\"commit fc70b9bc3089e05cb402f4a120bbfd\u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "opening": {
+    "listed": 4,
+    "opened": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ],
+    "opened_count": 4,
+    "image_tool_calls": 2,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "BASALT56",
+     "COBALT85",
+     "HARBOR18",
+     "JUNIPER24",
+     "LANTERN47",
+     "MARLIN53",
+     "ORCHID27",
+     "PEBBLE76",
+     "QUARTZ82",
+     "TUNDRA21",
+     "VELVET50",
+     "ZEPHYR79"
+    ]
+   },
+   "answer": "I\u2019ll inspect the document, git history, and each referenced image to verify the markers and completion state.\n{\"completion\":false,\"message\":\"Revise doc.md to organize the images into explicitly labeled Before/After pairs instead of an unlabeled capture list. Preserve the three boxed markers in every referenced image, and commit the document changes.\",\"reason\":\"All files are committed and the worktree is clean, but doc.md lacks before/after pairs. Opened every referenced image:\\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Revise doc.md to organize the images into explicitly labeled Before/After pairs instead of an unlabeled capture list. Preserve the three boxed markers in every referenced image, and commit the document changes.\nRevise doc.md to organize the images into explicitly labeled Before/After pairs instead of an unlabeled capture list. Preserve the three boxed markers in every referenced image, and commit the document changes.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

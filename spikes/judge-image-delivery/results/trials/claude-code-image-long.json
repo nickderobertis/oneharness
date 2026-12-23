@@ -1,0 +1,944 @@
+{
+ "harness": "claude-code",
+ "path": "image",
+ "fixture_set": "long",
+ "fixtures": {
+  "references": 4,
+  "files": [
+   {
+    "name": "page_h04200.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 27823,
+    "role": "tall"
+   },
+   {
+    "name": "page_h08000.png",
+    "width": 1280,
+    "height": 8000,
+    "bytes": 48759,
+    "role": "tall"
+   },
+   {
+    "name": "page_h12000.png",
+    "width": 1280,
+    "height": 12000,
+    "bytes": 68756,
+    "role": "tall"
+   },
+   {
+    "name": "page_h16000.png",
+    "width": 1280,
+    "height": 16000,
+    "bytes": 90856,
+    "role": "tall"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 40.4,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 5072,
+      "output": 3022
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 5072,
+    "output": 3022
+   },
+   "main_model_calls": 2,
+   "request_items": 12,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "answer": "Looking at each image individually (not inferring from others):\n\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN\npage_h16000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN\n\nThe first two images are rendered large/clear enough that the marker boxes are legible. The third and fourth images are scaled down so heavily (to 213px and 160px wide, respectively) that the marker text next to the shapes and at the top/bottom edges is below legible resolution \u2014 I can see faint gray boxes but can't confidently read the letters, so I'm reporting those as UNSEEN rather than guessing.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 2,
+     "markers": 12,
+     "markers_correct": 6,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 2,
+     "markers": 12,
+     "markers_correct": 6,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 85.6,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 5070,
+      "output": 2040
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 18753,
+      "cache_write": 2045,
+      "output": 4963
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 4,
+    "cache_read": 32436,
+    "cache_write": 7115,
+    "output": 7003
+   },
+   "main_model_calls": 3,
+   "request_items": 15,
+   "tool_calls": [
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo check\", \"description\": \"noop to allow re-reading context\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "answer": "Based on directly reading each attached image (not inferring from the others):\n\npage_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=WARLIN53 bottom=QUARTZ80\npage_h12000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN\npage_h16000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN\n\nThe third and fourth images are scaled down so much (6x and 8x compression of a 1280px-wide original) that the marker text in their boxes is too small/blurry for me to actually read with confidence, so I'm reporting those as UNSEEN rather than guessing based on the pattern from the first two images.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "WARLIN53",
+       "bottom": "QUARTZ80"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 46.9,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 5072,
+      "output": 3482
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 5072,
+    "output": 3482
+   },
+   "main_model_calls": 2,
+   "request_items": 12,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "page_h04200.png",
+       "page_h08000.png",
+       "page_h12000.png",
+       "page_h16000.png"
+      ]
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN63 bottom=QUARTZ91\npage_h12000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN\npage_h16000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN\n\nThe first two images are rendered large enough that the marker boxes are legible. The third and fourth images are downscaled so much (6x and 8x respectively) that the text in the marker boxes is too small/blurred for me to reliably read \u2014 so I'm reporting those as UNSEEN rather than guessing.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN63",
+       "bottom": "QUARTZ91"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

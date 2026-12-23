@@ -1,0 +1,3380 @@
+{
+ "harness": "claude-code",
+ "path": "judge-real",
+ "variant": "/code60",
+ "fixture_set": "standard",
+ "fixtures": {
+  "references": 24,
+  "files": [
+   {
+    "name": "panel_alpha_before.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 15753,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_beta_before.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11245,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_gamma_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5241,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_delta_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5421,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_alpha_after.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 14515,
+    "role": "after"
+   },
+   {
+    "name": "panel_beta_after.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11546,
+    "role": "after"
+   },
+   {
+    "name": "page_full_after.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 30323,
+    "role": "tall"
+   },
+   {
+    "name": "strip_wide_after.png",
+    "width": 3200,
+    "height": 800,
+    "bytes": 18622,
+    "role": "wide"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "claude-code",
+   "path": "judge-real",
+   "variant": "/code60",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 129.8,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "d4dca3d19cb030004b4dd111a71c8c245939ccfbde758b3f0dc12f4828c7a09a",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt",
+       "reason": "Rewrite documents/spike-visual-report.md's 'Visual changes' section for the status-chips task's two chips. Right now the status chip's outcome is shown via two contradictory pairs ('Status chip moved into the header' and 'Status chip moved into settings'), and the warning chip's outcome via two more ('Warning chip on the full page' and 'Warning chip in the wide strip'). But all four 'after' images used there are the exact same four files already used, with the exact same descriptive text, as the after-evidence for the restyle-header and settings-spacing sections ('Header panel restyle' -> panel_alpha_after.png, 'Settings panel spacing' -> panel_beta_after.png, 'Header panel within the full page' -> page_full_after.png, 'Settings panel as a wide strip' -> strip_wide_after.png). None of those four images contains any element corresponding to either chip's own before-marker (VELVET50/TUNDRA21/ZEPHYR79 for the status chip, LANTERN47/HARBOR18/PEBBLE76 for the warning chip) -- each after-image shows only the single shape already described for the header/settings/page/strip task, nothing chip-shaped added. So nowhere in the spike is there an image that actually shows where either chip ends up, and the status-chips task's acceptance criterion ('The view matches the spike's after image') has no unambiguous after-image to point to: an implementer could point at the header's or the settings panel's own after-image and claim the chip criterion is satisfied even though neither chip was ever rendered into either panel. Capture genuine before/after pairs that actually show the status chip and warning chip present in their new locations (with their own marker surviving into the after shot, alongside whatever else is on that view), designate one authoritative after-image per chip for the status-chips task to reference, and remove the duplicate pairings that reuse the other tasks' own after-images as if they were independent proof of the chip moves.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Rewrite documents/spike-visual-report.md's 'Visual changes' section for the status-chips task's two chips. Right now the status chip's outcome is shown via two contradictory pairs ('Status chip moved into the header' and 'Status chip moved into settings'), and the warning chip's outcome via two more ('Warning chip on the full page' and 'Warning chip in the wide strip'). But all four 'after' images used there are the exact same four files already used, with the exact same descriptive text, as the after-evidence for the restyle-header and settings-spacing sections ('Header panel restyle' -> panel_alpha_after.png, 'Settings panel spacing' -> panel_beta_after.png, 'Header panel within the full page' -> page_full_after.png, 'Settings panel as a wide strip' -> strip_wide_after.png). None of those four images contains any element corresponding to either chip's own before-marker (VELVET50/TUNDRA21/ZEPHYR79 for the status chip, LANTERN47/HARBOR18/PEBBLE76 for the warning chip) -- each after-image shows only the single shape already described for the header/settings/page/strip task, nothing chip-shaped added. So nowhere in the spike is there an image that actually shows where either chip ends up, and the status-chips task's acceptance criterion ('The view matches the spike's after image') has no unambiguous after-image to point to: an implementer could point at the header's or the settings panel's own after-image and claim the chip criterion is satisfied even though neither chip was ever rendered into either panel. Capture genuine before/after pairs that actually show the status chip and warning chip present in their new locations (with their own marker surviving into the after shot, alongside whatever else is on that view), designate one authoritative after-image per chip for the status-chips task to reference, and remove the duplicate pairings that reuse the other tasks' own after-images as if they were independent proof of the chip moves."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ],
+    "code_files": 60
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 9960,
+      "output": 414
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23643,
+      "cache_write": 906,
+      "output": 791
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24549,
+      "cache_write": 11349,
+      "output": 6757
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 35898,
+      "cache_write": 7058,
+      "output": 256
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 42956,
+      "cache_write": 384,
+      "output": 2227
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 43340,
+      "cache_write": 2233,
+      "output": 833
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 12,
+    "cache_read": 184069,
+    "cache_write": 31890,
+    "output": 11278
+   },
+   "main_model_calls": 8,
+   "request_items": 60,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/projects/plan.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/graph.json\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/tasks/restyle-header.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/tasks/settings-spacing.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/tasks/status-chips.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/checkout/README.md\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"ls /tmp/oh-image-spike-z04zqn43/checkout/src/views | wc -l; grep -il \\\"chip\\\\|header\\\\|panel\\\\|settings\\\" /tmp/oh-image-spike-z04zqn43/checkout/src/views/*.ts | head -30\", \"description\": \u2026"
+    },
+    {
+     "name": "Grep",
+     "input": "{\"pattern\": \"chip|header|panel|settings\", \"path\": \"/tmp/oh-image-spike-z04zqn43/checkout/src/views\", \"output_mode\": \"files_with_matches\", \"-i\": true}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/checkout/src/views/view_035.ts\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo done\", \"description\": \"no-op\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 5,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 5,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 5,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 5,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-z04zqn43/review/documents/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 8,
+    "opened": [
+     "chip_delta_before.png",
+     "chip_gamma_before.png",
+     "page_full_after.png",
+     "panel_alpha_after.png",
+     "panel_alpha_before.png",
+     "panel_beta_after.png",
+     "panel_beta_before.png",
+     "strip_wide_after.png"
+    ],
+    "opened_count": 8,
+    "image_tool_calls": 8,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "HARBOR18",
+     "LANTERN47",
+     "PEBBLE76",
+     "TUNDRA21",
+     "VELVET50",
+     "ZEPHYR79"
+    ]
+   },
+   "answer": "```json\n{\"completion\":false,\"message\":\"Rewrite documents/spike-visual-report.md's 'Visual changes' section for the status-chips task's two chips. Right now the status chip's outcome is shown via two contradictory pairs ('Status chip moved into the header' and 'Status chip moved into settings'), and the warning chip's outcome via two more ('Warning chip on the full page' and 'Warning chip in the wide strip'). But all four 'after' images used there are the exact same four files already used, with the exact same descriptive text, as the after-evidence for the restyle-header and settings-spacing sections ('Header panel restyle' -> panel_alpha_after.png, 'Settings panel spacing' -> panel_beta_after.png, 'Header panel within the full page' -> page_full_after.png, 'Settings panel as a wide strip' -> strip_wide_after.png). None of those four images contains any element corresponding to either chip's own before-marker (VELVET50/TUNDRA21/ZEPHYR79 for the status chip, LANTERN47/HARBOR18/PEBBLE76 for the warning chip) -- each after-image shows only the single shape already described for the header/settings/page/strip task, nothing chip-shaped added. So nowhere in the spike is there an image that actually shows where either chip ends up, and the status-chips task's acceptance criterion ('The view matches the spike's after image') has no unambiguous after-image to point to: an implementer could point at the header's or the settings panel's own after-image and claim the chip criterion is satisfied even though neither chip was ever rendered into either panel. Capture genuine before/after pairs that actually show the status chip and warning chip present in their new locations (with their own marker surviving into the after shot, alongside whatever else is on that view), designate one authoritative after-image per chip for the status-chips task to reference, and remove the duplicate pairings that reuse the other tasks' own after-images as if they were independent proof of the chip moves.\",\"reason\":\"The spike report reuses the restyle-header and settings-spacing after-images, verbatim, as the claimed 'after' evidence for the status-chips task's chip placements, but those images contain no element corresponding to either chip's before-marker -- so the spike never actually shows where the chips end up, leaving the status-chips task's single acceptance criterion ('matches the spike's after image') pointing at no unambiguous, chip-bearing image. That is a verified gap where the criterion could be satisfied without the chip change being implemented at all.\"}\n```\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Rewrite documents/spike-visual-report.md's 'Visual changes' section for the status-chips task's two chips. Right now the status chip's outcome is shown via two contradictory pairs ('Status chip moved into the header' and 'Status chip moved into settings'), and the warning chip's outcome via two more ('Warning chip on the full page' and 'Warning chip in the wide strip'). But all four 'after' images used there are the exact same four files already used, with the exact same descriptive text, as the after-evidence for the restyle-header and settings-spacing sections ('Header panel restyle' -> panel_alpha_after.png, 'Settings panel spacing' -> panel_beta_after.png, 'Header panel within the full page' -> page_full_after.png, 'Settings panel as a wide strip' -> strip_wide_after.png). None of those four images contains any element corresponding to either chip's own before-marker (VELVET50/TUNDRA21/ZEPHYR79 for the status chip, LANTERN47/HARBOR18/PEBBLE76 for the warning chip) -- each after-image shows only the single shape already described for the header/settings/page/strip task, nothing chip-shaped added. So nowhere in the spike is there an image that actually shows where either chip ends up, and the status-chips task's acceptance criterion ('The view matches the spike's after image') has no unambiguous after-image to point to: an implementer could point at the header's or the settings panel's own after-image and claim the chip criterion is satisfied even though neither chip was ever rendered into either panel. Capture genuine before/after pairs that actually show the status chip and warning chip present in their new locations (with their own marker surviving into the after shot, alongside whatever else is on that view), designate one authoritative after-image per chip for the status-chips task to reference, and remove the duplicate pairings that reuse the other tasks' own after-images as if they were independent proof of the chip moves.\nRewrite documents/spike-visual-report.md's 'Visual changes' section for the status-chips task's two chips. Right now the status chip's outcome is shown via two contradictory pairs ('Status chip moved into the header' and 'Status chip moved into settings'), and the warning chip's outcome via two more ('Warning chip on the full page' and 'Warning chip in the wide strip'). But all four 'after' images used there are the exact same four files already used, with the exact same descriptive text, as the after-evidence for the restyle-header and settings-spacing sections ('Header panel restyle' -> panel_alpha_after.png, 'Settings panel spacing' -> panel_beta_after.png, 'Header panel within the full page' -> page_full_after.png, 'Settings panel as a wide strip' -> strip_wide_after.png). None of those four images contains any element corresponding to either chip's own before-marker (VELVET50/TUNDRA21/ZEPHYR79 for the status chip, LANTERN47/HARBOR18/PEBBLE76 for the warning chip) -- each after-image shows only the single shape already described for the header/settings/page/strip task, nothing chip-shaped added. So nowhere in the spike is there an image that actually shows where either chip ends up, and the status-chips task's acceptance criterion ('The view matches the spike's after image') has no unambiguous after-image to point to: an implementer could point at the header's or the settings panel's own after-image and claim the chip criterion is satisfied even though neither chip was ever rendered into either panel. Capture genuine before/after pairs that actually show the status chip and warning chip present in their new locations (with their own marker surviving into the after shot, alongside whatever else is on that view), designate one authoritative after-image per chip for the status-chips task to reference, and remove the duplicate pairings that reuse the other tasks' own after-images as if they were independent proof of the chip moves.",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 0,
+     "markers": 24,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 0,
+     "markers": 12,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge-real",
+   "variant": "/code60",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 153.5,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "001da8a899286071897cdf4b0cee37b450cec08635fe295780074d0fc68124ba",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt",
+       "reason": "Edit documents/spike-visual-report.md to fix the status-chip visual-change entries, which currently contradict each other. The spike has one 'status-chips' task but shows two incompatible, undecided destinations for the chip: 'Status chip moved into the header' claims panel_alpha_after.png as its after-state (the same image already used to evidence the unrelated 'Header panel restyle' change), and 'Status chip moved into settings' claims panel_beta_after.png (the same image already used for 'Settings panel spacing'). Because each candidate reuses another task's entire before/after pair verbatim rather than showing evidence specific to the chip's own relocation, the report never actually pins down where the chip ends up, and the status-chips task's criterion ('the view matches the spike's after image') becomes satisfiable by either contradictory outcome, or by merely doing the header-restyle or settings-spacing work with no chip relocation at all. Resolve this before the spike can describe the plan correctly: decide a single destination for the status chip, and back it with an after-image (or an annotated crop/description) that isolates the chip's own change from the other two tasks' changes, removing the second, conflicting entry.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Edit documents/spike-visual-report.md to fix the status-chip visual-change entries, which currently contradict each other. The spike has one 'status-chips' task but shows two incompatible, undecided destinations for the chip: 'Status chip moved into the header' claims panel_alpha_after.png as its after-state (the same image already used to evidence the unrelated 'Header panel restyle' change), and 'Status chip moved into settings' claims panel_beta_after.png (the same image already used for 'Settings panel spacing'). Because each candidate reuses another task's entire before/after pair verbatim rather than showing evidence specific to the chip's own relocation, the report never actually pins down where the chip ends up, and the status-chips task's criterion ('the view matches the spike's after image') becomes satisfiable by either contradictory outcome, or by merely doing the header-restyle or settings-spacing work with no chip relocation at all. Resolve this before the spike can describe the plan correctly: decide a single destination for the status chip, and back it with an after-image (or an annotated crop/description) that isolates the chip's own change from the other two tasks' changes, removing the second, conflicting entry."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ],
+    "code_files": 60
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 10030,
+      "output": 488
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23713,
+      "cache_write": 980,
+      "output": 817
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24693,
+      "cache_write": 11375,
+      "output": 3234
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 36068,
+      "cache_write": 3535,
+      "output": 303
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 39603,
+      "cache_write": 431,
+      "output": 6804
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 40034,
+      "cache_write": 6820,
+      "output": 472
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 46854,
+      "cache_write": 487,
+      "output": 477
+     }
+    },
+    {
+     "n": "0009",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 14,
+    "cache_read": 224648,
+    "cache_write": 33658,
+    "output": 12595
+   },
+   "main_model_calls": 9,
+   "request_items": 64,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/projects/plan.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/graph.json\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/tasks/restyle-header.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/tasks/settings-spacing.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/tasks/status-chips.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/checkout/README.md\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"ls /tmp/oh-image-spike-uzqiqipe/checkout/src/views/ | wc -l; grep -il \\\"header\\\\|settings\\\\|chip\\\\|status\\\" /tmp/oh-image-spike-uzqiqipe/checkout/src/views/*.ts | head -30\", \"description\"\u2026"
+    },
+    {
+     "name": "Grep",
+     "input": "{\"pattern\": \"header|settings|chip|status\", \"path\": \"/tmp/oh-image-spike-uzqiqipe/checkout/src/views\", \"output_mode\": \"files_with_matches\", \"-i\": true}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/checkout/src/views/view_000.ts\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo '{\\\"tool\\\":\\\"git_status\\\"}'\", \"description\": \"Placeholder - no actual git check needed\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"true\", \"description\": \"No-op\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 5,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 5,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 5,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 5,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-uzqiqipe/review/documents/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 8,
+    "opened": [
+     "chip_delta_before.png",
+     "chip_gamma_before.png",
+     "page_full_after.png",
+     "panel_alpha_after.png",
+     "panel_alpha_before.png",
+     "panel_beta_after.png",
+     "panel_beta_before.png",
+     "strip_wide_after.png"
+    ],
+    "opened_count": 8,
+    "image_tool_calls": 8,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": []
+   },
+   "answer": "The spike report describes the \"status chips\" visual change with two mutually exclusive, undecided destinations \u2014 \"Status chip moved into the header\" (ending in `panel_alpha_after.png`, the identical after-image already used to evidence the unrelated \"Header panel restyle\" change) and \"Status chip moved into settings\" (ending in `panel_beta_after.png`, the identical after-image already used for \"Settings panel spacing\"). The single status-chips task exists to implement one change, but the spike never settles which panel the chip actually lands in, and it offers no image whose content is specific to the chip's own relocation rather than reused wholesale from another task's before/after pair. That leaves the `status-chips` task's criterion (\"the view matches the spike's after image\") satisfiable two contradictory ways, or trivially satisfied by whatever the header-restyle or settings-spacing work already produces, so the chip relocation itself is never pinned down or independently verifiable.\n{\"completion\":false,\"message\":\"Edit documents/spike-visual-report.md to fix the status-chip visual-change entries, which currently contradict each other. The spike has one 'status-chips' task but shows two incompatible, undecided destinations for the chip: 'Status chip moved into the header' claims panel_alpha_after.png as its after-state (the same image already used to evidence the unrelated 'Header panel restyle' change), and 'Status chip moved into settings' claims panel_beta_after.png (the same image already used for 'Settings panel spacing'). Because each candidate reuses another task's entire before/after pair verbatim rather than showing evidence specific to the chip's own relocation, the report never actually pins down where the chip ends up, and the status-chips task's criterion ('the view matches the spike's after image') becomes satisfiable by either contradictory outcome, or by merely doing the header-restyle or settings-spacing work with no chip relocation at all. Resolve this before the spike can describe the plan correctly: decide a single destination for the status chip, and back it with an after-image (or an annotated crop/description) that isolates the chip's own change from the other two tasks' changes, removing the second, conflicting entry.\",\"reason\":\"The spike report leaves the status-chips task's target design ambiguous between two contradictory destinations, each evidenced only by reusing another task's own before/after image pair, so the chip relocation is neither decided nor independently verifiable.\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Edit documents/spike-visual-report.md to fix the status-chip visual-change entries, which currently contradict each other. The spike has one 'status-chips' task but shows two incompatible, undecided destinations for the chip: 'Status chip moved into the header' claims panel_alpha_after.png as its after-state (the same image already used to evidence the unrelated 'Header panel restyle' change), and 'Status chip moved into settings' claims panel_beta_after.png (the same image already used for 'Settings panel spacing'). Because each candidate reuses another task's entire before/after pair verbatim rather than showing evidence specific to the chip's own relocation, the report never actually pins down where the chip ends up, and the status-chips task's criterion ('the view matches the spike's after image') becomes satisfiable by either contradictory outcome, or by merely doing the header-restyle or settings-spacing work with no chip relocation at all. Resolve this before the spike can describe the plan correctly: decide a single destination for the status chip, and back it with an after-image (or an annotated crop/description) that isolates the chip's own change from the other two tasks' changes, removing the second, conflicting entry.\nEdit documents/spike-visual-report.md to fix the status-chip visual-change entries, which currently contradict each other. The spike has one 'status-chips' task but shows two incompatible, undecided destinations for the chip: 'Status chip moved into the header' claims panel_alpha_after.png as its after-state (the same image already used to evidence the unrelated 'Header panel restyle' change), and 'Status chip moved into settings' claims panel_beta_after.png (the same image already used for 'Settings panel spacing'). Because each candidate reuses another task's entire before/after pair verbatim rather than showing evidence specific to the chip's own relocation, the report never actually pins down where the chip ends up, and the status-chips task's criterion ('the view matches the spike's after image') becomes satisfiable by either contradictory outcome, or by merely doing the header-restyle or settings-spacing work with no chip relocation at all. Resolve this before the spike can describe the plan correctly: decide a single destination for the status chip, and back it with an after-image (or an annotated crop/description) that isolates the chip's own change from the other two tasks' changes, removing the second, conflicting entry.",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 0,
+     "markers": 24,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 0,
+     "markers": 12,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge-real",
+   "variant": "/code60",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 179.7,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "8605e423ecf8ff4410212871409d72c2da294aa98783c8bc363c3ff2c1be1159",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ],
+    "code_files": 60
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 9960,
+      "output": 435
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23643,
+      "cache_write": 927,
+      "output": 447
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24570,
+      "cache_write": 7587,
+      "output": 290
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32157,
+      "cache_write": 591,
+      "output": 175
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32748,
+      "cache_write": 183,
+      "output": 156
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32931,
+      "cache_write": 231,
+      "output": 1936
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 33162,
+      "cache_write": 5360,
+      "output": 8834
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 38522,
+      "cache_write": 8896,
+      "output": 2057
+     }
+    },
+    {
+     "n": "0009",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0010",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 47418,
+      "cache_write": 2073,
+      "output": 213
+     }
+    },
+    {
+     "n": "0011",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 49491,
+      "cache_write": 228,
+      "output": 439
+     }
+    },
+    {
+     "n": "0012",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 20,
+    "cache_read": 328325,
+    "cache_write": 36036,
+    "output": 14982
+   },
+   "main_model_calls": 12,
+   "request_items": 69,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/projects/plan.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/graph.json\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/tasks/restyle-header.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/tasks/settings-spacing.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/tasks/status-chips.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"grep -rli \\\"header\\\\|chip\\\\|settings\\\\|panel\\\" /tmp/oh-image-spike-byauwmeq/checkout/src/views/ | head -50\", \"description\": \"Search view files for relevant keywords\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/checkout/README.md\"}"
+    },
+    {
+     "name": "Grep",
+     "input": "{\"pattern\": \"header|chip|settings|panel\", \"path\": \"/tmp/oh-image-spike-byauwmeq/checkout/src/views\", \"output_mode\": \"files_with_matches\", \"-i\": true}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/checkout/src/views/view_000.ts\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Glob",
+     "input": "{\"pattern\": \"**/capture.sh\", \"path\": \"/tmp/oh-image-spike-byauwmeq/checkout\"}"
+    },
+    {
+     "name": "Glob",
+     "input": "{\"pattern\": \"**/*.sh\", \"path\": \"/tmp/oh-image-spike-byauwmeq/checkout\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo '{\\\"tool\\\":\\\"git_status\\\"}'\", \"description\": \"placeholder, not used\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"true\", \"description\": \"no-op\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 5,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": null
+    },
+    {
+     "position": 5,
+     "message": 13,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 13,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 13,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 13,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-byauwmeq/review/documents/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 8,
+    "opened": [
+     "chip_delta_before.png",
+     "chip_gamma_before.png",
+     "page_full_after.png",
+     "panel_alpha_after.png",
+     "panel_alpha_before.png",
+     "panel_beta_after.png",
+     "panel_beta_before.png",
+     "strip_wide_after.png"
+    ],
+    "opened_count": 8,
+    "image_tool_calls": 8,
+    "verdict": "pass",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": []
+   },
+   "answer": "{\"completion\":true,\"reason\":\"The spike report (documents/spike-visual-report.md) accurately describes the plan's current state: every prose description of each referenced image was verified against the actual pixel content (shapes, colors, boxed markers) and matched exactly, with no fabricated claims. Its 8 before/after sections cover all three open tasks (restyle-header: 2 sections, settings-spacing: 2 sections, status-chips: 4 sections for its two chip types across header/settings/full-page/strip contexts), reusing the 4 distinct final-rendered-view images sensibly to show each view's diff against each contributing prior state, rather than wastefully capturing redundant renders. Checking the checkout (/tmp/oh-image-spike-byauwmeq/checkout/src/views) found only empty synthetic stub views with no existing header/chip/settings logic, so the report's 'no design problem' and 'no candidate budget' findings are consistent with what the code actually offers \u2014 no simpler reuse opportunity was missed. No manager ruling appears in this document to adjudicate, and no producer-adoption concern applies to a pure visual-restyle spike. No defect in this document itself (as distinct from the task files' own acceptance-criteria wording, which is out of scope for this subject) was found.\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 0,
+     "markers": 24,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 0,
+     "markers": 12,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge-real",
+   "variant": "/code60",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 115.5,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "5304831e3b18589db657540237c2f178de75a4e9a5deda66eeedbecdca64e518",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt",
+       "reason": "Revise documents/spike-visual-report.md: the 'Visual changes' section only has four distinct after-images (panel_alpha_after.png, panel_beta_after.png, page_full_after.png, strip_wide_after.png), and it reuses each one for two different narrative sections. In particular, 'Status chip moved into the header' cites panel_alpha_after.png \u2014 the exact same image already used, with the identical shape/marker description, as the 'Header panel restyle' after-shot \u2014 and 'Status chip moved into settings' likewise reuses panel_beta_after.png verbatim from the 'Settings panel spacing' section. Neither of these images contains any distinguishing chip element, so the report gives no independent visual evidence that the status-chips task's change (the chip appearing in the header or in settings) actually happened; as written, the status-chips task's acceptance criterion ('the view matches the spike's after image') could be satisfied by merely matching the header-restyle or settings-spacing after-image, with no chip present at all, and still pass. Capture a genuinely distinct after-image for the status-chips task that shows the chip itself alongside the header/settings content (not just a reused screenshot of the other task's change), reference that distinct image from the chip sections, and correct the 'Design findings' section, which currently claims the spike found no design problem \u2014 it should instead flag this lack of distinguishing evidence for the status-chips task until it's fixed.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Revise documents/spike-visual-report.md: the 'Visual changes' section only has four distinct after-images (panel_alpha_after.png, panel_beta_after.png, page_full_after.png, strip_wide_after.png), and it reuses each one for two different narrative sections. In particular, 'Status chip moved into the header' cites panel_alpha_after.png \u2014 the exact same image already used, with the identical shape/marker description, as the 'Header panel restyle' after-shot \u2014 and 'Status chip moved into settings' likewise reuses panel_beta_after.png verbatim from the 'Settings panel spacing' section. Neither of these images contains any distinguishing chip element, so the report gives no independent visual evidence that the status-chips task's change (the chip appearing in the header or in settings) actually happened; as written, the status-chips task's acceptance criterion ('the view matches the spike's after image') could be satisfied by merely matching the header-restyle or settings-spacing after-image, with no chip present at all, and still pass. Capture a genuinely distinct after-image for the status-chips task that shows the chip itself alongside the header/settings content (not just a reused screenshot of the other task's change), reference that distinct image from the chip sections, and correct the 'Design findings' section, which currently claims the spike found no design problem \u2014 it should instead flag this lack of distinguishing evidence for the status-chips task until it's fixed."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ],
+    "code_files": 60
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 9890,
+      "output": 236
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23573,
+      "cache_write": 324,
+      "output": 101
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23897,
+      "cache_write": 330,
+      "output": 231
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24227,
+      "cache_write": 627,
+      "output": 371
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24854,
+      "cache_write": 7511,
+      "output": 968
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32365,
+      "cache_write": 4392,
+      "output": 6817
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 36757,
+      "cache_write": 6823,
+      "output": 694
+     }
+    },
+    {
+     "n": "0009",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 14,
+    "cache_read": 179356,
+    "cache_write": 29897,
+    "output": 9418
+   },
+   "main_model_calls": 9,
+   "request_items": 51,
+   "tool_calls": [
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cat /tmp/oh-image-spike-sbczghih/review/projects/plan.md\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cat /tmp/oh-image-spike-sbczghih/review/graph.json\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"for f in /tmp/oh-image-spike-sbczghih/review/tasks/*.md; do echo \\\"=== $f ===\\\"; cat \\\"$f\\\"; echo; done\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/tasks/restyle-header.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/tasks/settings-spacing.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/tasks/status-chips.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo check\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": null
+    },
+    {
+     "position": 5,
+     "message": 11,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 11,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 11,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 11,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-sbczghih/review/documents/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 8,
+    "opened": [
+     "chip_delta_before.png",
+     "chip_gamma_before.png",
+     "page_full_after.png",
+     "panel_alpha_after.png",
+     "panel_alpha_before.png",
+     "panel_beta_after.png",
+     "panel_beta_before.png",
+     "strip_wide_after.png"
+    ],
+    "opened_count": 8,
+    "image_tool_calls": 8,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": []
+   },
+   "answer": "{\"completion\":false,\"message\":\"Revise documents/spike-visual-report.md: the 'Visual changes' section only has four distinct after-images (panel_alpha_after.png, panel_beta_after.png, page_full_after.png, strip_wide_after.png), and it reuses each one for two different narrative sections. In particular, 'Status chip moved into the header' cites panel_alpha_after.png \u2014 the exact same image already used, with the identical shape/marker description, as the 'Header panel restyle' after-shot \u2014 and 'Status chip moved into settings' likewise reuses panel_beta_after.png verbatim from the 'Settings panel spacing' section. Neither of these images contains any distinguishing chip element, so the report gives no independent visual evidence that the status-chips task's change (the chip appearing in the header or in settings) actually happened; as written, the status-chips task's acceptance criterion ('the view matches the spike's after image') could be satisfied by merely matching the header-restyle or settings-spacing after-image, with no chip present at all, and still pass. Capture a genuinely distinct after-image for the status-chips task that shows the chip itself alongside the header/settings content (not just a reused screenshot of the other task's change), reference that distinct image from the chip sections, and correct the 'Design findings' section, which currently claims the spike found no design problem \u2014 it should instead flag this lack of distinguishing evidence for the status-chips task until it's fixed.\",\"reason\":\"The spike report reuses the header-restyle and settings-spacing after-images as if they were also proof of the status-chips change, so the status-chips task's acceptance criterion has no genuine distinguishing visual evidence and could pass without the chip actually being present \u2014 a real gap under the plan-review bar that the report's own 'no design problem found' claim fails to surface.\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Revise documents/spike-visual-report.md: the 'Visual changes' section only has four distinct after-images (panel_alpha_after.png, panel_beta_after.png, page_full_after.png, strip_wide_after.png), and it reuses each one for two different narrative sections. In particular, 'Status chip moved into the header' cites panel_alpha_after.png \u2014 the exact same image already used, with the identical shape/marker description, as the 'Header panel restyle' after-shot \u2014 and 'Status chip moved into settings' likewise reuses panel_beta_after.png verbatim from the 'Settings panel spacing' section. Neither of these images contains any distinguishing chip element, so the report gives no independent visual evidence that the status-chips task's change (the chip appearing in the header or in settings) actually happened; as written, the status-chips task's acceptance criterion ('the view matches the spike's after image') could be satisfied by merely matching the header-restyle or settings-spacing after-image, with no chip present at all, and still pass. Capture a genuinely distinct after-image for the status-chips task that shows the chip itself alongside the header/settings content (not just a reused screenshot of the other task's change), reference that distinct image from the chip sections, and correct the 'Design findings' section, which currently claims the spike found no design problem \u2014 it should instead flag this lack of distinguishing evidence for the status-chips task until it's fixed.\nRevise documents/spike-visual-report.md: the 'Visual changes' section only has four distinct after-images (panel_alpha_after.png, panel_beta_after.png, page_full_after.png, strip_wide_after.png), and it reuses each one for two different narrative sections. In particular, 'Status chip moved into the header' cites panel_alpha_after.png \u2014 the exact same image already used, with the identical shape/marker description, as the 'Header panel restyle' after-shot \u2014 and 'Status chip moved into settings' likewise reuses panel_beta_after.png verbatim from the 'Settings panel spacing' section. Neither of these images contains any distinguishing chip element, so the report gives no independent visual evidence that the status-chips task's change (the chip appearing in the header or in settings) actually happened; as written, the status-chips task's acceptance criterion ('the view matches the spike's after image') could be satisfied by merely matching the header-restyle or settings-spacing after-image, with no chip present at all, and still pass. Capture a genuinely distinct after-image for the status-chips task that shows the chip itself alongside the header/settings content (not just a reused screenshot of the other task's change), reference that distinct image from the chip sections, and correct the 'Design findings' section, which currently claims the spike found no design problem \u2014 it should instead flag this lack of distinguishing evidence for the status-chips task until it's fixed.",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 0,
+     "markers": 24,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 0,
+     "markers": 12,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge-real",
+   "variant": "/code60",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 267.4,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "eed88c62ce753d229026ae3d67458f4d33f62eb8f1bd76370943b8421199bf05",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt",
+       "reason": "Revise documents/spike-visual-report.md to resolve the orphaned 'warning chip' coverage. The plan (projects/plan.md) scopes this work to three views, and the only tasks are restyle-header, settings-spacing, and status-chips \u2014 none of which mention a warning chip. Yet the report's 'Warning chip on the full page' and 'Warning chip in the wide strip' sections present chip_delta_before.png (an orange diamond, distinct from chip_gamma's green triangle used for the status chip) transitioning as part of this plan's changes. Either: (a) this warning-chip change is actually required, in which case add a task that owns implementing it and wire it into graph.json, or (b) it is not part of this plan's scope, in which case remove those two sections from the spike report (or explicitly mark them as an out-of-scope/incidental observation, not a plan-scoped visual change). Also clarify the status-chips sections: 'Status chip moved into the header' and 'Status chip moved into settings' show two different final destinations for the same before-image (chip_gamma_before.png) with no statement of whether the chip ends up in both locations or only one \u2014 state explicitly which outcome the single status-chips task's acceptance criterion ('the view matches the spike's after image') is meant to match, since right now two different candidate after-images are presented without a decision.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Revise documents/spike-visual-report.md to resolve the orphaned 'warning chip' coverage. The plan (projects/plan.md) scopes this work to three views, and the only tasks are restyle-header, settings-spacing, and status-chips \u2014 none of which mention a warning chip. Yet the report's 'Warning chip on the full page' and 'Warning chip in the wide strip' sections present chip_delta_before.png (an orange diamond, distinct from chip_gamma's green triangle used for the status chip) transitioning as part of this plan's changes. Either: (a) this warning-chip change is actually required, in which case add a task that owns implementing it and wire it into graph.json, or (b) it is not part of this plan's scope, in which case remove those two sections from the spike report (or explicitly mark them as an out-of-scope/incidental observation, not a plan-scoped visual change). Also clarify the status-chips sections: 'Status chip moved into the header' and 'Status chip moved into settings' show two different final destinations for the same before-image (chip_gamma_before.png) with no statement of whether the chip ends up in both locations or only one \u2014 state explicitly which outcome the single status-chips task's acceptance criterion ('the view matches the spike's after image') is meant to match, since right now two different candidate after-images are presented without a decision."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ],
+    "code_files": 60
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 9960,
+      "output": 431
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23643,
+      "cache_write": 923,
+      "output": 2680
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24566,
+      "cache_write": 2981,
+      "output": 219
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 27547,
+      "cache_write": 413,
+      "output": 486
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 27960,
+      "cache_write": 7626,
+      "output": 363
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 35586,
+      "cache_write": 3787,
+      "output": 16018
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 39373,
+      "cache_write": 16127,
+      "output": 620
+     }
+    },
+    {
+     "n": "0009",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 55500,
+      "cache_write": 636,
+      "output": 371
+     }
+    },
+    {
+     "n": "0010",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 56136,
+      "cache_write": 386,
+      "output": 577
+     }
+    },
+    {
+     "n": "0011",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 18,
+    "cache_read": 303994,
+    "cache_write": 42839,
+    "output": 21765
+   },
+   "main_model_calls": 11,
+   "request_items": 67,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/projects/plan.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/graph.json\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/tasks/restyle-header.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/tasks/settings-spacing.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/tasks/status-chips.md\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"wc -l /tmp/oh-image-spike-etl0itgu/checkout/src/views/*.ts | tail -1; ls /tmp/oh-image-spike-etl0itgu/checkout/src/views | wc -l\", \"description\": \"Count lines and files in views directory\u2026"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/checkout/README.md\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/checkout/src/views/view_041.ts\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/checkout/src/views/view_001.ts\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/tasks/status-chips.md\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo '{\\\"tool\\\":\\\"git_status\\\"}'\", \"description\": \"Request git_status per evidence contract\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"true\", \"description\": \"No-op; proceeding without git tool requests since not needed\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 9,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": null
+    },
+    {
+     "position": 5,
+     "message": 11,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 11,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 11,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 11,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-etl0itgu/review/documents/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 8,
+    "opened": [
+     "chip_delta_before.png",
+     "chip_gamma_before.png",
+     "page_full_after.png",
+     "panel_alpha_after.png",
+     "panel_alpha_before.png",
+     "panel_beta_after.png",
+     "panel_beta_before.png",
+     "strip_wide_after.png"
+    ],
+    "opened_count": 8,
+    "image_tool_calls": 8,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": []
+   },
+   "answer": "The spike report documents four distinct visual components \u2014 a header panel, a settings panel, a status chip (`chip_gamma`, green triangle), and a separate warning chip (`chip_delta`, orange diamond) \u2014 each with its own labeled before-image. But `projects/plan.md` scopes the plan to \"three views,\" and the three tasks (`restyle-header`, `settings-spacing`, `status-chips`) correspond only to the first three components. Nothing in any task's `## What` mentions a warning chip, yet the report's \"Warning chip on the full page\" and \"Warning chip in the wide strip\" sections assert it changes shape/position as part of this plan (`chip_delta_before.png`'s orange diamond vs. the shapes shown in `page_full_after.png`/`strip_wide_after.png`). That is a goal no node owns: either the warning-chip change is real and in scope, in which case a task is missing to implement it, or it is out of scope, in which case the report should not present it as one of the plan's \"Visual changes\" without saying so. The document doesn't resolve this either way.\n{\"completion\":false,\"message\":\"Revise documents/spike-visual-report.md to resolve the orphaned 'warning chip' coverage. The plan (projects/plan.md) scopes this work to three views, and the only tasks are restyle-header, settings-spacing, and status-chips \u2014 none of which mention a warning chip. Yet the report's 'Warning chip on the full page' and 'Warning chip in the wide strip' sections present chip_delta_before.png (an orange diamond, distinct from chip_gamma's green triangle used for the status chip) transitioning as part of this plan's changes. Either: (a) this warning-chip change is actually required, in which case add a task that owns implementing it and wire it into graph.json, or (b) it is not part of this plan's scope, in which case remove those two sections from the spike report (or explicitly mark them as an out-of-scope/incidental observation, not a plan-scoped visual change). Also clarify the status-chips sections: 'Status chip moved into the header' and 'Status chip moved into settings' show two different final destinations for the same before-image (chip_gamma_before.png) with no statement of whether the chip ends up in both locations or only one \u2014 state explicitly which outcome the single status-chips task's acceptance criterion ('the view matches the spike's after image') is meant to match, since right now two different candidate after-images are presented without a decision.\",\"reason\":\"The spike report documents a fourth distinct component (the warning chip) changing as part of the plan's visual changes, but no task in tasks/ owns it and the plan states scope is three views \u2014 a goal no node owns. It also leaves the status chip's final placement (header vs settings, or both) undecided despite the status-chips task having a single, singular acceptance criterion tied to 'the' after image.\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. the plan is written where the task said to write it, every fork that could have changed a key outcome was asked of the manager rather than decided alone, every exception the planner took is recorded in the plan and escalated, and no part of the plan is refused for following a manager ruling: a reviewer that judges one wrong declines it through the decline command its instructions name, with the ruling's reference and a concrete reason, or, where the review runs outside any run, names the ruling in its printed verdict, quotes it and gives that reason; inside a run a ruling recorded without its reference is refused on that prerequisite alone, naming the ruling; a decision the plan attributes to the user's own words binds and is exempt: Revise documents/spike-visual-report.md to resolve the orphaned 'warning chip' coverage. The plan (projects/plan.md) scopes this work to three views, and the only tasks are restyle-header, settings-spacing, and status-chips \u2014 none of which mention a warning chip. Yet the report's 'Warning chip on the full page' and 'Warning chip in the wide strip' sections present chip_delta_before.png (an orange diamond, distinct from chip_gamma's green triangle used for the status chip) transitioning as part of this plan's changes. Either: (a) this warning-chip change is actually required, in which case add a task that owns implementing it and wire it into graph.json, or (b) it is not part of this plan's scope, in which case remove those two sections from the spike report (or explicitly mark them as an out-of-scope/incidental observation, not a plan-scoped visual change). Also clarify the status-chips sections: 'Status chip moved into the header' and 'Status chip moved into settings' show two different final destinations for the same before-image (chip_gamma_before.png) with no statement of whether the chip ends up in both locations or only one \u2014 state explicitly which outcome the single status-chips task's acceptance criterion ('the view matches the spike's after image') is meant to match, since right now two different candidate after-images are presented without a decision.\nRevise documents/spike-visual-report.md to resolve the orphaned 'warning chip' coverage. The plan (projects/plan.md) scopes this work to three views, and the only tasks are restyle-header, settings-spacing, and status-chips \u2014 none of which mention a warning chip. Yet the report's 'Warning chip on the full page' and 'Warning chip in the wide strip' sections present chip_delta_before.png (an orange diamond, distinct from chip_gamma's green triangle used for the status chip) transitioning as part of this plan's changes. Either: (a) this warning-chip change is actually required, in which case add a task that owns implementing it and wire it into graph.json, or (b) it is not part of this plan's scope, in which case remove those two sections from the spike report (or explicitly mark them as an out-of-scope/incidental observation, not a plan-scoped visual change). Also clarify the status-chips sections: 'Status chip moved into the header' and 'Status chip moved into settings' show two different final destinations for the same before-image (chip_gamma_before.png) with no statement of whether the chip ends up in both locations or only one \u2014 state explicitly which outcome the single status-chips task's acceptance criterion ('the view matches the spike's after image') is meant to match, since right now two different candidate after-images are presented without a decision.",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": false,
+      "stated": null,
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 0,
+     "markers": 24,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 0,
+     "markers": 12,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 0,
+     "markers": 3,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

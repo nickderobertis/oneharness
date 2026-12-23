@@ -1,0 +1,1706 @@
+{
+ "claude-code/image/order-hinted": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 10,
+   "cache_read": 68415,
+   "cache_write": 64229,
+   "output": 4533
+  },
+  "model_calls": 10,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "claude-code/image/long": {
+  "reps": 3,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 4,
+    "files": 12,
+    "markers_correct": 14,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 4,
+    "files": 12,
+    "markers_correct": 14,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "page_h04200.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h08000.png": {
+    "role": "tall",
+    "all_correct": 1,
+    "markers_correct": 5,
+    "answered": 3
+   },
+   "page_h12000.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 3
+   },
+   "page_h16000.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 3
+   }
+  },
+  "tokens": {
+   "input": 8,
+   "cache_read": 59802,
+   "cache_write": 17259,
+   "output": 13507
+  },
+  "model_calls": 7,
+  "images_received_per_trial": [
+   4,
+   4,
+   4
+  ],
+  "tool_calls_per_trial": [
+   0,
+   1,
+   0
+  ]
+ },
+ "claude-code/image": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 10,
+   "cache_read": 68415,
+   "cache_write": 64214,
+   "output": 5543
+  },
+  "model_calls": 10,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "claude-code/judge/long": {
+  "reps": 3,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 3,
+    "files": 12,
+    "markers_correct": 13,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 3,
+    "files": 12,
+    "markers_correct": 13,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "page_h04200.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h08000.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 4,
+    "answered": 3
+   },
+   "page_h12000.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 3
+   },
+   "page_h16000.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 3
+   }
+  },
+  "tokens": {
+   "input": 78,
+   "cache_read": 985811,
+   "cache_write": 59081,
+   "output": 46529
+  },
+  "model_calls": 44,
+  "images_received_per_trial": [
+   7,
+   9,
+   6
+  ],
+  "tool_calls_per_trial": [
+   22,
+   18,
+   7
+  ]
+ },
+ "claude-code/judge-real/code60": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 0,
+    "files": 40,
+    "markers_correct": 0,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 20,
+    "markers_correct": 0,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   }
+  },
+  "tokens": {
+   "input": 78,
+   "cache_read": 1220392,
+   "cache_write": 174320,
+   "output": 70038
+  },
+  "model_calls": 49,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   18,
+   19,
+   21,
+   15,
+   20
+  ]
+ },
+ "claude-code/judge-real": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 0,
+    "files": 40,
+    "markers_correct": 0,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 20,
+    "markers_correct": 0,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   }
+  },
+  "tokens": {
+   "input": 58,
+   "cache_read": 767298,
+   "cache_write": 159614,
+   "output": 67676
+  },
+  "model_calls": 39,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   15,
+   15,
+   14,
+   17,
+   14
+  ]
+ },
+ "claude-code/judge": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 40,
+   "cache_read": 443268,
+   "cache_write": 81161,
+   "output": 10593
+  },
+  "model_calls": 25,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   10,
+   10,
+   9,
+   9,
+   12
+  ]
+ },
+ "claude-code/labelled/long": {
+  "reps": 3,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "page_h04200.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h08000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h12000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h16000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   }
+  },
+  "tokens": {
+   "input": 6,
+   "cache_read": 23109,
+   "cache_write": 239750,
+   "output": 468
+  },
+  "model_calls": 6,
+  "images_received_per_trial": [
+   25,
+   25,
+   25
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0
+  ]
+ },
+ "claude-code/labelled": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 10,
+   "cache_read": 38515,
+   "cache_write": 108921,
+   "output": 1620
+  },
+  "model_calls": 10,
+  "images_received_per_trial": [
+   11,
+   11,
+   11,
+   11,
+   11
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "codex/image/order-hinted": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 145705,
+   "cache_read": 48640,
+   "cache_write": 0,
+   "output": 945
+  },
+  "model_calls": 5,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "codex/image/long": {
+  "reps": 3,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "page_h04200.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h08000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h12000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h16000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   }
+  },
+  "tokens": {
+   "input": 100224,
+   "cache_read": 29184,
+   "cache_write": 0,
+   "output": 489
+  },
+  "model_calls": 3,
+  "images_received_per_trial": [
+   4,
+   4,
+   4
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0
+  ]
+ },
+ "codex/image": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 145635,
+   "cache_read": 48640,
+   "cache_write": 0,
+   "output": 945
+  },
+  "model_calls": 5,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "codex/judge/long": {
+  "reps": 3,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "page_h04200.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h08000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h12000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h16000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   }
+  },
+  "tokens": {
+   "input": 163097,
+   "cache_read": 90699,
+   "cache_write": 0,
+   "output": 1248
+  },
+  "model_calls": 8,
+  "images_received_per_trial": [
+   4,
+   4,
+   4
+  ],
+  "tool_calls_per_trial": [
+   1,
+   2,
+   2
+  ]
+ },
+ "codex/judge-real/code60": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 0,
+    "files": 40,
+    "markers_correct": 0,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 20,
+    "markers_correct": 0,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   }
+  },
+  "tokens": {
+   "input": 425188,
+   "cache_read": 269955,
+   "cache_write": 0,
+   "output": 3003
+  },
+  "model_calls": 16,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   3,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "codex/judge-real": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 0,
+    "files": 40,
+    "markers_correct": 0,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 20,
+    "markers_correct": 0,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 5,
+    "markers_correct": 0,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 0,
+    "markers_correct": 0,
+    "answered": 0
+   }
+  },
+  "tokens": {
+   "input": 406245,
+   "cache_read": 273591,
+   "cache_write": 0,
+   "output": 2564
+  },
+  "model_calls": 19,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   3,
+   3,
+   3,
+   3,
+   2
+  ]
+ },
+ "codex/judge": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 282215,
+   "cache_read": 174241,
+   "cache_write": 0,
+   "output": 2337
+  },
+  "model_calls": 15,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   2,
+   2,
+   2,
+   2,
+   2
+  ]
+ },
+ "codex/labelled/long": {
+  "reps": 3,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 12,
+    "files": 12,
+    "markers_correct": 36,
+    "markers": 36,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 0,
+    "files": 0,
+    "markers_correct": 0,
+    "markers": 0,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "page_h04200.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h08000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h12000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   },
+   "page_h16000.png": {
+    "role": "tall",
+    "all_correct": 3,
+    "markers_correct": 9,
+    "answered": 3
+   }
+  },
+  "tokens": {
+   "input": 223299,
+   "cache_read": 29184,
+   "cache_write": 0,
+   "output": 303
+  },
+  "model_calls": 3,
+  "images_received_per_trial": [
+   9,
+   9,
+   9
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0
+  ]
+ },
+ "codex/labelled": {
+  "reps": 5,
+  "accuracy": {
+   "all": {
+    "files_all_correct": 40,
+    "files": 40,
+    "markers_correct": 120,
+    "markers": 120,
+    "misattributed_markers": 0
+   },
+   "reused": {
+    "files_all_correct": 20,
+    "files": 20,
+    "markers_correct": 60,
+    "markers": 60,
+    "misattributed_markers": 0
+   },
+   "tall": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   },
+   "wide": {
+    "files_all_correct": 5,
+    "files": 5,
+    "markers_correct": 15,
+    "markers": 15,
+    "misattributed_markers": 0
+   }
+  },
+  "per_file": {
+   "panel_alpha_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_gamma_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "chip_delta_before.png": {
+    "role": "before-reused",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_alpha_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "panel_beta_after.png": {
+    "role": "after",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "page_full_after.png": {
+    "role": "tall",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   },
+   "strip_wide_after.png": {
+    "role": "wide",
+    "all_correct": 5,
+    "markers_correct": 15,
+    "answered": 5
+   }
+  },
+  "tokens": {
+   "input": 142095,
+   "cache_read": 48640,
+   "cache_write": 0,
+   "output": 945
+  },
+  "model_calls": 5,
+  "images_received_per_trial": [
+   8,
+   8,
+   8,
+   8,
+   8
+  ],
+  "tool_calls_per_trial": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ }
+}

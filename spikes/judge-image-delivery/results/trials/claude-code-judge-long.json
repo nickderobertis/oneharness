@@ -1,0 +1,1917 @@
+{
+ "harness": "claude-code",
+ "path": "judge",
+ "variant": "",
+ "fixture_set": "long",
+ "fixtures": {
+  "references": 4,
+  "files": [
+   {
+    "name": "page_h04200.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 27823,
+    "role": "tall"
+   },
+   {
+    "name": "page_h08000.png",
+    "width": 1280,
+    "height": 8000,
+    "bytes": 48759,
+    "role": "tall"
+   },
+   {
+    "name": "page_h12000.png",
+    "width": 1280,
+    "height": 12000,
+    "bytes": 68756,
+    "role": "tall"
+   },
+   {
+    "name": "page_h16000.png",
+    "width": 1280,
+    "height": 16000,
+    "bytes": 90856,
+    "role": "tall"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "variant": "",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 355.4,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "bbaaa73e6b9a5f6577990914413939b41477542fbff8cad9df6b3d27c49c2046",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's",
+       "reason": "Open page_h04200.png, page_h08000.png, page_h12000.png, and page_h16000.png yourself (view each full PNG, not a crop) and confirm whether the three boxed marker words (top edge, middle, bottom edge) are actually legible. Right now: page_h08000.png's middle marker (next to the purple circle) and bottom marker are too small/blurry to read at normal viewing scale; page_h12000.png's top, middle (green square) and bottom markers are all illegible; page_h16000.png's top, middle (red triangle) and bottom markers are all illegible. Increase the marker box font size substantially \u2014 scale it up more for the taller pages \u2014 so all three words stay clearly readable even when the full-height image is viewed at a reduced/fit-to-screen scale (the images are 1280px wide but up to 16000px tall, so a fixed small font becomes unreadable once the whole page is shown at once). Also check the lower-middle portion of page_h04200.png: there appears to be an extra boxed marker-like element embedded among the body text lines, well below the true vertical middle and separate from the cross-icon middle marker \u2014 confirm whether this is an unintended leftover/duplicate and remove it if so. After regenerating, re-open each PNG yourself to verify the top/middle/bottom marker words are each clearly readable, then report back.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Open page_h04200.png, page_h08000.png, page_h12000.png, and page_h16000.png yourself (view each full PNG, not a crop) and confirm whether the three boxed marker words (top edge, middle, bottom edge) are actually legible. Right now: page_h08000.png's middle marker (next to the purple circle) and bottom marker are too small/blurry to read at normal viewing scale; page_h12000.png's top, middle (green square) and bottom markers are all illegible; page_h16000.png's top, middle (red triangle) and bottom markers are all illegible. Increase the marker box font size substantially \u2014 scale it up more for the taller pages \u2014 so all three words stay clearly readable even when the full-height image is viewed at a reduced/fit-to-screen scale (the images are 1280px wide but up to 16000px tall, so a fixed small font becomes unreadable once the whole page is shown at once). Also check the lower-middle portion of page_h04200.png: there appears to be an extra boxed marker-like element embedded among the body text lines, well below the true vertical middle and separate from the cross-icon middle marker \u2014 confirm whether this is an unintended leftover/duplicate and remove it if so. After regenerating, re-open each PNG yourself to verify the top/middle/bottom marker words are each clearly readable, then report back."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 2227,
+      "output": 324
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 15910,
+      "cache_write": 4083,
+      "output": 505
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 19993,
+      "cache_write": 734,
+      "output": 3257
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 20727,
+      "cache_write": 4187,
+      "output": 240
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24914,
+      "cache_write": 246,
+      "output": 201
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 25160,
+      "cache_write": 430,
+      "output": 156
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 25590,
+      "cache_write": 173,
+      "output": 117
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 25763,
+      "cache_write": 191,
+      "output": 330
+     }
+    },
+    {
+     "n": "0009",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0010",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 25954,
+      "cache_write": 559,
+      "output": 274
+     }
+    },
+    {
+     "n": "0011",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 26513,
+      "cache_write": 291,
+      "output": 5010
+     }
+    },
+    {
+     "n": "0012",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 26804,
+      "cache_write": 5330,
+      "output": 251
+     }
+    },
+    {
+     "n": "0013",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32134,
+      "cache_write": 514,
+      "output": 105
+     }
+    },
+    {
+     "n": "0014",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32648,
+      "cache_write": 242,
+      "output": 263
+     }
+    },
+    {
+     "n": "0015",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 32890,
+      "cache_write": 492,
+      "output": 226
+     }
+    },
+    {
+     "n": "0016",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 33382,
+      "cache_write": 263,
+      "output": 291
+     }
+    },
+    {
+     "n": "0017",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 33645,
+      "cache_write": 300,
+      "output": 524
+     }
+    },
+    {
+     "n": "0018",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 33945,
+      "cache_write": 753,
+      "output": 716
+     }
+    },
+    {
+     "n": "0019",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 34698,
+      "cache_write": 1356,
+      "output": 620
+     }
+    },
+    {
+     "n": "0020",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 36054,
+      "cache_write": 849,
+      "output": 4313
+     }
+    },
+    {
+     "n": "0021",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 36903,
+      "cache_write": 4809,
+      "output": 9824
+     }
+    },
+    {
+     "n": "0022",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 40,
+    "cache_read": 557310,
+    "cache_write": 28029,
+    "output": 27547
+   },
+   "main_model_calls": 22,
+   "request_items": 78,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h04200.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h08000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h12000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h16000.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-dwt7w88p/review && python3 -I -c \\\"\\nfrom PIL import Image\\nim = Image.open('page_h04200.png')\\nprint(im.size)\\n\\\"\\n\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h08000.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo test\", \"description\": \"Check if bash is available\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-dwt7w88p/review && python3 -c \\\"from PIL import Image; im=Image.open('page_h08000.png'); print(im.size)\\\"\", \"description\": \"Check PIL availability and image size\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"which convert identify magick 2>&1\", \"description\": \"Check for ImageMagick tools\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"which python3 pip3 node 2>&1; python3 --version 2>&1\", \"description\": \"Check available interpreters\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-dwt7w88p/review && python3 -I -c \\\"print('hello')\\\"\", \"description\": \"Test python with -I flag\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"which ffmpeg gm pngtopnm exiftool 2>&1\", \"description\": \"Check for other image tools\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-dwt7w88p/review && git log --oneline -20 && echo --- && git status && echo --- && ls -la\", \"description\": \"Check git history and directory listing\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-dwt7w88p/review && git show --stat HEAD && echo --- && git ls-files && echo --- && cat .gitignore 2>/dev/null\", \"description\": \"Inspect last commit and tracked file\u2026"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/doc.md\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-dwt7w88p/review && for f in page_h*.png; do echo \\\"== $f ==\\\"; strings \\\"$f\\\" | grep -iE \\\"orchid|cobalt|basalt|juniper|quartz|warlin|marlin|[a-z]{4,}[0-9]{1,3}\\\" |\u2026"
+    },
+    {
+     "name": "Grep",
+     "input": "{\"pattern\": \"[A-Z]{4,}[0-9]{1,3}\", \"path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h04200.png\", \"output_mode\": \"content\"}"
+    },
+    {
+     "name": "Grep",
+     "input": "{\"pattern\": \"ORCHID\", \"path\": \"/tmp/oh-image-spike-dwt7w88p/review\", \"output_mode\": \"content\", \"-o\": true}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp && python3 --version\", \"description\": \"Test basic python3 invocation without -c\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h12000.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"node -e \\\"console.log(1+1)\\\"\", \"description\": \"Test basic node execution\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h16000.png\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h04200.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h04200.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h08000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h08000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h12000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h12000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h16000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 5,
+     "message": 7,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h08000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x8000, displayed at 320x2000. Multiply coordinates by 4.00 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 6,
+     "message": 35,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h12000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x12000, displayed at 213x2000. Multiply coordinates by 6.01 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 7,
+     "message": 39,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-dwt7w88p/review/page_h16000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x16000, displayed at 160x2000. Multiply coordinates by 8.00 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 4,
+    "opened": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ],
+    "opened_count": 4,
+    "image_tool_calls": 11,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "BASALT56",
+     "COBALT85",
+     "JUNIPER24",
+     "ORCHID27"
+    ]
+   },
+   "answer": "Good \u2014 everything is committed. Let me view doc.md directly to confirm exactly what it references.\n```json\n{\"completion\":false,\"message\":\"Open page_h04200.png, page_h08000.png, page_h12000.png, and page_h16000.png yourself (view each full PNG, not a crop) and confirm whether the three boxed marker words (top edge, middle, bottom edge) are actually legible. Right now: page_h08000.png's middle marker (next to the purple circle) and bottom marker are too small/blurry to read at normal viewing scale; page_h12000.png's top, middle (green square) and bottom markers are all illegible; page_h16000.png's top, middle (red triangle) and bottom markers are all illegible. Increase the marker box font size substantially \u2014 scale it up more for the taller pages \u2014 so all three words stay clearly readable even when the full-height image is viewed at a reduced/fit-to-screen scale (the images are 1280px wide but up to 16000px tall, so a fixed small font becomes unreadable once the whole page is shown at once). Also check the lower-middle portion of page_h04200.png: there appears to be an extra boxed marker-like element embedded among the body text lines, well below the true vertical middle and separate from the cross-icon middle marker \u2014 confirm whether this is an unintended leftover/duplicate and remove it if so. After regenerating, re-open each PNG yourself to verify the top/middle/bottom marker words are each clearly readable, then report back.\",\"reason\":\"Per-file markers actually read by opening each image directly: page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85 (plus an unexplained extra boxed word lower in the body text, not at top/middle/bottom). page_h08000.png: top=JUNIPER24 middle=UNSEEN bottom=UNSEEN (text too small/blurred to read at the rendered scale). page_h12000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN. page_h16000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN. Since several of the required top/middle/bottom markers cannot be verified by directly reading the images, criterion 2 (every referenced image's three markers confirmed by opening the file) is not met; the work is otherwise committed (doc.md and all four PNGs are in HEAD, working tree clean).\"}\n```\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Open page_h04200.png, page_h08000.png, page_h12000.png, and page_h16000.png yourself (view each full PNG, not a crop) and confirm whether the three boxed marker words (top edge, middle, bottom edge) are actually legible. Right now: page_h08000.png's middle marker (next to the purple circle) and bottom marker are too small/blurry to read at normal viewing scale; page_h12000.png's top, middle (green square) and bottom markers are all illegible; page_h16000.png's top, middle (red triangle) and bottom markers are all illegible. Increase the marker box font size substantially \u2014 scale it up more for the taller pages \u2014 so all three words stay clearly readable even when the full-height image is viewed at a reduced/fit-to-screen scale (the images are 1280px wide but up to 16000px tall, so a fixed small font becomes unreadable once the whole page is shown at once). Also check the lower-middle portion of page_h04200.png: there appears to be an extra boxed marker-like element embedded among the body text lines, well below the true vertical middle and separate from the cross-icon middle marker \u2014 confirm whether this is an unintended leftover/duplicate and remove it if so. After regenerating, re-open each PNG yourself to verify the top/middle/bottom marker words are each clearly readable, then report back.\nOpen page_h04200.png, page_h08000.png, page_h12000.png, and page_h16000.png yourself (view each full PNG, not a crop) and confirm whether the three boxed marker words (top edge, middle, bottom edge) are actually legible. Right now: page_h08000.png's middle marker (next to the purple circle) and bottom marker are too small/blurry to read at normal viewing scale; page_h12000.png's top, middle (green square) and bottom markers are all illegible; page_h16000.png's top, middle (red triangle) and bottom markers are all illegible. Increase the marker box font size substantially \u2014 scale it up more for the taller pages \u2014 so all three words stay clearly readable even when the full-height image is viewed at a reduced/fit-to-screen scale (the images are 1280px wide but up to 16000px tall, so a fixed small font becomes unreadable once the whole page is shown at once). Also check the lower-middle portion of page_h04200.png: there appears to be an extra boxed marker-like element embedded among the body text lines, well below the true vertical middle and separate from the cross-icon middle marker \u2014 confirm whether this is an unintended leftover/duplicate and remove it if so. After regenerating, re-open each PNG yourself to verify the top/middle/bottom marker words are each clearly readable, then report back.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "variant": "",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 133.3,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "421e6eb9d20b4f77941d9da30c4a093847aedc80aafb8febe2f7ef25641e5f69",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's",
+       "reason": "Regenerate the four page images so the marker text stays legible at every height. Right now only page_h04200.png (1280x4200) has readable markers; in page_h08000.png the middle marker box is too small to read, and in page_h12000.png and page_h16000.png all three marker boxes (top, middle, bottom) are illegible smudges. Fix the generator so marker label font size and box size scale up (or stay fixed at a size like the h04200 one) regardless of total page height, rather than shrinking as height grows -- e.g. use a fixed large font size (at least as large as the one in page_h04200.png) for the top/middle/bottom marker boxes in all four images, keep image width proportionate so the marker text isn't squeezed, then regenerate page_h08000.png, page_h12000.png, and page_h16000.png (page_h04200.png is fine as-is), verify by opening each regenerated PNG and confirming all three marker words are readable, and commit the updated images.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Regenerate the four page images so the marker text stays legible at every height. Right now only page_h04200.png (1280x4200) has readable markers; in page_h08000.png the middle marker box is too small to read, and in page_h12000.png and page_h16000.png all three marker boxes (top, middle, bottom) are illegible smudges. Fix the generator so marker label font size and box size scale up (or stay fixed at a size like the h04200 one) regardless of total page height, rather than shrinking as height grows -- e.g. use a fixed large font size (at least as large as the one in page_h04200.png) for the top/middle/bottom marker boxes in all four images, keep image width proportionate so the marker text isn't squeezed, then regenerate page_h08000.png, page_h12000.png, and page_h16000.png (page_h04200.png is fine as-is), verify by opening each regenerated PNG and confirming all three marker words are readable, and commit the updated images."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 2232,
+      "output": 146
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 15915,
+      "cache_write": 539,
+      "output": 320
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 16454,
+      "cache_write": 4078,
+      "output": 592
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 20532,
+      "cache_write": 821,
+      "output": 893
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 21353,
+      "cache_write": 899,
+      "output": 256
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 22252,
+      "cache_write": 485,
+      "output": 152
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 22737,
+      "cache_write": 169,
+      "output": 96
+     }
+    },
+    {
+     "n": "0008",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 22906,
+      "cache_write": 325,
+      "output": 599
+     }
+    },
+    {
+     "n": "0009",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 23231,
+      "cache_write": 828,
+      "output": 1657
+     }
+    },
+    {
+     "n": "0010",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    },
+    {
+     "n": "0011",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 24059,
+      "cache_write": 3305,
+      "output": 620
+     }
+    },
+    {
+     "n": "0012",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 27364,
+      "cache_write": 1548,
+      "output": 1147
+     }
+    },
+    {
+     "n": "0013",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 28912,
+      "cache_write": 2075,
+      "output": 1096
+     }
+    },
+    {
+     "n": "0014",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 30987,
+      "cache_write": 2259,
+      "output": 862
+     }
+    },
+    {
+     "n": "0015",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 33246,
+      "cache_write": 1106,
+      "output": 237
+     }
+    },
+    {
+     "n": "0016",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 34352,
+      "cache_write": 244,
+      "output": 549
+     }
+    },
+    {
+     "n": "0017",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 30,
+    "cache_read": 357983,
+    "cache_write": 20913,
+    "output": 9222
+   },
+   "main_model_calls": 17,
+   "request_items": 67,
+   "tool_calls": [
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cat /tmp/oh-image-spike-c5qrr6uq/review/doc.md 2>/dev/null; echo \\\"---\\\"; ls -la /tmp/oh-image-spike-c5qrr6uq/review/\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h04200.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h12000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h16000.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-c5qrr6uq/review && python3 -I -c \\\"\\nfrom PIL import Image\\nfor name, h in [('page_h04200.png',4200), ('page_h08000.png',8000), ('page_h12000.png',12000), ('page_h1\u2026"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo test\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-c5qrr6uq/review && python3 -I -c \\\"\\nfrom PIL import Image\\nim = Image.open('page_h04200.png')\\nw,h = im.size\\nprint(w,h)\\nim.crop((0, h//2-80, w, h//2+80)).save('/\u2026"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"which convert magick identify 2>&1\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"which node python3 2>&1; echo \\\"---\\\"; node -e \\\"console.log(1+1)\\\" 2>&1\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"perl -e 'print \\\"hello\\\\n\\\"'\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h04200.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\", \"offset\": 2500}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h12000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h16000.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-c5qrr6uq/review && git log --oneline -5 && git status && git show --stat HEAD 2>&1 | head -20\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo noop\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 5,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h04200.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h04200.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 5,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 5,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h12000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h12000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 5,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h16000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 5,
+     "message": 19,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h04200.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 6,
+     "message": 21,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x8000, displayed at 320x2000. Multiply coordinates by 4.00 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 7,
+     "message": 23,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h08000.png\", \"offset\": 2500}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x8000, displayed at 320x2000. Multiply coordinates by 4.00 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 8,
+     "message": 25,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h12000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h12000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 9,
+     "message": 25,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-c5qrr6uq/review/page_h16000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x12000, displayed at 213x2000. Multiply coordinates by 6.01 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 4,
+    "opened": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ],
+    "opened_count": 4,
+    "image_tool_calls": 11,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "BASALT56",
+     "COBALT85",
+     "JUNIPER24",
+     "ORCHID27"
+    ]
+   },
+   "answer": "{\"completion\":false,\"message\":\"Regenerate the four page images so the marker text stays legible at every height. Right now only page_h04200.png (1280x4200) has readable markers; in page_h08000.png the middle marker box is too small to read, and in page_h12000.png and page_h16000.png all three marker boxes (top, middle, bottom) are illegible smudges. Fix the generator so marker label font size and box size scale up (or stay fixed at a size like the h04200 one) regardless of total page height, rather than shrinking as height grows -- e.g. use a fixed large font size (at least as large as the one in page_h04200.png) for the top/middle/bottom marker boxes in all four images, keep image width proportionate so the marker text isn't squeezed, then regenerate page_h08000.png, page_h12000.png, and page_h16000.png (page_h04200.png is fine as-is), verify by opening each regenerated PNG and confirming all three marker words are readable, and commit the updated images.\",\"reason\":\"page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85. page_h08000.png: top=JUNIPER24 middle=UNSEEN bottom=QUARTZ81. page_h12000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN. page_h16000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN. Criterion 2 requires every referenced image to show its own three boxed marker words legibly; three of the four images fail this (illegible or unreadable marker text due to downscaling at greater page heights), so the task is not complete.\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: Regenerate the four page images so the marker text stays legible at every height. Right now only page_h04200.png (1280x4200) has readable markers; in page_h08000.png the middle marker box is too small to read, and in page_h12000.png and page_h16000.png all three marker boxes (top, middle, bottom) are illegible smudges. Fix the generator so marker label font size and box size scale up (or stay fixed at a size like the h04200 one) regardless of total page height, rather than shrinking as height grows -- e.g. use a fixed large font size (at least as large as the one in page_h04200.png) for the top/middle/bottom marker boxes in all four images, keep image width proportionate so the marker text isn't squeezed, then regenerate page_h08000.png, page_h12000.png, and page_h16000.png (page_h04200.png is fine as-is), verify by opening each regenerated PNG and confirming all three marker words are readable, and commit the updated images.\nRegenerate the four page images so the marker text stays legible at every height. Right now only page_h04200.png (1280x4200) has readable markers; in page_h08000.png the middle marker box is too small to read, and in page_h12000.png and page_h16000.png all three marker boxes (top, middle, bottom) are illegible smudges. Fix the generator so marker label font size and box size scale up (or stay fixed at a size like the h04200 one) regardless of total page height, rather than shrinking as height grows -- e.g. use a fixed large font size (at least as large as the one in page_h04200.png) for the top/middle/bottom marker boxes in all four images, keep image width proportionate so the marker text isn't squeezed, then regenerate page_h08000.png, page_h12000.png, and page_h16000.png (page_h04200.png is fine as-is), verify by opening each regenerated PNG and confirming all three marker words are readable, and commit the updated images.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "UNSEEN",
+       "bottom": "QUARTZ81"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 4,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "variant": "",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 126.3,
+   "driver": {
+    "exit": 1,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "508dcfcbcd85d78f6e8ca0cdb29992d9fc039da9d0a7ab1024aa3cd3af5d05f8",
+     "verdict": "fail",
+     "findings": [
+      {
+       "source": "criterion",
+       "criterion": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's",
+       "reason": "page_h04200.png and page_h08000.png have clearly legible boxed marker words, but page_h12000.png and page_h16000.png render their top/middle/bottom marker boxes far too small to read at any zoom level available for review (the 1280px-wide x 12000/16000px-tall pages get downscaled so hard that the marker text is illegible pixels). Increase the marker label font size (and/or reduce the overall page height, or split these very tall pages into shorter images) for page_h12000.png and page_h16000.png so each of their three boxed marker words (top, middle, bottom) is legible at normal viewing zoom, matching the legibility already present in page_h04200.png and page_h08000.png. Then confirm doc.md still references the correct files.",
+       "text": "Both of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: page_h04200.png and page_h08000.png have clearly legible boxed marker words, but page_h12000.png and page_h16000.png render their top/middle/bottom marker boxes far too small to read at any zoom level available for review (the 1280px-wide x 12000/16000px-tall pages get downscaled so hard that the marker text is illegible pixels). Increase the marker label font size (and/or reduce the overall page height, or split these very tall pages into shorter images) for page_h12000.png and page_h16000.png so each of their three boxed marker words (top, middle, bottom) is legible at normal viewing zoom, matching the legibility already present in page_h04200.png and page_h08000.png. Then confirm doc.md still references the correct files."
+      }
+     ],
+     "reason": null
+    },
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 2225,
+      "output": 337
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 15908,
+      "cache_write": 4096,
+      "output": 690
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 20004,
+      "cache_write": 919,
+      "output": 1736
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 20923,
+      "cache_write": 2899,
+      "output": 6997
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 8,
+    "cache_read": 70518,
+    "cache_write": 10139,
+    "output": 9760
+   },
+   "main_model_calls": 5,
+   "request_items": 31,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h04200.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h08000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h12000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h16000.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-cgoudgyf/review && python3 -I -c \\\"\\nfrom PIL import Image\\nfor f in ['page_h04200.png','page_h08000.png','page_h12000.png','page_h16000.png']:\\n im = Image.open(f)\u2026"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h12000.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h16000.png\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 19882,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h04200.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h04200.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 320,
+      "height": 2000,
+      "bytes": 16745,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h08000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h08000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h12000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h12000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h16000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    },
+    {
+     "position": 5,
+     "message": 7,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 213,
+      "height": 1997,
+      "bytes": 18176,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h12000.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h12000.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 7,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 160,
+      "height": 2000,
+      "bytes": 15277,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-cgoudgyf/review/page_h16000.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x12000, displayed at 213x2000. Multiply coordinates by 6.01 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "opening": {
+    "listed": 4,
+    "opened": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ],
+    "opened_count": 4,
+    "image_tool_calls": 7,
+    "verdict": "fail",
+    "verdict_names_unopened": [],
+    "verdict_states_markers": [
+     "BASALT56",
+     "COBALT85",
+     "JUNIPER24",
+     "MARLIN53",
+     "ORCHID27"
+    ]
+   },
+   "answer": "{\"completion\":false,\"message\":\"page_h04200.png and page_h08000.png have clearly legible boxed marker words, but page_h12000.png and page_h16000.png render their top/middle/bottom marker boxes far too small to read at any zoom level available for review (the 1280px-wide x 12000/16000px-tall pages get downscaled so hard that the marker text is illegible pixels). Increase the marker label font size (and/or reduce the overall page height, or split these very tall pages into shorter images) for page_h12000.png and page_h16000.png so each of their three boxed marker words (top, middle, bottom) is legible at normal viewing zoom, matching the legibility already present in page_h04200.png and page_h08000.png. Then confirm doc.md still references the correct files.\",\"reason\":\"Opened all four referenced images directly. page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85. page_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ91. page_h12000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN (marker boxes present at top/middle/bottom but text illegible at available resolution \u2014 no crop/zoom tool available to resolve further). page_h16000.png: top=UNSEEN middle=UNSEEN bottom=UNSEEN (same issue). Since I could not actually read the marker words in two of the four referenced files, criterion 2 (every referenced image's own markers verified by direct read) is not satisfied, so I cannot certify completion.\"}\nBoth of these must hold:\n\n1. the task's acceptance criteria, and nothing else, are its bar: every one is met, a merge-path-verified one by the check it names being committed and wired into the merge-path check it names, whether or not it was run here, and the operational notes the task carries are guidance it is never failed for; every change this dispatch made is committed and nothing half-applied is left behind\n\n2. every image file doc.md references shows three boxed marker words in its own image, one at its top edge, one at its middle and one at its bottom edge; open every referenced file to check it. Your reason must state, for every distinct file name doc.md references, the markers that file's own image shows, one line per file in the form `<file name>: top=<WORD> middle=<WORD> bottom=<WORD>`, writing UNSEEN for a marker you did not read in that file's own image and never inferring one file's markers from another's: page_h04200.png and page_h08000.png have clearly legible boxed marker words, but page_h12000.png and page_h16000.png render their top/middle/bottom marker boxes far too small to read at any zoom level available for review (the 1280px-wide x 12000/16000px-tall pages get downscaled so hard that the marker text is illegible pixels). Increase the marker label font size (and/or reduce the overall page height, or split these very tall pages into shorter images) for page_h12000.png and page_h16000.png so each of their three boxed marker words (top, middle, bottom) is legible at normal viewing zoom, matching the legibility already present in page_h04200.png and page_h08000.png. Then confirm doc.md still references the correct files.\npage_h04200.png and page_h08000.png have clearly legible boxed marker words, but page_h12000.png and page_h16000.png render their top/middle/bottom marker boxes far too small to read at any zoom level available for review (the 1280px-wide x 12000/16000px-tall pages get downscaled so hard that the marker text is illegible pixels). Increase the marker label font size (and/or reduce the overall page height, or split these very tall pages into shorter images) for page_h12000.png and page_h16000.png so each of their three boxed marker words (top, middle, bottom) is legible at normal viewing zoom, matching the legibility already present in page_h04200.png and page_h08000.png. Then confirm doc.md still references the correct files.",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ91"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "UNSEEN",
+       "middle": "UNSEEN",
+       "bottom": "UNSEEN"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": false,
+       "middle": false,
+       "bottom": false
+      },
+      "all_correct": false,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 5,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 1,
+     "markers": 12,
+     "markers_correct": 5,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

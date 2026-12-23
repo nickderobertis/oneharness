@@ -1,0 +1,1854 @@
+{
+ "harness": "codex",
+ "kind": "attach",
+ "probe": "count",
+ "sent": [
+  "probe001_64x64.png",
+  "probe002_64x64.png",
+  "probe003_64x64.png",
+  "probe004_64x64.png",
+  "probe005_64x64.png",
+  "probe006_64x64.png",
+  "probe007_64x64.png",
+  "probe008_64x64.png",
+  "probe009_64x64.png",
+  "probe010_64x64.png",
+  "probe011_64x64.png",
+  "probe012_64x64.png",
+  "probe013_64x64.png",
+  "probe014_64x64.png",
+  "probe015_64x64.png",
+  "probe016_64x64.png",
+  "probe017_64x64.png",
+  "probe018_64x64.png",
+  "probe019_64x64.png",
+  "probe020_64x64.png",
+  "probe021_64x64.png",
+  "probe022_64x64.png",
+  "probe023_64x64.png",
+  "probe024_64x64.png",
+  "probe025_64x64.png",
+  "probe026_64x64.png",
+  "probe027_64x64.png",
+  "probe028_64x64.png",
+  "probe029_64x64.png",
+  "probe030_64x64.png",
+  "probe031_64x64.png",
+  "probe032_64x64.png",
+  "probe033_64x64.png",
+  "probe034_64x64.png",
+  "probe035_64x64.png",
+  "probe036_64x64.png",
+  "probe037_64x64.png",
+  "probe038_64x64.png",
+  "probe039_64x64.png",
+  "probe040_64x64.png",
+  "probe041_64x64.png",
+  "probe042_64x64.png",
+  "probe043_64x64.png",
+  "probe044_64x64.png",
+  "probe045_64x64.png",
+  "probe046_64x64.png",
+  "probe047_64x64.png",
+  "probe048_64x64.png",
+  "probe049_64x64.png",
+  "probe050_64x64.png",
+  "probe051_64x64.png",
+  "probe052_64x64.png",
+  "probe053_64x64.png",
+  "probe054_64x64.png",
+  "probe055_64x64.png",
+  "probe056_64x64.png",
+  "probe057_64x64.png",
+  "probe058_64x64.png",
+  "probe059_64x64.png",
+  "probe060_64x64.png",
+  "probe061_64x64.png",
+  "probe062_64x64.png",
+  "probe063_64x64.png",
+  "probe064_64x64.png",
+  "probe065_64x64.png",
+  "probe066_64x64.png",
+  "probe067_64x64.png",
+  "probe068_64x64.png",
+  "probe069_64x64.png",
+  "probe070_64x64.png",
+  "probe071_64x64.png",
+  "probe072_64x64.png",
+  "probe073_64x64.png",
+  "probe074_64x64.png",
+  "probe075_64x64.png",
+  "probe076_64x64.png",
+  "probe077_64x64.png",
+  "probe078_64x64.png",
+  "probe079_64x64.png",
+  "probe080_64x64.png",
+  "probe081_64x64.png",
+  "probe082_64x64.png",
+  "probe083_64x64.png",
+  "probe084_64x64.png",
+  "probe085_64x64.png",
+  "probe086_64x64.png",
+  "probe087_64x64.png",
+  "probe088_64x64.png",
+  "probe089_64x64.png",
+  "probe090_64x64.png",
+  "probe091_64x64.png",
+  "probe092_64x64.png",
+  "probe093_64x64.png",
+  "probe094_64x64.png",
+  "probe095_64x64.png",
+  "probe096_64x64.png",
+  "probe097_64x64.png",
+  "probe098_64x64.png",
+  "probe099_64x64.png",
+  "probe100_64x64.png",
+  "probe101_64x64.png"
+ ],
+ "driver": {
+  "exit": 0,
+  "sent_order": [
+   "probe001_64x64.png",
+   "probe002_64x64.png",
+   "probe003_64x64.png",
+   "probe004_64x64.png",
+   "probe005_64x64.png",
+   "probe006_64x64.png",
+   "probe007_64x64.png",
+   "probe008_64x64.png",
+   "probe009_64x64.png",
+   "probe010_64x64.png",
+   "probe011_64x64.png",
+   "probe012_64x64.png",
+   "probe013_64x64.png",
+   "probe014_64x64.png",
+   "probe015_64x64.png",
+   "probe016_64x64.png",
+   "probe017_64x64.png",
+   "probe018_64x64.png",
+   "probe019_64x64.png",
+   "probe020_64x64.png",
+   "probe021_64x64.png",
+   "probe022_64x64.png",
+   "probe023_64x64.png",
+   "probe024_64x64.png",
+   "probe025_64x64.png",
+   "probe026_64x64.png",
+   "probe027_64x64.png",
+   "probe028_64x64.png",
+   "probe029_64x64.png",
+   "probe030_64x64.png",
+   "probe031_64x64.png",
+   "probe032_64x64.png",
+   "probe033_64x64.png",
+   "probe034_64x64.png",
+   "probe035_64x64.png",
+   "probe036_64x64.png",
+   "probe037_64x64.png",
+   "probe038_64x64.png",
+   "probe039_64x64.png",
+   "probe040_64x64.png",
+   "probe041_64x64.png",
+   "probe042_64x64.png",
+   "probe043_64x64.png",
+   "probe044_64x64.png",
+   "probe045_64x64.png",
+   "probe046_64x64.png",
+   "probe047_64x64.png",
+   "probe048_64x64.png",
+   "probe049_64x64.png",
+   "probe050_64x64.png",
+   "probe051_64x64.png",
+   "probe052_64x64.png",
+   "probe053_64x64.png",
+   "probe054_64x64.png",
+   "probe055_64x64.png",
+   "probe056_64x64.png",
+   "probe057_64x64.png",
+   "probe058_64x64.png",
+   "probe059_64x64.png",
+   "probe060_64x64.png",
+   "probe061_64x64.png",
+   "probe062_64x64.png",
+   "probe063_64x64.png",
+   "probe064_64x64.png",
+   "probe065_64x64.png",
+   "probe066_64x64.png",
+   "probe067_64x64.png",
+   "probe068_64x64.png",
+   "probe069_64x64.png",
+   "probe070_64x64.png",
+   "probe071_64x64.png",
+   "probe072_64x64.png",
+   "probe073_64x64.png",
+   "probe074_64x64.png",
+   "probe075_64x64.png",
+   "probe076_64x64.png",
+   "probe077_64x64.png",
+   "probe078_64x64.png",
+   "probe079_64x64.png",
+   "probe080_64x64.png",
+   "probe081_64x64.png",
+   "probe082_64x64.png",
+   "probe083_64x64.png",
+   "probe084_64x64.png",
+   "probe085_64x64.png",
+   "probe086_64x64.png",
+   "probe087_64x64.png",
+   "probe088_64x64.png",
+   "probe089_64x64.png",
+   "probe090_64x64.png",
+   "probe091_64x64.png",
+   "probe092_64x64.png",
+   "probe093_64x64.png",
+   "probe094_64x64.png",
+   "probe095_64x64.png",
+   "probe096_64x64.png",
+   "probe097_64x64.png",
+   "probe098_64x64.png",
+   "probe099_64x64.png",
+   "probe100_64x64.png",
+   "probe101_64x64.png"
+  ]
+ },
+ "received": [
+  {
+   "position": 1,
+   "identified_as": "probe001_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 221
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 221,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 2,
+   "identified_as": "probe002_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 340
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 340,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 3,
+   "identified_as": "probe003_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 343
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 343,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 4,
+   "identified_as": "probe004_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 300
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 300,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 5,
+   "identified_as": "probe005_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 331
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 331,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 6,
+   "identified_as": "probe006_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 348
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 348,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 7,
+   "identified_as": "probe007_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 313
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 313,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 8,
+   "identified_as": "probe008_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 339
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 339,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 9,
+   "identified_as": "probe009_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 346
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 346,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 10,
+   "identified_as": "probe010_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 349
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 349,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 11,
+   "identified_as": "probe011_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 232
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 232,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 12,
+   "identified_as": "probe012_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 378
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 378,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 13,
+   "identified_as": "probe013_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 376
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 376,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 14,
+   "identified_as": "probe014_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 336
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 336,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 15,
+   "identified_as": "probe015_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 368
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 368,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 16,
+   "identified_as": "probe016_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 396
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 396,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 17,
+   "identified_as": "probe017_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 18,
+   "identified_as": "probe018_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 382
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 382,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 19,
+   "identified_as": "probe019_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 390
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 390,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 20,
+   "identified_as": "probe020_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 427
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 427,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 21,
+   "identified_as": "probe021_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 376
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 376,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 22,
+   "identified_as": "probe022_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 326
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 326,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 23,
+   "identified_as": "probe023_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 449
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 449,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 24,
+   "identified_as": "probe024_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 410
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 410,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 25,
+   "identified_as": "probe025_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 440
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 440,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 26,
+   "identified_as": "probe026_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 463
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 463,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 27,
+   "identified_as": "probe027_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 417
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 417,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 28,
+   "identified_as": "probe028_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 443
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 443,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 29,
+   "identified_as": "probe029_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 458
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 458,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 30,
+   "identified_as": "probe030_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 446
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 446,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 31,
+   "identified_as": "probe031_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 372
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 372,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 32,
+   "identified_as": "probe032_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 450
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 450,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 33,
+   "identified_as": "probe033_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 349
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 349,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 34,
+   "identified_as": "probe034_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 405
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 405,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 35,
+   "identified_as": "probe035_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 455
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 455,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 36,
+   "identified_as": "probe036_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 456
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 456,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 37,
+   "identified_as": "probe037_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 440
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 440,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 38,
+   "identified_as": "probe038_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 462
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 462,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 39,
+   "identified_as": "probe039_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 460
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 460,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 40,
+   "identified_as": "probe040_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 409
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 409,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 41,
+   "identified_as": "probe041_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 337
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 337,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 42,
+   "identified_as": "probe042_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 413
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 413,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 43,
+   "identified_as": "probe043_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 405
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 405,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 44,
+   "identified_as": "probe044_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 321
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 321,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 45,
+   "identified_as": "probe045_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 408
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 408,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 46,
+   "identified_as": "probe046_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 429
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 429,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 47,
+   "identified_as": "probe047_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 405
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 405,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 48,
+   "identified_as": "probe048_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 426
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 426,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 49,
+   "identified_as": "probe049_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 431
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 431,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 50,
+   "identified_as": "probe050_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 433
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 433,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 51,
+   "identified_as": "probe051_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 362
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 362,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 52,
+   "identified_as": "probe052_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 439
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 439,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 53,
+   "identified_as": "probe053_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 457
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 457,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 54,
+   "identified_as": "probe054_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 408
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 408,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 55,
+   "identified_as": "probe055_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 344
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 344,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 56,
+   "identified_as": "probe056_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 449
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 449,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 57,
+   "identified_as": "probe057_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 424
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 424,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 58,
+   "identified_as": "probe058_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 450
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 450,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 59,
+   "identified_as": "probe059_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 450
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 450,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 60,
+   "identified_as": "probe060_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 445
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 445,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 61,
+   "identified_as": "probe061_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 392
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 392,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 62,
+   "identified_as": "probe062_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 462
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 462,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 63,
+   "identified_as": "probe063_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 455
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 455,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 64,
+   "identified_as": "probe064_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 425
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 425,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 65,
+   "identified_as": "probe065_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 447
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 447,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 66,
+   "identified_as": "probe066_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 362
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 362,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 67,
+   "identified_as": "probe067_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 444
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 444,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 68,
+   "identified_as": "probe068_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 459
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 459,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 69,
+   "identified_as": "probe069_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 464
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 464,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 70,
+   "identified_as": "probe070_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 420
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 420,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 71,
+   "identified_as": "probe071_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 358
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 358,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 72,
+   "identified_as": "probe072_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 413
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 413,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 73,
+   "identified_as": "probe073_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 437
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 437,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 74,
+   "identified_as": "probe074_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 399
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 399,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 75,
+   "identified_as": "probe075_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 426
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 426,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 76,
+   "identified_as": "probe076_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 451
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 451,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 77,
+   "identified_as": "probe077_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 321
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 321,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 78,
+   "identified_as": "probe078_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 437
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 437,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 79,
+   "identified_as": "probe079_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 451
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 451,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 80,
+   "identified_as": "probe080_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 448
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 448,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 81,
+   "identified_as": "probe081_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 381
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 381,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 82,
+   "identified_as": "probe082_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 446
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 446,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 83,
+   "identified_as": "probe083_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 460
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 460,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 84,
+   "identified_as": "probe084_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 427
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 427,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 85,
+   "identified_as": "probe085_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 449
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 449,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 86,
+   "identified_as": "probe086_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 459
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 459,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 87,
+   "identified_as": "probe087_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 432
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 432,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 88,
+   "identified_as": "probe088_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 351
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 351,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 89,
+   "identified_as": "probe089_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 469
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 469,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 90,
+   "identified_as": "probe090_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 456
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 456,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 91,
+   "identified_as": "probe091_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 385
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 385,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 92,
+   "identified_as": "probe092_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 459
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 459,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 93,
+   "identified_as": "probe093_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 460
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 460,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 94,
+   "identified_as": "probe094_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 426
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 426,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 95,
+   "identified_as": "probe095_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 447
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 447,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 96,
+   "identified_as": "probe096_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 464
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 464,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 97,
+   "identified_as": "probe097_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 447
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 447,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 98,
+   "identified_as": "probe098_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 469
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 469,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 99,
+   "identified_as": "probe099_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 100,
+   "identified_as": "probe100_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360,
+    "format": "PNG"
+   },
+   "resampled": false
+  },
+  {
+   "position": 101,
+   "identified_as": "probe101_64x64.png",
+   "on_disk": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360
+   },
+   "received": {
+    "width": 64,
+    "height": 64,
+    "bytes": 360,
+    "format": "PNG"
+   },
+   "resampled": false
+  }
+ ],
+ "not_received": [],
+ "model_calls": [
+  {
+   "n": "0001",
+   "model": "gpt-6.1-sol",
+   "status": "200",
+   "usage": {
+    "input": 16305,
+    "cache_read": 0,
+    "cache_write": 0,
+    "output": 5
+   }
+  }
+ ],
+ "tokens": {
+  "input": 16305,
+  "cache_read": 0,
+  "cache_write": 0,
+  "output": 5
+ },
+ "answer": "OK",
+ "driver_log_tail": "prompt: Reply with the single word OK. mode: read-only fallback: ran codex:alternate codex:alternate [model gpt-6.1-sol]: ok \u00b7 exit 0 \u00b7 3213 ms text (json:codex-agent-message): OK session id: 01a2a265-64d6-7633-8dc5-fabad1a2e71b usage: in 16305 \u00b7 out 5 \u00b7 cache read 0 \u00b7 cache write null \u00b7 cost null events: 1 (json:codex-items)"
+}

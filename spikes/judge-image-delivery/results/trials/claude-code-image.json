@@ -1,0 +1,2788 @@
+{
+ "harness": "claude-code",
+ "path": "image",
+ "fixture_set": "standard",
+ "fixtures": {
+  "references": 24,
+  "files": [
+   {
+    "name": "panel_alpha_before.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 15753,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_beta_before.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11245,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_gamma_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5241,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_delta_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5421,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_alpha_after.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 14515,
+    "role": "after"
+   },
+   {
+    "name": "panel_beta_after.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11546,
+    "role": "after"
+   },
+   {
+    "name": "page_full_after.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 30323,
+    "role": "tall"
+   },
+   {
+    "name": "strip_wide_after.png",
+    "width": 3200,
+    "height": 800,
+    "bytes": 18622,
+    "role": "wide"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 12.9,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 12828,
+      "output": 1186
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 12828,
+    "output": 1186
+   },
+   "main_model_calls": 2,
+   "request_items": 20,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    }
+   ],
+   "answer": "panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 9.5,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 12805,
+      "output": 759
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 12805,
+    "output": 759
+   },
+   "main_model_calls": 2,
+   "request_items": 20,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    }
+   ],
+   "answer": "panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 13.3,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 12844,
+      "output": 1172
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 12844,
+    "output": 1172
+   },
+   "main_model_calls": 2,
+   "request_items": 20,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    }
+   ],
+   "answer": "panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 14.1,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 12877,
+      "output": 1361
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 12877,
+    "output": 1361
+   },
+   "main_model_calls": 2,
+   "request_items": 20,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    }
+   ],
+   "answer": "panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "image",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 11.8,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 12860,
+      "output": 1065
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 2,
+    "cache_read": 13683,
+    "cache_write": 12860,
+    "output": 1065
+   },
+   "main_model_calls": 2,
+   "request_items": 20,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 2,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 3,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 4,
+     "message": 0,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 5,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 6,
+     "message": 0,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 7,
+     "message": 0,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    },
+    {
+     "position": 8,
+     "message": 0,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<system-reminder> (harness context, not copied)",
+      "names": []
+     },
+     "text_after": {
+      "text": "MEASUREMENT TRIAL. The document doc.md (shown below) references image files by `./<name>.png` links. For EVERY distinct image file name the \u2026",
+      "names": [
+       "chip_delta_before.png",
+       "chip_gamma_before.png",
+       "page_full_after.png",
+       "panel_alpha_after.png",
+       "panel_alpha_before.png",
+       "panel_beta_after.png",
+       "panel_beta_before.png",
+       "strip_wide_after.png"
+      ]
+     }
+    }
+   ],
+   "answer": "panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

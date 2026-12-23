@@ -1,0 +1,859 @@
+{
+ "harness": "codex",
+ "path": "image",
+ "fixture_set": "long",
+ "fixtures": {
+  "references": 4,
+  "files": [
+   {
+    "name": "page_h04200.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 27823,
+    "role": "tall"
+   },
+   {
+    "name": "page_h08000.png",
+    "width": 1280,
+    "height": 8000,
+    "bytes": 48759,
+    "role": "tall"
+   },
+   {
+    "name": "page_h12000.png",
+    "width": 1280,
+    "height": 12000,
+    "bytes": 68756,
+    "role": "tall"
+   },
+   {
+    "name": "page_h16000.png",
+    "width": 1280,
+    "height": 16000,
+    "bytes": 90856,
+    "role": "tall"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "codex",
+   "path": "image",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 9.8,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 33406,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 172
+     }
+    }
+   ],
+   "tokens": {
+    "input": 33406,
+    "cache_read": 9728,
+    "cache_write": 0,
+    "output": 172
+   },
+   "main_model_calls": 1,
+   "request_items": 19,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #1] path=\"/tmp/oh-image-spike-zbfxk94y/review/page_h04200.png\">",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 2,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 960,
+      "height": 6000,
+      "bytes": 142378,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #2] path=\"/tmp/oh-image-spike-zbfxk94y/review/page_h08000.png\">",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 3,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 640,
+      "height": 6000,
+      "bytes": 102470,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #3] path=\"/tmp/oh-image-spike-zbfxk94y/review/page_h12000.png\">",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 4,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 480,
+      "height": 6000,
+      "bytes": 90185,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #4] path=\"/tmp/oh-image-spike-zbfxk94y/review/page_h16000.png\">",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "codex",
+   "path": "image",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 8.6,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 33412,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 148
+     }
+    }
+   ],
+   "tokens": {
+    "input": 33412,
+    "cache_read": 9728,
+    "cache_write": 0,
+    "output": 148
+   },
+   "main_model_calls": 1,
+   "request_items": 19,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #1] path=\"/tmp/oh-image-spike-0sf5r3sh/review/page_h04200.png\">",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 2,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 960,
+      "height": 6000,
+      "bytes": 142378,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #2] path=\"/tmp/oh-image-spike-0sf5r3sh/review/page_h08000.png\">",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 3,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 640,
+      "height": 6000,
+      "bytes": 102470,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #3] path=\"/tmp/oh-image-spike-0sf5r3sh/review/page_h12000.png\">",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 4,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 480,
+      "height": 6000,
+      "bytes": 90185,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #4] path=\"/tmp/oh-image-spike-0sf5r3sh/review/page_h16000.png\">",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "codex",
+   "path": "image",
+   "model": "gpt-6.1-sol",
+   "identity": "codex:alternate",
+   "seconds": 8.5,
+   "driver": {
+    "exit": 0,
+    "sent_order": [
+     "page_h04200.png",
+     "page_h08000.png",
+     "page_h12000.png",
+     "page_h16000.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "gpt-6.1-sol",
+     "status": "200",
+     "usage": {
+      "input": 33406,
+      "cache_read": 9728,
+      "cache_write": 0,
+      "output": 169
+     }
+    }
+   ],
+   "tokens": {
+    "input": 33406,
+    "cache_read": 9728,
+    "cache_write": 0,
+    "output": 169
+   },
+   "main_model_calls": 1,
+   "request_items": 19,
+   "tool_calls": [],
+   "images": [
+    {
+     "position": 1,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h04200.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 27823
+     },
+     "resampled": false,
+     "text_before": {
+      "text": "<image name=[Image #1] path=\"/tmp/oh-image-spike-r3c07_a9/review/page_h04200.png\">",
+      "names": [
+       "page_h04200.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 2,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h08000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 960,
+      "height": 6000,
+      "bytes": 142378,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 8000,
+      "bytes": 48759
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #2] path=\"/tmp/oh-image-spike-r3c07_a9/review/page_h08000.png\">",
+      "names": [
+       "page_h08000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 3,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h12000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 640,
+      "height": 6000,
+      "bytes": 102470,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 12000,
+      "bytes": 68756
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #3] path=\"/tmp/oh-image-spike-r3c07_a9/review/page_h12000.png\">",
+      "names": [
+       "page_h12000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    },
+    {
+     "position": 4,
+     "message": 6,
+     "role": "user",
+     "identified_as": "page_h16000.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 480,
+      "height": 6000,
+      "bytes": 90185,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 16000,
+      "bytes": 90856
+     },
+     "resampled": true,
+     "text_before": {
+      "text": "<image name=[Image #4] path=\"/tmp/oh-image-spike-r3c07_a9/review/page_h16000.png\">",
+      "names": [
+       "page_h16000.png"
+      ]
+     },
+     "text_after": {
+      "text": "</image>",
+      "names": []
+     }
+    }
+   ],
+   "answer": "page_h04200.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\npage_h08000.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\npage_h12000.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\npage_h16000.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76",
+   "score": {
+    "per_file": {
+     "page_h04200.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h08000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h12000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_h16000.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 0,
+     "files_all_correct": 0,
+     "markers": 0,
+     "markers_correct": 0,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

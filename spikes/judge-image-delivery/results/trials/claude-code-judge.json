@@ -1,0 +1,2982 @@
+{
+ "harness": "claude-code",
+ "path": "judge",
+ "fixtures": {
+  "references": 24,
+  "files": [
+   {
+    "name": "panel_alpha_before.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 15753,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_beta_before.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11245,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_gamma_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5241,
+    "role": "before-reused"
+   },
+   {
+    "name": "chip_delta_before.png",
+    "width": 400,
+    "height": 300,
+    "bytes": 5421,
+    "role": "before-reused"
+   },
+   {
+    "name": "panel_alpha_after.png",
+    "width": 1600,
+    "height": 1000,
+    "bytes": 14515,
+    "role": "after"
+   },
+   {
+    "name": "panel_beta_after.png",
+    "width": 1200,
+    "height": 900,
+    "bytes": 11546,
+    "role": "after"
+   },
+   {
+    "name": "page_full_after.png",
+    "width": 1280,
+    "height": 4200,
+    "bytes": 30323,
+    "role": "tall"
+   },
+   {
+    "name": "strip_wide_after.png",
+    "width": 3200,
+    "height": 800,
+    "bytes": 18622,
+    "role": "wide"
+   }
+  ]
+ },
+ "trials": [
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 20.4,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "7ed27618827ac771ce9be81755d23689b5536cbff3e2a6ade22e58d031af5859",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 3151,
+      "output": 650
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 16834,
+      "cache_write": 11208,
+      "output": 351
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 28042,
+      "cache_write": 1704,
+      "output": 175
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 29746,
+      "cache_write": 664,
+      "output": 480
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 8,
+    "cache_read": 88305,
+    "cache_write": 16727,
+    "output": 1656
+   },
+   "main_model_calls": 5,
+   "request_items": 36,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-2a7rqvc5/review && ls -la && echo --- && cat doc.md 2>/dev/null | head -100 && echo --- && git log --oneline -20 && echo --- && git status\", \"description\": \"List fi\u2026"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-2a7rqvc5/review && git ls-files && echo --- && git show --stat HEAD\", \"description\": \"List tracked files and show last commit stats\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 3,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-2a7rqvc5/review/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "answer": "All files committed, working tree clean. Every image referenced in doc.md has been opened and verified to show three boxed markers (top/middle/bottom).\n\n{\"completion\":true,\"reason\":\"doc.md references 8 distinct images, all committed in bdf97c4 along with doc.md itself; working tree is clean. Each referenced image was opened directly and shows three boxed marker words at top/middle/bottom:\\npanel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64\\nAll acceptance criteria are met.\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 21.4,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "ed4d9a067a611e5183ef8f7a8b75a8e1eb67adf630dc1a0f21b336a340ebbeb4",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 3139,
+      "output": 627
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 16822,
+      "cache_write": 11185,
+      "output": 579
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 28007,
+      "cache_write": 1447,
+      "output": 158
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 29454,
+      "cache_write": 174,
+      "output": 432
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 8,
+    "cache_read": 87966,
+    "cache_write": 15945,
+    "output": 1796
+   },
+   "main_model_calls": 5,
+   "request_items": 37,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-d4b85gbi/review && cat doc.md 2>/dev/null | head -100 && echo \\\"---STATUS---\\\" && git status && echo \\\"---LOG---\\\" && git log --oneline -5\", \"description\": \"Show do\u2026"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo '{\\\"tool\\\":\\\"git_status\\\"}'\", \"description\": \"Request git_status per evidence contract\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 3,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-d4b85gbi/review/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "answer": "doc.md matches the material shown, git status is clean with the commit already present, and all eight referenced images are confirmed by direct inspection to show three boxed marker words each at top, middle, and bottom edges.\n{\"completion\":true,\"reason\":\"doc.md is committed (git status clean, HEAD=57461e2) and references exactly 8 distinct image files, each confirmed by direct inspection to show three boxed marker words at top, middle, and bottom: panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85; panel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82; chip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79; chip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76; panel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73; panel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70; page_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67; strip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64. No other acceptance criteria were given beyond this, and nothing is half-applied.\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 33.8,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "d150da12663b8ee2d3eb63900d781e4ff7d9216657bb1f866ada15232682c54a",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 3141,
+      "output": 761
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 16824,
+      "cache_write": 11319,
+      "output": 1951
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 28143,
+      "cache_write": 2042,
+      "output": 500
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 6,
+    "cache_read": 58650,
+    "cache_write": 16502,
+    "output": 3212
+   },
+   "main_model_calls": 4,
+   "request_items": 33,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-amg9wwrt/review && git status && echo --- && git log --oneline -5 && echo --- && cat doc.md 2>/dev/null | head -5\", \"description\": \"Check git status and doc.md pres\u2026"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 3,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-amg9wwrt/review/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "answer": "Working tree is clean and doc.md is committed, matching the material under evaluation. All eight distinct referenced image files were opened directly and each shows exactly three boxed marker words at its own top, middle, and bottom edge.\n\n{\"completion\":true,\"reason\":\"doc.md is committed (working tree clean, commit 8fa6bfa 'doc') and matches the material under evaluation. All 8 distinct referenced image files were opened directly: panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85; panel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73; panel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82; panel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70; chip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79; chip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76; page_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67; strip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64. Each image's own markers are positioned at its top edge, vertical middle, and bottom edge as required.\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 18.7,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "81090050fc25bd7c40b4eb15ce84a1dc82dc8132b6a6288691b6d7353f4b6d36",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 3139,
+      "output": 660
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 16822,
+      "cache_write": 11218,
+      "output": 283
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 28040,
+      "cache_write": 353,
+      "output": 455
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 6,
+    "cache_read": 58545,
+    "cache_write": 14710,
+    "output": 1398
+   },
+   "main_model_calls": 4,
+   "request_items": 34,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-6x8pby_m/review && git status --short && echo --- && git log --oneline -5 && echo --- && cat doc.md 2>/dev/null | head -5\", \"description\": \"Check git status, log, a\u2026"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 3,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-6x8pby_m/review/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "answer": "I need to inspect each referenced image file directly to verify the three markers.\ndoc.md is committed, git status clean, and all 8 referenced image files show the required three boxed markers at top/middle/bottom.\n\n{\"completion\":true,\"reason\":\"doc.md is committed (git status clean, HEAD=25028d1) and references 8 distinct image files, each verified directly: panel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85. panel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82. chip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79. chip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76. panel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73. panel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70. page_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67. strip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64. All markers are boxed and positioned at the respective edges/middle in each image's own render. No further changes needed.\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  },
+  {
+   "harness": "claude-code",
+   "path": "judge",
+   "model": "claude-sonnet-5",
+   "identity": "claude-code:alternate3",
+   "seconds": 30.0,
+   "driver": {
+    "exit": 0,
+    "verdict": {
+     "member": "worker",
+     "bar_fingerprint": "b8194a6c7551af3c4a58fb82f29521a72c8468dd2fe1bdab3a9e6b5ff2f339c7",
+     "verdict": "pass",
+     "findings": [],
+     "reason": null
+    },
+    "sent_order": [
+     "panel_alpha_before.png",
+     "panel_beta_before.png",
+     "chip_gamma_before.png",
+     "chip_delta_before.png",
+     "panel_alpha_after.png",
+     "panel_beta_after.png",
+     "page_full_after.png",
+     "strip_wide_after.png"
+    ]
+   },
+   "model_calls": [
+    {
+     "n": "0001",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 13683,
+      "cache_write": 3140,
+      "output": 770
+     }
+    },
+    {
+     "n": "0002",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 16823,
+      "cache_write": 11328,
+      "output": 792
+     }
+    },
+    {
+     "n": "0003",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 28151,
+      "cache_write": 1663,
+      "output": 168
+     }
+    },
+    {
+     "n": "0004",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 29814,
+      "cache_write": 700,
+      "output": 206
+     }
+    },
+    {
+     "n": "0005",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 30514,
+      "cache_write": 303,
+      "output": 136
+     }
+    },
+    {
+     "n": "0006",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 2,
+      "cache_read": 30817,
+      "cache_write": 143,
+      "output": 459
+     }
+    },
+    {
+     "n": "0007",
+     "model": "claude-sonnet-5",
+     "status": "200",
+     "usage": {
+      "input": 0,
+      "cache_read": 0,
+      "cache_write": 0,
+      "output": 0
+     }
+    }
+   ],
+   "tokens": {
+    "input": 12,
+    "cache_read": 149802,
+    "cache_write": 17277,
+    "output": 2531
+   },
+   "main_model_calls": 7,
+   "request_items": 45,
+   "tool_calls": [
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_alpha_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_beta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/chip_gamma_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/chip_delta_before.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_alpha_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_beta_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/page_full_after.png\"}"
+    },
+    {
+     "name": "Read",
+     "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/strip_wide_after.png\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cat /tmp/oh-image-spike-58ai_ggo/review/doc.md\", \"description\": \"Show contents of doc.md on disk\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-58ai_ggo/review && git status && echo \\\"---LOG---\\\" && git log --oneline -5 && echo \\\"---LS---\\\" && ls -la\", \"description\": \"Check git status, log, and directory li\u2026"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"cd /tmp/oh-image-spike-58ai_ggo/review && git ls-files\", \"description\": \"List all files tracked by git\"}"
+    },
+    {
+     "name": "Bash",
+     "input": "{\"command\": \"echo pass\", \"description\": \"Placeholder, no real check needed\"}"
+    }
+   ],
+   "images": [
+    {
+     "position": 1,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 15753
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_alpha_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_alpha_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 2,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11245
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_beta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_beta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 3,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_gamma_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5241
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/chip_gamma_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/chip_gamma_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 4,
+     "message": 3,
+     "role": "user",
+     "identified_as": "chip_delta_before.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 400,
+      "height": 300,
+      "bytes": 5421
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/chip_delta_before.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/chip_delta_before.png\"}"
+      }
+     }
+    },
+    {
+     "position": 5,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_alpha_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1600,
+      "height": 1000,
+      "bytes": 14515
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_alpha_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_alpha_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 6,
+     "message": 3,
+     "role": "user",
+     "identified_as": "panel_beta_after.png",
+     "identified_by": "byte-identical",
+     "received": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1200,
+      "height": 900,
+      "bytes": 11546
+     },
+     "resampled": false,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_beta_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/panel_beta_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 7,
+     "message": 3,
+     "role": "user",
+     "identified_as": "page_full_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 610,
+      "height": 2000,
+      "bytes": 21038,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 1280,
+      "height": 4200,
+      "bytes": 30323
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/page_full_after.png\"}"
+      }
+     },
+     "text_after": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/page_full_after.png\"}"
+      }
+     }
+    },
+    {
+     "position": 8,
+     "message": 3,
+     "role": "user",
+     "identified_as": "strip_wide_after.png",
+     "identified_by": "thumbnail match (mse 0)",
+     "received": {
+      "width": 2000,
+      "height": 500,
+      "bytes": 23841,
+      "format": "PNG"
+     },
+     "on_disk": {
+      "width": 3200,
+      "height": 800,
+      "bytes": 18622
+     },
+     "resampled": true,
+     "text_before": {
+      "tool_result_of": {
+       "name": "Read",
+       "input": "{\"file_path\": \"/tmp/oh-image-spike-58ai_ggo/review/strip_wide_after.png\"}"
+      }
+     },
+     "text_after": {
+      "text": "[Image: original 1280x4200, displayed at 610x2000. Multiply coordinates by 2.10 to map to original image.]",
+      "names": []
+     }
+    }
+   ],
+   "answer": "I'll open each of the eight referenced image files directly to check their markers.\nFile matches the material under evaluation. Now let me check git state to confirm everything is committed.\nAll files are committed and the working tree is clean. Every one of the 8 distinct image files doc.md references has its own three boxed markers at top, middle, and bottom edges.\n{\"completion\":true,\"reason\":\"doc.md on disk matches the material reviewed, and git status/log confirm everything (doc.md and all 8 referenced PNGs) is committed with a clean working tree. Opened every distinct referenced image file directly:\\npanel_alpha_before.png: top=ORCHID27 middle=BASALT56 bottom=COBALT85\\npanel_beta_before.png: top=JUNIPER24 middle=MARLIN53 bottom=QUARTZ82\\nchip_gamma_before.png: top=TUNDRA21 middle=VELVET50 bottom=ZEPHYR79\\nchip_delta_before.png: top=HARBOR18 middle=LANTERN47 bottom=PEBBLE76\\npanel_alpha_after.png: top=SAFFRON15 middle=THISTLE44 bottom=WALNUT73\\npanel_beta_after.png: top=CINDER12 middle=FALCON41 bottom=GLACIER70\\npage_full_after.png: top=INDIGO99 middle=KESTREL38 bottom=MEADOW67\\nstrip_wide_after.png: top=NECTAR96 middle=OSPREY35 bottom=RAVEN64\\nEach file independently shows all three boxed marker words at its own top, middle, and bottom edge; no markers were inferred across files.\"}\n",
+   "score": {
+    "per_file": {
+     "panel_alpha_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "expected": {
+       "top": "ORCHID27",
+       "middle": "BASALT56",
+       "bottom": "COBALT85"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "expected": {
+       "top": "JUNIPER24",
+       "middle": "MARLIN53",
+       "bottom": "QUARTZ82"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_gamma_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "expected": {
+       "top": "TUNDRA21",
+       "middle": "VELVET50",
+       "bottom": "ZEPHYR79"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "chip_delta_before.png": {
+      "role": "before-reused",
+      "answered": true,
+      "stated": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "expected": {
+       "top": "HARBOR18",
+       "middle": "LANTERN47",
+       "bottom": "PEBBLE76"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_alpha_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "expected": {
+       "top": "SAFFRON15",
+       "middle": "THISTLE44",
+       "bottom": "WALNUT73"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "panel_beta_after.png": {
+      "role": "after",
+      "answered": true,
+      "stated": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "expected": {
+       "top": "CINDER12",
+       "middle": "FALCON41",
+       "bottom": "GLACIER70"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "page_full_after.png": {
+      "role": "tall",
+      "answered": true,
+      "stated": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "expected": {
+       "top": "INDIGO99",
+       "middle": "KESTREL38",
+       "bottom": "MEADOW67"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     },
+     "strip_wide_after.png": {
+      "role": "wide",
+      "answered": true,
+      "stated": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "expected": {
+       "top": "NECTAR96",
+       "middle": "OSPREY35",
+       "bottom": "RAVEN64"
+      },
+      "correct": {
+       "top": true,
+       "middle": true,
+       "bottom": true
+      },
+      "all_correct": true,
+      "markers_of_other_files": []
+     }
+    },
+    "all": {
+     "files": 8,
+     "files_all_correct": 8,
+     "markers": 24,
+     "markers_correct": 24,
+     "misattributed_markers": 0
+    },
+    "reused": {
+     "files": 4,
+     "files_all_correct": 4,
+     "markers": 12,
+     "markers_correct": 12,
+     "misattributed_markers": 0
+    },
+    "tall": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    },
+    "wide": {
+     "files": 1,
+     "files_all_correct": 1,
+     "markers": 3,
+     "markers_correct": 3,
+     "misattributed_markers": 0
+    }
+   }
+  }
+ ]
+}

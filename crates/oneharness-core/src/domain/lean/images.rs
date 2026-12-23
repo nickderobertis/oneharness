@@ -797,8 +797,30 @@ mod tests {
         for (id, name) in [(CLAUDE, "Claude Code"), (CODEX, "Codex")] {
             let cap = image_capacity(id).unwrap();
             assert_eq!(cap.max_width, cap.max_height, "{id}: one limit per edge");
+            // The parenthetical that says why the count is what it is, derived
+            // from the same declaration as the count itself.
+            let why = match cap.per_turn {
+                ImageCount::Images(most) => {
+                    format!("(its client refuses {} before any request)", most + 1)
+                }
+                ImageCount::ContentItems {
+                    max_items,
+                    items_per_image,
+                    fixed_items,
+                } => {
+                    let per_image = ["zero", "one", "two", "three", "four"]
+                        .get(items_per_image)
+                        .expect("the README spells items per image as a word");
+                    assert_eq!(fixed_items, 1, "{id}: the README names one prompt item");
+                    format!(
+                        "on `exec --image` (its provider caps a message at {} content items, \
+                         {per_image} per image plus the prompt)",
+                        thousands(max_items as u64)
+                    )
+                }
+            };
             let limits = format!(
-                "- {name}: {} px per edge and {} px of area; at most {} images per turn",
+                "- {name}: {} px per edge and {} px of area; at most {} images per turn {why}.",
                 cap.max_width,
                 thousands(cap.max_area),
                 cap.per_turn.cap()

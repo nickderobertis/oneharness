@@ -484,16 +484,17 @@ jobs:
   # Registry propagation is asynchronous, so the install is what is retried:
   # install the real release from PyPI, verify both synchronized versions, then
   # exercise the SDK's packaged CLI dependency through the public subprocess
-  # boundary — on the oldest supported interpreter.
+  # boundary — on the oldest supported interpreter, the SDK's declared
+  # `requires-python` floor, which scripts/python-sdk-floor.sh installs.
   verify-python-sdk:
     needs: publish-python-sdk
     if: ${{ vars.PYPI_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.9"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the SDK's declared minimum Python
+        run: scripts/python-sdk-floor.sh "$RUNNER_TEMP/python-sdk-floor"
       - name: Install the SDK from PyPI and exercise its exact CLI dependency
         run: scripts/verify-published.sh pypi-sdk "${GITHUB_REF_NAME#v}"
 

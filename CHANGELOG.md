@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.12](https://github.com/nickderobertis/oneharness/compare/v0.40.11...v0.40.12) - 2026-12-23
+
+### Fixed
+
+- *(network-telemetry)* check retransmissions against the independent capture instead of zero ([#1806](https://github.com/nickderobertis/oneharness/pull/1806))
+
 ## [0.40.11](https://github.com/nickderobertis/oneharness/compare/v0.40.10...v0.40.11) - 2026-12-23
 
 ### Added

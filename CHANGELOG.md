@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.10](https://github.com/nickderobertis/oneharness/compare/v0.40.9...v0.40.10) - 2026-12-23
+
+### Fixed
+
+- *(network-telemetry)* always record a suite's first launch through its shim ([#1799](https://github.com/nickderobertis/oneharness/pull/1799))
+
 ## [0.40.9](https://github.com/nickderobertis/oneharness/compare/v0.40.8...v0.40.9) - 2026-12-23
 
 ### Fixed

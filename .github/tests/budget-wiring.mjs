@@ -60,9 +60,6 @@ export const budgetResults = {
 
 export const artifactName = (job) => `budget-check-results-${job}`;
 
-// The action's own rule for production budgets files.
-const fixtureDirectories = new Set(["fixture", "fixtures", "__fixtures__", "testdata", "conformance"]);
-
 const tracked = (pattern) =>
   execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", pattern], {
     encoding: "utf8",
@@ -70,12 +67,35 @@ const tracked = (pattern) =>
     .split("\0")
     .filter(Boolean);
 
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+// A targets map whose every target is an object with the shapes the check reads.
+function targetsOf(targets, source) {
+  if (targets === undefined) return {};
+  if (!isObject(targets)) throw Error(`Invalid targets in ${source}. Next: make targets an object.`);
+  for (const [name, target] of Object.entries(targets)) {
+    const options = target?.options ?? {};
+    const commands = options.commands ?? [];
+    if (
+      !isObject(target) ||
+      !isObject(options) ||
+      !["undefined", "boolean"].includes(typeof target.cache) ||
+      !(target.outputs === undefined || (Array.isArray(target.outputs) && target.outputs.every((o) => typeof o === "string"))) ||
+      !["undefined", "string"].includes(typeof options.command) ||
+      !Array.isArray(commands) ||
+      !commands.every((c) => typeof c === "string" || (isObject(c) && typeof c.command === "string"))
+    )
+      throw Error(
+        `Invalid target ${name} in ${source}. Next: give it a boolean cache, string outputs, and string commands.`,
+      );
+  }
+  return targets;
+}
+
 // The repository as the check reads it, each part replaceable by a test.
 export function repository() {
   const budgetFiles = Object.fromEntries(
     tracked("*budgets.yaml")
       .filter((file) => file.split("/").at(-1) === "budgets.yaml")
-      .filter((file) => !file.split("/").some((part) => fixtureDirectories.has(part)))
       .sort()
       .map((file) => {
         const document = parse(readFileSync(file, "utf8"));
@@ -87,14 +107,17 @@ export function repository() {
   const projects = Object.fromEntries(
     tracked("*project.json")
       .filter((file) => file.split("/").at(-1) === "project.json")
-      .map((file) => JSON.parse(readFileSync(file, "utf8")))
-      .filter((project) => typeof project?.name === "string")
-      .map((project) => [project.name, project.targets ?? {}]),
+      .map((file) => {
+        const project = JSON.parse(readFileSync(file, "utf8"));
+        if (typeof project?.name !== "string" || !project.name)
+          throw Error(`Invalid Nx project ${file}. Next: give it a name.`);
+        return [project.name, targetsOf(project.targets, file)];
+      }),
   );
   return {
     budgetFiles,
     projects,
-    targetDefaults: JSON.parse(readFileSync("nx.json", "utf8")).targetDefaults ?? {},
+    targetDefaults: targetsOf(JSON.parse(readFileSync("nx.json", "utf8")).targetDefaults, "nx.json targetDefaults"),
     justfile: readFileSync("justfile", "utf8").replace(/\r\n/gu, "\n"),
   };
 }
@@ -102,7 +125,7 @@ export function repository() {
 const commandsOf = (target) => {
   const options = target.options ?? {};
   const list = options.commands ?? (options.command === undefined ? [] : [options.command]);
-  return list.map((c) => (typeof c === "string" ? c : c?.command ?? ""));
+  return list.map((c) => (typeof c === "string" ? c : c.command));
 };
 const measures = (command) => /\bonebudgetspec\s+check\b/u.test(command);
 // The one report a check saves; none, or more than one, reads as no report.

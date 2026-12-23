@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.40.8](https://github.com/nickderobertis/oneharness/compare/v0.40.7...v0.40.8) - 2026-12-23
+
+### Fixed
+
+- *(release)* verify the Python SDK on a Python the current runner image offers ([#1793](https://github.com/nickderobertis/oneharness/pull/1793))
+
 ## [0.40.7](https://github.com/nickderobertis/oneharness/compare/v0.40.6...v0.40.7) - 2026-12-23
 
 ### Fixed

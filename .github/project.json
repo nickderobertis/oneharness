@@ -16,7 +16,11 @@
       "{workspaceRoot}/scripts/release-install.mjs",
       "{workspaceRoot}/scripts/ci-verdict.sh",
       "{workspaceRoot}/scripts/release-payload.mjs",
-      "{workspaceRoot}/tools/release-tooling/payload-contract/**/*"
+      "{workspaceRoot}/tools/release-tooling/payload-contract/**/*",
+      "{workspaceRoot}/**/budgets.yaml",
+      "{workspaceRoot}/**/project.json",
+      "{workspaceRoot}/nx.json",
+      "{workspaceRoot}/justfile"
     ]
   },
   "targets": {
@@ -44,8 +48,11 @@
         "test"
       ],
       "options": {
-        "command": "uv tool run --from onebudgetspec-cli==0.1.4 onebudgetspec check .github/budgets.yaml"
+        "command": "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json"
       },
+      "outputs": [
+        "{workspaceRoot}/budget-reports/github-workflows.json"
+      ],
       "//end": "llmlint: ignore-end[new_projects_keep_the_graph_uniform]"
     }
   },

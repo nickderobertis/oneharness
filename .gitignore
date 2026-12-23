@@ -43,3 +43,7 @@ node_modules/
 .env
 .env.local
 .gh-secrets-state.json
+
+# The reports each budget check saves (`onebudgetspec check --save-results`),
+# which ci.yml's check job uploads for its budget-results job.
+/budget-reports/

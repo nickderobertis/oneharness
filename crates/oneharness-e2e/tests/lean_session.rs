@@ -866,37 +866,34 @@ fn images_reach_each_harness_as_its_own_image_input() {
         }
         assert!(out.status.success(), "{id}: {out:?}");
         let (argv, stdin) = recorded(&input);
-        match *id {
-            "claude-code" => {
-                assert!(
-                    has_seq(&argv, &["--input-format", "stream-json"]),
-                    "{argv:?}"
-                );
-                assert!(
-                    has_seq(&argv, &["--output-format", "stream-json"]),
-                    "{argv:?}"
-                );
-                assert!(
-                    !argv.iter().any(|a| a == "describe"),
-                    "the prompt rides the frame"
-                );
-                let frame: Value = serde_json::from_str(stdin.trim()).unwrap();
-                let content = frame["message"]["content"].as_array().unwrap();
-                // Each image's label is a text block immediately before it.
-                assert_eq!(content.len(), 5);
-                let bytes = std::fs::read(&one).unwrap();
-                assert_eq!(content[0]["text"], image_label(&one_s, None));
-                assert_eq!(content[1]["type"], "image");
-                assert_eq!(content[1]["source"]["media_type"], "image/png");
-                assert_eq!(
-                    content[1]["source"]["data"].as_str().unwrap().len(),
-                    bytes.len().div_ceil(3) * 4
-                );
-                assert_eq!(content[2]["text"], image_label(&two_s, None));
-                assert_eq!(content[4]["text"], "describe");
-                continue;
-            }
-            _ => {}
+        if *id == "claude-code" {
+            assert!(
+                has_seq(&argv, &["--input-format", "stream-json"]),
+                "{argv:?}"
+            );
+            assert!(
+                has_seq(&argv, &["--output-format", "stream-json"]),
+                "{argv:?}"
+            );
+            assert!(
+                !argv.iter().any(|a| a == "describe"),
+                "the prompt rides the frame"
+            );
+            let frame: Value = serde_json::from_str(stdin.trim()).unwrap();
+            let content = frame["message"]["content"].as_array().unwrap();
+            // Each image's label is a text block immediately before it.
+            assert_eq!(content.len(), 5);
+            let bytes = std::fs::read(&one).unwrap();
+            assert_eq!(content[0]["text"], image_label(&one_s, None));
+            assert_eq!(content[1]["type"], "image");
+            assert_eq!(content[1]["source"]["media_type"], "image/png");
+            assert_eq!(
+                content[1]["source"]["data"].as_str().unwrap().len(),
+                bytes.len().div_ceil(3) * 4
+            );
+            assert_eq!(content[2]["text"], image_label(&two_s, None));
+            assert_eq!(content[4]["text"], "describe");
+            continue;
         }
         // A path-taking harness admits no text between its images, so its
         // prompt opens with one numbered label per image, in attachment order.

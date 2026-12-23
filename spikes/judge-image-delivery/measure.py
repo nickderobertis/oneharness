@@ -634,7 +634,8 @@ SIZE_PROBES = [(w, 300) for w in (1000, 1568, 2000, 2048, 2560, 3000, 4000, 6000
               [(300, h) for h in (1568, 2000, 2048, 2560, 3000, 4000, 6000, 8000)]
 
 
-def limits(harness: str, kind: str, probe: str, count: int, sizes: list[tuple[int, int]] | None) -> dict:
+def limits(harness: str, kind: str, probe: str, count: int, sizes: list[tuple[int, int]] | None,
+           count_size: tuple[int, int] = (64, 64)) -> dict:
     work = Path(tempfile.mkdtemp(prefix="oh-image-spike-lim-"))
     try:
         d = work / "probe"
@@ -647,8 +648,9 @@ def limits(harness: str, kind: str, probe: str, count: int, sizes: list[tuple[in
                 paths.append(p)
         else:
             for i in range(1, count + 1):
-                p = d / f"probe{i:03d}_64x64.png"
-                fixtures.probe_image(p, 64, 64, f"{i}")
+                cw, ch = count_size
+                p = d / f"probe{i:03d}_{cw}x{ch}.png"
+                fixtures.probe_image(p, cw, ch, f"{i}")
                 paths.append(p)
         cap = work / "capture"
         server, port = start_proxy(harness, cap)
@@ -669,17 +671,22 @@ def limits(harness: str, kind: str, probe: str, count: int, sizes: list[tuple[in
             out = drive_oneharness_image(harness, work, d, [], port, env, prompt)
         server.shutdown()
         got = received(cap, candidates([d]), MODELS[harness])
-        tail = (work / "driver.log").read_text(errors="replace")[-1500:]
+        log_text = (work / "driver.log").read_text(errors="replace")
+        tail = log_text[-1500:]
+        #: The harness's own final message (Claude Code's stream-json result text, as oneharness reports it).
+        result_text = sorted({capture.safe_snippet(m.strip(), 300) for m in re.findall(
+            r'[^"\n]{0,120}(?:too long|too large|too many|exceed|context|Payload|413)[^"\n]{0,120}', log_text)})[:8]
         rows = []
         for im in got["images"]:
             rows.append({"position": im["position"], "identified_as": im["identified_as"], "on_disk": im["on_disk"],
                          "received": im["received"], "resampled": im["resampled"]})
         received_names = {r["identified_as"] for r in rows}
-        return {"harness": harness, "kind": kind, "probe": probe, "sent": [p.name for p in paths], "driver": out,
+        return {"harness": harness, "kind": kind, "probe": probe, "count_size": list(count_size) if probe == "count" else None,
+                "sent": [p.name for p in paths], "driver": out,
                 "received": rows, "not_received": [p.name for p in paths if p.name not in received_names],
                 "model_calls": got["model_calls"], "tokens": got["tokens"], "answer": got["answer"][-400:],
-                "driver_log_tail": capture.safe_snippet(tail, 1500),
-                "driver_errors": sorted({capture.safe_snippet(m, 300) for m in re.findall(r'"(?:result|error|message)"\s*:\s*"([^"]*(?:image|Image|too many|limit|exceed)[^"]*)"', (work / "driver.log").read_text(errors="replace"))})[:5]}
+                "driver_log_tail": capture.safe_snippet(tail, 1500), "result_text": result_text,
+                "driver_errors": sorted({capture.safe_snippet(m, 300) for m in re.findall(r'"(?:result|error|message)"\s*:\s*"([^"]*(?:image|Image|too many|too long|too large|limit|exceed)[^"]*)"', (work / "driver.log").read_text(errors="replace"))})[:5]}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -732,6 +739,7 @@ def main() -> None:
     lm.add_argument("--kind", choices=("attach", "attach-original", "tool"), required=True)
     lm.add_argument("--probe", choices=("size", "count"), required=True)
     lm.add_argument("--count", type=int, default=20)
+    lm.add_argument("--count-size", default="64x64", help="WxH of each count probe image")
     lm.add_argument("--sizes", help="WxH,WxH,... overriding the default size probes")
     lm.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("summarize")
@@ -751,7 +759,7 @@ def main() -> None:
                                      "trials": trials}, indent=1))
     elif a.cmd == "limits":
         sizes = [tuple(int(v) for v in s.split("x")) for s in a.sizes.split(",")] if a.sizes else None
-        r = limits(a.harness, a.kind, a.probe, a.count, sizes)
+        r = limits(a.harness, a.kind, a.probe, a.count, sizes, tuple(int(v) for v in a.count_size.split("x")))
         a.out.write_text(json.dumps(r, indent=1))
         print(f"{a.harness}/{a.kind}/{a.probe}: sent {len(r['sent'])}, received {len(r['received'])}", file=sys.stderr)
     else:

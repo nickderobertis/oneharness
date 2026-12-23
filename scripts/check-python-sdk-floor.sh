@@ -20,7 +20,6 @@ tmp="$(mktemp -d)" || fail "could not create a scratch directory"
 trap 'rm -rf "$tmp" || echo "check-python-sdk-floor: could not remove scratch $tmp; delete it by hand" >&2' EXIT
 mkdir -p "$tmp/bin" || fail "could not create $tmp/bin"
 
-# Write a fixture file, failing the suite (not just this line) if it cannot.
 write() {
   printf '%b' "$2" >"$1" || fail "could not write $1"
 }

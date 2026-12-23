@@ -12,8 +12,8 @@ use crate::domain::signals::{self, Usage};
 use crate::errors::OneharnessError;
 
 /// Read and check every image a run attaches, before anything spawns, in the
-/// order named; a file named more than once (by any spelling of its path) is
-/// kept once, at its first position. A relative path is resolved against the
+/// order named; a path named more than once (the same absolute path, so
+/// `./a.png` and `a.png` alike) is kept once, at its first position. A relative path is resolved against the
 /// process's working directory (where the caller named it), so a harness
 /// running elsewhere (`--cwd`) still finds it; its label keeps the path as
 /// named.
@@ -27,16 +27,20 @@ pub fn read_images(paths: &[PathBuf]) -> Result<Vec<ImageInput>, OneharnessError
     let mut seen: Vec<PathBuf> = Vec::with_capacity(paths.len());
     let mut images = Vec::with_capacity(paths.len());
     for path in paths {
-        if let Some(absolute) = first_naming(path, &mut seen)? {
+        if let Some(absolute) = unseen_absolute(path, &mut seen)? {
             images.push(read_image(path, &absolute)?);
         }
     }
     Ok(images)
 }
 
-/// `path` made absolute, or `None` when an earlier path in `seen` already
-/// named the same file; a new one joins `seen`.
-fn first_naming(path: &Path, seen: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, OneharnessError> {
+/// `path` made absolute, or `None` when an earlier path in `seen` is the same
+/// absolute path; a new one joins `seen`. It compares path text: two symlinks
+/// to one file are two paths.
+fn unseen_absolute(
+    path: &Path,
+    seen: &mut Vec<PathBuf>,
+) -> Result<Option<PathBuf>, OneharnessError> {
     let absolute = std::path::absolute(path).map_err(|e| unreadable(path, e.to_string()))?;
     if seen.contains(&absolute) {
         return Ok(None);
@@ -71,7 +75,7 @@ fn read_image(named: &Path, absolute: &Path) -> Result<ImageInput, OneharnessErr
 /// How many of `paths`, taken from the front in order, every harness in
 /// `harnesses` carries in one turn, each image counted as the parts it is cut
 /// into for that harness ([`lean::image_regions`]) and a file named again
-/// counted once, as a run delivers it. `harnesses` are ids as a oneharness
+/// counted once (the same absolute path), as a run delivers it. `harnesses` are ids as a oneharness
 /// configuration's chain names them (`codex`, `claude-code:alternate`); a
 /// harness without image input is left out of the count, and one with no
 /// measured count carries any number. So every path fits when none of them
@@ -83,8 +87,10 @@ fn read_image(named: &Path, absolute: &Path) -> Result<ImageInput, OneharnessErr
 /// # Errors
 ///
 /// [`OneharnessError::UnknownHarness`] for an id that names no harness, and
-/// [`OneharnessError::ImageUnreadable`] for an image within the counted
-/// prefix (or the first past it) that cannot be read.
+/// [`OneharnessError::ImageUnreadable`] for an image it has to read to count
+/// (one within the prefix, or the first past it) that cannot be read. Nothing
+/// past the first image that does not fit is read, and when no harness is
+/// bounded no image is.
 pub fn images_fitting(
     harnesses: &[impl AsRef<str>],
     paths: &[impl AsRef<Path>],
@@ -108,7 +114,7 @@ pub fn images_fitting(
     let mut seen: Vec<PathBuf> = Vec::with_capacity(paths.len());
     for (index, path) in paths.iter().enumerate() {
         let path = path.as_ref();
-        let Some(absolute) = first_naming(path, &mut seen)? else {
+        let Some(absolute) = unseen_absolute(path, &mut seen)? else {
             continue;
         };
         if bounded.is_empty() {

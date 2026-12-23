@@ -70,7 +70,11 @@ impl ImageCount {
                 max_items,
                 items_per_image,
                 fixed_items,
-            } => max_items.saturating_sub(fixed_items) / (items_per_image + extra_per_image),
+            } => max_items
+                .saturating_sub(fixed_items)
+                .checked_div(items_per_image + extra_per_image)
+                // An image that takes no item is never what bounds the turn.
+                .unwrap_or(usize::MAX),
         }
     }
 }
@@ -218,7 +222,7 @@ pub fn image_regions(
         y0: 0,
         y1: height,
     }];
-    let Some(cap) = capacity else {
+    let Some(cap) = capacity.filter(|_| width > 0 && height > 0) else {
         return whole;
     };
     if width <= cap.max_width
@@ -733,6 +737,94 @@ mod tests {
         assert_eq!(codex.cap_with_label_items(), 4095);
         assert_eq!(image_capacity("opencode"), None);
         assert_eq!(image_capacity("goose"), None);
+    }
+
+    /// Every value or label shape this README states of image delivery,
+    /// derived here from its one source, so the prose cannot drift from it.
+    #[test]
+    fn the_readme_states_each_label_limit_and_count_as_declared() {
+        let readme = include_str!("../../../../../README.md").replace("\r\n", "\n");
+        let thousands = |n: u64| {
+            let digits = n.to_string();
+            let mut out = String::new();
+            for (i, c) in digits.chars().enumerate() {
+                if i > 0 && (digits.len() - i) % 3 == 0 {
+                    out.push(',');
+                }
+                out.push(c);
+            }
+            out
+        };
+        let whole = format!("labelled `{}`", image_label("<path>", None));
+        assert!(readme.contains(&whole), "README.md must state {whole}");
+        let template = "`Image: <path> (part <i> of <n>: x <x0>-<x1>, y <y0>-<y1> of <W>x<H> px)`";
+        assert!(readme.contains(template), "README.md must state {template}");
+        let position = PartPosition {
+            index: 2,
+            count: 3,
+            region: ImageRegion {
+                x0: 4,
+                x1: 5,
+                y0: 6,
+                y1: 7,
+            },
+            width: 8,
+            height: 9,
+        };
+        let rendered = [
+            ("<path>", "p"),
+            ("<i>", "2"),
+            ("<n>", "3"),
+            ("<x0>", "4"),
+            ("<x1>", "5"),
+            ("<y0>", "6"),
+            ("<y1>", "7"),
+            ("<W>", "8"),
+            ("<H>", "9"),
+        ]
+        .iter()
+        .fold(
+            template.trim_matches('`').to_string(),
+            |text, (from, to)| text.replace(from, to),
+        );
+        assert_eq!(rendered, image_label("p", Some(&position)));
+        let overlap = format!("overlapping\nits neighbour by {IMAGE_PART_OVERLAP} px");
+        assert!(readme.contains(&overlap), "README.md must state {overlap}");
+        for (id, name) in [(CLAUDE, "Claude Code"), (CODEX, "Codex")] {
+            let cap = image_capacity(id).unwrap();
+            assert_eq!(cap.max_width, cap.max_height, "{id}: one limit per edge");
+            let limits = format!(
+                "- {name}: {} px per edge and {} px of area; at most {} images per turn",
+                cap.max_width,
+                thousands(cap.max_area),
+                cap.per_turn.cap()
+            );
+            assert!(readme.contains(&limits), "README.md must state {limits}");
+            let cell = format!(
+                "cut past {} px per edge or {} px of area; at most {} images per turn |",
+                cap.max_width,
+                thousands(cap.max_area),
+                cap.per_turn.cap()
+            );
+            assert!(
+                readme.contains(&cell),
+                "README.md's table must state {cell}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_degenerate_capacity_or_size_never_divides_by_zero() {
+        let free = ImageCount::ContentItems {
+            max_items: 10,
+            items_per_image: 0,
+            fixed_items: 1,
+        };
+        assert_eq!(free.cap(), usize::MAX);
+        assert_eq!(free.cap_with_label_items(), 9);
+        let cap = image_capacity(CLAUDE).unwrap();
+        assert_eq!(image_regions(0, 9000, Some(&cap)).len(), 1);
+        assert_eq!(image_regions(9000, 0, Some(&cap)).len(), 1);
     }
 
     #[test]

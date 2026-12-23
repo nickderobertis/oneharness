@@ -564,11 +564,29 @@ fn a_run_request_naming_an_unusable_image_spawns_nothing() {
     };
     #[cfg(not(target_os = "linux"))]
     let non_utf8: Option<PathBuf> = None;
-    let cases: Vec<PathBuf> = [scratch.join("missing.png"), not_an_image]
-        .into_iter()
-        .chain(locked.clone())
-        .chain(non_utf8)
-        .collect();
+    // A PNG signature with no size behind it is no image.
+    let header_only = scratch.join("header.png");
+    std::fs::write(&header_only, b"\x89PNG\r\n\x1a\n").unwrap();
+    // A page past Codex's edge whose size reads but whose pixels are cut off:
+    // it cannot be cut into parts, so it is refused rather than sent resampled.
+    let truncated = scratch.join("truncated.png");
+    write_png(
+        &truncated,
+        1,
+        image_capacity("codex").unwrap().max_height + 1,
+    );
+    let bytes = std::fs::read(&truncated).unwrap();
+    std::fs::write(&truncated, &bytes[..bytes.len() / 2]).unwrap();
+    let cases: Vec<PathBuf> = [
+        scratch.join("missing.png"),
+        not_an_image,
+        header_only,
+        truncated,
+    ]
+    .into_iter()
+    .chain(locked.clone())
+    .chain(non_utf8)
+    .collect();
     for (index, bad) in cases.iter().enumerate() {
         let input = scratch.join(format!("input-{index}.json"));
         let good = scratch.join(format!("good-{index}.png"));
@@ -1168,4 +1186,55 @@ fn images_fitting_answers_the_longest_prefix_every_image_capable_harness_carries
     assert_eq!(images_fitting(&["codex"], &images).unwrap(), images.len());
     assert_eq!(images_fitting(&["goose"], &images).unwrap(), images.len());
     assert!(images_fitting(&["no-such-harness"], &images).is_err());
+    // An image it has to read to count is refused when it cannot be; one past
+    // the first that does not fit is never read.
+    let missing = scratch.join("missing.png");
+    let mut unreadable_inside = images.clone();
+    unreadable_inside.insert(2, missing.clone());
+    assert!(matches!(
+        images_fitting(&chain, &unreadable_inside),
+        Err(oneharness_core::errors::OneharnessError::ImageUnreadable { .. })
+    ));
+    let mut unreadable_after = images.clone();
+    unreadable_after.push(missing);
+    assert_eq!(
+        images_fitting(&chain, &unreadable_after).unwrap(),
+        cap / 2 + 1
+    );
+}
+
+/// `--print-command` writes no part: each part a path-taking harness would
+/// read is shown as a placeholder, in order, labelled in the prompt as a run
+/// would deliver it.
+#[test]
+fn a_dry_run_names_each_cut_part_by_a_placeholder() {
+    let profiles = ProfileScratch::new();
+    let scratch = ScratchDir::new("library-lean-dry-cut").unwrap();
+    let tall = scratch.join("tall.png");
+    write_png(&tall, 1, image_capacity("codex").unwrap().max_height + 1);
+    let req = RunRequest {
+        harness: vec!["codex".to_string()],
+        prompt: vec!["hi".to_string()],
+        bin: vec![bin_override("codex")],
+        env: vec![profiles.as_str().to_string()],
+        no_config: true,
+        print_command: true,
+        images: vec![tall],
+        ..RunRequest::default()
+    };
+    let outcome = run(&req, RunControls::default()).expect("a valid request");
+    let command = &outcome.report.results[0].command;
+    let images: Vec<&str> = command
+        .iter()
+        .filter(|a| a.starts_with("--image="))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        images,
+        [
+            "--image=<private-image-part-0>",
+            "--image=<private-image-part-1>"
+        ],
+        "{command:?}"
+    );
 }

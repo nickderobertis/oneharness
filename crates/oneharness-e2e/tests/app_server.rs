@@ -1338,6 +1338,136 @@ fn each_pooled_dispatch_s_commands_see_exactly_its_own_environment() {
     }
 }
 
+/// Two pooled dispatches started at once under one `OPENAI_API_KEY` that no
+/// earlier run prepared — the control suite's pooled-env phase on a fresh
+/// runner — both start, on one server, and the API-key home they share still
+/// forces API-key login and the private file credential store. Preparing the
+/// home wrote its `config.toml` in place and read it back unlocked, so the
+/// second dispatch could read the first's freshly created, still empty file
+/// and refuse it as invalid. Each round is a key of its own, a home no round
+/// prepared before, so every round races that first preparation again. Each
+/// login is held a moment, so two logins of one home would overlap unless the
+/// hold on the home lasts through them; and the first round's home starts
+/// with the partial temp file a run killed mid-write leaves, which must
+/// neither be published nor outlive the next preparation.
+// llmlint: ignore-block[e2e_not_mocked] This drives the real built `oneharness run --control` through the real pool and the real API-key home preparation and lock; only codex is the repository's subprocess double, whose turns can be held live until both dispatches share one server and whose `codex login` can be held to show two logins never overlap — real Codex can be held for neither within the deterministic gate. Real Codex's pooled API-key dispatches are held by scripts/e2e-control.sh's pooled-env phase.
+#[test]
+fn concurrent_pooled_dispatches_under_a_fresh_api_key_each_keep_a_valid_home() {
+    use sha2::{Digest, Sha256};
+    let pool = Pool::new("pool-api-key-home");
+    for round in 0..8 {
+        let key = format!("sk-fresh-{round}");
+        let home = pool
+            .path("state/oneharness/codex-api-keys")
+            .join(format!("{:x}", Sha256::digest(key.as_bytes())));
+        if round == 0 {
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join("config.toml.tmp"), "forced_login_me").unwrap();
+        }
+        let release = pool.file(&format!("release-{round}"));
+        let logins = pool.file(&format!("logins-{round}.jsonl"));
+        let envs = [
+            ("OPENAI_API_KEY", key.as_str()),
+            ("MOCK_CODEX_HOLD_UNTIL", release.as_str()),
+            ("MOCK_CODEX_LOGIN_LOG", logins.as_str()),
+            ("MOCK_CODEX_LOGIN_HOLD_MS", "300"),
+        ];
+        let mut first = pool.command(&format!("key-a-{round}"), &["--mode", "bypass"], &envs);
+        let mut second = pool.command(&format!("key-b-{round}"), &["--mode", "bypass"], &envs);
+        for cmd in [&mut first, &mut second] {
+            cmd.env_remove("CODEX_API_KEY");
+        }
+        let (first, second) = (pool.spawn(first), pool.spawn(second));
+        let mut dispatches = [("key-a", first), ("key-b", second)];
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let both_live = || {
+            pool.server_pids()
+                .into_iter()
+                .any(|pid| alive(pid) && pool.live_turns(pid) == 2)
+        };
+        while !both_live() {
+            for (session, child) in &mut dispatches {
+                still_started(&format!("{session}-{round}"), child);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "round {round}: both dispatches never started their turns"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::write(&release, b"").unwrap();
+        let [(_, first), (_, second)] = dispatches;
+        let (out_a, report_a) = Pool::finish_within(first, Duration::from_secs(60));
+        let (out_b, report_b) = Pool::finish_within(second, Duration::from_secs(60));
+        succeeded(&out_a, &report_a);
+        succeeded(&out_b, &report_b);
+        assert_eq!(
+            reported_server(&report_a),
+            reported_server(&report_b),
+            "round {round}: the two dispatches did not share one server"
+        );
+        // Each login ends before the next begins: started, ended, in turn.
+        let kinds: Vec<&str> = std::fs::read_to_string(&logins)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let line: Value = serde_json::from_str(line).unwrap();
+                if line.get("ended").is_some() {
+                    "ended"
+                } else {
+                    "started"
+                }
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["started", "ended", "started", "ended"],
+            "round {round}: two logins of one home overlapped"
+        );
+        let config: toml::Table = std::fs::read_to_string(home.join("config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            config["forced_login_method"].as_str(),
+            Some("api"),
+            "{config}"
+        );
+        assert_eq!(
+            config["cli_auth_credentials_store"].as_str(),
+            Some("file"),
+            "{config}"
+        );
+        // Only the overlay: no half-written or abandoned preparation beside it.
+        let mut entries: Vec<String> = std::fs::read_dir(&home)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        entries.sort();
+        assert!(
+            entries.is_empty(),
+            "round {round}: {entries:?} left in {}",
+            home.display()
+        );
+    }
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
+/// Fail naming `session`'s stderr if its dispatch has already ended — before
+/// its turn started, a refusal at launch.
+fn still_started(session: &str, child: &mut Child) {
+    use std::io::Read;
+    if child.try_wait().unwrap().is_none() {
+        return;
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    panic!("{session} ended before its turn started: {stderr}");
+}
+
 /// A command appending a line to `file` every 100 ms, forever.
 fn heartbeat(file: &str) -> String {
     format!("while :; do echo beat >> '{file}'; sleep 0.1; done")

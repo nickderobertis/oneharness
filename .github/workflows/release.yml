@@ -484,16 +484,28 @@ jobs:
   # Registry propagation is asynchronous, so the install is what is retried:
   # install the real release from PyPI, verify both synchronized versions, then
   # exercise the SDK's packaged CLI dependency through the public subprocess
-  # boundary — on the oldest supported interpreter.
+  # boundary — on the oldest supported interpreter. That interpreter is the SDK's
+  # declared `requires-python` floor, read from its own pyproject.toml rather
+  # than restated here. uv installs it (a portable python-build-standalone
+  # build), because actions/setup-python only offers what the runner image's
+  # manifest lists, and the image dropped 3.9.
   verify-python-sdk:
     needs: publish-python-sdk
     if: ${{ vars.PYPI_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.9"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the SDK's declared minimum Python
+        run: |
+          floor="$(sed -n 's/^requires-python = ">=\([0-9][0-9.]*\)"$/\1/p' python/oneharness-sdk/pyproject.toml)"
+          if [ -z "$floor" ]; then
+            echo "::error file=python/oneharness-sdk/pyproject.toml::no 'requires-python = \">=X.Y\"' line to read the SDK's minimum Python from" >&2
+            exit 1
+          fi
+          venv="$RUNNER_TEMP/python-sdk-floor"
+          uv venv --seed --python "$floor" --managed-python "$venv"
+          echo "$venv/bin" >> "$GITHUB_PATH"
       - name: Install the SDK from PyPI and exercise its exact CLI dependency
         run: scripts/verify-published.sh pypi-sdk "${GITHUB_REF_NAME#v}"
 

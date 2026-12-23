@@ -510,9 +510,9 @@ test("budget-results collects after check on every pull request and alone on eve
     ["no push workflow", (c) => { delete c["budget-history.yml"]; }, /budget-history\.yml, which collects on every push to main, is missing/],
     ["a push workflow on pull requests too", (c) => { push(c).on.pull_request = null; }, /must run on push to main alone/],
     ["a push job needing another", (c) => { push(c).jobs.check = { "runs-on": "ubuntu-latest", steps: [] }; push(c).jobs["budget-results"].needs = "check"; }, /must hold the budget-results job alone|must need no other job/],
-    ["one workflow group for every push", (c) => { push(c).concurrency.group = "budget-history-${{ github.ref }}"; }, /budget-history\.yml's workflow concurrency group is shared by two pushes/],
-    ["one job group for every push", (c) => { push(c).jobs["budget-results"].concurrency.group = "budget-results"; }, /budget-history\.yml's job concurrency group is shared by two pushes/],
-    ["a push run a later push cancels", (c) => { push(c).concurrency["cancel-in-progress"] = true; }, /budget-history\.yml's workflow concurrency must set cancel-in-progress: false/],
+    ["one workflow group for every push", (c) => { push(c).concurrency.group = "budget-history-${{ github.ref }}"; }, /budget-history\.yml.s workflow concurrency group is shared by two pushes/],
+    ["one job group for every push", (c) => { push(c).jobs["budget-results"].concurrency.group = "budget-results"; }, /budget-history\.yml.s job concurrency group is shared by two pushes/],
+    ["a push run a later push cancels", (c) => { push(c).concurrency["cancel-in-progress"] = true; }, /budget-history\.yml.s workflow concurrency must set cancel-in-progress: false/],
     ["a job waiting for it", (c) => { c["ci.yml"].jobs.package.needs = "budget-results"; }, /ci\.yml\/package waits for budget-results/],
   ]) {
     const failures = planted(change);

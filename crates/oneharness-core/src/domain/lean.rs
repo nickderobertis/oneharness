@@ -588,12 +588,14 @@ const CLAUDE_TABLE: [Translation; 11] = [
         // `Read` alike: 2048x300 arrives as 2000x293 and 300x2048 as 293x2000;
         // 2000x1800 passes and 2000x1860 is resampled; 478 images are delivered
         // and 479 refused by the client (`Prompt is too long`) before any request.
+        // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] These limits are Claude Code's own behaviour, which only a real Claude Code can state: measured against Claude Code 2.1.357 by spike-judge-image-delivery (its committed limit probes) and re-read by the live naming trial on this build, neither of which a deterministic gate can run. Every in-repo copy reads them from here (`image_capacity`, the cut and count tests), and the README's restatement is reconciled with them by `the_readme_states_each_label_limit_and_count_as_declared`.
         image_capacity: Some(ImageCapacity {
             max_width: 2000,
             max_height: 2000,
             max_area: 3_600_000,
             per_turn: ImageCount::Images(478),
         }),
+        // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
         source: "`claude --help` (2.1.316) `--input-format stream-json`; a captured API request \
                  carried the frame's block as `image/png` content",
     },
@@ -810,6 +812,7 @@ const CODEX_TABLE: [Translation; 11] = [
         // array at 16,384 items (HTTP 400 `array_above_max_length`), and `exec`
         // sends three per image plus one for the prompt: 5461 images answered,
         // 5462 refused.
+        // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] These limits are Codex's own behaviour, which only a real Codex can state: measured against Codex 0.174.0 by spike-judge-image-delivery (its committed limit probes) and re-read by the live naming trial on this build, neither of which a deterministic gate can run. Every in-repo copy reads them from here (`image_capacity`, the cut and count tests), and the README's restatement is reconciled with them by `the_readme_states_each_label_limit_and_count_as_declared`.
         image_capacity: Some(ImageCapacity {
             max_width: 6000,
             max_height: 6000,
@@ -820,6 +823,7 @@ const CODEX_TABLE: [Translation; 11] = [
                 fixed_items: 1,
             },
         }),
+        // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
         source: "`codex exec --help` (0.159.2) `-i, --image <FILE>...`; a captured request \
                  carried the file as `input_image`",
     },

@@ -85,6 +85,12 @@ env = {{ OPENAI_API_KEY = "openai-variant-key" }}
 bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["priv"]
+[harness.codex.variant.plugins]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["priv"]
+env = {{ OPENAI_API_KEY = "openai-variant-key" }}
+plugins = true
 [env]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
@@ -504,10 +510,11 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     let codex = world.script(
         "codex",
         &format!(
-            "env > '{}'\nls -A \"$CODEX_HOME\" > '{}'\ncat \"$CODEX_HOME/auth.json\" > '{}'",
+            "env > '{}'\nls -A \"$CODEX_HOME\" > '{}'\ncat \"$CODEX_HOME/auth.json\" > '{}'\ncp \"$CODEX_HOME/config.toml\" '{}'",
             world.path("codex-env").display(),
             world.path("home-entries").display(),
-            world.path("auth.json").display()
+            world.path("auth.json").display(),
+            world.path("codex-config.toml").display()
         ),
     );
     let ambient = [
@@ -542,6 +549,19 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     let auth: Value = serde_json::from_str(&world.lines("auth.json")[0]).unwrap();
     assert_eq!(auth["auth_mode"], "apikey");
     assert_eq!(auth["OPENAI_API_KEY"], "openai-variant-key");
+    // Codex's plugins are off unless the variant opts in: its catalog sync
+    // runs a detached `git` in the home that outlives the session.
+    let plugins = |world: &World| {
+        let config: toml::Table = std::fs::read_to_string(world.path("codex-config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        config
+            .get("features")
+            .and_then(|features| features.get("plugins"))
+            .cloned()
+    };
+    assert_eq!(plugins(&world), Some(toml::Value::Boolean(false)));
     for scrubbed in oneharness_core::io::billing::SCRUBBED_ENV {
         assert!(!env.contains_key(scrubbed), "{scrubbed}");
     }
@@ -549,6 +569,16 @@ fn exec_with_codex_logs_its_key_in_and_checks_it_before_the_command_starts() {
     let login = std::fs::read_to_string(&logins).unwrap();
     assert_eq!(login.lines().count(), 1, "{login}");
     assert!(login.contains("--with-api-key") && !login.contains("openai-variant-key"));
+    assert_eq!(world.live_areas(), 0);
+
+    // A variant that opts into plugins keeps Codex's own default.
+    let (url, served) = key_check(Some(200));
+    let mut envs = ambient.to_vec();
+    envs.push(("ONEHARNESS_CODEX_KEY_CHECK_URL", &url));
+    let output = world.exec_in_area(&["--harness", "codex:plugins"], &[&codex], &envs);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    served.unwrap().join().unwrap();
+    assert_eq!(plugins(&world), None);
     assert_eq!(world.live_areas(), 0);
     std::fs::remove_file(world.path("codex-env")).unwrap();
 

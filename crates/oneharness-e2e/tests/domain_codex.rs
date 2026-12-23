@@ -138,6 +138,12 @@ bin = '{mock}'
 billing = "api-key"
 cleared_domains = ["sealed"]
 env = {{ OPENAI_API_KEY = "{KEY}", MOCK_ARGV_FILE = '{later}' }}
+[harness.codex.variant.plugins]
+bin = '{mock}'
+billing = "api-key"
+cleared_domains = ["sealed"]
+env = {{ OPENAI_API_KEY = "{KEY}" }}
+plugins = true
 [env]
 LLVM_PROFILE_FILE = '{profile}'
 "#,
@@ -301,6 +307,9 @@ fn a_sealed_codex_turn_runs_only_on_a_logged_in_and_checked_api_key() {
     assert_eq!(overlay["forced_login_method"].as_str(), Some("api"));
     assert_eq!(overlay["cli_auth_credentials_store"].as_str(), Some("file"));
     assert_eq!(overlay["analytics"]["enabled"].as_bool(), Some(false));
+    // Codex's plugins are off in the sealed home unless the variant opts in:
+    // its catalog sync runs a detached `git` there that outlives the turn.
+    assert_eq!(overlay["features"]["plugins"].as_bool(), Some(false));
     // The key travelled on no process's argv: not the turn's, not the login's.
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert!(argv.lines().any(|arg| arg == "exec"), "{argv}");
@@ -310,6 +319,38 @@ fn a_sealed_codex_turn_runs_only_on_a_logged_in_and_checked_api_key() {
         assert!(!spawned.contains(KEY), "{spawned}");
     }
     assert!(!world.path("later-spawned").exists());
+    assert_eq!(world.live_areas(), 0);
+
+    // A variant that opts into plugins keeps Codex's own default in its
+    // sealed home.
+    let snapshot = world.path("plugins-home-snapshot.jsonl");
+    let output = world.run(
+        &passing,
+        &[("MOCK_HOME_SNAPSHOT", snapshot.to_str().unwrap())],
+        &["--format", "json", "--harness", "codex:plugins"],
+    );
+    let ran = result(&output);
+    assert_eq!(ran["status"], "ok", "{output:?}");
+    assert_eq!(ran["harness_id"], "codex:plugins");
+    let taken: Value = serde_json::from_str(
+        std::fs::read_to_string(&snapshot)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    let overlay: toml::Table = taken["entries"]["config.toml"]["file"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(overlay["forced_login_method"].as_str(), Some("api"));
+    assert_eq!(
+        overlay.get("features").and_then(|f| f.get("plugins")),
+        None,
+        "{overlay}"
+    );
     assert_eq!(world.live_areas(), 0);
 }
 

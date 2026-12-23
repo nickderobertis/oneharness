@@ -77,6 +77,8 @@ pool-maintenance-isolation:
 # budgets.yaml where one exists. Not part of `check`: the one project budget,
 # pool-maintenance's, builds the repository twice, so ci.yml's release pull
 # request leg runs `just budgets` after its full sweep (pool-maintenance/AGENTS.md).
+# Every check saves its report under budget-reports/, whatever the verdict, for
+# ci.yml's budget-results job; .github/tests/graph.test.mjs holds that wiring.
 budgets tier="all":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -86,8 +88,7 @@ budgets tier="all":
         *) printf "budgets: unknown tier '%s' — use 'all' (the default) or 'affected'\n" {{ quote(tier) }} >&2; exit 2 ;;
     esac
     if [ -f budgets.yaml ]; then
-        uv sync --project python --frozen --no-install-workspace --quiet
-        uv run --project python --frozen --no-sync onebudgetspec check budgets.yaml
+        uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check budgets.yaml --save-results budget-reports/root.json
     fi
 
 # The offline `budgets` targets of the projects the diff since the base reaches

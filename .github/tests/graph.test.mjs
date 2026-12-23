@@ -11,6 +11,13 @@ import {
   validateWorkflow,
 } from "../workflow-graph.mjs";
 import { history } from "./history.mjs";
+import {
+  budgetResults,
+  collectingFailures,
+  repository,
+  requiredChecks,
+  savingFailures,
+} from "./budget-wiring.mjs";
 const classes = [
   ["pull_request", "opened"],
   ["pull_request", "synchronize"],
@@ -89,14 +96,7 @@ test("resolve actual workflow graph for every event/diff/ownership/publish route
               const macContext = runs.find(r => r.workflow === "ci.yml").jobs.find(j => j.name === "check (macos-latest)");
               assert.equal(macContext.macos, classification.macosRequired, `classifier routing ${key}`);
               const names = runs.flatMap((r) => r.jobs.map((j) => j.name));
-              for (const name of [
-                "check (macos-latest)",
-                "check (ubuntu-latest)",
-                "check (windows-latest)",
-                "deny",
-                "llmlint",
-                "pr-title",
-              ])
+              for (const name of requiredChecks)
                 assert.equal(
                   names.filter((n) => n === name).length,
                   1,
@@ -436,5 +436,87 @@ test('GitHub documented include combinations and trigger/dependency status seman
  const jobs={parent:{if:'false', 'runs-on':'ubuntu-latest'},child:{needs:'parent','runs-on':'macos-latest'},carrier:{needs:'parent',if:'always()','runs-on':'ubuntu-latest'}};
  assert.deepEqual(resolveJobs('dependencies.yml',branch,{'dependencies.yml':{jobs}}).map(j=>j.job),['carrier']);
  for(const result of ['failure','cancelled']) assert.deepEqual(resolveJobs('dependencies.yml',{...branch,outcomes:{parent:{result}}},{'dependencies.yml':{jobs:{...jobs,parent:{'runs-on':'ubuntu-latest'}}}}).map(j=>j.job),['parent','carrier']);
+});
+// The budget results wiring (budget-wiring.mjs): every budgets file is listed,
+// every measuring command saves its report, and check uploads it whatever the
+// verdict, for budget-results to collect. Each planted drift must be named.
+test("every budget CI measures saves its report and its job uploads it, also after a failure", () => {
+  const actual = { ...repository(), workflows: all };
+  assert.deepEqual(savingFailures(actual), []);
+  const planted = (change) => {
+    const copy = structuredClone(actual);
+    change(copy);
+    return savingFailures(copy);
+  };
+  const ciCheck = (copy) => copy.workflows["ci.yml"].jobs.check.steps;
+  const upload = (copy) => ciCheck(copy).find((s) => s.with?.name === "budget-check-results-check");
+  for (const [what, change, expected] of [
+    ["an unlisted budgets file", (c) => { c.budgetFiles["tools/new/budgets.yaml"] = ["new-budget"]; }, /budgets file tools\/new\/budgets\.yaml is not in the budget results list/],
+    ["an unlisted budget", (c) => { c.budgetFiles[".github/budgets.yaml"].push("oneharness-new"); }, /budget oneharness-new \(\.github\/budgets\.yaml\) is not in the budget results list/],
+    ["a listed file that is gone", (c) => { delete c.budgetFiles["live/control/budgets.yaml"]; }, /names live\/control\/budgets\.yaml, which is not a budgets file here/],
+    ["a measuring target that stopped saving", (c) => { c.projects["github-workflows"].budgets.options.command = "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check .github/budgets.yaml"; }, /github-workflows:budgets no longer saves its report/],
+    ["a measuring target saving elsewhere", (c) => { c.projects["pool-maintenance"]["budgets-host"].options.command += " --save-results /tmp/pool.json"; }, /pool-maintenance:budgets-host no longer saves its report/],
+    ["a cached target whose outputs miss its report", (c) => { const t = c.projects["pool-maintenance"]["budgets-host"]; t.cache = true; t.outputs = []; }, /pool-maintenance:budgets-host is cached but its outputs do not name \{workspaceRoot\}\/budget-reports\/pool-maintenance\.json/],
+    ["a cached target by default whose outputs miss its report", (c) => { delete c.projects["github-workflows"].budgets.cache; delete c.projects["github-workflows"].budgets.outputs; }, /github-workflows:budgets is cached but its outputs do not name/],
+    ["an unlisted measuring target", (c) => { c.projects["network-telemetry"].budgets = { options: { command: "onebudgetspec check tools/x/budgets.yaml --save-results budget-reports/x.json" } }; }, /network-telemetry:budgets runs onebudgetspec check tools\/x\/budgets\.yaml/],
+    ["a justfile check that saves nothing", (c) => { c.justfile = c.justfile.replace(/ --save-results budget-reports\/root\.json/u, ""); }, /the justfile runs uv tool run .*onebudgetspec check budgets\.yaml, which saves no report/],
+    ["a missing upload", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => s !== upload(c)); }, /ci\.yml\/check uploads no budget-check-results-check artifact/],
+    ["an upload skipped after a failure", (c) => { upload(c).if = "matrix.os == 'ubuntu-latest'"; }, /upload is skipped after a failure; its if needs always\(\)/],
+    ["an upload not holding the report", (c) => { upload(c).with.path = "other-reports/"; }, /upload does not hold budget-reports\/github-workflows\.json/],
+    ["an upload before the measurement", (c) => { const steps = ciCheck(c); const u = upload(c); steps.splice(steps.indexOf(u), 1); steps.unshift(u); }, /uploads budget-check-results-check before the step measuring/],
+    ["a measuring step that is gone", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => s.run !== "just budgets"); }, /ci\.yml\/check has no step running just budgets, which measures pool-maintenance\/budgets\.yaml/],
+    ["a recipe that no longer runs the target", (c) => { c.justfile = c.justfile.replaceAll("-t budgets,budgets-host", "-t budgets"); }, /just budgets does not run the budgets-host target/],
+    ["an unlisted measuring step", (c) => { c.workflows["package-pr.yml"].jobs[Object.keys(c.workflows["package-pr.yml"].jobs)[0]].steps.push({ run: "just budgets" }); }, /package-pr\.yml\/\S+ runs just budgets, which the budget results list does not name/],
+  ]) {
+    const failures = planted(change);
+    assert.ok(failures.some((f) => expected.test(f)), `${what}: ${JSON.stringify(failures)}`);
+  }
+  const reasons = Object.values(budgetResults).filter((e) => e.unmeasured);
+  assert.deepEqual(reasons.flatMap((e) => e.budgets).sort(), [
+    "codex-launch-network-bytes",
+    "codex-live-suite-network-bytes",
+    "codex-run-overlay-added-seconds",
+    "codex-shared-server-rss-growth",
+    "codex-usage-probe-network-bytes",
+  ]);
+  const blank = structuredClone(actual);
+  const list = structuredClone(budgetResults);
+  list["live/control/budgets.yaml"].unmeasured = " ";
+  assert.ok(savingFailures({ ...blank, list }).some((f) => /live\/control\/budgets\.yaml is listed as not measured without a reason/.test(f)));
+});
+
+test("budget-results collects after check on every pull request and alone on every push to main, gating nothing", () => {
+  assert.deepEqual(collectingFailures({ workflows: all }), []);
+  const planted = (change) => {
+    const copy = structuredClone(all);
+    change(copy);
+    return collectingFailures({ workflows: copy });
+  };
+  const pr = (c) => c["ci.yml"].jobs["budget-results"];
+  const push = (c) => c["budget-history.yml"];
+  const action = (job) => job.steps.find((s) => s.uses?.startsWith("nickderobertis/onebudgetspec-github-action@"));
+  for (const [what, change, expected] of [
+    ["no pull request job", (c) => { delete c["ci.yml"].jobs["budget-results"]; }, /ci\.yml has no budget-results job/],
+    ["not after check", (c) => { delete pr(c).needs; }, /ci\.yml\/budget-results does not run after ci\.yml\/check/],
+    ["skipped when check fails", (c) => { pr(c).if = "github.event_name == 'pull_request'"; }, /ci\.yml\/budget-results does not run when check ended failure/],
+    ["not on pull requests", (c) => { pr(c).if = "always() && github.event_name == 'push'"; }, /does not run when check ended success/],
+    ["a fourth permission", (c) => { pr(c).permissions.checks = "write"; }, /ci\.yml\/budget-results must hold exactly/],
+    ["a write where read suffices", (c) => { push(c).jobs["budget-results"].permissions.contents = "write"; }, /budget-history\.yml\/budget-results must hold exactly/],
+    ["a budget command", (c) => { pr(c).steps.push({ run: "just budgets" }); }, /must run no command of its own/],
+    ["not collect-only", (c) => { action(pr(c)).with["collect-only"] = false; }, /ci\.yml\/budget-results must be collect-only/],
+    ["an upload it does not read", (c) => { action(pr(c)).with["saved-results-artifacts"] = "budget-check-results-test"; }, /does not read the budget-check-results-check upload/],
+    ["another release", (c) => { action(pr(c)).uses = "nickderobertis/onebudgetspec-github-action@v0.4.1"; }, /runs nickderobertis\/onebudgetspec-github-action@v0\.4\.1/],
+    ["one group for every pull request", (c) => { pr(c).concurrency.group = "budget-results"; }, /shared by two pull requests/],
+    ["no push workflow", (c) => { delete c["budget-history.yml"]; }, /budget-history\.yml, which collects on every push to main, is missing/],
+    ["a push workflow on pull requests too", (c) => { push(c).on.pull_request = null; }, /must run on push to main alone/],
+    ["a push job needing another", (c) => { push(c).jobs.check = { "runs-on": "ubuntu-latest", steps: [] }; push(c).jobs["budget-results"].needs = "check"; }, /must hold the budget-results job alone|must need no other job/],
+    ["one workflow group for every push", (c) => { push(c).concurrency.group = "budget-history-${{ github.ref }}"; }, /budget-history\.yml.s workflow concurrency group is shared by two pushes/],
+    ["one job group for every push", (c) => { push(c).jobs["budget-results"].concurrency.group = "budget-results"; }, /budget-history\.yml.s job concurrency group is shared by two pushes/],
+    ["a push run a later push cancels", (c) => { push(c).concurrency["cancel-in-progress"] = true; }, /budget-history\.yml.s workflow concurrency must set cancel-in-progress: false/],
+    ["a job waiting for it", (c) => { c["ci.yml"].jobs.package.needs = "budget-results"; }, /ci\.yml\/package waits for budget-results/],
+  ]) {
+    const failures = planted(change);
+    assert.ok(failures.some((f) => expected.test(f)), `${what}: ${JSON.stringify(failures)}`);
+  }
 });
 // llmlint: ignore-end[shell_test_tiers_stay_split]

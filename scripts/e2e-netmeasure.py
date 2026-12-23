@@ -484,6 +484,11 @@ def tcp_retrans() -> int:
 def snapshot() -> Snapshot:
     before = time.time_ns()
     counters = read_counters()
+    # Read inside the bracket, so a capture's window bounds it too. No test
+    # lands a resend between these two reads: they are microseconds apart, so
+    # it would take a loop of whole launches to hit, and flake. That the figure
+    # read here is a launch's resends is proved by test_recorder.py's
+    # test_a_launch_whose_segments_are_resent_records_what_the_capture_shows.
     retrans = tcp_retrans()
     after = time.time_ns()
     summed = (

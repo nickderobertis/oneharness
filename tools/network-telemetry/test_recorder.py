@@ -31,6 +31,7 @@ from support import (
     NETSHIM,
     OBSERVER,
     SCRIPTS,
+    TRANSFER,
     WINDOWS,
     LaunchId,
     Record,
@@ -78,6 +79,14 @@ class Window(NamedTuple):
     after_ns: int
 
 
+class SentSpace(NamedTuple):
+    """The sequence space one connection has sent so far."""
+
+    first_seq: int
+    # One past the furthest sent, as an offset from `first_seq`.
+    end_offset: int
+
+
 class Resent(NamedTuple):
     """A namespace-sent frame whose sequence space was already sent."""
 
@@ -92,7 +101,7 @@ def resent(frames: list[Frame]) -> list[Resent]:
     connection had already sent, in capture order: what /proc/net/snmp's
     RetransSegs counts. A segment occupying no sequence space (a pure ACK, a
     keepalive or zero-window probe, a RST) is never one."""
-    sent: dict[tuple[str, str], tuple[int, int]] = {}  # connection -> (first seq, end offset)
+    sent: dict[tuple[str, str], SentSpace] = {}  # by (source, destination)
     mss: dict[frozenset[str], int] = {}
     out: list[Resent] = []
     for frame in sorted(frames, key=lambda f: f.stamp_ns):
@@ -105,14 +114,14 @@ def resent(frames: list[Frame]) -> list[Resent]:
         if frame.direction != "tx" or segment.seq_length == 0:
             continue
         key = (segment.source, segment.destination)
-        first, end = sent.setdefault(key, (segment.seq, 0))
-        # Offsets from the connection's first sequence number, modulo 2**32.
-        offset = (segment.seq - first) % 2**32
-        if offset < end:
+        space = sent.get(key, SentSpace(segment.seq, 0))
+        # Sequence numbers wrap modulo 2**32.
+        offset = (segment.seq - space.first_seq) % 2**32
+        if offset < space.end_offset:
             least = mss.get(frozenset(key), TCP_MIN_SND_MSS + TCP_OPTIONS_MAX) - TCP_OPTIONS_MAX
             least = max(least, TCP_MIN_SND_MSS)
             out.append(Resent(frame.stamp_ns, max(1, -(-segment.seq_length // least))))
-        sent[key] = (first, max(end, offset + segment.seq_length))
+        sent[key] = space._replace(end_offset=max(space.end_offset, offset + segment.seq_length))
     return out
 
 
@@ -406,6 +415,54 @@ class MeasuredLaunch(unittest.TestCase):
             Window(end["before_ns"], end["after_ns"]),
         )
         self.assertFalse(list((tmp / ".pending").glob("*")), "a pending marker outlived its line")
+
+    def test_a_launch_whose_segments_are_resent_records_what_the_capture_shows(self) -> None:
+        # The launch dials a host listener whose accept queue is full, so the
+        # host drops pasta's onward dial, the launch's SYN goes unanswered and
+        # its kernel resends it (first after 1 s) until it gives up.
+        need_recorder(self)
+        tmp = scratch(self)
+        import socket
+
+        listener = socket.create_server(("127.0.0.1", 0), backlog=0)
+        self.addCleanup(listener.close)
+        filler = socket.create_connection(listener.getsockname())
+        self.addCleanup(filler.close)
+        dialer = tmp / "dialer.py"
+        dialer.write_text(
+            "import socket, sys\n"
+            f"sys.path.insert(0, {str(TRANSFER.parent)!r})\n"
+            "from transfer import gateway\n"
+            "try:\n"
+            "    socket.create_connection((gateway(), int(sys.argv[1])), timeout=2.5)\n"
+            "except socket.timeout:\n"
+            "    sys.exit(0)\n"
+            "sys.exit('the full listener answered')\n"
+        )
+        capture, windows = tmp / "capture.json", tmp / "windows.json"
+        run = run_shim(
+            tmp,
+            [sys.executable, str(dialer), str(listener.getsockname()[1])],
+            ["exec", "probe"],
+            env={
+                "OH_E2E_NET_OBSERVER": json.dumps([sys.executable, str(OBSERVER), str(capture)]),
+                "OH_E2E_NET_WINDOWS": str(windows),
+            },
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        records = lines(tmp / "codex.jsonl")
+        (began,) = starts(records)
+        (line,) = measurements(records, began["launch_id"])
+        self.assertEqual(line["method"], "netns-pasta", line)
+        observed = read_capture(capture)
+        self.assertEqual((observed.drops, observed.truncated), (0, 0))
+        window = json.loads(windows.read_text())
+        start, end = Window(**window["start"]), Window(**window["end"])
+        recorded = line["namespace_tcp_retrans_segs"]
+        self.assertGreaterEqual(recorded, 1, "the unanswered SYN was never resent")
+        assert_retransmissions_bounded(self, observed.frames, recorded, start, end)
+        with self.assertRaisesRegex(AssertionError, "missed segments the capture shows resent"):
+            assert_retransmissions_bounded(self, observed.frames, 0, start, end)
 
     def test_the_launch_resolves_through_the_hosts_upstream_resolvers(self) -> None:
         # Inside the namespace the host's 127.0.0.53 stub is the namespace's

@@ -18,7 +18,7 @@ reads the socket's PACKET_STATISTICS and writes OUT:
 A frame is "tx" when the namespace sent it (PACKET_OUTGOING) and "rx" otherwise,
 the directions the TAP's tx_bytes/rx_bytes counters count. Each frame is written
 as {"stamp_ns", "direction", "length"[, "tcp"]}: `tcp` is there only for a TCP
-segment over IPv4 or IPv6 (no extension headers, not a fragment), as
+segment over IPv4, the only family the namespace has (`pasta -4`), as
 {"source", "destination", "seq", "payload", "syn", "fin"[, "mss"]} — the
 "address:port" endpoints as sent, its sequence number, its payload bytes, its
 SYN and FIN flags and the MSS option it carries — which is what lets a reader
@@ -36,6 +36,8 @@ ran until SIGTERM, so a drop it reports is a real one.
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import json
 import mmap
 import select
@@ -74,6 +76,12 @@ PACKET_HEADER = struct.Struct("=IIIIIIHH")
 LINK_ADDRESS = struct.Struct("=HHiHB")
 LINK_ADDRESS_AT = 48
 IPPROTO_TCP = 6
+IPV4_HEADER_MIN = 20
+# The more-fragments flag and the fragment offset.
+IP_FRAGMENT_MASK = 0x3FFF
+TCP_HEADER_MIN = 20
+MAX_U16 = 2**16 - 1
+MAX_U32 = 2**32 - 1
 TCP_FIN = 0x01
 TCP_SYN = 0x02
 TCP_OPTION_MSS = 2
@@ -135,6 +143,37 @@ def _count(raw: dict[str, object], key: str, path: Path) -> int:
     return value
 
 
+def _wire(raw: dict[str, object], key: str, path: Path, most: int) -> int:
+    value = _count(raw, key, path)
+    if value > most:
+        raise ValueError(
+            f"{path}: a segment's {key} is {value}, above the {most} its header field holds; rerun observer.py to rewrite it"
+        )
+    return value
+
+
+def _endpoint(raw: dict[str, object], key: str, path: Path) -> str:
+    value = raw.get(key)
+    if isinstance(value, str):
+        address, _, port = value.rpartition(":")
+        with contextlib.suppress(ValueError):
+            ipaddress.IPv4Address(address)
+            if port.isascii() and port.isdigit() and int(port) <= MAX_U16:
+                return value
+    raise ValueError(
+        f"{path}: a segment's {key} is {value!r}, not an IPv4 address:port; rerun observer.py to rewrite it"
+    )
+
+
+def _flag(raw: dict[str, object], key: str, path: Path) -> bool:
+    value = raw.get(key)
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"{path}: a segment's {key} is {value!r}, not a boolean; rerun observer.py to rewrite it"
+        )
+    return value
+
+
 def _segment(raw: object, path: Path) -> Optional[Segment]:
     if raw is None:
         return None
@@ -142,24 +181,14 @@ def _segment(raw: object, path: Path) -> Optional[Segment]:
         raise ValueError(
             f"{path}: a frame's tcp is {raw!r}, not an object; rerun observer.py to rewrite it"
         )
-    for key in ("source", "destination"):
-        if not isinstance(raw.get(key), str):
-            raise ValueError(
-                f"{path}: a segment's {key} is {raw.get(key)!r}, not a string; rerun observer.py to rewrite it"
-            )
-    for key in ("syn", "fin"):
-        if not isinstance(raw.get(key), bool):
-            raise ValueError(
-                f"{path}: a segment's {key} is {raw.get(key)!r}, not a boolean; rerun observer.py to rewrite it"
-            )
     return Segment(
-        raw["source"],
-        raw["destination"],
-        _count(raw, "seq", path),
-        _count(raw, "payload", path),
-        raw["syn"],
-        raw["fin"],
-        _count(raw, "mss", path) if "mss" in raw else None,
+        _endpoint(raw, "source", path),
+        _endpoint(raw, "destination", path),
+        _wire(raw, "seq", path, MAX_U32),
+        _wire(raw, "payload", path, MAX_U16),
+        _flag(raw, "syn", path),
+        _flag(raw, "fin", path),
+        _wire(raw, "mss", path, MAX_U16) if "mss" in raw else None,
     )
 
 
@@ -202,51 +231,32 @@ def read_capture(path: Path) -> Capture:
     )
 
 
-def _endpoint(address: bytes, port: int) -> str:
-    family = socket.AF_INET if len(address) == 4 else socket.AF_INET6
-    return f"{socket.inet_ntop(family, address)}:{port}"
-
-
 def parse_segment(packet: bytes) -> Optional[Segment]:
     """The TCP header of PACKET (starting at its IP header), or None when it is
-    not a TCP segment this reads: not IPv4/IPv6, an IPv6 extension header, a
-    fragment, or cut short."""
-    if not packet:
+    not a whole IPv4 TCP segment: another protocol, a fragment, or lengths that
+    contradict each other or run past what was captured."""
+    if len(packet) < IPV4_HEADER_MIN or packet[0] >> 4 != 4:
         return None
-    # The project's Python 3.9 floor has no `match`.
-    version = packet[0] >> 4
-    if version == 4 and len(packet) >= 20:
-        header = (packet[0] & 0x0F) * 4
-        total, fragment = struct.unpack_from("!H2xH", packet, 2)
-        if packet[9] != IPPROTO_TCP or fragment & 0x3FFF:
-            return None
-        source, destination = packet[12:16], packet[16:20]
-        # A GSO frame past 64 KiB carries no length of its own (BIG TCP).
-        ip_payload = (total or len(packet)) - header
-    elif version == 6 and len(packet) >= 40:
-        header = 40
-        if packet[6] != IPPROTO_TCP:
-            return None
-        (length,) = struct.unpack_from("!H", packet, 4)
-        ip_payload = length or len(packet) - header
-        source, destination = packet[8:24], packet[24:40]
-    else:
+    header = (packet[0] & 0x0F) * 4
+    total, fragment = struct.unpack_from("!H2xH", packet, 2)
+    if packet[9] != IPPROTO_TCP or fragment & IP_FRAGMENT_MASK:
         return None
-    tcp = packet[header:]
-    if len(tcp) < 20:
+    if header < IPV4_HEADER_MIN or not header + TCP_HEADER_MIN <= total <= len(packet):
         return None
+    # `total` ends the packet: a short frame is padded past it.
+    tcp = packet[header:total]
     sport, dport, seq, offset, flags = struct.unpack_from("!HHI4xBB", tcp)
     tcp_header = (offset >> 4) * 4
-    if tcp_header < 20 or len(tcp) < tcp_header:
+    if not TCP_HEADER_MIN <= tcp_header <= len(tcp):
         return None
     return Segment(
-        _endpoint(source, sport),
-        _endpoint(destination, dport),
+        f"{socket.inet_ntoa(packet[12:16])}:{sport}",
+        f"{socket.inet_ntoa(packet[16:20])}:{dport}",
         seq,
-        max(ip_payload - tcp_header, 0),
+        len(tcp) - tcp_header,
         bool(flags & TCP_SYN),
         bool(flags & TCP_FIN),
-        _mss(tcp[20:tcp_header]),
+        _mss(tcp[TCP_HEADER_MIN:tcp_header]),
     )
 
 

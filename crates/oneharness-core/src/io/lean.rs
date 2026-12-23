@@ -21,7 +21,8 @@ use crate::errors::OneharnessError;
 /// # Errors
 ///
 /// [`OneharnessError::ImageUnreadable`] for a file that is missing,
-/// unreadable, named by a path that is not UTF-8, or not a PNG, JPEG, GIF or
+/// unreadable, named by a path that is not UTF-8 or that contains a control
+/// character such as a line break, or not a PNG, JPEG, GIF or
 /// WebP image whose size can be read.
 pub fn read_images(paths: &[PathBuf]) -> Result<Vec<ImageInput>, OneharnessError> {
     let mut seen: Vec<PathBuf> = Vec::with_capacity(paths.len());
@@ -63,6 +64,15 @@ fn read_image(named: &Path, absolute: &Path) -> Result<ImageInput, OneharnessErr
     let not_utf8 = || unreadable(named, "the path is not valid UTF-8".to_string());
     let text = absolute.to_str().ok_or_else(not_utf8)?;
     let named_text = named.to_str().ok_or_else(not_utf8)?;
+    // The label quotes this text verbatim, and the labelled prompt gives each
+    // label one line: a line break (or any control character) would split it
+    // into lines that read as other attachments.
+    if named_text.chars().any(char::is_control) {
+        return Err(unreadable(
+            named,
+            "the path contains a line break or other control character".to_string(),
+        ));
+    }
     let bytes = std::fs::read(absolute).map_err(|e| unreadable(named, e.to_string()))?;
     ImageInput::from_bytes(named_text, text, &bytes).ok_or_else(|| {
         unreadable(

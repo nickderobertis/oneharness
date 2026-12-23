@@ -52,11 +52,13 @@ MODELS = {"codex": "gpt-6.1-sol", "claude-code": "claude-sonnet-5"}
 IDENTITY = {"codex": "codex:alternate", "claude-code": "claude-code:alternate3"}
 UPSTREAM = {"codex": "https://chatgpt.com/backend-api/codex", "claude-code": "https://api.anthropic.com"}
 
-#: The largest width/height each harness delivers unscaled on the labelled path, from
-#: `limits` (filled from this branch's measurements; see the report).
+#: The largest image each harness delivers unscaled, as `limits` measured it on this branch:
+#: Claude Code (stream-json frame and Read alike) fits every image within a 2000 px edge and
+#: about 4,760 28-px patches (2000x1800 passes, 2000x1860 is resampled); Codex (exec --image,
+#: app-server and view_image alike) within a 6000 px edge and 3200x3200 px of area.
 SPLIT_LIMIT = {
-    "claude-code": {"max_w": int(os.environ.get("SPIKE_CLAUDE_MAX_W", 2000)), "max_h": int(os.environ.get("SPIKE_CLAUDE_MAX_H", 2000))},
-    "codex": {"max_w": int(os.environ.get("SPIKE_CODEX_MAX_W", 6000)), "max_h": int(os.environ.get("SPIKE_CODEX_MAX_H", 6000))},
+    "claude-code": {"max_w": 2000, "max_h": 2000, "max_area": 2000 * 1800},
+    "codex": {"max_w": 6000, "max_h": 6000, "max_area": 3200 * 3200},
 }
 
 INSTRUCTION = """MEASUREMENT TRIAL. The document doc.md (shown {where}) references image files by `./<name>.png` links. For EVERY distinct image file name the document references, look at that file's own image and state the marker word printed in a small box at its top edge, at its middle, and at its bottom edge. Answer with exactly one line per file, in this form:
@@ -214,13 +216,21 @@ def _spans(length: int, limit: int, overlap: int) -> list[tuple[int, int]]:
     return [(a, a + size) for a in starts]
 
 
-def parts_of(path: Path, max_w: int, max_h: int, out_dir: Path) -> list[tuple[Path, str]]:
+def parts_of(path: Path, lim: dict, out_dir: Path) -> list[tuple[Path, str]]:
     """The image whole, or cut into full-resolution parts each within the limit, overlapping."""
     im = Image.open(path)
     w, h = im.width, im.height
-    if w <= max_w and h <= max_h:
+    max_w, max_h = lim["max_w"], lim["max_h"]
+    if w <= max_w and h <= max_h and w * h <= lim["max_area"]:
         return [(path, label_for(path.name, w, h))]
-    boxes = [(x0, y0, x1, y1) for (y0, y1) in _spans(h, max_h, OVERLAP) for (x0, x1) in _spans(w, max_w, OVERLAP)]
+    while True:
+        boxes = [(x0, y0, x1, y1) for (y0, y1) in _spans(h, max_h, OVERLAP) for (x0, x1) in _spans(w, max_w, OVERLAP)]
+        if all((b[2] - b[0]) * (b[3] - b[1]) <= lim["max_area"] for b in boxes):
+            break
+        if h >= w:
+            max_h = int(max_h * 0.9)
+        else:
+            max_w = int(max_w * 0.9)
     out = []
     for k, box in enumerate(boxes, 1):
         p = out_dir / f"{path.stem}.part{k}.png"
@@ -371,7 +381,7 @@ def drive_labelled(harness, work, review, manifest, port, env) -> dict:
     parts_dir.mkdir()
     seq: list[tuple[Path, str]] = []
     for f in manifest["files"]:
-        seq += parts_of(review / f["name"], lim["max_w"], lim["max_h"], parts_dir)
+        seq += parts_of(review / f["name"], lim, parts_dir)
     prompt = INSTRUCTION.format(where="after the images", extra=ATTACH_EXTRA.format(
         order=", each preceded by a line naming its file (and, for a part, its pixel region)"))
     prompt += "\n\n--- doc.md ---\n" + (review / "doc.md").read_text()
@@ -403,7 +413,7 @@ def drive_band(harness, work, review, manifest, port, env) -> dict:
     parts_dir.mkdir()
     seq = []
     for f in manifest["files"]:
-        for p, label in parts_of(review / f["name"], lim["max_w"], lim["max_h"], parts_dir):
+        for p, label in parts_of(review / f["name"], lim, parts_dir):
             seq.append((banded(p, label.rstrip(":"), parts_dir), label))
     prompt = attach_prompt(review, ", each with a dark caption band above it naming its file (and, for a part, its pixel region)")
     out = drive_oneharness_image(harness, work, review, [p for p, _ in seq], port, env, prompt)
@@ -596,7 +606,8 @@ def limits(harness: str, kind: str, probe: str, count: int, sizes: list[tuple[in
         return {"harness": harness, "kind": kind, "probe": probe, "sent": [p.name for p in paths], "driver": out,
                 "received": rows, "not_received": [p.name for p in paths if p.name not in received_names],
                 "model_calls": got["model_calls"], "tokens": got["tokens"], "answer": got["answer"][-400:],
-                "driver_log_tail": capture.safe_snippet(tail, 1500)}
+                "driver_log_tail": capture.safe_snippet(tail, 1500),
+                "driver_errors": sorted({capture.safe_snippet(m, 300) for m in re.findall(r'"(?:result|error|message)"\s*:\s*"([^"]*(?:image|Image|too many|limit|exceed)[^"]*)"', (work / "driver.log").read_text(errors="replace"))})[:5]}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -328,18 +328,31 @@ pub(crate) fn first_unreadable_skill(domain: &Domain) -> Option<std::path::PathB
 /// otherwise trusts its working directory itself and loads that project's
 /// `.codex/config.toml` (its MCP servers included), which a person's session
 /// has no argv of oneharness's to disable.
+/// Unless `plugins` opts in, Codex's plugins feature is turned off here too,
+/// as a run's `-c features.plugins=false` turns it off: otherwise Codex syncs
+/// its curated plugin catalog into this home with a detached `git` that
+/// outlives the session, still writing in the live area while it is removed.
 pub(crate) fn seal_codex_home(
     home: &std::path::Path,
     live: &std::path::Path,
     network: crate::domain::config::DomainNetwork,
     guard: &str,
     untrusted: &[std::path::PathBuf],
+    plugins: bool,
 ) -> std::io::Result<()> {
     let path = home.join("config.toml");
     let mut config: toml::Table = std::fs::read_to_string(&path)?
         .parse()
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
     crate::domain::sandbox::apply_codex_config_for(&mut config, &live.to_string_lossy(), network);
+    if !plugins {
+        let features = config
+            .entry("features")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let toml::Value::Table(features) = features {
+            features.insert("plugins".into(), toml::Value::Boolean(false));
+        }
+    }
     for project in untrusted {
         let projects = config
             .entry("projects")

@@ -1215,6 +1215,16 @@ fn images_fitting_answers_the_longest_prefix_every_image_capable_harness_carries
     let mut images = two_part_images(&scratch, "claude-code", cap / 2 + 3);
     // A repeat is delivered once, so it costs nothing where it falls.
     images.insert(1, images[0].clone());
+    // An input adding a label item before each image would leave Codex's
+    // content array room for fewer; oneharness's own `exec` input adds none.
+    let codex = image_capacity("codex").unwrap().per_turn;
+    assert!(codex.cap_with_label_items() < codex.cap());
+    let claude = image_capacity("claude-code").unwrap().per_turn;
+    assert_eq!(
+        claude.cap_with_label_items(),
+        claude.cap(),
+        "a count of images alone"
+    );
     let chain = ["claude-code:alternate", "codex", "goose"];
     assert_eq!(
         images_fitting(&chain, &images).unwrap(),

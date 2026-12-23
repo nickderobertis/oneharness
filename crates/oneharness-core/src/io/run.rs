@@ -1663,24 +1663,22 @@ fn run_inner(
         // Ahead of every caller-supplied arg, so a caller's own later override
         // of the same key still wins.
         let mut extra: Vec<String> = lean_delivery.args.clone();
-        // A cut part rides a file written only for a runnable unit; until then
-        // (and in a dry run) its path is a placeholder.
-        let attached: Vec<lean::AttachedImage> = if image_frame {
-            Vec::new()
+        // The image args follow the lean args, built with the files they name.
+        let image_args_at = extra.len();
+        let image_delivery = if image_frame {
+            ImageDelivery::Frame
         } else {
-            unit_parts
-                .iter()
-                .enumerate()
-                .map(|(index, part)| {
-                    let path = match part.origin() {
-                        lean::PartOrigin::File(path) => path.clone(),
-                        lean::PartOrigin::Cut => planned_image_part(index),
-                    };
-                    lean::AttachedImage::new(part, path)
-                })
-                .collect()
+            // A cut part rides a file written only once its unit is runnable.
+            ImageDelivery::Files(
+                unit_parts
+                    .iter()
+                    .map(|part| match part.origin() {
+                        lean::PartOrigin::File(path) => ImageFile::Original(path.clone()),
+                        lean::PartOrigin::Cut => ImageFile::Unwritten,
+                    })
+                    .collect(),
+            )
         };
-        extra.extend(lean::image_args(spec.id, &attached));
         let mut plan_model = unit_model.clone();
         if let Some(value) = args
             .reasoning
@@ -1874,12 +1872,9 @@ fn run_inner(
             },
             tools: lean_settings.tool_set.clone(),
             allowed_tools: unit_grant.claude().cloned(),
-            images: if image_frame {
-                unit_parts.clone()
-            } else {
-                Vec::new()
-            },
-            attached,
+            images: unit_parts.clone(),
+            image_delivery,
+            image_args_at,
             plugins: cfg.plugins_for(selected_id),
             apps: cfg.apps_for(selected_id),
             skip_git_repo_check: cfg.skip_git_repo_check_for(selected_id),
@@ -2184,7 +2179,7 @@ fn run_inner(
                 &mut temp_files,
                 false,
             )?;
-            write_image_parts(&mut harness_plan, &unit_parts, spec.id, &mut temp_files)?;
+            write_image_parts(&mut harness_plan, spec.id, &mut temp_files)?;
             if let Some(settings) = &isolation_settings {
                 let path =
                     temp_files.write_as(spec.id, job_index, &settings.to_string(), "json")?;
@@ -6346,38 +6341,59 @@ fn cut_images(
     Ok(parts)
 }
 
-/// What `--print-command` (and a unit not yet runnable) shows in place of the
-/// file the `index`-th image part is written to.
-fn planned_image_part(index: usize) -> String {
-    format!("<private-image-part-{index}>")
+/// How a unit's images reach its harness ([`HarnessPlan::image_delivery`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ImageDelivery {
+    /// Inside its stdin frame (claude-code), each part's bytes in the frame.
+    Frame,
+    /// As files on its argv, one per part in order.
+    Files(Vec<ImageFile>),
 }
 
-/// Write each cut part a path-taking unit reads to its own private file, and
-/// point the unit's argv at it in place of [`planned_image_part`].
+/// The file a path-taking unit's image part is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ImageFile {
+    /// The caller's own file, whole and unchanged.
+    Original(String),
+    /// A cut part's private file, written for a runnable unit.
+    Written(PathBuf),
+    /// A cut part not yet written: every unit that is not run, and every dry
+    /// run, which shows [`ImageFile::UNWRITTEN`] in its place.
+    Unwritten,
+}
+
+impl ImageFile {
+    /// What `--print-command` shows for the `index`-th part's unwritten file.
+    const UNWRITTEN: &'static str = "<private-image-part-";
+
+    fn path(&self, index: usize) -> String {
+        match self {
+            ImageFile::Original(path) => path.clone(),
+            ImageFile::Written(path) => path.display().to_string(),
+            ImageFile::Unwritten => format!("{}{index}>", ImageFile::UNWRITTEN),
+        }
+    }
+}
+
+/// Write each cut part a runnable path-taking unit reads to its own private
+/// file, removed when the run ends.
 fn write_image_parts(
     plan: &mut HarnessPlan,
-    parts: &[lean::ImagePart],
     id: &str,
     temp_files: &mut TempPromptFiles,
 ) -> Result<(), OneharnessError> {
-    if plan.attached.is_empty() {
+    let ImageDelivery::Files(files) = &mut plan.image_delivery else {
         return Ok(());
-    }
-    for (index, part) in parts.iter().enumerate() {
-        if *part.origin() != lean::PartOrigin::Cut {
-            continue;
+    };
+    for (index, (part, file)) in plan.images.iter().zip(files.iter_mut()).enumerate() {
+        if *file == ImageFile::Unwritten {
+            *file = ImageFile::Written(temp_files.write_bytes(
+                &format!("{id}-image"),
+                index,
+                part.bytes(),
+                "png",
+            )?);
         }
-        let path = temp_files
-            .write_bytes(&format!("{id}-image"), index, part.bytes(), "png")?
-            .display()
-            .to_string();
-        let planned = planned_image_part(index);
-        for arg in &mut plan.extra {
-            if arg.ends_with(&planned) {
-                *arg = arg.replace(&planned, &path);
-            }
-        }
-        plan.attached[index] = lean::AttachedImage::new(part, path);
     }
     Ok(())
 }
@@ -6793,12 +6809,14 @@ struct HarnessPlan {
     /// The run-level allowlist's Claude Code grant, carried to
     /// [`BuildCtx::allowed_tools`]; `None` for every other harness.
     allowed_tools: Option<grant::ClaudeGrant>,
-    /// The images a [`PromptDelivery::MessageFrame`] carries (claude-code),
-    /// labelled and cut; empty otherwise.
+    /// The unit's images, labelled and cut for its harness; empty for a run
+    /// without images or a harness that takes none.
     images: Vec<lean::ImagePart>,
-    /// The images a path-taking harness reads from the files `extra` names,
-    /// whose labels open its prompt; empty otherwise.
-    attached: Vec<lean::AttachedImage>,
+    /// How [`HarnessPlan::images`] reach the harness.
+    image_delivery: ImageDelivery,
+    /// Where in `extra` a path-taking harness's image args go: after the lean
+    /// args, ahead of every caller-supplied one.
+    image_args_at: usize,
 }
 
 /// The planned file a unit's system text rides ([`HarnessPlan::system_file`]),
@@ -6896,7 +6914,19 @@ impl HarnessPlan {
         // in its separate native file slot.
         // A harness whose input admits no text between its images reads every
         // label, numbered in attachment order, at the head of its prompt.
-        prompt = lean::labelled_prompt(&self.attached, &prompt);
+        let mut extra = self.extra.clone();
+        if let ImageDelivery::Files(files) = &self.image_delivery {
+            let attached: Vec<lean::AttachedImage> = self
+                .images
+                .iter()
+                .zip(files)
+                .enumerate()
+                .map(|(index, (part, file))| lean::AttachedImage::new(part, file.path(index)))
+                .collect();
+            prompt = lean::labelled_prompt(&attached, &prompt);
+            let at = self.image_args_at.min(extra.len());
+            extra.splice(at..at, lean::image_args(self.spec.id, &attached));
+        }
         let stdin = if self.delivery.is_message_frame() {
             Some(lean::claude_image_frame(&prompt, &self.images))
         } else if self.delivery.is_stdin_blob() {
@@ -6932,7 +6962,7 @@ impl HarnessPlan {
             tools: self.tools.as_deref(),
             allowed_tools: self.allowed_tools.as_ref(),
         };
-        let argv = harness::argv_with_caller_args(self.spec, &ctx, &self.extra);
+        let argv = harness::argv_with_caller_args(self.spec, &ctx, &extra);
         let prompt = if self.delivery.is_control_stream() && self.folds_system() {
             harness::prompt_with_system_text(self.system.as_deref(), &prompt)
         } else {
@@ -8262,7 +8292,8 @@ mod tests {
             tools: None,
             allowed_tools: None,
             images: Vec::new(),
-            attached: Vec::new(),
+            image_delivery: ImageDelivery::Files(Vec::new()),
+            image_args_at: 0,
         }
     }
 

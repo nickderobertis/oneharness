@@ -60,7 +60,7 @@ export const budgetResults = {
 
 export const artifactName = (job) => `budget-check-results-${job}`;
 
-const tracked = (pattern) =>
+const workingTreeFiles = (pattern) =>
   execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", pattern], {
     encoding: "utf8",
   })
@@ -94,7 +94,7 @@ function targetsOf(targets, source) {
 // The repository as the check reads it, each part replaceable by a test.
 export function repository() {
   const budgetFiles = Object.fromEntries(
-    tracked("*budgets.yaml")
+    workingTreeFiles("*budgets.yaml")
       .filter((file) => file.split("/").at(-1) === "budgets.yaml")
       .sort()
       .map((file) => {
@@ -105,7 +105,7 @@ export function repository() {
       }),
   );
   const projects = Object.fromEntries(
-    tracked("*project.json")
+    workingTreeFiles("*project.json")
       .filter((file) => file.split("/").at(-1) === "project.json")
       .map((file) => {
         const project = JSON.parse(readFileSync(file, "utf8"));

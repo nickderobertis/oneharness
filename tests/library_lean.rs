@@ -1114,6 +1114,16 @@ fn a_run_whose_parts_exceed_a_harness_s_count_falls_through_to_the_next() {
         Some(FailureKind::UnsupportedInput),
         "{claude:?}"
     );
+    assert_eq!(
+        claude.status,
+        oneharness_core::domain::report::Status::Skipped
+    );
+    assert!(claude.available, "refused for the request, not missing");
+    assert_eq!(
+        claude.failure_kind_source.as_deref(),
+        Some("request:images")
+    );
+    assert_eq!(claude.exit_code, None, "never started");
     let error = claude.error.as_deref().unwrap();
     let count = (cap / 2 + 1) * 2;
     assert!(
@@ -1319,4 +1329,72 @@ fn an_oversized_jpeg_gif_or_webp_arrives_as_lossless_png_parts_of_its_pixels() {
         assert_cut("claude-code", named, decoded, &parts);
     }
     assert!(received.next().is_none());
+}
+
+/// Through the CLI, a run whose images its one harness cannot carry exits 2
+/// before starting it, its diagnostic on stderr naming the count and the cap,
+/// and nothing on stdout.
+#[test]
+fn the_cli_refuses_more_images_than_its_harness_carries_with_exit_2() {
+    let scratch = ScratchDir::new("cli-lean-count").unwrap();
+    let cap = image_capacity("claude-code").unwrap().per_turn.cap();
+    let profiles = ProfileScratch::new();
+    let input = scratch.join("input.json");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oneharness"));
+    command
+        .current_dir(&scratch)
+        .env("ONEHARNESS_NO_CONFIG", "1")
+        .env("ONEHARNESS_BIN_CLAUDE_CODE", fixture::mock_bin())
+        .args(["run", "--harness", "claude-code", "--prompt", "hi"])
+        .arg("--env")
+        .arg(format!("MOCK_INPUT_FILE={}", input.display()))
+        .arg("--env")
+        .arg(profiles.as_str());
+    for i in 0..=cap {
+        let name = format!("dot-{i}.png");
+        write_png(&scratch.join(&name), 1, 1);
+        command.args(["--image", &name]);
+    }
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty(), "no report on a usage error");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let named = format!(
+        "`claude-code` carries at most {cap} images in one turn, and this run's images make {} once cut",
+        cap + 1
+    );
+    assert!(stderr.contains(&named), "{stderr}");
+    assert!(!input.exists(), "no harness was started");
+}
+
+/// The stand-in's own copy of an image fails loudly rather than letting a test
+/// read a delivery that never happened.
+#[test]
+fn the_stand_in_fails_when_it_cannot_copy_an_image_it_was_handed() {
+    let profiles = ProfileScratch::new();
+    let scratch = ScratchDir::new("library-lean-copy-fails").unwrap();
+    let image = scratch.join("frame.png");
+    png(&image);
+    let missing = scratch.join("no-such-dir");
+    let req = RunRequest {
+        harness: vec!["codex".to_string()],
+        prompt: vec!["hi".to_string()],
+        bin: vec![bin_override("codex")],
+        env: vec![
+            format!("MOCK_IMAGE_COPY_DIR={}", missing.display()),
+            profiles.as_str().to_string(),
+        ],
+        no_config: true,
+        timeout: Some(60),
+        images: vec![image],
+        ..RunRequest::default()
+    };
+    let outcome = run(&req, RunControls::default()).expect("a valid request");
+    let result = &outcome.report.results[0];
+    assert_eq!(result.exit_code, Some(2), "{result:?}");
+    assert!(
+        result.stderr.contains("MOCK_IMAGE_COPY_DIR could not copy"),
+        "{}",
+        result.stderr
+    );
 }

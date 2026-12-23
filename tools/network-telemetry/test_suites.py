@@ -401,6 +401,34 @@ PROBE_HOLD = 3
 SETTLE = 3
 
 
+class Launch(NamedTuple):
+    """A launch's start line, as the shim writes it: the fields the
+    cancellation test reads, each checked for its type as it is read."""
+
+    launch_id: LaunchId
+    phase: str
+    kind: str
+    argv: tuple[str, ...]
+
+    @staticmethod
+    def parse(record: Record) -> Launch:
+        launch_id, phase, kind, argv = (
+            record.get("launch_id"),
+            record.get("phase"),
+            record.get("kind"),
+            record.get("argv"),
+        )
+        if not (
+            isinstance(launch_id, str)
+            and isinstance(phase, str)
+            and isinstance(kind, str)
+            and isinstance(argv, list)
+            and all(isinstance(arg, str) for arg in argv)
+        ):
+            raise AssertionError(f"malformed launch start line: {record}")
+        return Launch(LaunchId(launch_id), phase, kind, tuple(argv))
+
+
 @unittest.skipIf(
     WINDOWS, "the suites' doubles are bash scripts; Windows runs the recorder's fallback tests"
 )
@@ -435,13 +463,13 @@ class StoppedSuiteCancellation(unittest.TestCase):
         run_until_recorded("control", env, "codex")
         self.assertTrue(released.exists(), "the helper returned before the held probe ended")
         records = lines(telemetry)
-        launched = starts(records)
+        launched = [Launch.parse(start) for start in starts(records)]
         for launch in launched:
-            self.assertEqual(len(measurements(records, launch["launch_id"])), 1, launch)
+            self.assertEqual(len(measurements(records, launch.launch_id)), 1, launch)
         # The held probe was recorded, and the dispatch launched on after it.
-        probes = [s for s in launched if s["phase"] == "unphased" and s["argv"] == ["--version"]]
+        probes = [s for s in launched if s.phase == "unphased" and s.argv == ("--version",)]
         self.assertTrue(probes, launched)
-        self.assertIn("shared-app-server", [s["kind"] for s in launched], launched)
+        self.assertIn("shared-app-server", [s.kind for s in launched], launched)
         # Nothing the stopped suite started is still to be recorded.
         time.sleep(SETTLE)
         self.assertEqual(

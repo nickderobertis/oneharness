@@ -17,7 +17,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || fail "could not resol
 cd "$root" || fail "could not enter the repository root $root"
 
 tmp="$(mktemp -d)" || fail "could not create a scratch directory"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || echo "check-python-sdk-floor: could not remove scratch $tmp; delete it by hand" >&2' EXIT
 mkdir -p "$tmp/bin" || fail "could not create $tmp/bin"
 
 # Write a fixture file, failing the suite (not just this line) if it cannot.
@@ -32,7 +32,8 @@ write() {
 cat >"$tmp/bin/uv" <<'STUB' || fail "could not write the stand-in uv"
 #!/usr/bin/env bash
 set -euo pipefail
-printf 'uv %s\n' "$*" >>"$CALL_LOG"
+die() { echo "stub uv: $1" >&2; exit 70; }
+printf 'uv %s\n' "$*" >>"$CALL_LOG" || die "could not record argv in $CALL_LOG"
 if [ -n "${STUB_UV_FAILS:-}" ]; then
   echo "error: No download found for request: cpython-$4" >&2
   exit 2
@@ -41,16 +42,19 @@ fi
 requested="$4"
 venv="${!#}"
 version="${STUB_PY_VERSION:-$requested.18}"
-mkdir -p "$venv/bin"
+mkdir -p "$venv/bin" || die "could not create $venv/bin"
 if [ -n "${STUB_PY_BROKEN:-}" ]; then
-  printf '#!/usr/bin/env bash\necho "error while loading shared libraries" >&2\nexit 127\n' >"$venv/bin/python"
+  printf '#!/usr/bin/env bash\necho "error while loading shared libraries" >&2\nexit 127\n' >"$venv/bin/python" ||
+    die "could not write $venv/bin/python"
 else
-  printf '#!/usr/bin/env bash\necho %s\n' "$version" >"$venv/bin/python"
+  printf '#!/usr/bin/env bash\necho %s\n' "$version" >"$venv/bin/python" ||
+    die "could not write $venv/bin/python"
 fi
-chmod +x "$venv/bin/python"
+chmod +x "$venv/bin/python" || die "could not make $venv/bin/python executable"
 if [ -z "${STUB_NO_PIP:-}" ]; then
-  printf '#!/usr/bin/env bash\necho "pip from %s"\n' "$venv" >"$venv/bin/pip"
-  chmod +x "$venv/bin/pip"
+  printf '#!/usr/bin/env bash\necho "pip from %s"\n' "$venv" >"$venv/bin/pip" ||
+    die "could not write $venv/bin/pip"
+  chmod +x "$venv/bin/pip" || die "could not make $venv/bin/pip executable"
 fi
 STUB
 chmod +x "$tmp/bin/uv" || fail "could not make the stand-in uv executable"
@@ -65,7 +69,6 @@ declared="$(awk -F'"' '/^requires-python/ { print $2 }' "$sdk_pyproject")" ||
 declared="${declared#>=}"
 [ -n "$declared" ] || fail "could not read requires-python from $sdk_pyproject independently"
 
-# Happy path: the real SDK pyproject, as the release job runs it.
 write "$CALL_LOG" ''
 gh_path="$tmp/github_path"
 write "$gh_path" ''
@@ -82,7 +85,6 @@ resolved_python="$(PATH="$(cat "$gh_path"):$PATH" command -v python)" || fail "a
 resolved_pip="$(PATH="$(cat "$gh_path"):$PATH" command -v pip)" || fail "a later step found no pip"
 [ "$resolved_pip" = "$venv/bin/pip" ] || fail "a later step's pip resolved to $resolved_pip"
 
-# Without GITHUB_PATH (a local run) the bin directory is still printed.
 out="$(PATH="$stub_path" env -u GITHUB_PATH bash scripts/python-sdk-floor.sh "$tmp/local" 2>"$tmp/err")" ||
   fail "a run without GITHUB_PATH failed: $(cat "$tmp/err")"
 [ "$out" = "$tmp/local/bin" ] || fail "a run without GITHUB_PATH printed '$out'"
@@ -94,7 +96,6 @@ PATH="$stub_path" env -u GITHUB_PATH bash scripts/python-sdk-floor.sh "$tmp/v310
   fail "a >=3.10 floor failed: $(cat "$tmp/err")"
 grep -q -- '--python 3.10 ' "$CALL_LOG" || fail "a >=3.10 floor asked uv for: $(cat "$CALL_LOG")"
 
-# Refusals: each exits non-zero with a message naming what is wrong and a fix.
 expect_refusal() {
   local name="$1" pattern="$2"
   shift 2
@@ -146,7 +147,6 @@ expect_refusal "broken interpreter" "did not run after uv created it" \
 expect_refusal "venv without pip" "pip is missing" \
   env STUB_NO_PIP=1 bash scripts/python-sdk-floor.sh "$tmp/v7"
 
-# GITHUB_PATH naming a directory cannot be appended to.
 mkdir -p "$tmp/not-a-file" || fail "could not create $tmp/not-a-file"
 expect_refusal "unwritable GITHUB_PATH" "could not append" \
   env GITHUB_PATH="$tmp/not-a-file" bash scripts/python-sdk-floor.sh "$tmp/v8"

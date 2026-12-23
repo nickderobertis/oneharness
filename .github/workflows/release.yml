@@ -484,12 +484,8 @@ jobs:
   # Registry propagation is asynchronous, so the install is what is retried:
   # install the real release from PyPI, verify both synchronized versions, then
   # exercise the SDK's packaged CLI dependency through the public subprocess
-  # boundary — on the oldest supported interpreter. That interpreter is the SDK's
-  # declared `requires-python` floor, read from its own pyproject.toml rather
-  # than restated here. uv installs it (a portable python-build-standalone
-  # build), because actions/setup-python only offers what the runner image's
-  # manifest lists, and the image dropped 3.9. scripts/python-sdk-floor.sh does
-  # that and is proven by scripts/check-python-sdk-floor.sh (release-tooling).
+  # boundary — on the oldest supported interpreter, the SDK's declared
+  # `requires-python` floor, which scripts/python-sdk-floor.sh installs.
   verify-python-sdk:
     needs: publish-python-sdk
     if: ${{ vars.PYPI_PUBLISH == 'true' }}

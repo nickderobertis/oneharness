@@ -87,6 +87,18 @@
         "{workspaceRoot}/target/coverage/oneharness-core.profdata"
       ],
       "parallelism": false
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check crates/oneharness-core/budgets.yaml --save-results budget-reports/oneharness-core.json",
+        "env": {
+          "RUSTFLAGS": "-D warnings"
+        }
+      },
+      "outputs": [
+        "{workspaceRoot}/budget-reports/oneharness-core.json"
+      ]
     }
   }
 }

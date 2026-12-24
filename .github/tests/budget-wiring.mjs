@@ -35,6 +35,14 @@ export const budgetResults = {
     job: "check",
     steps: ["just budgets-offline", "just budgets"],
   },
+  "crates/oneharness-core/budgets.yaml": {
+    budgets: ["oneharness-sealed-store-first-run-bytes", "oneharness-sealed-store-unchanged-run-bytes"],
+    target: "oneharness-core:budgets",
+    report: "budget-reports/oneharness-core.json",
+    workflow: "ci.yml",
+    job: "check",
+    steps: ["just budgets-offline", "just budgets"],
+  },
   "pool-maintenance/budgets.yaml": {
     budgets: ["oneharness-pool-maintenance-seconds"],
     target: "pool-maintenance:budgets-host",

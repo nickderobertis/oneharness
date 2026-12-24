@@ -5,7 +5,7 @@
 use oneharness_core::domain::config::FileConfig;
 use oneharness_core::io::confidentiality::{Domain, LiveArea};
 use oneharness_core::io::scratch::ScratchDir;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -236,7 +236,7 @@ fn files_and_directories_deleted_while_a_live_area_is_sealed_do_not_fail_the_run
         .into_iter()
         .chain([(reached_path.as_str(), b"scratch".as_slice())])
         .map(|(path, bytes)| {
-            let record = json!({
+            let record = serde_json::json!({
                 "type": "live-artifact",
                 "path": format!("work/{path}"),
                 "text": std::str::from_utf8(bytes).ok(),

@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.1](https://github.com/nickderobertis/oneharness/compare/v0.41.0...v0.41.1) - 2026-12-24
+
+### Fixed
+
+- *(runner)* treat an unanswered sealed billing handshake as an incomplete check and wait long enough for a loaded host ([#1811](https://github.com/nickderobertis/oneharness/pull/1811))
+
 ## [0.41.0](https://github.com/nickderobertis/oneharness/compare/v0.40.12...v0.41.0) - 2026-12-24
 
 ### Added

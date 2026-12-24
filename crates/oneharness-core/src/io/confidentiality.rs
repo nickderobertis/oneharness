@@ -53,6 +53,14 @@ fn owned_directory(path: &Path) -> Result<bool> {
         Err(_) => Err(DomainError::Io),
     }
 }
+/// What was read, or `None` where nothing stands at the path any more.
+fn unless_gone<T>(read: std::io::Result<T>) -> Result<Option<T>> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(DomainError::Io),
+    }
+}
 fn directory(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         // Ancestors may be platform aliases (for example macOS /var). Check
@@ -447,6 +455,9 @@ impl Domain {
         result
     }
     /// Archive native harness artifacts before the plaintext live area is removed.
+    /// A concurrent run may delete its scratch files meanwhile: an entry gone
+    /// before it is read has no plaintext left to protect and is skipped, while
+    /// any other failure to read one fails the archive.
     pub fn seal_live(&self, live: &LiveArea, reference: &SealedRef) -> Result<()> {
         self.live_at(live.path())?;
         if !reference.0.starts_with(&format!("{}:history/", self.name)) {
@@ -458,16 +469,24 @@ impl Domain {
             path: &Path,
             reference: &SealedRef,
         ) -> Result<()> {
-            for entry in fs::read_dir(path).map_err(|_| DomainError::Io)? {
-                let entry = entry.map_err(|_| DomainError::Io)?;
-                let kind = entry.file_type().map_err(|_| DomainError::Io)?;
+            let Some(entries) = unless_gone(fs::read_dir(path))? else {
+                return Ok(());
+            };
+            for entry in entries {
+                // llmlint: ignore[changed_behavior_has_e2e] No journey can delete an entry at this point on purpose: the filesystems the suite runs on return an entry's type with its name, so this step makes no system call that could find it gone. One that omits the type makes `file_type` look the entry up, which is what this skip is for. Every step that does open what was listed is proven by `files_and_directories_deleted_while_a_live_area_is_sealed_do_not_fail_the_run`, through the same `unless_gone`.
+                let listed = entry.and_then(|entry| Ok((entry.file_type()?, entry)));
+                let Some((kind, entry)) = unless_gone(listed)? else {
+                    continue;
+                };
                 if kind.is_symlink() {
                     continue;
                 }
                 if kind.is_dir() {
                     visit(store, base, &entry.path(), reference)?;
                 } else if kind.is_file() {
-                    let bytes = fs::read(entry.path()).map_err(|_| DomainError::Io)?;
+                    let Some(bytes) = unless_gone(fs::read(entry.path()))? else {
+                        continue;
+                    };
                     let record = serde_json::json!({"type":"live-artifact", "path": entry.path().strip_prefix(base).map_err(|_| DomainError::Invalid)?.to_string_lossy(), "text":String::from_utf8(bytes.clone()).ok(), "bytes":bytes});
                     let mut line = serde_json::to_vec(&record).map_err(|_| DomainError::Io)?;
                     line.push(b'\n');

@@ -175,6 +175,74 @@ fn sealed_claude_replays_initialize_accounts_without_leaking_the_prompt() {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] Only Claude Code's process is the mock harness, at its variant's `bin`: the deterministic gate cannot run the paid, authenticated CLI, nor make a real one leave its handshake unanswered; the built `oneharness`, its config, domain, key, history and every pipe are real.
+#[test]
+fn a_handshake_never_answered_is_an_incomplete_check_the_chain_passes() {
+    for stream in ["--no-stream", "--stream"] {
+        let scratch =
+            ScratchDir::under(&oneharness_e2e::short_temp_root(), "b-unanswered").unwrap();
+        let path = config(&scratch, "claude-code");
+        let withheld = scratch.join("withheld-input");
+        let answered = scratch.join("answered-input");
+        let variants = std::fs::read_to_string(&path).unwrap().replacen(
+            "[harness.claude-code.variant.later]",
+            &format!(
+                "env = {{ MOCK_BILLING_UNANSWERED = '1', MOCK_BILLING_INPUT = '{}' }}\n\
+                 [harness.claude-code.variant.later]",
+                withheld.display()
+            ),
+            1,
+        );
+        std::fs::write(&path, variants).unwrap();
+        // The run's own timeout is the shorter bound on the handshake here;
+        // the runner's tests hold the fixed 60 seconds on a controlled clock.
+        let output = sealed_cli(&path, "")
+            .args(["run", "--config"])
+            .arg(&path)
+            .args([stream, "--prompt", "synthetic-prompt-canary"])
+            .args(["--format", "json", "--timeout", "5"])
+            .env("ONEHARNESS_HISTORY_DIR", scratch.join("history"))
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_BILLING_ACCOUNT", VERIFIED_ACCOUNT)
+            .env("MOCK_BILLING_INPUT", &answered)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let label = format!("{stream}: {stdout}");
+        assert!(output.status.success(), "{label}");
+        // A streamed stdout ends with the frame holding the report.
+        let last: Value = if stream == "--stream" {
+            serde_json::from_str(stdout.lines().last().expect(&label)).expect(&label)
+        } else {
+            serde_json::from_str(&stdout).expect(&label)
+        };
+        let report = last.get("report").unwrap_or(&last);
+        let first = &report["results"][0];
+        assert_eq!(first["harness_id"], "claude-code:api-key", "{label}");
+        assert_eq!(first["status"], "spawn-error", "{label}");
+        assert_eq!(first["failure_kind"], Value::Null, "{label}");
+        assert_eq!(
+            first["error"],
+            "harness `claude-code` was not run: its credential check could not complete (its \
+             billing handshake was not answered in time); this is no billing refusal, and no \
+             prompt was sent",
+            "{label}"
+        );
+        assert_eq!(
+            report["fallback"]["fell_through"][0]["reason"], "spawn-error",
+            "{label}"
+        );
+        assert_eq!(report["fallback"]["ran"], "claude-code:later", "{label}");
+        assert_eq!(report["results"][1]["status"], "ok", "{label}");
+        let withheld = std::fs::read_to_string(withheld).unwrap();
+        assert!(withheld.contains("initialize"), "{withheld}");
+        assert!(!withheld.contains("synthetic-prompt-canary"), "{withheld}");
+        let answered = std::fs::read_to_string(answered).unwrap();
+        assert!(answered.contains("synthetic-prompt-canary"), "{answered}");
+    }
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
 #[test]
 fn subscription_domain_rejects_api_key_before_prompt_but_unsealed_is_unchanged() {
     let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), "b-submis").unwrap();

@@ -187,7 +187,9 @@ pub(crate) enum BillingEnd {
     NotProven,
     /// A Codex turn's stream stated its key was refused.
     KeyRefused,
-    /// A Claude Code turn never answered the handshake sent before the prompt.
+    /// A Claude Code turn ended, or was cancelled, without answering the
+    /// handshake sent before the prompt. One still running at the handshake's
+    /// deadline is [`IncompleteCheck::Handshake`] instead.
     HandshakeUnanswered,
     /// A Claude Code handshake or later event named a disallowed account or
     /// route.
@@ -261,7 +263,7 @@ pub(crate) fn started_billing_end(harness: &str, stdout: &str) -> BillingEnd {
 
 /// The step of a sealed credential check that could not complete: a key
 /// source outside the live area that is there but cannot be read, a login
-/// that never exited, or a provider that never answered. What the live area
+/// that never exited, or a provider or harness that never answered. What the live area
 /// holds is no such step: a planted link there refuses the run, and any file
 /// in it that cannot be read already ends a sealed run as a usage error. Such a
 /// check learned nothing about the credential, so its run is no `billing`
@@ -275,13 +277,17 @@ pub(crate) enum IncompleteCheck {
     Login,
     /// The prompt-less key check got no answer from its provider.
     KeyCheck,
+    /// A running Claude Code had not answered the billing handshake at its
+    /// deadline.
+    Handshake,
 }
 
 impl IncompleteCheck {
-    const ALL: [IncompleteCheck; 3] = [
+    const ALL: [IncompleteCheck; 4] = [
         IncompleteCheck::KeySource,
         IncompleteCheck::Login,
         IncompleteCheck::KeyCheck,
+        IncompleteCheck::Handshake,
     ];
 
     /// The `error` naming `harness` and the step, and no path or value.
@@ -291,6 +297,7 @@ impl IncompleteCheck {
             IncompleteCheck::KeySource => "the file its key is read from could not be read",
             IncompleteCheck::Login => "its login did not run to an exit",
             IncompleteCheck::KeyCheck => "the provider's key check got no answer",
+            IncompleteCheck::Handshake => "its billing handshake was not answered in time",
         };
         format!(
             "harness `{harness}` was not run: its credential check could not complete ({what}); \

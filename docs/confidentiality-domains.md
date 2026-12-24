@@ -880,7 +880,7 @@ input names:
 
 - a step into a declared domain other than the caller's own, so that no
   tool call simply walks past the read check above. It is denied when any
-  string of the call:
+  string of the call (a file-writing tool's file text aside, below):
   - **assigns the membership variable** `ONEHARNESS_DOMAIN` to that
     domain's name: as a command prefix (`ONEHARNESS_DOMAIN=b cmd`), through
     `env`, through `export` (or `declare -x`, a bare assignment, or a
@@ -905,6 +905,16 @@ input names:
   guarded path, as a `put --from` under the root or at the key does. Commands are split at shell operators (an operator
   inside quotes splits too, which only ever finds more), so a substitution
   `$(...)` or a chained command is read as its own command.
+
+  This step check is not applied to the text a file-writing tool writes, since
+  writing a line starts nothing: Claude Code's `Write` (`content`), `Edit` and
+  `MultiEdit` (`old_string`, `new_string`) and `NotebookEdit` (`new_source`),
+  and Codex's `apply_patch` (the patch). A script or document that says how to
+  enter a domain can so be written from outside it. That text is still denied
+  for a guarded path or a keyring lookup, the call's other fields (its file
+  path) are checked in full, and a shell command is too, even one that only
+  writes such a line into a file (a heredoc, `echo ... > file`): the guard
+  cannot tell what a shell runs.
 
 A payload that is not a hook payload carrying a tool's input object, a
 configuration it cannot load, or a declared root, key or `protect` path that is

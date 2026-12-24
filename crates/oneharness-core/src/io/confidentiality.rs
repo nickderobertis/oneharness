@@ -17,7 +17,7 @@ mod exec;
 mod export;
 mod files;
 pub(crate) use boundary::sealed_codex_guard;
-pub use boundary::{guarded, resolving, RunIsolation};
+pub use boundary::{denies_call, guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
 pub use export::{CheckOutcome, CheckVerdict, ExportOutcome, ExportRequest, ExportVerdict};
 pub use files::{CloseOutcome, PutError, PutSource, SharedFileName};

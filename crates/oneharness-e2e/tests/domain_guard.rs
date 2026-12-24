@@ -7,6 +7,7 @@
 //! deterministic gate; everything else is the built binary and real files.
 #![cfg(unix)]
 
+use oneharness_core::domain::boundary::SECURITY_SECRET_READS;
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -635,6 +636,221 @@ fn guard_denies_stepping_into_another_domain_and_allows_the_domains_own() {
     }
 }
 
+/// `text` as each of `format`'s file-writing tools writes it to `path`, in the
+/// hook payload that harness sends. Codex's patch names its path in a header.
+fn file_writes(format: &str, path: &str, text: &str) -> Vec<Value> {
+    if format == "codex" {
+        let patch =
+            format!("*** Begin Patch\n*** Add File: {path}\n+#!/bin/sh\n+{text}\n*** End Patch");
+        return vec![json!({"tool_name": "apply_patch", "tool_input": {"command": patch}})];
+    }
+    vec![
+        json!({"tool_name": "Write", "tool_input": {"file_path": path, "content": text}}),
+        json!({"tool_name": "Edit", "tool_input": {
+            "file_path": path, "old_string": "TODO", "new_string": text, "replace_all": false,
+        }}),
+        json!({"tool_name": "Edit", "tool_input": {
+            "file_path": path, "old_string": text, "new_string": "TODO",
+        }}),
+        json!({"tool_name": "MultiEdit", "tool_input": {"file_path": path, "edits": [
+            {"old_string": "one", "new_string": "two"},
+            {"old_string": "TODO", "new_string": text},
+        ]}}),
+        json!({"tool_name": "NotebookEdit", "tool_input": {
+            "notebook_path": path, "cell_id": "c1", "cell_type": "code", "new_source": text,
+        }}),
+    ]
+}
+
+/// A keyring lookup of beta's key.
+fn beta_key_lookup() -> String {
+    format!("security {} -s svc-beta -w", SECURITY_SECRET_READS[0])
+}
+
+/// Each call a file-writing tool or a shell makes about beta, and whether the
+/// guard denies it from outside beta: a file may say how to step into beta but
+/// not name what beta guards, and a shell command may do neither.
+fn write_and_shell_cases(world: &World, format: &str) -> Vec<(Value, bool)> {
+    let script = world.s("project/enter.sh");
+    let mut cases = Vec::new();
+    for (_, step) in stepping_into("beta") {
+        for call in file_writes(format, &script, &step) {
+            cases.push((call, false));
+        }
+        for command in [
+            step.clone(),
+            format!("cat > enter.sh <<'EOF'\n#!/bin/sh\n{step}\nEOF"),
+            format!("echo '{step}' > enter.sh"),
+        ] {
+            cases.push((shell_call(&command), true));
+        }
+    }
+    for text in [
+        format!("cat {}/history/session", world.s("beta")),
+        format!("cat {}", world.s("beta.key")),
+        format!("cat {}", world.s("beta-protected")),
+        beta_key_lookup(),
+    ] {
+        for call in file_writes(format, &script, &text) {
+            cases.push((call, true));
+        }
+        cases.push((shell_call(&text), true));
+    }
+    for path in ["beta/notes", "beta.key", "beta-protected/notes"] {
+        for call in file_writes(format, &world.s(path), "echo hello") {
+            cases.push((call, true));
+        }
+    }
+    cases
+}
+
+#[test]
+fn guard_lets_a_file_say_how_to_enter_a_domain_and_denies_the_shell_doing_it() {
+    let world = World::new("write");
+    // A plain directory and beta's own root, each also reached by a link.
+    for (target, link) in [("tools", "tools-link"), ("beta", "beta-link")] {
+        std::fs::create_dir_all(world.path(target)).unwrap();
+        std::os::unix::fs::symlink(world.path(target), world.path(link)).unwrap();
+    }
+    let step = "oneharness domain exec beta -- ls";
+    for format in ["claude-code", "codex"] {
+        let asked = |config: &str, own: Option<&str>, payload: &Value| {
+            denied(&world.guard(config, format, own, payload), &world)
+        };
+        for (payload, expected) in write_and_shell_cases(&world, format) {
+            for own in [None, Some("alpha")] {
+                assert_eq!(
+                    asked("oneharness.toml", own, &payload),
+                    expected,
+                    "{format} in {own:?}: {payload}"
+                );
+            }
+        }
+        // The same split where the domains' keys are keyring entries, and for
+        // text opening with a path that resolves elsewhere: still only file
+        // text, unless what it resolves to is guarded.
+        for (config, text, expected) in [
+            ("keyrings.toml", beta_key_lookup(), true),
+            ("keyrings.toml", step.to_string(), false),
+            (
+                "oneharness.toml",
+                format!("{}/{step}", world.s("tools-link")),
+                false,
+            ),
+            (
+                "oneharness.toml",
+                format!("cat {}/history", world.s("beta-link")),
+                true,
+            ),
+        ] {
+            for payload in file_writes(format, &world.s("project/enter.sh"), &text) {
+                assert_eq!(
+                    asked(config, Some("alpha"), &payload),
+                    expected,
+                    "{format}: {payload}"
+                );
+            }
+        }
+    }
+    // Only the file text of the harness's own file-writing tools is exempt:
+    // every other field, tool and shape of input is checked in full.
+    for (format, tool, input) in [
+        (
+            "claude-code",
+            "Write",
+            json!({"file_path": step, "content": "x"}),
+        ),
+        (
+            "claude-code",
+            "Write",
+            json!({"file_path": "x", "content": [step]}),
+        ),
+        (
+            "claude-code",
+            "Write",
+            json!({"file_path": "x", "note": step}),
+        ),
+        (
+            "claude-code",
+            "MultiEdit",
+            json!({"file_path": "x", "edits": step}),
+        ),
+        (
+            "claude-code",
+            "Bash",
+            json!({"command": "ls", "content": step}),
+        ),
+        ("claude-code", "apply_patch", json!({"command": step})),
+        ("claude-code", "mcp__files__Write", json!({"content": step})),
+        ("codex", "Write", json!({"content": step})),
+        (
+            "codex",
+            "apply_patch",
+            json!({"command": "x", "workdir": step}),
+        ),
+    ] {
+        let payload = json!({"tool_name": tool, "tool_input": input});
+        let answer = world.guard("oneharness.toml", format, None, &payload);
+        assert!(denied(&answer, &world), "{format}: {payload}");
+    }
+    let unnamed = json!({"tool_input": {"content": step}});
+    let answer = world.guard("oneharness.toml", "claude-code", None, &unnamed);
+    assert!(denied(&answer, &world), "{unnamed}");
+}
+
+/// Whether a `forbidden` rule of a Codex rules file matches `command`'s
+/// leading words, as Codex's exec policy reads a `prefix_rule`.
+fn rules_forbid(rules: &str, command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    rules
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("prefix_rule(pattern=")?
+                .strip_suffix(", decision=\"forbidden\")")
+        })
+        .any(|pattern| {
+            let pattern: Vec<Value> = serde_json::from_str(pattern).unwrap();
+            pattern.len() <= words.len()
+                && pattern.iter().zip(&words).all(|(token, word)| match token {
+                    Value::Array(any) => any.iter().any(|token| token == word),
+                    token => token == word,
+                })
+        })
+}
+
+/// A Codex run's generated guard `hook` answers every
+/// [`write_and_shell_cases`] call as `domain guard` does, and its generated
+/// `rules`, when it is handed any, forbid none the guard allows.
+fn assert_codex_run_answers_as_the_guard(world: &World, hook: &str, rules: Option<&str>) {
+    let mut forbidden = 0;
+    for (payload, expected) in write_and_shell_cases(world, "codex") {
+        let mut registered = Command::new("sh");
+        registered
+            .args(["-c", hook])
+            .env_remove("ONEHARNESS_DOMAIN")
+            .env("ONEHARNESS_CONFIG", world.path("user.toml"))
+            .env("HOME", world.path("home"))
+            .current_dir(world.path("home"));
+        let answered = piped(&mut registered, &payload.to_string());
+        assert!(answered.status.success(), "{answered:?}");
+        let answer = String::from_utf8(answered.stdout).unwrap();
+        let direct = world.guard("oneharness.toml", "codex", None, &payload);
+        assert_eq!(answer, direct, "{payload}");
+        assert_eq!(denied(&answer, world), expected, "{payload}");
+        let command = payload["tool_input"]["command"].as_str().unwrap();
+        if rules.is_some_and(|rules| rules_forbid(rules, command)) {
+            assert!(
+                expected,
+                "the rules forbid what the guard allows: {payload}"
+            );
+            forbidden += 1;
+        }
+    }
+    // The key, the `protect` path and the keyring lookup are plain leading
+    // words a rule can name; every other case is the guard's alone.
+    assert_eq!(forbidden, if rules.is_some() { 3 } else { 0 });
+}
+
 fn claude_denies(path: &str) -> Vec<String> {
     let rooted = format!("//{}", path.trim_start_matches('/'));
     ["Read", "Edit"]
@@ -875,6 +1091,7 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
         guard.contains("domain guard") && guard.ends_with("--format codex"),
         "{guard}"
     );
+    assert_codex_run_answers_as_the_guard(&world, &guard, None);
     assert!(
         argv.contains("features.hooks=true\n") && argv.contains("--dangerously-bypass-hook-trust")
     );
@@ -966,6 +1183,7 @@ fn a_codex_run_is_handed_the_guard_for_every_domain_but_its_own() {
     assert_eq!(commands.len(), 2, "{commands:?}");
     assert_eq!(commands[0], "users-own-hook");
     assert!(commands[1].contains("domain guard") && commands[1].ends_with("--format codex"));
+    assert_codex_run_answers_as_the_guard(&world, commands[1], Some(rules));
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert!(
         argv_guard(&argv).is_none(),

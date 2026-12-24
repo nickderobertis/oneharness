@@ -257,14 +257,25 @@ esac
 # The sibling phase holds a different distinction: whether the probe's ANSWER
 # still depends on the directory it was pointed at (#1279). Only a real Claude
 # Code can exercise that live, so its branches are pinned here against a stubbed
-# harness whose "session start" is a sleep the driver chooses.
+# harness whose "session start" costs what the driver chooses.
+#
+# Those costs are charged to a clock file the phase reads in place of the wall
+# clock: starting a process can take seconds on a loaded runner, which a real
+# clock would report as the probe paying for the hook.
+cat >"$tmp/charge" <<'CHARGE'
+#!/usr/bin/env bash
+set -euo pipefail
+now="$(cat "$FAKE_CLOCK")"
+printf '%s\n' "$((now + $1))" >"$FAKE_CLOCK"
+CHARGE
+chmod +x "$tmp/charge"
 
-# The stub harness. With no argument to sleep for it returns at once, which is
+# The stub harness. With no cost to charge it takes no time, which is
 # the platform-cannot-run-the-fixture case; with one it stands in for a project
 # whose session-start work costs that long.
 cat >"$tmp/claude" <<'HARNESS'
 #!/usr/bin/env bash
-[ -n "${FAKE_HOOK_SLEEP:-}" ] && sleep "$FAKE_HOOK_SLEEP"
+[ -n "${FAKE_HOOK_COST:-}" ] && "$FAKE_CHARGE" "$FAKE_HOOK_COST"
 if [ -n "${FAKE_HARNESS_ERROR:-}" ]; then
     printf '%s\n' "$FAKE_HARNESS_ERROR" >&2
     exit 2
@@ -275,7 +286,7 @@ chmod +x "$tmp/claude"
 
 # The stub `oneharness`, which answers both verbs this phase drives: `detect`
 # names the harness binary above, and `usage` returns a chosen report — after
-# sleeping, when the probe is being made to pay the hook's cost.
+# charging the clock, when the probe is being made to pay the hook's cost.
 cat >"$tmp/oneharness-cwd" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
@@ -289,7 +300,7 @@ detect)
 usage)
     case " $* " in
     *"/hooked "*)
-        [ -n "${FAKE_PROBE_SLEEP:-}" ] && sleep "$FAKE_PROBE_SLEEP"
+        [ -n "${FAKE_PROBE_COST:-}" ] && "$FAKE_CHARGE" "$FAKE_PROBE_COST"
         printf '%s\n' "${FAKE_HOOKED:-$FAKE_PLAIN}"
         ;;
     *) printf '%s\n' "$FAKE_PLAIN" ;;
@@ -303,18 +314,21 @@ chmod +x "$tmp/oneharness-cwd"
 # Drive oh_usage_cwd_enforce once, under a throwaway HOME so the workspace-trust
 # preparation it runs cannot touch the developer's own ~/.claude.json.
 drive_cwd() {
-  local harness_bin="$1" hook_sleep="$2" probe_sleep="$3" hooked="$4" plain="$5"
+  local harness_bin="$1" hook_cost="$2" probe_cost="$3" hooked="$4" plain="$5"
   local id="${6:-claude-code}"
   local home
   home="$(mktemp -d)"
+  echo 0 >"$tmp/clock"
   set +e
   out="$(
-    FAKE_HARNESS_BIN="$harness_bin" FAKE_HOOK_SLEEP="$hook_sleep" \
+    FAKE_CLOCK="$tmp/clock" FAKE_CHARGE="$tmp/charge" \
+      FAKE_HARNESS_BIN="$harness_bin" FAKE_HOOK_COST="$hook_cost" \
       FAKE_HARNESS_ERROR="${FAKE_HARNESS_ERROR:-}" \
-      FAKE_PROBE_SLEEP="$probe_sleep" FAKE_HOOKED="$hooked" FAKE_PLAIN="$plain" \
+      FAKE_PROBE_COST="$probe_cost" FAKE_HOOKED="$hooked" FAKE_PLAIN="$plain" \
       HOME="$home" ONEHARNESS_BIN="$tmp/oneharness-cwd" \
       bash -c "set -euo pipefail; source '$root/scripts/e2e-lib.sh'
                      OH_USAGE_HOOK_MARGIN=1
+                     _oh_usage_now() { cat \"\$FAKE_CLOCK\"; }
                      oh_usage_cwd_enforce $id" 2>&1
   )"
   rc=$?
@@ -325,6 +339,12 @@ drive_cwd() {
 reading() {
   printf '{"identities":[{"harness":"claude-code","plan":"%s","auth_mode":"subscription","selector":{"kind":"env_path","env":"CLAUDE_CONFIG_DIR","path":"/h/.claude"},"availability":{"state":"available","windows":[{"id":"five_hour"}]}}]}' "$1"
 }
+
+# The clock the live phase really runs on, which every case below replaces: it
+# must advance, or no probe there could ever be found waiting.
+elapsed="$(bash -c "set -euo pipefail; source '$root/scripts/e2e-lib.sh'
+                    t0=\"\$(_oh_usage_now)\"; sleep 1; echo \$((\$(_oh_usage_now) - t0))")"
+[ "$elapsed" -ge 1 ] || fail "the phase's own clock read ${elapsed}s across a 1s sleep, so it cannot time a probe"
 
 # 6. Absent harness: nothing to point at a directory, so the phase steps aside.
 drive_cwd "" "" "" "$(reading max)" "$(reading max)"
@@ -363,6 +383,15 @@ drive_cwd "$tmp/claude" 4 4 "$(reading max)" "$(reading max)"
 case "$out" in
   *"Next, in order:"*"setting-sources"*"FAIL:"*"depends on its working directory"*) ;;
   *) fail "the regression must fail with its next actions, got: $out" ;;
+esac
+
+# 8b. A probe paying part of the cost is short of that regression and still
+#     dearer than where nothing is registered, so it fails on its own terms.
+drive_cwd "$tmp/claude" 4 2 "$(reading max)" "$(reading max)"
+[ "$rc" -eq 1 ] || fail "a probe that paid part of the hook must fail, got exit $rc: $out"
+case "$out" in
+  *"short of the whole"*"FAIL:"*"must be about the same"*) ;;
+  *) fail "a partly paid hook must fail with its next actions, got: $out" ;;
 esac
 
 # 9. The fix in place: the probe answers without paying, and answers the same

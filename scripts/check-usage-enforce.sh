@@ -257,27 +257,33 @@ esac
 # The sibling phase holds a different distinction: whether the probe's ANSWER
 # still depends on the directory it was pointed at (#1279). Only a real Claude
 # Code can exercise that live, so its branches are pinned here against a stubbed
-# harness whose "session start" is a sleep the driver chooses.
+# harness that runs the fixture's real hook command, as Claude Code would.
 
-# The stub harness. With no argument to sleep for it returns at once, which is
-# the platform-cannot-run-the-fixture case; with one it stands in for a project
-# whose session-start work costs that long.
+# The stub harness. Like the real CLI, it runs the `SessionStart` hooks its
+# working directory registers unless `--setting-sources user` leaves them out.
+# FAKE_HOOKS_OFF is the platform-cannot-run-the-fixture case.
 cat >"$tmp/claude" <<'HARNESS'
 #!/usr/bin/env bash
-[ -n "${FAKE_HOOK_SLEEP:-}" ] && sleep "$FAKE_HOOK_SLEEP"
+set -euo pipefail
 if [ -n "${FAKE_HARNESS_ERROR:-}" ]; then
     printf '%s\n' "$FAKE_HARNESS_ERROR" >&2
     exit 2
 fi
-exit 0
+case " $* " in *" --setting-sources user "*) exit 0 ;; esac
+if [ -z "${FAKE_HOOKS_OFF:-}" ] && [ -f .claude/settings.json ]; then
+    hook="$(jq -er '.hooks.SessionStart[].hooks[].command' .claude/settings.json)"
+    bash -c "${hook//$'\r'/}"
+fi
 HARNESS
 chmod +x "$tmp/claude"
 
 # The stub `oneharness`, which answers both verbs this phase drives: `detect`
-# names the harness binary above, and `usage` returns a chosen report — after
-# sleeping, when the probe is being made to pay the hook's cost.
+# names the harness binary above, and `usage` opens it at `--cwd` with the
+# setting sources the case chose, then returns a chosen report — after sleeping,
+# when the case wants a slow probe.
 cat >"$tmp/oneharness-cwd" <<'STUB'
 #!/usr/bin/env bash
+set -euo pipefail
 case "$1" in
 detect)
     if [ -n "${FAKE_HARNESS_BIN:-}" ]; then
@@ -287,6 +293,11 @@ detect)
     fi
     ;;
 usage)
+    args=("$@")
+    for ((i = 0; i < $#; i++)); do
+        if [ "${args[i]}" = --cwd ]; then cwd="${args[i + 1]}"; fi
+    done
+    (cd "$cwd" && "$FAKE_HARNESS_BIN" -p --setting-sources "$FAKE_PROBE_SOURCES")
     case " $* " in
     *"/hooked "*)
         [ -n "${FAKE_PROBE_SLEEP:-}" ] && sleep "$FAKE_PROBE_SLEEP"
@@ -301,20 +312,23 @@ STUB
 chmod +x "$tmp/oneharness-cwd"
 
 # Drive oh_usage_cwd_enforce once, under a throwaway HOME so the workspace-trust
-# preparation it runs cannot touch the developer's own ~/.claude.json.
+# preparation it runs cannot touch the developer's own ~/.claude.json. The hook
+# costs nothing unless a case says otherwise, since no duration is judged.
+#   $1 harness binary   $2 the probe's --setting-sources   $3 hooked report
+#   $4 plain report     $5 harness id      $6 seconds the hook sleeps
 drive_cwd() {
-  local harness_bin="$1" hook_sleep="$2" probe_sleep="$3" hooked="$4" plain="$5"
-  local id="${6:-claude-code}"
+  local harness_bin="$1" probe_sources="$2" hooked="$3" plain="$4"
+  local id="${5:-claude-code}" hook_secs="${6:-0}"
   local home
   home="$(mktemp -d)"
   set +e
   out="$(
-    FAKE_HARNESS_BIN="$harness_bin" FAKE_HOOK_SLEEP="$hook_sleep" \
-      FAKE_HARNESS_ERROR="${FAKE_HARNESS_ERROR:-}" \
-      FAKE_PROBE_SLEEP="$probe_sleep" FAKE_HOOKED="$hooked" FAKE_PLAIN="$plain" \
+    FAKE_HARNESS_BIN="$harness_bin" FAKE_PROBE_SOURCES="$probe_sources" \
+      FAKE_HARNESS_ERROR="${FAKE_HARNESS_ERROR:-}" FAKE_HOOKS_OFF="${FAKE_HOOKS_OFF:-}" \
+      FAKE_PROBE_SLEEP="${FAKE_PROBE_SLEEP:-}" FAKE_HOOKED="$hooked" FAKE_PLAIN="$plain" \
       HOME="$home" ONEHARNESS_BIN="$tmp/oneharness-cwd" \
       bash -c "set -euo pipefail; source '$root/scripts/e2e-lib.sh'
-                     OH_USAGE_HOOK_MARGIN=1
+                     OH_USAGE_HOOK_SECS=$hook_secs
                      oh_usage_cwd_enforce $id" 2>&1
   )"
   rc=$?
@@ -327,58 +341,68 @@ reading() {
 }
 
 # 6. Absent harness: nothing to point at a directory, so the phase steps aside.
-drive_cwd "" "" "" "$(reading max)" "$(reading max)"
+drive_cwd "" user "$(reading max)" "$(reading max)"
 [ "$rc" -eq 0 ] || fail "an absent harness must exit 0 for the cwd phase, got $rc: $out"
 case "$out" in
   *"SKIP:"*"not installed"*"nothing to probe"*) ;;
   *) fail "an absent harness must skip with a stated reason, got: $out" ;;
 esac
 
-# 7. A fixture that costs nothing: the platform could not run the hook command,
+# 7. A fixture whose hook never fired: the platform could not run the command,
 #    so there is no working-directory dependence to be free of and a PASS here
 #    would be a pass nobody established.
-drive_cwd "$tmp/claude" "" "" "$(reading max)" "$(reading max)"
+FAKE_HOOKS_OFF=1 drive_cwd "$tmp/claude" user "$(reading max)" "$(reading max)"
 [ "$rc" -eq 0 ] || fail "an unfired fixture must exit 0, got $rc: $out"
 case "$out" in
-  *"SKIP:"*"did not cost anything here"*) ;;
+  *"SKIP:"*"left no marker here"*) ;;
   *) fail "an unfired fixture must skip naming what did not happen, got: $out" ;;
 esac
 
 # 7b. A control that would not open a session at all establishes nothing about
 #     the fixture, so it skips carrying the CLI's own words rather than blaming
-#     the platform for a sleep it never got to.
+#     the platform for a hook it never got to.
 FAKE_HARNESS_ERROR="Error: this workspace has not been trusted" \
-  drive_cwd "$tmp/claude" "" "" "$(reading max)" "$(reading max)"
+  drive_cwd "$tmp/claude" user "$(reading max)" "$(reading max)"
 [ "$rc" -eq 0 ] || fail "a refused control must exit 0, got $rc: $out"
 case "$out" in
   *"SKIP:"*"would not open a zero-turn session"*"has not been trusted"*) ;;
   *) fail "a refused control must skip in the CLI's own words, got: $out" ;;
 esac
 
-# 8. The regression itself: the probe pays the directory's session-start cost.
+# 8. The regression itself: the probe runs the directory's session-start hook.
 #    This is the whole reason the phase exists, so it must be a hard failure that
-#    names the issue and says what to check.
-drive_cwd "$tmp/claude" 4 4 "$(reading max)" "$(reading max)"
-[ "$rc" -eq 1 ] || fail "a probe that waited out the hook must fail, got exit $rc: $out"
+#    names the issue and says what to check — even here, where the hook costs
+#    nothing and no duration could show it ran.
+drive_cwd "$tmp/claude" user,project "$(reading max)" "$(reading max)"
+[ "$rc" -eq 1 ] || fail "a probe that ran the hook must fail, got exit $rc: $out"
 case "$out" in
-  *"Next, in order:"*"setting-sources"*"FAIL:"*"depends on its working directory"*) ;;
+  *"Next, in order:"*"setting-sources"*"FAIL:"*"ran the session-start hook"*"depends on its working directory"*) ;;
   *) fail "the regression must fail with its next actions, got: $out" ;;
 esac
 
-# 9. The fix in place: the probe answers without paying, and answers the same
-#    thing it answers where nothing is registered.
-drive_cwd "$tmp/claude" 4 "" "$(reading max)" "$(reading max)"
+# 9. The fix in place: the probe answers without running the hook, and answers the
+#    same thing it answers where nothing is registered.
+drive_cwd "$tmp/claude" user "$(reading max)" "$(reading max)"
 [ "$rc" -eq 0 ] || fail "an independent probe must pass, got exit $rc: $out"
 case "$out" in
   *"PASS:"*"independent of its working directory"*) ;;
   *) fail "an independent probe must log its readings, got: $out" ;;
 esac
 
-# 10. Fast but different: dropping the directory's settings must change what the
-#     probe WAITS ON, never what it reports. A phase that only timed the probe
+# 9b. A loaded host: the probe takes longer than the hook and than the plain
+#     directory's run, but left no marker, so it still passes.
+FAKE_PROBE_SLEEP=3 drive_cwd "$tmp/claude" user "$(reading max)" "$(reading max)" claude-code 1
+[ "$rc" -eq 0 ] || fail "a slow probe that skipped the hook must pass, got exit $rc: $out"
+case "$out" in
+  *"PASS:"*"independent of its working directory"*) ;;
+  *) fail "a slow probe that skipped the hook must log its readings, got: $out" ;;
+esac
+
+# 10. Hook unrun but different: dropping the directory's settings must change what
+#     the probe RUNS, never what it reports. A phase that only read the marker
 #     would go green on a flag that silently changed the answer.
-drive_cwd "$tmp/claude" 4 "" "$(reading pro)" "$(reading max)"
-[ "$rc" -eq 1 ] || fail "a changed reading must fail even when fast, got exit $rc: $out"
+drive_cwd "$tmp/claude" user "$(reading pro)" "$(reading max)"
+[ "$rc" -eq 1 ] || fail "a changed reading must fail even with the hook unrun, got exit $rc: $out"
 case "$out" in
   *"FAIL:"*"different identity from the hooked directory"*) ;;
   *) fail "a changed reading must say what differed, got: $out" ;;
@@ -389,7 +413,7 @@ esac
 credited() {
   printf '{"identities":[{"harness":"claude-code","plan":"max","auth_mode":"subscription","selector":{"kind":"env_path","env":"CLAUDE_CONFIG_DIR","path":"/h/.claude"},"availability":{"state":"available","windows":[{"id":"five_hour"}]},"reset_credits":%s}]}' "$1"
 }
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   "$(credited '{"state":"reported","available_count":1}')" \
   "$(credited '{"state":"unknown","reason":{"kind":"no_reader"}}')"
 [ "$rc" -eq 1 ] || fail "readings differing only in reset credits must fail, got exit $rc: $out"
@@ -398,10 +422,10 @@ case "$out" in
   *) fail "readings differing only in reset credits must say what differed, got: $out" ;;
 esac
 
-# 11. A probe that learned nothing has no duration to compare, so `unknown` is a
-#     failure rather than a fast pass — the phase would otherwise read a probe
-#     that asked and got no reply as one that answered without waiting.
-drive_cwd "$tmp/claude" 4 "" \
+# 11. A probe that learned nothing has no answer to compare, so `unknown` is a
+#     failure rather than a pass — the phase would otherwise read a probe
+#     that asked and got no reply as one that answered without the hook.
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","availability":{"state":"unknown","reason":{"kind":"probe_failed"}}}]}' \
   "$(reading max)"
 [ "$rc" -eq 1 ] || fail "an unanswered probe must fail, got exit $rc: $out"
@@ -411,9 +435,9 @@ case "$out" in
 esac
 
 # 12. The report is external input: a state the phase has never heard of, and a
-#     report carrying no state at all, must be refused rather than measured as a
-#     good answer that happened to arrive quickly.
-drive_cwd "$tmp/claude" 4 "" \
+#     report carrying no state at all, must be refused rather than taken as a
+#     good answer.
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","availability":{"state":"throttled"}}]}' \
   "$(reading max)"
 [ "$rc" -eq 1 ] || fail "an unrecognized state must fail, got exit $rc: $out"
@@ -422,7 +446,7 @@ case "$out" in
   *) fail "an unrecognized state must name it, got: $out" ;;
 esac
 
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","availability":{}}]}' \
   "$(reading max)"
 [ "$rc" -eq 1 ] || fail "a stateless report must fail, got exit $rc: $out"
@@ -434,7 +458,7 @@ esac
 # 13. A report the probe accepted as an ANSWER can still be one the comparison
 #     cannot judge. Two equally malformed reports produce two equal keys, so a
 #     comparison that skipped validation would read that as proof.
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","selector":{},"availability":{"state":"available","windows":[]}}]}' \
   '{"identities":[{"harness":"claude-code","selector":{},"availability":{"state":"available","windows":[]}}]}'
 [ "$rc" -eq 1 ] || fail "a report missing a required identity field must fail, got exit $rc: $out"
@@ -446,7 +470,7 @@ esac
 # 14. And a field the key does not cover is refused rather than ignored: an
 #     identity gaining one is a difference the comparison would otherwise call
 #     "the same attribution".
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","selector":{},"auth_mode":"subscription","tenant":"acme","availability":{"state":"available","windows":[]}}]}' \
   "$(reading max)"
 [ "$rc" -eq 1 ] || fail "an unknown identity field must fail, got exit $rc: $out"
@@ -458,7 +482,7 @@ esac
 # 15. An OPTIONAL property is optional, not untyped: present but null, it would
 #     otherwise join the key as the same empty value a second malformed report
 #     contributes, and the two would compare equal.
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","selector":{},"auth_mode":"subscription","plan":null,"availability":{"state":"available","windows":[]}}]}' \
   '{"identities":[{"harness":"claude-code","selector":{},"auth_mode":"subscription","plan":null,"availability":{"state":"available","windows":[]}}]}'
 [ "$rc" -eq 1 ] || fail "a present-but-null optional field must fail, got exit $rc: $out"
@@ -469,7 +493,7 @@ esac
 
 # 16. The windows are reduced into the key, so a window that carries no id is a
 #     window the comparison cannot tell from any other.
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","selector":{},"auth_mode":"subscription","availability":{"state":"available","windows":[{"usage":{}}]}}]}' \
   "$(reading max)"
 [ "$rc" -eq 1 ] || fail "a window without an id must fail, got exit $rc: $out"
@@ -480,7 +504,7 @@ esac
 
 # 16b. The reset credits join the key validated, so two equally malformed
 #      summaries cannot compare equal.
-drive_cwd "$tmp/claude" 4 "" \
+drive_cwd "$tmp/claude" user \
   '{"identities":[{"harness":"claude-code","selector":{},"auth_mode":"subscription","availability":{"state":"available","windows":[]},"reset_credits":{"state":"reported"}}]}' \
   '{"identities":[{"harness":"claude-code","selector":{},"auth_mode":"subscription","availability":{"state":"available","windows":[]},"reset_credits":{"state":"reported"}}]}'
 [ "$rc" -eq 1 ] || fail "malformed reset credits must fail the key, got exit $rc: $out"
@@ -491,9 +515,9 @@ esac
 
 # 17. The phase's fixture and its control are the harness's OWN mechanisms, so a
 #     harness it has no arms for is a loud usage error — never a run that reports
-#     a probe independent of a cost nothing registered. It refuses before any
+#     a probe independent of work nothing registered. It refuses before any
 #     scratch space exists, so the refusal leaks nothing either.
-drive_cwd "$tmp/claude" 4 "" "$(reading max)" "$(reading max)" codex
+drive_cwd "$tmp/claude" user "$(reading max)" "$(reading max)" codex
 [ "$rc" -eq 1 ] || fail "an unsupported harness must fail, got exit $rc: $out"
 case "$out" in
   *"FAIL:"*"no session-start fixture or zero-turn control for codex"*) ;;

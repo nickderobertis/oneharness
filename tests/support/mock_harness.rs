@@ -24,6 +24,9 @@
 //!                   the controlled turn instead of one reply, so a gated run
 //!                   can be interrupted; MOCK_SYSTEM_FILE_RECORD is honoured
 //!                   before the handshake.
+//!   MOCK_BILLING_UNANSWERED with MOCK_BILLING_ACCOUNT, read the handshake and
+//!                   never answer it, staying alive until stdin closes; a user
+//!                   frame sent anyway is appended to MOCK_BILLING_INPUT.
 //!   (`login --with-api-key`)  act like **`codex login`**: read the key from
 //!                   stdin, store `{"auth_mode":"apikey","OPENAI_API_KEY":key}`
 //!                   (MOCK_CODEX_LOGIN_AUTH, a JSON object, merged over it, a
@@ -3827,6 +3830,16 @@ pub fn run() -> ! {
         if let Some(Ok(line)) = lines.next() {
             if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
                 let _ = std::fs::write(log, format!("{line}\n"));
+            }
+            if std::env::var_os("MOCK_BILLING_UNANSWERED").is_some() {
+                for line in lines.map_while(Result::ok) {
+                    if let Ok(log) = std::env::var("MOCK_BILLING_INPUT") {
+                        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(log) {
+                            let _ = writeln!(file, "{line}");
+                        }
+                    }
+                }
+                std::process::exit(0);
             }
             let request: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
             let account: serde_json::Value = serde_json::from_str(&account).unwrap_or_default();

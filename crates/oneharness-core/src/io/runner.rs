@@ -24,6 +24,11 @@ use crate::io::process::{resolve_program, Finish, PipeEvent, Process};
 /// wakeups cost nothing next to a model call.
 pub(crate) const CANCEL_POLL_SLICE: Duration = Duration::from_millis(50);
 
+/// How long a sealed Claude Code run waits for its billing handshake to be
+/// answered, unless its own timeout is shorter. A loaded host can stall a
+/// healthy harness for tens of seconds before it answers.
+const CLAUDE_BILLING_HANDSHAKE_WINDOW: Duration = Duration::from_secs(60);
+
 /// A fully-specified subprocess to run.
 #[derive(Clone)]
 pub struct Job {
@@ -696,6 +701,23 @@ fn stream_job<F>(
     job: &Job,
     control: Option<&ControlledInput>,
     controls: SpawnControls<'_>,
+    on_line: F,
+) -> Capture
+where
+    F: FnMut(&str) -> StreamStep,
+{
+    let start = Instant::now();
+    stream_job_with_handshake_clock(job, control, controls, &|| start.elapsed(), on_line)
+}
+
+/// [`stream_job`], reading the time a billing handshake has waited from
+/// `handshake_waited`, so a test reaches [`CLAUDE_BILLING_HANDSHAKE_WINDOW`]
+/// without waiting it out.
+fn stream_job_with_handshake_clock<F>(
+    job: &Job,
+    control: Option<&ControlledInput>,
+    controls: SpawnControls<'_>,
+    handshake_waited: &dyn Fn() -> Duration,
     mut on_line: F,
 ) -> Capture
 where
@@ -867,14 +889,18 @@ where
     let deadline = (!job.timeout.is_zero()).then(|| start + job.timeout);
     let mut pending = Vec::new();
     let end = loop {
-        if billing_gate && !billing_passed.get() && start.elapsed() >= Duration::from_secs(10) {
-            break StreamEnd::TimedOut;
-        }
         if cancellation_requested(cancel) {
             break StreamEnd::Cancelled;
         }
         let now = Instant::now();
-        if deadline.is_some_and(|deadline| now >= deadline) {
+        let timed_out = deadline.is_some_and(|deadline| now >= deadline);
+        if billing_gate
+            && !billing_passed.get()
+            && (timed_out || handshake_waited() >= CLAUDE_BILLING_HANDSHAKE_WINDOW)
+        {
+            break StreamEnd::HandshakeUnanswered;
+        }
+        if timed_out {
             break StreamEnd::TimedOut;
         }
         let poll_until = deadline.map_or(now + CANCEL_POLL_SLICE, |deadline| {
@@ -926,10 +952,13 @@ where
         StreamEnd::Stopped => (Status::Ok, None, Finish::Terminate),
         StreamEnd::TimedOut => (Status::Timeout, None, Finish::Terminate),
         StreamEnd::Cancelled => (Status::Cancelled, None, Finish::Terminate),
-        StreamEnd::WaitFailed => (Status::SpawnError, None, Finish::Terminate),
+        StreamEnd::WaitFailed | StreamEnd::HandshakeUnanswered => {
+            (Status::SpawnError, None, Finish::Terminate)
+        }
     };
-    let billing_failed =
-        (billing_gate && (!billing_passed.get() || billing_failed)) || codex_key_rejected;
+    let handshake_unanswered = matches!(end, StreamEnd::HandshakeUnanswered);
+    let billing_failed = !handshake_unanswered
+        && ((billing_gate && (!billing_passed.get() || billing_failed)) || codex_key_rejected);
     let status = if billing_failed {
         Status::Nonzero
     } else {
@@ -939,6 +968,8 @@ where
 
     let error = if billing_failed {
         Some("billing".into())
+    } else if handshake_unanswered {
+        Some(crate::domain::billing::IncompleteCheck::Handshake.error("claude-code"))
     } else {
         match status {
             Status::Timeout => Some(timeout_error(job)),
@@ -994,6 +1025,9 @@ enum StreamEnd {
     Exited(std::process::ExitStatus),
     Stopped,
     TimedOut,
+    /// The billing handshake was still unanswered at its deadline: no account
+    /// was read, so nothing was refused, and no prompt was sent.
+    HandshakeUnanswered,
     Cancelled,
     WaitFailed,
 }
@@ -1783,19 +1817,79 @@ mod billing_tests {
         assert!(capture.stdout.contains("interrupt"));
     }
 
-    #[test]
-    fn missing_initialize_response_reaches_billing_deadline_without_prompt() {
+    /// Run `script` as a gated harness whose handshake clock reads
+    /// `handshake_waited`. The job's own timeout is only a safety net, far past
+    /// what any of these runs takes.
+    fn handshake_on_clock(script: String, handshake_waited: &dyn Fn() -> Duration) -> Capture {
         let job = Job {
-            argv: vec!["sh".into(), "-c".into(), "read -r init; sleep 30".into()],
+            argv: vec!["sh".into(), "-c".into(), script],
             cwd: None,
-            env: vec![(CLAUDE_BILLING_GATE.into(), "1".into())],
+            env: vec![ClaudeBillingGate::ApiKey.environment()],
             env_remove: vec![],
-            timeout: Duration::ZERO,
-            stdin: Some("withheld-secret".into()),
+            timeout: Duration::from_secs(30),
+            stdin: Some("withheld-secret\n".into()),
         };
-        let capture = run_job_streaming(&job, |_| StreamStep::Continue);
-        assert_eq!(capture.error.as_deref(), Some("billing"));
-        assert!(capture.duration_ms.unwrap() >= 10_000);
+        stream_job_with_handshake_clock(
+            &job,
+            None,
+            SpawnControls::new(&CancelToken::new()),
+            handshake_waited,
+            |_| StreamStep::Continue,
+        )
+    }
+
+    const JUST_INSIDE_THE_WINDOW: Duration = Duration::from_millis(59_999);
+
+    #[test]
+    fn a_handshake_answered_just_inside_sixty_seconds_is_judged_by_its_account() {
+        for (source, passes) in [("ANTHROPIC_API_KEY", true), ("none", false)] {
+            let response = serde_json::json!({"type":"control_response", "response":{
+                "request_id":"oneharness-billing", "subtype":"success",
+                "response":{"account":{"apiKeySource":source,"apiProvider":"firstParty"}}}});
+            // The answer comes several polls in, so the clock is read while
+            // the handshake is still pending.
+            let polls = std::cell::Cell::new(0u32);
+            let capture = handshake_on_clock(
+                format!(
+                    "read -r init; sleep 0.3; printf '%s\\n' '{response}'; read -r prompt; printf '%s\\n' \"$prompt\""
+                ),
+                &|| {
+                    polls.set(polls.get() + 1);
+                    JUST_INSIDE_THE_WINDOW
+                },
+            );
+            assert!(polls.get() > 1, "the clock was never read while pending");
+            assert_eq!(capture.stdout.contains("withheld-secret"), passes);
+            if passes {
+                assert_eq!(capture.status, Status::Ok, "{:?}", capture.error);
+                assert_eq!(capture.error, None);
+            } else {
+                assert_eq!(capture.status, Status::Nonzero);
+                assert_eq!(capture.error.as_deref(), Some("billing"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_handshake_unanswered_at_sixty_seconds_is_an_incomplete_check() {
+        let polls = std::cell::Cell::new(0u32);
+        let capture = handshake_on_clock(
+            "read -r init; read -r prompt; printf '%s\\n' \"$prompt\"".into(),
+            &|| {
+                polls.set(polls.get() + 1);
+                if polls.get() <= 3 {
+                    JUST_INSIDE_THE_WINDOW
+                } else {
+                    Duration::from_secs(60)
+                }
+            },
+        );
+        assert_eq!(polls.get(), 4, "the run did not end at sixty seconds");
+        assert_eq!(capture.status, Status::SpawnError);
+        assert_eq!(
+            capture.error,
+            Some(crate::domain::billing::IncompleteCheck::Handshake.error("claude-code"))
+        );
         assert!(!capture.stdout.contains("withheld-secret"));
     }
 

@@ -41,7 +41,10 @@ API-key billing is checked before a prompt leaves. Claude Code's stream-json
 `initialize` response must positively identify `ANTHROPIC_API_KEY`, `firstParty`
 and an absent or `none` token source. An incompatible init event or transcript
 `api-request-route` credential also fails billing. A billing failure never
-falls through. Sealed Claude subscription turns also initialize before sending a
+falls through. The response has a fixed 60 seconds to arrive (less only when
+the run's own `--timeout` is shorter), long enough for a loaded host; one still
+missing then is a check that could not complete (below), not a billing failure.
+Sealed Claude subscription turns also initialize before sending a
 prompt and refuse API-key credential evidence; ordinary unsealed turns keep
 their existing behavior.
 Only a harness whose credential oneharness can verify runs sealed: Claude
@@ -113,7 +116,8 @@ model server's URL, and one at `127.0.0.1:40123` is no refused key.
 **A check that could not complete is no refusal.** A credential check that
 learned nothing about the credential — a key file that is there but cannot
 be read, a login that never exited (it could not start, or
-hung), or a key check with no answer — does not end the turn `billing`. The candidate is not run and ends
+hung), a key check with no answer, or a Claude Code billing handshake
+unanswered at its 60-second deadline — does not end the turn `billing`. The candidate is sent no prompt and ends
 `spawn-error`, unclassified, its `error` naming the harness and the step and
 no path or value; a chain moves to its next entry, whose own check runs
 before it does. What the check did find refusing the run — a key or login
@@ -178,7 +182,7 @@ or accounts, report diagnostics, library/CLI errors, or export verdicts.
 one `error` it keeps is one oneharness writes itself for a credential check,
 kept only when it is one of those messages word for word: a `billing`
 ending's (the credential missing or not the declared kind before the start, a
-handshake never answered, a refused key) or a check that could not complete
+handshake the harness ended without answering, a refused key) or a check that could not complete
 (the step). Each names the harness and what was found, never a credential,
 a path or anything the harness said.
 Shared history uses existing line kinds: a domain-labelled `run-started`

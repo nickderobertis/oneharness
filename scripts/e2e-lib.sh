@@ -1661,10 +1661,6 @@ oh_usage_enforce() {
 OH_USAGE_HOOK_SECS=20
 OH_USAGE_HOOK_MARGIN=10
 
-# The clock that phase times its probes by, in whole seconds. A function so the
-# hermetic check can substitute one a loaded machine cannot advance.
-_oh_usage_now() { printf '%s\n' "$SECONDS"; }
-
 # The usage output contract, as much of it as this phase has to decide from.
 # Both lists are restatements of Rust, so both are held against the generated
 # `usage_report` schema by scripts/check-usage-enforce.sh — a state or a property
@@ -1833,9 +1829,9 @@ oh_usage_cwd_enforce() {
 
   local errf
   errf="$(mktemp)"
-  t0="$(_oh_usage_now)"
+  t0=$SECONDS
   _oh_usage_cwd_control "$id" "$harness_bin" "$hooked" "$errf" && rc=0 || rc=$?
-  t_control=$(($(_oh_usage_now) - t0))
+  t_control=$((SECONDS - t0))
   # A control that never opened a session establishes nothing about the
   # fixture, and reading it as "the platform cannot sleep" would blame the
   # wrong thing — so it is its own skip, carrying the CLI's own words.
@@ -1857,15 +1853,15 @@ oh_usage_cwd_enforce() {
     skip "$id's session-start hook did not cost anything here (${t_control}s for a ${OH_USAGE_HOOK_SECS}s sleep) — this platform cannot run the fixture's command, so there is nothing for the probe to be independent OF"
   fi
 
-  t0="$(_oh_usage_now)"
+  t0=$SECONDS
   _oh_usage_report "$bin" "$id" "$hooked"
   report_hooked="$OH_USAGE_REPORT"
-  t_probe=$(($(_oh_usage_now) - t0))
+  t_probe=$((SECONDS - t0))
 
-  t0="$(_oh_usage_now)"
+  t0=$SECONDS
   _oh_usage_report "$bin" "$id" "$plain"
   report_plain="$OH_USAGE_REPORT"
-  t_plain=$(($(_oh_usage_now) - t0))
+  t_plain=$((SECONDS - t0))
 
   # The readings are judged before their durations: a report this phase cannot
   # compare, or two that disagree, is a failure however fast it arrived, and

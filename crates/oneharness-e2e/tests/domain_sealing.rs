@@ -40,6 +40,7 @@ impl World {
         let scratch = ScratchDir::under(&oneharness_e2e::short_temp_root(), tag).unwrap();
         let root = scratch.join("private");
         let config = scratch.join("oneharness.toml");
+        // llmlint: ignore-block[e2e_not_mocked] The deterministic gate cannot run the paid, authenticated Claude Code, so the repository's mock harness stands in for that subprocess alone, through the variant's `bin`. The built `oneharness`, the live area, its files, their deletion and permissions, and the encrypted store are all real.
         let text = format!(
             "domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n\
              [domains.hidden]\nroot = {:?}\nkey = {{file = {:?}}}\nbilling = 'api-key'\n\
@@ -49,6 +50,7 @@ impl World {
             root.join("key"),
             binary("oneharness-mock-harness")
         );
+        // llmlint: ignore-end[e2e_not_mocked]
         std::fs::write(&config, &text).unwrap();
         let parsed: FileConfig = toml::from_str(&text).unwrap();
         let domain = Domain::from_config(&parsed).unwrap().unwrap();
@@ -68,6 +70,7 @@ impl World {
         path
     }
 
+    // llmlint: ignore-block[e2e_not_mocked] These variables script the mock harness `World::new` configures in place of the paid Claude Code, which the deterministic gate cannot run: what it answers is the harness's side of a successful turn, and the sealing under test is the built `oneharness`'s own.
     /// A sealed run whose turn succeeds, started inside the live area.
     fn run(&self) -> Command {
         let mut command = cli();
@@ -86,6 +89,7 @@ impl World {
             .current_dir(self.live.work_dir());
         command
     }
+    // llmlint: ignore-end[e2e_not_mocked]
 
     /// Every `live-artifact` the latest run sealed from the area's `work`
     /// directory, by its path there.

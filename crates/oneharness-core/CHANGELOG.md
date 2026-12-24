@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.1](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.44.0...oneharness-core-v0.44.1) - 2026-12-24
+
+### Fixed
+
+- *(runner)* treat an unanswered sealed billing handshake as an incomplete check and wait long enough for a loaded host ([#1811](https://github.com/nickderobertis/oneharness/pull/1811))
+
 ## [0.44.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.8...oneharness-core-v0.44.0) - 2026-12-24
 
 ### Added

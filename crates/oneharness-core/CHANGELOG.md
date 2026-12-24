@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.8...oneharness-core-v0.44.0) - 2026-12-24
+
+### Added
+
+- *(images)* [**breaking**] deliver every attached image labelled with the path it was named by, at full resolution ([#1808](https://github.com/nickderobertis/oneharness/pull/1808))
+
 ## [0.43.8](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.43.7...oneharness-core-v0.43.8) - 2026-12-23
 
 ### Fixed

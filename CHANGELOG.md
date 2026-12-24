@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.0](https://github.com/nickderobertis/oneharness/compare/v0.40.12...v0.41.0) - 2026-12-24
+
+### Added
+
+- *(images)* [**breaking**] deliver every attached image labelled with the path it was named by, at full resolution ([#1808](https://github.com/nickderobertis/oneharness/pull/1808))
+
 ## [0.40.12](https://github.com/nickderobertis/oneharness/compare/v0.40.11...v0.40.12) - 2026-12-23
 
 ### Fixed

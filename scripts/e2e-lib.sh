@@ -1654,12 +1654,9 @@ oh_usage_enforce() {
   note "PASS: $id answered its usage probe — $detail; reset credits $credits"
 }
 
-# How long the session-start work this phase registers takes, and the margin it
-# is judged by. Long enough that a probe waiting it out cannot be mistaken for a
-# slow machine, and short enough to stay affordable in a lane that pays wall
-# clock rather than tokens.
+# How long the session-start work this phase registers takes. Nothing is judged by
+# it: it only makes the durations the phase reports show what the probe avoided.
 OH_USAGE_HOOK_SECS=20
-OH_USAGE_HOOK_MARGIN=10
 
 # The usage output contract, as much of it as this phase has to decide from.
 # Both lists are restatements of Rust, so both are held against the generated
@@ -1670,7 +1667,7 @@ OH_USAGE_HOOK_MARGIN=10
 # The split between them is this phase's own judgement and not the contract's:
 # `available` and `unavailable` are both the harness ANSWERING (an API-key box
 # affirmatively reports no plan headroom), and only `unknown` means nothing was
-# learned — which has no duration worth comparing.
+# learned — which leaves no answer to compare.
 OH_USAGE_ANSWERED_STATES="available unavailable"
 OH_USAGE_SILENT_STATES="unknown"
 
@@ -1781,21 +1778,22 @@ OH_USAGE_IDENTITY_FIELDS=(auth_mode availability harness plan reset_credits sele
 #
 # Three real invocations, no stub:
 #   control — the harness's own CLI opening a zero-turn session at a directory
-#             whose `SessionStart` sleeps, with its project settings loaded.
-#             That is what the hook costs here, MEASURED rather than assumed, so
-#             a platform that cannot run the hook command at all skips instead of
-#             passing on a fixture that never fired. It is deliberately not a
+#             whose `SessionStart` hook leaves a marker, with its project
+#             settings loaded. The marker shows the hook CAN run here, so a
+#             platform that cannot run its command skips instead of passing on
+#             a fixture that never fired. It is deliberately not a
 #             copy of the probe's argv — it omits `--tools` and the flag under
 #             test — so it needs no keeping in step with it.
 #   probed  — the same directory through `oneharness usage`, which must answer
-#             without paying that cost;
+#             without leaving that marker;
 #   plain   — a directory registering nothing, whose answer the probed one must
 #             match in plan, window keys and identity attribution.
+# Durations are reported and never judged: a loaded host stretches any of them.
 # Two of those three are the HARNESS's own mechanisms rather than anything
-# generic — how a working directory is made expensive, and how a zero-turn
-# session is opened there — so both are dispatched per harness by
+# generic — how a working directory registers session-start work, and how a
+# zero-turn session is opened there — so both are dispatched per harness by
 # [_oh_usage_cwd_fixture] and [_oh_usage_cwd_control]. A harness with no entry is
-# a loud usage error, never a phase that reports a probe independent of a cost it
+# a loud usage error, never a phase that reports a probe independent of work it
 # never registered.
 #   $1 harness id (one the two dispatches below have an arm for)
 oh_usage_cwd_enforce() {
@@ -1823,7 +1821,7 @@ oh_usage_cwd_enforce() {
   hooked="$root/hooked"
   plain="$root/plain"
   mkdir -p "$hooked" "$plain"
-  _oh_usage_cwd_fixture "$id" "$hooked"
+  _oh_usage_cwd_fixture "$id" "$hooked" control-ran-hook
   oh_sandbox_prepare "$id" "$hooked"
   oh_sandbox_prepare "$id" "$plain"
 
@@ -1833,7 +1831,7 @@ oh_usage_cwd_enforce() {
   _oh_usage_cwd_control "$id" "$harness_bin" "$hooked" "$errf" && rc=0 || rc=$?
   t_control=$((SECONDS - t0))
   # A control that never opened a session establishes nothing about the
-  # fixture, and reading it as "the platform cannot sleep" would blame the
+  # fixture, and reading it as "the platform cannot run the hook" would blame the
   # wrong thing — so it is its own skip, carrying the CLI's own words.
   if [ "$rc" -ne 0 ]; then
     note "  the CLI's stderr:"
@@ -1842,16 +1840,15 @@ oh_usage_cwd_enforce() {
     why="$(tr -d '\r' <"$errf" | grep -v '^[[:space:]]*$' | head -n 1)"
     rm -f "$errf"
     rm -rf "$root"
-    skip "$id's CLI would not open a zero-turn session here (exit $rc${why:+: $why}), so the cost of this directory's session-start work is unmeasured and there is nothing to hold the probe against"
+    skip "$id's CLI would not open a zero-turn session here (exit $rc${why:+: $why}), so whether this directory's session-start work runs is unknown and there is nothing to hold the probe against"
   fi
   rm -f "$errf"
-  # `-le`, not `-lt`: the comparison below is against `t_control - margin`, so a
-  # control that only MATCHES the margin leaves a threshold of zero, which any
-  # probe meets. That is a fixture that established nothing, not a regression.
-  if [ "$t_control" -le "$OH_USAGE_HOOK_MARGIN" ]; then
+  if [ ! -e "$hooked/control-ran-hook" ]; then
     rm -rf "$root"
-    skip "$id's session-start hook did not cost anything here (${t_control}s for a ${OH_USAGE_HOOK_SECS}s sleep) — this platform cannot run the fixture's command, so there is nothing for the probe to be independent OF"
+    skip "$id's session-start hook left no marker here (the session took ${t_control}s) — this platform did not run the fixture's command, or the command could not write there, so there is nothing for the probe to be independent OF"
   fi
+  # A marker of its own, so nothing the control ran can be read as the probe's.
+  _oh_usage_cwd_fixture "$id" "$hooked" probe-ran-hook
 
   t0=$SECONDS
   _oh_usage_report "$bin" "$id" "$hooked"
@@ -1863,10 +1860,8 @@ oh_usage_cwd_enforce() {
   report_plain="$OH_USAGE_REPORT"
   t_plain=$((SECONDS - t0))
 
-  # The readings are judged before their durations: a report this phase cannot
-  # compare, or two that disagree, is a failure however fast it arrived, and
-  # judging it first keeps that verdict from depending on how loaded the host
-  # is when the timing comparison below runs.
+  # The readings are judged before the marker: a report this phase cannot
+  # compare, or two that disagree, is a failure whether or not the hook ran.
   local key_hooked key_plain
   if ! key_hooked="$(_oh_usage_identity_key "$report_hooked")" ||
     ! key_plain="$(_oh_usage_identity_key "$report_plain")"; then
@@ -1907,46 +1902,33 @@ oh_usage_cwd_enforce() {
     fail "$id: the probe reported a different identity from the hooked directory than from the plain one — dropping project settings must not change the ANSWER, only what it waits on"
   fi
 
-  if [ "$t_probe" -ge $((t_control - OH_USAGE_HOOK_MARGIN)) ]; then
+  if [ -e "$hooked/probe-ran-hook" ]; then
     note "  hooked report: $report_hooked"
-    note "  The probe waited out the directory's session-start work. Next, in order:"
+    note "  The probe ran the directory's session-start work. Next, in order:"
     note "    1. Check the probe still passes \`--setting-sources user\`:"
     note "         grep -n setting-sources crates/oneharness-core/src/io/usage.rs"
-    note "    2. If it does, the CLI stopped honoring the flag. Re-measure by hand at a"
-    note "       directory whose .claude/settings.json registers a slow SessionStart hook,"
-    note "       with the flag and without it, then record the new mechanism in"
-    note "       docs/harness-usage.md and change claude_argv to match."
+    note "    2. If it does, the CLI stopped honoring the flag. Re-check by hand at a"
+    note "       directory whose .claude/settings.json registers a SessionStart hook that"
+    note "       writes a file, with the flag and without it, then record the new"
+    note "       mechanism in docs/harness-usage.md and change claude_argv to match."
     rm -rf "$root"
-    fail "$id: the usage probe took ${t_probe}s at a directory whose session start costs ${t_control}s — its answer still depends on its working directory (#1279)"
-  fi
-  if [ "$t_probe" -gt $((t_plain + OH_USAGE_HOOK_MARGIN)) ]; then
-    note "  The probe is paying SOMETHING for the hooked directory, short of the whole"
-    note "  session start. Next, in order:"
-    note "    1. Time the two by hand and confirm the gap is real rather than a loaded"
-    note "       machine — a margin of ${OH_USAGE_HOOK_MARGIN}s is meant to absorb noise:"
-    note "         time $bin usage --harness $id --cwd $hooked --compact"
-    note "         time $bin usage --harness $id --cwd $plain --compact"
-    note "    2. If it is real, the CLI is honoring \`--setting-sources user\` only in"
-    note "       part: read what it still loads from the directory (\`$harness_bin --help\`"
-    note "       on --setting-sources), record it in docs/harness-usage.md, and narrow"
-    note "       claude_argv in crates/oneharness-core/src/io/usage.rs to match."
-    rm -rf "$root"
-    fail "$id: the usage probe took ${t_probe}s at the hooked directory against ${t_plain}s at one registering nothing — the two must be about the same"
+    fail "$id: the usage probe ran the session-start hook its directory registers (it left its marker; the probe took ${t_probe}s) — its answer still depends on its working directory (#1279)"
   fi
 
   rm -rf "$root"
   # The readings are the evidence, and this log is their only record.
-  note "PASS: $id's usage probe is independent of its working directory — ${t_probe}s at a directory whose session start costs the CLI ${t_control}s, ${t_plain}s at one registering nothing, same reading both times (${key_hooked})"
+  note "PASS: $id's usage probe is independent of its working directory — it left the session-start hook unrun, same reading both times; ${t_probe}s there, ${t_control}s for a session that runs the hook, ${t_plain}s at a directory registering nothing (${key_hooked})"
 }
 
-# Register session-start work costing $OH_USAGE_HOOK_SECS at `$2`, in the way
-# `$1` expresses it. Claude Code reads a project `.claude/settings.json` and runs
-# its `SessionStart` hooks before answering a control request; the `timeout` is
-# the ceiling a real project may declare, and is what makes this a correctness
-# fixture rather than a slow one.
-#   $1 harness id   $2 directory
+# Register session-start work at `$2`, in the way `$1` expresses it: it leaves
+# the file `$3` there before anything else, so a run cut short still shows, then
+# costs $OH_USAGE_HOOK_SECS. Claude Code reads a project
+# `.claude/settings.json` and runs its `SessionStart` hooks before answering a
+# control request; the `timeout` is the ceiling a real project may declare, and is
+# what makes this a correctness fixture rather than a slow one.
+#   $1 harness id   $2 directory   $3 marker file name
 _oh_usage_cwd_fixture() {
-  local id="$1" dir="$2"
+  local id="$1" dir="$2" marker="$3"
   case "$id" in
     claude-code)
       mkdir -p "$dir/.claude"
@@ -1954,7 +1936,7 @@ _oh_usage_cwd_fixture() {
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "sleep $OH_USAGE_HOOK_SECS", "timeout": 300 } ] }
+      { "hooks": [ { "type": "command", "command": "echo ran > $marker && sleep $OH_USAGE_HOOK_SECS", "timeout": 300 } ] }
     ]
   }
 }
@@ -1967,8 +1949,8 @@ JSON
 }
 
 # Open one zero-turn session at `$3` with `$1`'s own CLI, its stderr to `$4`, and
-# return that CLI's exit code — the measurement of what the fixture costs, taken
-# rather than assumed.
+# return that CLI's exit code — the evidence that the fixture's hook runs here,
+# taken rather than assumed.
 #
 # Deliberately NOT a copy of the probe's argv: it omits `--tools` and the flag
 # under test, so it needs no keeping in step with
@@ -2049,17 +2031,17 @@ _oh_usage_identity_key() {
 
 # One `oneharness usage` probe at `$3`, left in $OH_USAGE_REPORT. Fails loudly
 # for everything a probe is allowed to answer with EXCEPT an absent binary, which
-# the caller has already ruled out: this phase measures how long an ANSWER takes,
-# and a probe that learned nothing has no duration worth comparing.
+# the caller has already ruled out: this phase compares ANSWERS, and a probe that
+# learned nothing has none.
 #
 # The report is external input, so the state is classified against the declared
 # $OH_USAGE_ANSWERED_STATES / $OH_USAGE_SILENT_STATES rather than tested for the
 # one value that means failure: a report missing the field, or carrying a state
-# this helper predates, would otherwise be measured as a good answer.
+# this helper predates, would otherwise be taken as a good answer.
 #
 # The report comes back through a global rather than stdout because `fail` exits,
 # and an exit inside a command substitution ends only the subshell — the caller
-# would carry on measuring an empty string.
+# would carry on with an empty string.
 OH_USAGE_REPORT=""
 _oh_usage_report() {
   local bin="$1" id="$2" cwd="$3" state errf rc

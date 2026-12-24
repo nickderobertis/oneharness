@@ -473,11 +473,9 @@ impl Domain {
                 return Ok(());
             };
             for entry in entries {
-                // The directory itself went while it was being listed.
-                let Some(entry) = unless_gone(entry)? else {
-                    break;
-                };
-                let Some(kind) = unless_gone(entry.file_type())? else {
+                // llmlint: ignore[changed_behavior_has_e2e] No journey can delete an entry at this point on purpose: the filesystems the suite runs on return an entry's type with its name, so this step makes no system call that could find it gone. One that omits the type makes `file_type` look the entry up, which is what this skip is for. Every step that does open what was listed is proven by `files_and_directories_deleted_while_a_live_area_is_sealed_do_not_fail_the_run`, through the same `unless_gone`.
+                let listed = entry.and_then(|entry| Ok((entry.file_type()?, entry)));
+                let Some((kind, entry)) = unless_gone(listed)? else {
                     continue;
                 };
                 if kind.is_symlink() {

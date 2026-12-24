@@ -57,7 +57,14 @@ impl World {
         found
     }
 
-    /// Encrypt as releases before the binary shape did.
+    /// A whole frame the domain's key authenticates, tagged `tag`.
+    fn frame(&self, tag: &str, name: &str, plaintext: &[u8]) -> Vec<u8> {
+        let (nonce, encrypted) = self.encrypt(&format!("{name}\0{tag}"), plaintext);
+        let length = (encrypted.len() as u64).to_le_bytes();
+        [tag.as_bytes(), &length, &nonce, &encrypted].concat()
+    }
+
+    /// Encrypt under the domain's key.
     fn encrypt(&self, associated: &str, plaintext: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let key = std::fs::read(self.scratch.join("key")).unwrap();
         let nonce = vec![7; 24];
@@ -258,4 +265,89 @@ fn stored_bytes_shaped_like_an_artifact_record_are_returned_as_they_were_put() {
     );
     let stored = store.put("history", "verbatim", line.as_bytes()).unwrap();
     assert_eq!(store.get(&stored, "verbatim").unwrap(), line.as_bytes());
+}
+
+#[test]
+fn an_authentic_artifact_record_of_no_valid_shape_is_refused() {
+    let world = World::new("archive-malformed");
+    let session = reference("malformed");
+    let store = world.domain.store().unwrap();
+    store.put("history", "malformed", b"kept\n").unwrap();
+    let path = world.domain.root().join("history/history/malformed");
+    let kept = std::fs::read(&path).unwrap();
+    let id = "0".repeat(64);
+    for record in [
+        "{\"type\":".to_string(),
+        json!({"type": "live-artifact", "path": "work/x"}).to_string(),
+        json!({"type": "live-artifact", "content": id}).to_string(),
+        json!({"type": "live-artifact", "path": 1, "content": id}).to_string(),
+        json!({"path": "work/x", "content": id}).to_string(),
+        json!({"type": "other", "path": "work/x", "content": id}).to_string(),
+        json!({"type": "live-artifact", "path": "work/x", "content": "0"}).to_string(),
+        json!({"type": "live-artifact", "path": "work/x", "content": "A".repeat(64)}).to_string(),
+        json!({"type": "live-artifact", "path": "work/x", "content": "../key"}).to_string(),
+    ] {
+        let forged = world.frame("OH1a", "private:history/malformed", record.as_bytes());
+        std::fs::write(&path, [&kept[..], &forged].concat()).unwrap();
+        let read = store.get(&session, "malformed");
+        assert!(
+            matches!(read, Err(DomainError::Authentication)),
+            "{record}: {read:?}"
+        );
+    }
+    // A record of the right shape gets as far as the content it names.
+    let whole = json!({"type": "live-artifact", "path": "work/x", "content": id}).to_string();
+    let forged = world.frame("OH1a", "private:history/malformed", whole.as_bytes());
+    std::fs::write(&path, forged).unwrap();
+    assert!(matches!(
+        store.get(&session, "malformed"),
+        Err(DomainError::Io)
+    ));
+}
+
+#[test]
+fn an_authentic_object_of_another_kind_is_refused_wherever_it_stands() {
+    let world = World::new("archive-kinds");
+    let live = world.domain.open_live("kinds").unwrap();
+    std::fs::remove_file(live.path().join("files-state.json")).unwrap();
+    std::fs::write(live.work_dir().join("notes"), TEXT).unwrap();
+    let session = reference("kinds");
+    world.domain.seal_live(&live, &session).unwrap();
+    live.close().unwrap();
+
+    let (object, _) = world.contents().remove(0);
+    let id = object.file_name().unwrap().to_str().unwrap();
+    let name = format!("private:content/{id}");
+    for tag in ["OH1b", "OH1a", "OH1f"] {
+        std::fs::write(&object, world.frame(tag, &name, TEXT)).unwrap();
+        assert!(matches!(
+            world.records(&session),
+            Err(DomainError::Authentication)
+        ));
+    }
+    std::fs::write(&object, world.frame("OH1c", &name, TEXT)).unwrap();
+    assert_eq!(world.records(&session).unwrap(), [shown("notes", TEXT)]);
+
+    let path = world.domain.root().join("history/history/kinds");
+    for tag in ["OH1c", "OH1f"] {
+        std::fs::write(&path, world.frame(tag, "private:history/kinds", b"{}\n")).unwrap();
+        assert!(matches!(
+            world.records(&session),
+            Err(DomainError::Authentication)
+        ));
+    }
+    std::fs::write(&path, world.frame("OH1b", "private:history/kinds", b"{}\n")).unwrap();
+    assert_eq!(world.records(&session).unwrap(), [json!({})]);
+
+    let version = uuid::Uuid::now_v7();
+    let name = format!("private:files/terms.yaml@{version}");
+    let files = world.domain.root().join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    let store_as = |tag: &str| {
+        let stored = [&world.frame(tag, &name, TEXT)[..], version.as_bytes()].concat();
+        std::fs::write(files.join("terms.yaml"), stored).unwrap();
+        world.domain.open_live("reader")
+    };
+    assert!(matches!(store_as("OH1b"), Err(DomainError::Authentication)));
+    store_as("OH1f").unwrap().close().unwrap();
 }

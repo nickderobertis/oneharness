@@ -37,10 +37,18 @@ impl From<ContentId> for String {
     }
 }
 
+/// The `type` an archived file's record states, stored or shown.
+#[derive(Serialize, Deserialize)]
+enum RecordType {
+    #[serde(rename = "live-artifact")]
+    LiveArtifact,
+}
+
 /// An archived file as its record stores it.
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "type", rename = "live-artifact")]
 struct Stored {
+    #[serde(rename = "type")]
+    kind: RecordType,
     path: String,
     content: ContentId,
 }
@@ -52,7 +60,7 @@ struct Shown<'a> {
     path: &'a str,
     text: Option<&'a str>,
     #[serde(rename = "type")]
-    kind: &'static str,
+    kind: RecordType,
 }
 
 impl DomainStore {
@@ -65,7 +73,12 @@ impl DomainStore {
     ) -> Result<()> {
         // The content first: a record never names an object not yet stored.
         let content = self.put_content(content)?;
-        let record = serde_json::to_vec(&Stored { path, content }).map_err(|_| DomainError::Io)?;
+        let record = serde_json::to_vec(&Stored {
+            kind: RecordType::LiveArtifact,
+            path,
+            content,
+        })
+        .map_err(|_| DomainError::Io)?;
         self.append(reference, frame::Kind::Artifact, &record)
     }
 
@@ -78,7 +91,7 @@ impl DomainStore {
             bytes: &bytes,
             path: &record.path,
             text: std::str::from_utf8(&bytes).ok(),
-            kind: "live-artifact",
+            kind: RecordType::LiveArtifact,
         })
         .map_err(|_| DomainError::Io)?;
         line.push(b'\n');

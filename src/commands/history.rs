@@ -361,13 +361,20 @@ fn show(args: &HistoryShowArgs) -> Result<i32, OneharnessError> {
                  run it through `oneharness domain exec {name} -- ...` or a run sealed in it"
             )));
         }
-        let bytes = domain
+        let store = domain
             .store()
-            .map_err(|_| crate::commands::domain::error())?
-            .get_as(&reference, &reader)
             .map_err(|_| crate::commands::domain::error())?;
-        let text = String::from_utf8(bytes).map_err(|_| crate::commands::domain::error())?;
-        crate::commands::print_text(&text)?;
+        // A record at a time: a session may archive more than memory holds.
+        for record in store
+            .records_as(&reference, &reader)
+            .map_err(|_| crate::commands::domain::error())?
+        {
+            let text = record
+                .ok()
+                .and_then(|record| String::from_utf8(record).ok())
+                .ok_or_else(crate::commands::domain::error)?;
+            crate::commands::print_text(&text)?;
+        }
         return Ok(EXIT_OK);
     }
 

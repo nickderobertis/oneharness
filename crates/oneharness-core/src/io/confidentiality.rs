@@ -3,19 +3,18 @@ pub(crate) use crate::domain::config::DomainName;
 use crate::domain::config::{DomainDeclaration, DomainKeyDeclaration, SealedId, VariantConfig};
 use crate::domain::control::SealedSessionKey;
 use crate::domain::harness::HarnessIdentity;
-use chacha20poly1305::{
-    aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
-    XChaCha20Poly1305, XNonce,
-};
+use chacha20poly1305::aead::{rand_core::RngCore, OsRng};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+mod artifact;
 mod boundary;
 mod exec;
 mod export;
 mod files;
+mod frame;
 pub(crate) use boundary::sealed_codex_guard;
 pub use boundary::{guarded, resolving, RunIsolation};
 pub use exec::{ExecError, ExecOutcome};
@@ -123,11 +122,15 @@ fn private_options() -> OpenOptions {
 }
 /// Read a domain file whole under a shared lock, through the locking handle:
 /// a second handle would be refused by a writer's lock on Windows.
-fn read_shared(mut file: fs::File) -> std::io::Result<String> {
+fn read_shared(file: fs::File) -> std::io::Result<String> {
+    String::from_utf8(read_shared_bytes(file)?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+fn read_shared_bytes(mut file: fs::File) -> std::io::Result<Vec<u8>> {
     FileExt::lock_shared(&file)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(text)
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// `path` as the filesystem resolves it, links and platform aliases (macOS's
@@ -487,12 +490,9 @@ impl Domain {
                     let Some(bytes) = unless_gone(fs::read(entry.path()))? else {
                         continue;
                     };
-                    let record = serde_json::json!({"type":"live-artifact", "path": entry.path().strip_prefix(base).map_err(|_| DomainError::Invalid)?.to_string_lossy(), "text":String::from_utf8(bytes.clone()).ok(), "bytes":bytes});
-                    let mut line = serde_json::to_vec(&record).map_err(|_| DomainError::Io)?;
-                    line.push(b'\n');
-                    let (_, rest) = reference.0.split_once(':').ok_or(DomainError::Invalid)?;
-                    let (kind, id) = rest.split_once('/').ok_or(DomainError::Invalid)?;
-                    store.put(kind, id, &line)?;
+                    let path = entry.path();
+                    let path = path.strip_prefix(base).map_err(|_| DomainError::Invalid)?;
+                    store.put_artifact(reference, path.to_string_lossy().into_owned(), &bytes)?;
                 }
             }
             Ok(())
@@ -970,6 +970,24 @@ pub struct DomainStore {
     domain: Domain,
     key: DomainKey,
 }
+/// The decrypted records of one sealed reference, in the order they were
+/// appended ([`DomainStore::records_as`]).
+pub struct SealedRecords<'a> {
+    store: &'a DomainStore,
+    records: std::vec::IntoIter<(frame::Kind, Vec<u8>)>,
+}
+impl Iterator for SealedRecords<'_> {
+    type Item = Result<Vec<u8>>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let (kind, bytes) = self.records.next()?;
+        Some(match kind {
+            frame::Kind::Bytes => Ok(bytes),
+            frame::Kind::Artifact => self.store.show_artifact(&bytes),
+            // Neither is ever appended to a reference.
+            frame::Kind::Content | frame::Kind::SharedFile => Err(DomainError::Authentication),
+        })
+    }
+}
 impl DomainStore {
     // llmlint: ignore[invalid_states_unrepresentable] Task item 6 freezes DomainStore::put(kind, name, bytes) for callers and the stacked export task; components are validated before any storage path is formed.
     pub fn put(&self, kind: &str, name: &str, bytes: &[u8]) -> Result<SealedRef> {
@@ -977,24 +995,14 @@ impl DomainStore {
             return Err(DomainError::Invalid);
         }
         let reference = SealedRef(format!("{}:{kind}/{name}", self.domain.name));
-        let path = self.path(&reference)?;
+        self.append(&reference, frame::Kind::Bytes, bytes)?;
+        Ok(reference)
+    }
+    fn append(&self, reference: &SealedRef, kind: frame::Kind, bytes: &[u8]) -> Result<()> {
+        let path = self.path(reference)?;
         owned_file(&self.domain.root, &path)?;
         directory(path.parent().ok_or(DomainError::Invalid)?)?;
-        let mut nonce = [0; 24];
-        OsRng
-            .try_fill_bytes(&mut nonce)
-            .map_err(|_| DomainError::Key)?;
-        let cipher = XChaCha20Poly1305::new((&self.key.0).into());
-        let encrypted = cipher
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                chacha20poly1305::aead::Payload {
-                    msg: bytes,
-                    aad: reference.0.as_bytes(),
-                },
-            )
-            .map_err(|_| DomainError::Authentication)?;
-        let line = serde_json::to_vec(&(nonce.to_vec(), encrypted)).map_err(|_| DomainError::Io)?;
+        let sealed = frame::seal(&self.key, kind, &reference.0, bytes)?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
         let mut file = private_options()
             .create(true)
@@ -1002,10 +1010,23 @@ impl DomainStore {
             .open(path)
             .map_err(|_| DomainError::Io)?;
         file.lock_exclusive().map_err(|_| DomainError::Io)?;
-        file.write_all(&line)
-            .and_then(|()| file.write_all(b"\n"))
-            .map_err(|_| DomainError::Io)?;
-        Ok(reference)
+        file.write_all(&sealed).map_err(|_| DomainError::Io)
+    }
+    /// Store `bytes` at `target` whole: staged beside it, then renamed over it,
+    /// so a reader finds all of them or what stood there before.
+    fn replace(&self, target: &Path, bytes: &[u8]) -> Result<()> {
+        let staged = target.with_file_name(format!(".{}.partial", uuid::Uuid::now_v7()));
+        owned_file(&self.domain.root, target)?;
+        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. The staged name is fresh and created exclusively.
+        private_options()
+            .create_new(true)
+            .open(&staged)
+            .and_then(|mut file| file.write_all(bytes))
+            .and_then(|()| fs::rename(&staged, target))
+            .map_err(|_| {
+                let _ = fs::remove_file(&staged);
+                DomainError::Io
+            })
     }
     fn path(&self, reference: &SealedRef) -> Result<PathBuf> {
         let parsed: SealedRef = reference.0.parse()?;
@@ -1022,38 +1043,57 @@ impl DomainStore {
     }
     /// Decrypt `reference`, first auditing the read under `reader`.
     pub fn get_as(&self, reference: &SealedRef, reader: &AuditReader) -> Result<Vec<u8>> {
+        let mut result = vec![];
+        for record in self.records_as(reference, reader)? {
+            result.extend(record?);
+        }
+        Ok(result)
+    }
+    /// Decrypt `reference` one appended record at a time, first auditing the
+    /// read under `reader`. Joined, the records are what [`Self::get_as`]
+    /// returns; an archived file's content is loaded only when its record is
+    /// reached, so a reader holds one file at a time. Every appended record is
+    /// authenticated before this returns, each file's content as it is reached.
+    pub fn records_as(
+        &self,
+        reference: &SealedRef,
+        reader: &AuditReader,
+    ) -> Result<SealedRecords<'_>> {
         let path = self.path(reference)?;
         self.domain
             .append_audit(reference, reader, AuditOutcome::Permitted)?;
         owned_file(&self.domain.root, &path)?;
         // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. Pre-open link rejection stays tested.
-        let records = fs::File::open(path)
-            .and_then(read_shared)
+        let stored = fs::File::open(path)
+            .and_then(read_shared_bytes)
             .map_err(|_| DomainError::Io)?;
-        if records.is_empty() {
+        if stored.is_empty() {
             return Err(DomainError::Authentication);
         }
-        let cipher = XChaCha20Poly1305::new((&self.key.0).into());
-        let mut result = vec![];
-        for line in records.lines() {
-            let (nonce, encrypted): (Vec<u8>, Vec<u8>) =
-                serde_json::from_str(line).map_err(|_| DomainError::Authentication)?;
-            if nonce.len() != 24 {
-                return Err(DomainError::Authentication);
+        let mut records = vec![];
+        let mut rest = stored.as_slice();
+        while !rest.is_empty() {
+            // One session may hold both shapes: a line of JSON number arrays
+            // from an older release, then the frames appended since.
+            if rest[0] == b'[' {
+                let end = rest.iter().position(|byte| *byte == b'\n');
+                let (line, after) = rest.split_at(end.map_or(rest.len(), |end| end + 1));
+                let (nonce, encrypted): (Vec<u8>, Vec<u8>) =
+                    serde_json::from_slice(line).map_err(|_| DomainError::Authentication)?;
+                let bytes = frame::decrypt(&self.key, &nonce, &encrypted, reference.0.as_bytes())?;
+                records.push((frame::Kind::Bytes, bytes));
+                rest = after;
+            } else {
+                let (found, after) =
+                    frame::Frame::split(rest).ok_or(DomainError::Authentication)?;
+                records.push((found.kind, found.open(&self.key, &reference.0)?));
+                rest = after;
             }
-            result.extend(
-                cipher
-                    .decrypt(
-                        XNonce::from_slice(&nonce),
-                        chacha20poly1305::aead::Payload {
-                            msg: &encrypted,
-                            aad: reference.0.as_bytes(),
-                        },
-                    )
-                    .map_err(|_| DomainError::Authentication)?,
-            );
         }
-        Ok(result)
+        Ok(SealedRecords {
+            store: self,
+            records: records.into_iter(),
+        })
     }
     pub fn audit(&self) -> Result<Vec<AuditRecord>> {
         owned_file(&self.domain.root, &self.domain.root.join("audit.jsonl"))?;
@@ -1280,13 +1320,11 @@ mod tests {
         let store = domain.store().unwrap();
         let reference = store.put("session", "id", b"secret-first\n").unwrap();
         store.put("session", "id", b"secret-second\n").unwrap();
-        let disk = fs::read_to_string(domain.root().join("history/session/id")).unwrap();
-        assert!(!disk.contains("secret"));
-        let records: Vec<(Vec<u8>, Vec<u8>)> = disk
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_ne!(records[0].0, records[1].0);
+        let disk = fs::read(domain.root().join("history/session/id")).unwrap();
+        assert!(!disk.windows(6).any(|window| window == b"secret"));
+        let first = b"secret-first\n".len() + frame::OVERHEAD;
+        let nonce = |record: &[u8]| record[12..36].to_vec();
+        assert_ne!(nonce(&disk), nonce(&disk[first..]));
         assert_eq!(
             store.get(&reference, "person").unwrap(),
             b"secret-first\nsecret-second\n"

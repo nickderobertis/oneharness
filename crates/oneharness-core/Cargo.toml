@@ -60,6 +60,9 @@ fs2 = { workspace = true }
 # The digest a located skill's `SKILL.md` is recorded under, so a consumer can
 # tell which revision of the skill a run was given.
 sha2 = { workspace = true }
+# Names each archived file's stored content by a digest only the domain's key
+# can compute (`io::confidentiality`).
+hmac = "0.12"
 # Reads an attached image's size, and cuts one over its harness's unscaled
 # limit into full-resolution parts encoded losslessly as PNG
 # (`domain::lean::images`): the formats `--image` accepts.

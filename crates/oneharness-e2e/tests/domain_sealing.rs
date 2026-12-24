@@ -91,16 +91,20 @@ impl World {
     }
     // llmlint: ignore-end[e2e_not_mocked]
 
+    fn show(&self, id: &str) -> Output {
+        cli()
+            .args(["history", "show", "--domain", "hidden", id, "--config"])
+            .arg(&self.config)
+            .env("ONEHARNESS_DOMAIN", "hidden")
+            .output()
+            .unwrap()
+    }
+
     /// Every `live-artifact` the latest run sealed from the area's `work`
     /// directory, by its path there.
     fn sealed_work_files(&self) -> BTreeMap<String, Value> {
         let id = self.live.history_ids().unwrap().pop().unwrap();
-        let shown = cli()
-            .args(["history", "show", "--domain", "hidden", &id, "--config"])
-            .arg(&self.config)
-            .env("ONEHARNESS_DOMAIN", "hidden")
-            .output()
-            .unwrap();
+        let shown = self.show(&id);
         assert!(shown.status.success(), "{shown:?}");
         String::from_utf8(shown.stdout)
             .unwrap()
@@ -121,6 +125,169 @@ fn assert_turn_succeeded(output: &Output) {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["results"][0]["status"], "ok", "{report}");
+}
+
+/// One object of the encrypted store, opened with the domain's key from the
+/// layout docs/confidentiality-domains.md gives under "On disk".
+struct Opened {
+    tag: String,
+    plaintext: Vec<u8>,
+}
+
+fn open_frames(key: &[u8], name: &str, mut stored: &[u8]) -> Vec<Opened> {
+    use chacha20poly1305::{
+        aead::{Aead, KeyInit, Payload},
+        XChaCha20Poly1305, XNonce,
+    };
+    let mut opened = Vec::new();
+    while !stored.is_empty() {
+        let (tag, rest) = stored.split_at(4);
+        let (length, rest) = rest.split_at(8);
+        let (nonce, rest) = rest.split_at(24);
+        let length = u64::from_le_bytes(length.try_into().unwrap());
+        let (encrypted, rest) = rest.split_at(usize::try_from(length).unwrap());
+        let plaintext = XChaCha20Poly1305::new(key.into())
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: encrypted,
+                    aad: &[name.as_bytes(), b"\0", tag].concat(),
+                },
+            )
+            .unwrap();
+        opened.push(Opened {
+            tag: String::from_utf8(tag.to_vec()).unwrap(),
+            plaintext,
+        });
+        stored = rest;
+    }
+    opened
+}
+
+impl World {
+    fn root(&self) -> PathBuf {
+        self._scratch.join("private")
+    }
+
+    /// Every stored object under `dir` of the domain's root, decrypted, by its
+    /// file name.
+    fn stored(&self, dir: &str, kind: &str) -> BTreeMap<String, Vec<Opened>> {
+        let key = std::fs::read(self.root().join("key")).unwrap();
+        std::fs::read_dir(self.root().join(dir))
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let id = entry.file_name().into_string().unwrap();
+                let stored = std::fs::read(entry.path()).unwrap();
+                let opened = open_frames(&key, &format!("hidden:{kind}/{id}"), &stored);
+                (id, opened)
+            })
+            .collect()
+    }
+
+    /// The content object the run `id` recorded for the area's `work/<name>`.
+    fn content_of(&self, id: &str, name: &str) -> String {
+        let sessions = self.stored("history/history", "history");
+        let named: Vec<Value> = sessions[id]
+            .iter()
+            .filter(|frame| frame.tag == "OH1a")
+            .map(|frame| serde_json::from_slice(&frame.plaintext).unwrap())
+            .filter(|record: &Value| record["path"] == format!("work/{name}"))
+            .collect();
+        assert_eq!(named.len(), 1, "{named:?}");
+        named[0]["content"].as_str().unwrap().to_string()
+    }
+}
+
+fn holds(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+/// Two runs of the built binary, so the store closes and reopens between them.
+#[test]
+fn a_sealed_file_is_stored_once_as_its_own_bytes_however_many_runs_archive_it() {
+    let world = World::new("ds-once");
+    let binary: Vec<u8> = (0..=255).cycle().take(5000).collect();
+    let text = "sealed-text-canary na\u{ef}ve\n".repeat(200).into_bytes();
+    world.write("blob.bin", &binary);
+    world.write("notes.txt", &text);
+
+    let mut objects = Vec::new();
+    for _ in 0..2 {
+        assert_turn_succeeded(&world.run().output().unwrap());
+        let shown = world.sealed_work_files();
+        assert_eq!(shown["blob.bin"]["bytes"], serde_json::json!(binary));
+        assert_eq!(shown["blob.bin"]["text"], Value::Null);
+        assert_eq!(shown["notes.txt"]["bytes"], serde_json::json!(text));
+        assert_eq!(
+            shown["notes.txt"]["text"].as_str().unwrap().as_bytes(),
+            text
+        );
+        let id = world.live.history_ids().unwrap().pop().unwrap();
+        objects.push((
+            id.clone(),
+            ["blob.bin", "notes.txt"].map(|name| world.content_of(&id, name)),
+        ));
+    }
+    let [(first, stored), (second, again)] = &objects[..] else {
+        panic!("two runs");
+    };
+    assert_ne!(first, second);
+    assert_eq!(stored, again);
+
+    let contents = world.stored("content", "content");
+    for (id, bytes) in stored.iter().zip([&binary, &text]) {
+        let [object] = &contents[id][..] else {
+            panic!("one frame per object");
+        };
+        assert_eq!(object.tag, "OH1c");
+        assert_eq!(&object.plaintext, bytes);
+        let holding = contents
+            .values()
+            .flatten()
+            .filter(|object| holds(&object.plaintext, &bytes[..256]))
+            .count();
+        assert_eq!(holding, 1);
+    }
+    // No session record carries the content, as text or as numbers.
+    let numbers = serde_json::to_string(&binary[..64]).unwrap();
+    let numbers = numbers.trim_end_matches(']').as_bytes();
+    for frame in world
+        .stored("history/history", "history")
+        .values()
+        .flatten()
+    {
+        assert!(!holds(&frame.plaintext, b"sealed-text-canary"));
+        assert!(!holds(&frame.plaintext, numbers));
+    }
+}
+
+#[test]
+fn a_shown_session_whose_archived_content_is_gone_fails_and_names_nothing_of_it() {
+    let world = World::new("ds-lost");
+    world.write("notes.txt", b"lost-content-canary");
+    assert_turn_succeeded(&world.run().output().unwrap());
+    let id = world.live.history_ids().unwrap().pop().unwrap();
+    let object = world
+        .root()
+        .join("content")
+        .join(world.content_of(&id, "notes.txt"));
+    let kept = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    let shown = world.show(&id);
+    assert_eq!(shown.status.code(), Some(2), "{shown:?}");
+    assert!(!holds(&shown.stdout, b"work/notes.txt"), "{shown:?}");
+    let stderr = String::from_utf8(shown.stderr).unwrap();
+    assert!(!stderr.contains(world.root().to_str().unwrap()), "{stderr}");
+    assert!(!stderr.contains("notes.txt"), "{stderr}");
+
+    std::fs::write(&object, kept).unwrap();
+    assert_eq!(
+        world.sealed_work_files()["notes.txt"]["text"],
+        "lost-content-canary"
+    );
 }
 
 /// `<asm-generic/fcntl.h>`'s value, which the `libc` crate does not export.

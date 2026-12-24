@@ -284,10 +284,62 @@ fn a_shown_session_whose_archived_content_is_gone_fails_and_names_nothing_of_it(
     assert!(!stderr.contains("notes.txt"), "{stderr}");
 
     std::fs::write(&object, kept).unwrap();
+    // What it printed before failing is every record before the lost one.
+    let whole = String::from_utf8(world.show(&id).stdout).unwrap();
+    let before: String = whole
+        .split_inclusive('\n')
+        .take_while(|line| !line.contains("work/notes.txt"))
+        .collect();
+    assert!(!before.is_empty());
+    assert_eq!(String::from_utf8(shown.stdout).unwrap(), before);
     assert_eq!(
         world.sealed_work_files()["notes.txt"]["text"],
         "lost-content-canary"
     );
+}
+
+/// `history show` prints a session's text whatever appends its characters were
+/// split between, and stops at bytes that are no text.
+#[test]
+fn a_shown_session_is_text_across_its_appends_and_fails_where_it_is_not() {
+    let world = World::new("ds-text");
+    let config: FileConfig =
+        toml::from_str(&std::fs::read_to_string(&world.config).unwrap()).unwrap();
+    let store = Domain::from_config(&config)
+        .unwrap()
+        .unwrap()
+        .store()
+        .unwrap();
+    let cases: [(&str, &[&[u8]], i32, &str); 3] = [
+        // One four-byte character over three appends.
+        (
+            "split",
+            &[b"first \xf0\x9f", b"\xa6", b"\x80 last\n"],
+            0,
+            "first \u{1f980} last\n",
+        ),
+        (
+            "invalid",
+            &[b"first\n", b"ok \xff\n", b"last\n"],
+            2,
+            "first\n",
+        ),
+        (
+            "unfinished",
+            &[b"first\n", b"second\n\xf0\x9f"],
+            2,
+            "first\nsecond\n",
+        ),
+    ];
+    for (id, appends, code, printed) in cases {
+        for bytes in appends {
+            // llmlint: ignore[tests_mirror_real_usage] `DomainStore::put` is the documented interface a library caller appends its own bytes through (docs/confidentiality-domains.md), and the only one that can: the CLI appends whole JSON lines, so no CLI journey leaves a character split between appends or bytes that are no text. The reader under test is the built binary.
+            store.put("history", id, bytes).unwrap();
+        }
+        let shown = world.show(id);
+        assert_eq!(shown.status.code(), Some(code), "{id}: {shown:?}");
+        assert_eq!(String::from_utf8(shown.stdout).unwrap(), printed, "{id}");
+    }
 }
 
 /// `<asm-generic/fcntl.h>`'s value, which the `libc` crate does not export.

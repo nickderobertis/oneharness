@@ -364,16 +364,26 @@ fn show(args: &HistoryShowArgs) -> Result<i32, OneharnessError> {
         let store = domain
             .store()
             .map_err(|_| crate::commands::domain::error())?;
-        // A record at a time: a session may archive more than memory holds.
+        // A record at a time: a session may archive more than memory holds. A
+        // character split between two appends is printed once it is whole.
+        let mut pending = Vec::new();
         for record in store
             .records_as(&reference, &reader)
             .map_err(|_| crate::commands::domain::error())?
         {
-            let text = record
-                .ok()
-                .and_then(|record| String::from_utf8(record).ok())
-                .ok_or_else(crate::commands::domain::error)?;
+            pending.extend(record.map_err(|_| crate::commands::domain::error())?);
+            let whole = match std::str::from_utf8(&pending) {
+                Ok(text) => text.len(),
+                Err(error) if error.error_len().is_none() => error.valid_up_to(),
+                Err(_) => return Err(crate::commands::domain::error()),
+            };
+            let rest = pending.split_off(whole);
+            let text = String::from_utf8(std::mem::replace(&mut pending, rest))
+                .map_err(|_| crate::commands::domain::error())?;
             crate::commands::print_text(&text)?;
+        }
+        if !pending.is_empty() {
+            return Err(crate::commands::domain::error());
         }
         return Ok(EXIT_OK);
     }

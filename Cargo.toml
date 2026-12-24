@@ -24,6 +24,10 @@ repository = "https://github.com/nickderobertis/oneharness"
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive"] }
 fs2 = "0.4"
+# Image decoding, cropping and lossless PNG encoding for the parts an image over
+# a harness's unscaled limit is cut into. Held below 0.25.10, whose MSRV (1.88)
+# is above the workspace's `rust-version`; each member names the codecs it needs.
+image = { version = ">=0.25.9, <0.25.10", default-features = false }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -95,6 +99,8 @@ libc = { workspace = true }
 # schema (`tests/fixtures/codex-*.schema.json`); already in the tree through
 # `oneharness-core`, so no extra download.
 jsonschema = { version = "0.33", default-features = false }
+# Generates and decodes the PNGs the image-delivery tests attach and receive.
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = [
@@ -106,3 +112,21 @@ windows-sys = { workspace = true, features = [
 [profile.release]
 strip = true
 lto = "thin"
+
+# The image codecs decode, crop and re-encode every pixel of an image cut into
+# parts; unoptimized, the tests that cut a page past Codex's 10.24 Mpx limit spend
+# seconds in them. Optimizing only these crates keeps the rest of a dev build as it was.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3

@@ -52,6 +52,10 @@
 //!   MOCK_INPUT_FILE if set, `{"argv":[…],"stdin":"…"}` is written here: the
 //!                   received argv and ALL of stdin, byte-exact (an argument
 //!                   holding a newline stays one element), before answering
+//!   MOCK_IMAGE_COPY_DIR if set, the file each `--image=<path>` argument names
+//!                   is copied here as `<n>.bin` (from 0, in argv order) while the
+//!                   harness runs, so a test can decode an image part oneharness
+//!                   removes once the run ends
 //!   MOCK_HOOK_COMMAND  if set, fire a hook as a harness does before it answers:
 //!                   run this command through the platform shell (`sh -c`,
 //!                   `%COMSPEC% /C`, verbatim, on Windows, as Codex does) in the inherited
@@ -3965,6 +3969,20 @@ pub fn run() -> ! {
         }
         let input = serde_json::json!({ "argv": argv, "stdin": stdin });
         let _ = std::fs::write(path, input.to_string());
+    }
+
+    if let Ok(dir) = std::env::var("MOCK_IMAGE_COPY_DIR") {
+        let named = argv.iter().filter_map(|a| a.strip_prefix("--image="));
+        for (index, image) in named.enumerate() {
+            let copy = std::path::Path::new(&dir).join(format!("{index}.bin"));
+            if let Err(err) = std::fs::copy(image, &copy) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "mock harness: MOCK_IMAGE_COPY_DIR could not copy {image}: {err}"
+                );
+                std::process::exit(2);
+            }
+        }
     }
 
     if std::env::var_os("MOCK_CODEX_INDEX").is_some() {

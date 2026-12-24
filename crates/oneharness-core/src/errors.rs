@@ -284,6 +284,16 @@ pub enum OneharnessError {
     #[error("image `{path}` cannot be attached: {reason}; nothing was run")]
     ImageUnreadable { path: String, reason: String },
 
+    #[error(
+        "no harness of this run carries its images in one turn: {}; nothing was run",
+        refusals.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+    )]
+    ImageCountExceeded {
+        /// Every image-capable harness of the run, each with the count its
+        /// images make once cut and the cap it carries.
+        refusals: Vec<crate::domain::lean::ImageCountRefusal>,
+    },
+
     #[error("--image cannot be combined with {conflict}: {reason}")]
     ImagesConflict {
         conflict: &'static str,

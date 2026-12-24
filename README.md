@@ -2881,7 +2881,7 @@ keep that cost bounded:
 | `tool_set` | `tool_set = ["shell", "read"]` / `ONEHARNESS_TOOL_SET=shell,read` / `--tool-set shell,read` | A turn loads only these built-in tool classes (`shell` runs commands, `read` reads files); every other built-in tool is not loaded. |
 | `load_skills` | `load_skills = false` / `ONEHARNESS_LOAD_SKILLS` / `--no-skills` | `false` loads no skills list. |
 | `load_mcp` | `load_mcp = false` / `ONEHARNESS_LOAD_MCP` / `--no-mcp` | `false` loads no MCP server or MCP tool. |
-| `images` | `--image PATH` (repeatable; `RunRequest::images`) | Each file reaches the model as an image, not as a path it must open. |
+| `images` | `--image PATH` (repeatable; `RunRequest::images`) | Each file reaches the model as an image, not as a path it must open, labelled with the path it was named by and never resampled (see *Images* below). |
 | `replace_system` | `replace_system = true` / `ONEHARNESS_REPLACE_SYSTEM` / `--replace-system` | The run's system text (`system` / `--system` / `--system-file`) replaces the harness's own system prompt instead of being appended to it. Without system text it changes nothing. |
 
 Each layers exactly like `timeout` (user config under project config, each
@@ -2912,6 +2912,46 @@ takes its flag as any run does. `oneharness list` reports per adapter
 `supports_skills_off`, `supports_mcp_off`, `supports_images`,
 `supports_call_usage`, `supports_replace_system` and
 `supports_required_skills`.
+
+**Images: labelled, at full resolution, counted.** Images are delivered in the
+order named; a path named more than once (the same absolute path, `./a.png`
+and `a.png` alike) is delivered once, at its first position. Each delivered
+image is labelled with the path exactly as the caller named it, by one
+function, `oneharness_core::domain::lean::image_label`: a whole image is
+labelled `Image: <path>`, and a part
+`Image: <path> (part <i> of <n>: x <x0>-<x1>, y <y0>-<y1> of <W>x<H> px)`
+(each end exclusive). No label is drawn into an image's pixels. On Claude
+Code the label is a text block immediately before its image block in the one
+stream-json user message, and the prompt's text follows the last image. Codex
+(`exec --image`), OpenCode and Copilot attach files with no text between
+them, so their prompt opens with every label in attachment order, one
+numbered line per image (`1. Image: …`), the n-th line naming the n-th image,
+then a blank line.
+
+A harness resamples an image past its largest unscaled size, so each
+harness's measured limits are declared in its `images` translation:
+- Claude Code: 2000 px per edge and 3,600,000 px of area; at most 478 images per turn (its client refuses 479 before any request).
+- Codex: 6000 px per edge and 10,240,000 px of area; at most 5461 images per turn on `exec --image` (its provider caps a message at 16,384 content items, three per image plus the prompt).
+
+An image over any of its harness's limits is cut into parts within all of
+them, in reading order (left to right, then top to bottom), each overlapping
+its neighbour by 256 px so text crossing a seam is whole in at least one
+part. Parts are cropped from the original's pixels and encoded losslessly as
+PNG, never resampled; an image within the limits is sent as its own file,
+byte for byte. A harness with no measured limit (OpenCode, Copilot) is sent
+its images uncut and uncounted.
+
+When a run's images, counted after cutting, exceed a harness's per-turn
+count, that harness is refused the way a harness without image input is
+(`unsupported_input`, `failure_kind_source: "request:images"`, an `error`
+naming the count and the cap), and a chain falls through. When no
+image-capable harness of the run can carry them, the run fails before any
+harness starts with `OneharnessError::ImageCountExceeded` (exit 2), naming
+each harness's count and cap. No image is ever dropped.
+`oneharness_core::io::lean::images_fitting(harnesses, paths)` answers how many
+of `paths`, taken from the front and counted after cutting, every harness of a
+chain carries in one turn (harnesses without image input left out), so a
+caller never restates a limit or the cutting rule.
 
 **Per-call usage.** Each result's `calls` lists one usage per model call the
 turn made, in order (input, output, cache reads and writes), read from the
@@ -2994,8 +3034,8 @@ which also cites the evidence for each entry):
 
 | Harness (release) | `auto_compact_tokens` | compact now | `tool_set` | `load_skills = false` | `load_mcp = false` | `images` | `calls` | run-level `allowed_tools` | `replace_system` | `schema` | `required_skills` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code (2.1.316) | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = N + 33000; below 67000, the 100000 window floor plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` = N / 80000 × 100 | `-p /compact --resume ID --fork-session` | `--tools Bash Read` (intersected with read-only's set under `--mode read-only`) | `--disable-slash-commands` | `--strict-mcp-config` | base64 `image` blocks in one stream-json user frame (`--input-format stream-json`) | one `assistant.message.usage` per `message.id` under `--output-format stream-json`, which adds `--include-partial-messages`: each call's `output_tokens` is its `message_delta`'s final figure (2.1.330) | `--allowedTools` per rule; under read-only `--permission-mode dontAsk`, `--tools` gains `Bash` (Linux and macOS; withheld elsewhere) | `--system-prompt-file FILE` in place of `--append-system-prompt-file` (2.1.329) | `--json-schema`; the stream-json `result` event's `structured_output`, with `calls`; only an explicit `json`/`text` reads the `json` result's `structured_output`, without `calls`, and is refused beside images (2.1.329) | appended to the system text in `--append-system-prompt-file FILE` (the replacing file under `replace_system`), passed again on each resume (2.1.337) |
-| Codex (0.159.2) | `-c model_auto_compact_token_limit=N` | app-server `thread/fork` + `thread/compact/start` | partial: `features.goals`, `features.view_image`, `features.sleep_tool` off, `web_search="disabled"`, and `features.shell_tool` off only for a set naming neither `shell` nor `read` (codex's shell also reads files); `apply_patch`, `request_user_input`, the multi-agent `collaboration` tools and `clock__curr_time` stay loaded (no setting removes them) and the run says so | `-c skills.include_instructions=false` | each configured server overridden `-c mcp_servers.<name>={command="true",enabled=false}`, plus `features.apps=false` | `--image=PATH` | the rollout record's `event_msg token_count info.last_token_usage`, one per event | a per-run overlay `CODEX_HOME` whose `rules/` adds one `prefix_rule` per rule (Linux and macOS; withheld elsewhere) | `-c model_instructions_file="FILE"`, not folded into the prompt; usage error under `--control` | `--output-schema FILE` for a schema strict mode accepts (else prompt-based); the final `agent_message` | folded into the user turn (into `model_instructions_file` under `replace_system`); not again on a resume that already holds it |
+| Claude Code (2.1.316) | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = N + 33000; below 67000, the 100000 window floor plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` = N / 80000 × 100 | `-p /compact --resume ID --fork-session` | `--tools Bash Read` (intersected with read-only's set under `--mode read-only`) | `--disable-slash-commands` | `--strict-mcp-config` | per image or part, its label's `text` block then its base64 `image` block, in one stream-json user frame (`--input-format stream-json`); cut past 2000 px per edge or 3,600,000 px of area; at most 478 images per turn | one `assistant.message.usage` per `message.id` under `--output-format stream-json`, which adds `--include-partial-messages`: each call's `output_tokens` is its `message_delta`'s final figure (2.1.330) | `--allowedTools` per rule; under read-only `--permission-mode dontAsk`, `--tools` gains `Bash` (Linux and macOS; withheld elsewhere) | `--system-prompt-file FILE` in place of `--append-system-prompt-file` (2.1.329) | `--json-schema`; the stream-json `result` event's `structured_output`, with `calls`; only an explicit `json`/`text` reads the `json` result's `structured_output`, without `calls`, and is refused beside images (2.1.329) | appended to the system text in `--append-system-prompt-file FILE` (the replacing file under `replace_system`), passed again on each resume (2.1.337) |
+| Codex (0.159.2) | `-c model_auto_compact_token_limit=N` | app-server `thread/fork` + `thread/compact/start` | partial: `features.goals`, `features.view_image`, `features.sleep_tool` off, `web_search="disabled"`, and `features.shell_tool` off only for a set naming neither `shell` nor `read` (codex's shell also reads files); `apply_patch`, `request_user_input`, the multi-agent `collaboration` tools and `clock__curr_time` stay loaded (no setting removes them) and the run says so | `-c skills.include_instructions=false` | each configured server overridden `-c mcp_servers.<name>={command="true",enabled=false}`, plus `features.apps=false` | `--image=PATH` per image or part, the prompt opening with their numbered labels; cut past 6000 px per edge or 10,240,000 px of area; at most 5461 images per turn | the rollout record's `event_msg token_count info.last_token_usage`, one per event | a per-run overlay `CODEX_HOME` whose `rules/` adds one `prefix_rule` per rule (Linux and macOS; withheld elsewhere) | `-c model_instructions_file="FILE"`, not folded into the prompt; usage error under `--control` | `--output-schema FILE` for a schema strict mode accepts (else prompt-based); the final `agent_message` | folded into the user turn (into `model_instructions_file` under `replace_system`); not again on a resume that already holds it |
 | OpenCode (1.18.5) | — | — | — | — | — | `-f PATH` | one per `step_finish` event (`step_finish.part.tokens`, `part.cost`) of `--format json` | withheld | refused | prompt-based | folded into the user turn |
 | Copilot (1.0.78) | — | — | — | — | — | `--attachment PATH` | — | withheld | refused | prompt-based | folded into the user turn |
 | Qwen (0.21.0) | — | — | — | — | — | refused | — | withheld | `QWEN_SYSTEM_MD=FILE` on the qwen process, not folded into the prompt; usage error under `--control` | prompt-based | folded into the user turn |

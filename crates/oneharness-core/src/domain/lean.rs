@@ -25,6 +25,9 @@ use serde_json::Value;
 use crate::domain::mode::PermissionMode;
 use crate::domain::signals::Usage;
 
+mod images;
+pub use images::*;
+
 /// A harness-agnostic class of built-in tool a turn may load (`tool_set`).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -227,6 +230,10 @@ pub struct Translation {
     /// partial translation is applied AND reported, and counts as unsupported
     /// in `oneharness list`.
     pub residual: Option<&'static str>,
+    /// For `images` alone: the largest image the harness takes unscaled and
+    /// how many one turn may carry, as measured; `None` for every other
+    /// setting, and for a harness with no measured limit (its images go uncut).
+    pub image_capacity: Option<ImageCapacity>,
     /// The documentation page, source file or captured run the entry rests on.
     pub source: &'static str,
 }
@@ -357,6 +364,7 @@ const fn none(
         knobs: &[],
         mapping: "no knob: a run asking for it is reported",
         residual: None,
+        image_capacity: None,
         source,
     }
 }
@@ -440,6 +448,7 @@ const fn prompt_schema(harness: &'static str, version: &'static str) -> Translat
         knobs: &[],
         mapping: PROMPT_SCHEMA,
         residual: None,
+        image_capacity: None,
         source: "no native structured-output knob is used: the schema rides the prompt and \
                  oneharness validates the answer",
     }
@@ -460,6 +469,7 @@ const fn prompt_skills(harness: &'static str, version: &'static str) -> Translat
         knobs: USER_TURN_KNOBS,
         mapping: PROMPT_SKILLS,
         residual: None,
+        image_capacity: None,
         source: "oneharness's own delivery: the harness has no system file flag, so its system \
                  text, and the skills with it, ride the prompt it reads (`LargeInput::\
                  system_rides_prompt`)",
@@ -500,6 +510,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   window's 80000-token effective window) carries it; above 967000 the \
                   1000000-token maximum window applies and the run says so",
         residual: None,
+        image_capacity: None,
         source: "Claude Code 2.1.316 bundled source in the installed `claude` binary: the \
                  CLAUDE_CODE_AUTO_COMPACT_WINDOW reader (100k-1M, below-minimum clamps up), \
                  effectiveWindow = window - min(maxOutputTokens, 20000), threshold = \
@@ -519,6 +530,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   rebound to the fork's id only once `compact_result` is `success`, so a \
                   cancelled compaction leaves the original session untouched",
         residual: None,
+        image_capacity: None,
         source: "captured from Claude Code 2.1.316 (tests/fixtures/claude-compact-fork.jsonl): \
                  `status: compacting`, `compact_result: success`, a `compact_boundary` carrying \
                  pre_tokens/post_tokens, under a new session id, the original transcript \
@@ -533,6 +545,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   widen the first: Claude Code unions them); under read-only the list is \
                   intersected with read-only's own tools",
         residual: None,
+        image_capacity: None,
         source: "`claude --help` (2.1.316) `--tools <tools...>`; a captured API request carried \
                  only Bash and Read",
     },
@@ -543,6 +556,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
         knobs: &[knob(Knob::Flag("--disable-slash-commands"), Unit::Switch)],
         mapping: "load_skills = false adds the flag",
         residual: None,
+        image_capacity: None,
         source: "`claude --help` (2.1.316): \"Disable all skills and commands\"; a captured API \
                  request carried no skills listing",
     },
@@ -553,6 +567,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
         knobs: &[knob(Knob::Flag("--strict-mcp-config"), Unit::Switch)],
         mapping: "load_mcp = false adds the flag with no `--mcp-config`, so no server is loaded",
         residual: None,
+        image_capacity: None,
         source: "`claude --help` (2.1.316): \"Only use MCP servers from --mcp-config, ignoring \
                  all other MCP configurations\"; a captured API request carried no MCP tool",
     },
@@ -565,9 +580,22 @@ const CLAUDE_TABLE: [Translation; 11] = [
             Unit::Base64Content,
         )],
         mapping: "the prompt is written to stdin as one stream-json user message whose content \
-                  is one base64 `image` block per file, then the text; the run reads \
+                  is, per image or part, a `text` block holding its `image_label` and then its \
+                  base64 `image` block, then the prompt's text; the run reads \
                   `--output-format stream-json`",
         residual: None,
+        // Measured by spike-judge-image-delivery on 2.1.357, on this frame and on
+        // `Read` alike: 2048x300 arrives as 2000x293 and 300x2048 as 293x2000;
+        // 2000x1800 passes and 2000x1860 is resampled; 478 images are delivered
+        // and 479 refused by the client (`Prompt is too long`) before any request.
+        // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] These limits are Claude Code's own behaviour, which only a real Claude Code can state: measured against Claude Code 2.1.357 by spike-judge-image-delivery (its committed limit probes) and re-read by the live naming trial on this build, neither of which a deterministic gate can run. Every in-repo copy reads them from here (`image_capacity`, the cut and count tests), and the README's restatement is reconciled with them by `the_readme_states_each_label_limit_and_count_as_declared`.
+        image_capacity: Some(ImageCapacity {
+            max_width: 2000,
+            max_height: 2000,
+            max_area: 3_600_000,
+            per_turn: ImageCount::Images(478),
+        }),
+        // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
         source: "`claude --help` (2.1.316) `--input-format stream-json`; a captured API request \
                  carried the frame's block as `image/png` content",
     },
@@ -587,6 +615,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   `--include-partial-messages` streams (else the `result` event's \
                   `usage.iterations`); the single-document `json` format carries none",
         residual: None,
+        image_capacity: None,
         source: "tests/fixtures/claude-stream-json-turn.jsonl, captured from Claude Code; a \
                  2.1.330 run of three calls whose `assistant` events carried `message_start`'s \
                  placeholder `output_tokens` (16, 16, 3) while their `message_delta` events \
@@ -603,6 +632,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   dontAsk` with `Bash` added to its `--tools` and the read tools allowed beside \
                   each `Bash(<abs>:*)`; nothing is written",
         residual: None,
+        image_capacity: None,
         source: "spike-command-grant (Claude Code 2.1.323, 167 scripted-model probes) and \
                  live/control/run_allowlist_live.py's journeys against the installed CLI",
     },
@@ -614,6 +644,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
         mapping: "the run's system text, in the private temp file it already rides, on \
                   `--system-prompt-file` in place of `--append-system-prompt-file`",
         residual: None,
+        image_capacity: None,
         source:
             "`claude --help` (2.1.329) `--system-prompt <prompt>` \"System prompt to use for the \
                  session\" and its `--system-prompt[-file]`; requests captured from 2.1.329 at a \
@@ -640,6 +671,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   document's `structured_output` and no `calls` is reported; beside images that \
                   is refused. A re-ask is a fresh run on the same path",
         residual: None,
+        image_capacity: None,
         source:
             "`claude --help` (2.1.329) `--json-schema <schema>`; a real 2.1.329 run with a PNG \
                  in its stream-json frame and `--json-schema` answered through its \
@@ -662,6 +694,7 @@ const CLAUDE_TABLE: [Translation; 11] = [
                   reads that file per invocation rather than keeping it in the session, so a \
                   resumed session that already held the skill records `session`",
         residual: None,
+        image_capacity: None,
         source: "a live `oneharness run --require-skill` on Claude Code 2.1.337 whose answer \
                  followed an instruction only the skill's SKILL.md carried",
     },
@@ -678,6 +711,7 @@ const CODEX_TABLE: [Translation; 11] = [
         )],
         mapping: "`-c model_auto_compact_token_limit=N`, verbatim",
         residual: None,
+        image_capacity: None,
         source:
             "codex 0.159.2 `ConfigToml` field model_auto_compact_token_limit and its app-server \
                  schema (`codex app-server generate-json-schema`); a captured `codex exec` run \
@@ -699,6 +733,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   rebound to the fork only on completion, because codex also indexes a thread's \
                   turns in shared SQLite stores a restore of one file could not undo",
         residual: None,
+        image_capacity: None,
         source: "codex 0.159.2 app-server schema (ThreadForkParams, ThreadCompactStartParams) and \
                  a captured fork compaction (tests/fixtures/codex-app-server-fork-compact.jsonl) \
                  that left the original rollout byte for byte unchanged",
@@ -723,6 +758,7 @@ const CODEX_TABLE: [Translation; 11] = [
             "codex 0.159.2 has no setting that removes `apply_patch`, `request_user_input`, the \
              multi-agent `collaboration` tools or `clock__curr_time`, so they stay loaded",
         ),
+        image_capacity: None,
         source: "requests captured from codex 0.159.2 at a stub endpoint: each override removed \
                  its tool (`features.shell_tool=false` removed `exec_command` and \
                  `write_stdin`); no feature or config key removed the residual tools",
@@ -737,6 +773,7 @@ const CODEX_TABLE: [Translation; 11] = [
         )],
         mapping: "load_skills = false adds `-c skills.include_instructions=false`",
         residual: None,
+        image_capacity: None,
         source: "`codex debug prompt-input` (0.159.2): the `<skills_instructions>` block is gone \
                  under the override",
     },
@@ -753,6 +790,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   enabled=false}` (a disabled stub, valid whether or not codex loads that file; \
                   `-c mcp_servers={}` merges and disables nothing), plus `-c features.apps=false`",
         residual: None,
+        image_capacity: None,
         source: "codex 0.159.2 runs with a configured stub server: the server started without the \
                  override and not with it; an `enabled=false` for an unconfigured name alone \
                  fails config load (`invalid transport`)",
@@ -762,9 +800,30 @@ const CODEX_TABLE: [Translation; 11] = [
         version: CODEX_VERSION,
         setting: Setting::Images,
         knobs: &[knob(Knob::Flag("--image"), Unit::FilePath)],
-        mapping: "`--image=<path>` per file (the `=` form: a bare `-i` takes every following \
-                  argument, the prompt included, as another image)",
+        mapping: "`--image=<path>` per image or part (the `=` form: a bare `-i` takes every \
+                  following argument, the prompt included, as another image); `exec` admits \
+                  no text between images, so the prompt opens with one numbered \
+                  `image_label` line per image, in attachment order",
         residual: None,
+        // Measured by spike-judge-image-delivery on 0.174.0, identical on `exec
+        // --image`, app-server `detail: original` and its own viewer: 8000x300
+        // arrives as 6000x225 and 300x8000 as 225x6000; 3200x3200 passes and
+        // 3300x3300 is resampled to it. The provider caps a message's content
+        // array at 16,384 items (HTTP 400 `array_above_max_length`), and `exec`
+        // sends three per image plus one for the prompt: 5461 images answered,
+        // 5462 refused.
+        // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] These limits are Codex's own behaviour, which only a real Codex can state: measured against Codex 0.174.0 by spike-judge-image-delivery (its committed limit probes) and re-read by the live naming trial on this build, neither of which a deterministic gate can run. Every in-repo copy reads them from here (`image_capacity`, the cut and count tests), and the README's restatement is reconciled with them by `the_readme_states_each_label_limit_and_count_as_declared`.
+        image_capacity: Some(ImageCapacity {
+            max_width: 6000,
+            max_height: 6000,
+            max_area: 10_240_000,
+            per_turn: ImageCount::ContentItems {
+                max_items: 16_384,
+                items_per_image: 3,
+                fixed_items: 1,
+            },
+        }),
+        // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
         source: "`codex exec --help` (0.159.2) `-i, --image <FILE>...`; a captured request \
                  carried the file as `input_image`",
     },
@@ -780,6 +839,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   `$CODEX_HOME/sessions/**/rollout-*-<thread>.jsonl` (the `--json` stream \
                   carries only the turn total)",
         residual: None,
+        image_capacity: None,
         source: "tests/fixtures/codex-rollout-token-counts.jsonl, captured from codex 0.159.2: \
                  three calls whose figures sum to the turn's `turn.completed` usage",
     },
@@ -795,6 +855,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   the run ends. Withheld for a login in the OS keyring and where links need \
                   privilege (Windows)",
         residual: None,
+        image_capacity: None,
         source: "spike-command-grant (codex-cli 0.159.2, 236 scripted-model probes: only \
                  `$CODEX_HOME/rules/` is honoured) and live/control/run_allowlist_live.py's \
                  journeys against the installed CLI",
@@ -811,6 +872,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   model_instructions_file=\"<file>\"`, and not folded into the prompt; not on a \
                   `--control` turn, whose app-server is launched before the turn's text is known",
         residual: None,
+        image_capacity: None,
         source: "requests captured from codex 0.159.2 at a stub endpoint: the override replaced \
                  the 22163-byte \"You are Codex\" base-instructions message with the file's text, \
                  leaving the skills and multi-agent developer messages",
@@ -825,6 +887,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   and `exec resume`, beside any `--image=`; the value is the final \
                   `agent_message` text. Any other schema stays prompt-based, unchanged",
         residual: None,
+        image_capacity: None,
         source: "`codex exec --help` (0.159.2) `--output-schema <FILE>`; real 0.159.2 runs: with \
                  and without `--image`, with no tool and after a shell tool ran, the final \
                  `agent_message` conformed (openai/codex#15451 did not reproduce); the request \
@@ -843,6 +906,7 @@ const CODEX_TABLE: [Translation; 11] = [
                   `replace_system`); a resumed thread already holding the skill gets no second \
                   copy (`session`)",
         residual: None,
+        image_capacity: None,
         source: "a live `oneharness run --require-skill` on codex 0.159.2 whose answer followed \
                  an instruction only the skill's SKILL.md carried",
     },
@@ -860,8 +924,10 @@ const OPENCODE_TABLE: [Translation; 11] = no_lean_knobs!(
         version: OPENCODE_VERSION,
         setting: Setting::Images,
         knobs: &[knob(Knob::Flag("-f"), Unit::FilePath)],
-        mapping: "`-f <path>` per file",
+        mapping: "`-f <path>` per file, uncut (no limit is measured); the prompt opens with one \
+                  numbered `image_label` line per image, in attachment order",
         residual: None,
+        image_capacity: None,
         source: "`opencode run --help` (1.18.5): \"-f, --file  file(s) to attach to message\"",
     },
     Translation {
@@ -877,6 +943,7 @@ const OPENCODE_TABLE: [Translation; 11] = no_lean_knobs!(
                   `output`, `cache.read`, `cache.write`) and `part.cost`; the run's `usage` is \
                   their sum",
         residual: None,
+        image_capacity: None,
         source: "tests/fixtures/opencode_run.jsonl, captured from `opencode run --format json` \
                  (1.18.5): each model call is a `step_start`/`step_finish` pair, the \
                  `step_finish` carrying that call's own `tokens` and `cost` (the run's usage is \
@@ -909,8 +976,10 @@ const COPILOT_TABLE: [Translation; 11] = no_lean_knobs!(
         version: "1.0.78",
         setting: Setting::Images,
         knobs: &[knob(Knob::Flag("--attachment"), Unit::FilePath)],
-        mapping: "`--attachment <path>` per file",
+        mapping: "`--attachment <path>` per file, uncut (no limit is measured); the prompt \
+                  opens with one numbered `image_label` line per image, in attachment order",
         residual: None,
+        image_capacity: None,
         source: "`copilot --help` (1.0.78): \"--attachment <path>  Attach a file (image or native \
                  document) to the initial prompt; only valid in non-interactive mode\"",
     }
@@ -982,6 +1051,7 @@ const QWEN_TABLE: [Translation; 11] = no_lean_knobs!(
         mapping: "the run's system text in a private temp file named by `QWEN_SYSTEM_MD=<file>` \
                   on the qwen process, and not folded into the prompt; not on a `--control` turn",
         residual: None,
+        image_capacity: None,
         source: "qwen 0.21.0 bundled source, `getCoreSystemPrompt`: with `QWEN_SYSTEM_MD` set to \
                  a path, the base prompt is that file's text instead of its built-in one (user \
                  memory still follows it)",
@@ -1376,153 +1446,6 @@ pub fn claude_tool_names(
         })
         .filter(|name| mode != PermissionMode::ReadOnly || read_only.contains(name))
         .collect()
-}
-
-/// The image formats a run may attach, recognized by their leading bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageFormat {
-    Png,
-    Jpeg,
-    Gif,
-    Webp,
-}
-
-impl ImageFormat {
-    /// The format `bytes` begin as, or `None` for anything else.
-    #[must_use]
-    pub fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
-        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            Some(ImageFormat::Png)
-        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            Some(ImageFormat::Jpeg)
-        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-            Some(ImageFormat::Gif)
-        } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-            Some(ImageFormat::Webp)
-        } else {
-            None
-        }
-    }
-
-    #[must_use]
-    pub fn media_type(self) -> &'static str {
-        match self {
-            ImageFormat::Png => "image/png",
-            ImageFormat::Jpeg => "image/jpeg",
-            ImageFormat::Gif => "image/gif",
-            ImageFormat::Webp => "image/webp",
-        }
-    }
-}
-
-/// An image file's checked content: built only from the bytes it was read
-/// as, so its format and encoding always agree with them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImageInput {
-    path: String,
-    format: ImageFormat,
-    base64: String,
-}
-
-impl ImageInput {
-    /// The image at `path` whose content is `bytes`, or `None` when those
-    /// bytes are not a PNG, JPEG, GIF or WebP image. `path` is a string, not a
-    /// `Path`, so a path a harness could not be handed unchanged (one that is
-    /// not UTF-8) is refused where it is read rather than rewritten here.
-    #[must_use]
-    pub fn from_bytes(path: &str, bytes: &[u8]) -> Option<ImageInput> {
-        Some(ImageInput {
-            path: path.to_string(),
-            format: ImageFormat::sniff(bytes)?,
-            base64: base64_encode(bytes),
-        })
-    }
-
-    /// The path a path-taking harness receives (absolute, as `io::lean`
-    /// resolves it).
-    #[must_use]
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    #[must_use]
-    pub fn format(&self) -> ImageFormat {
-        self.format
-    }
-}
-
-/// Standard base64 (RFC 4648, padded) of `bytes`, for an image's frame block.
-#[must_use]
-pub fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16)
-            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*chunk.get(2).unwrap_or(&0));
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> shift) & 63) as usize]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-/// Whether harness `id` takes images inside its stdin frame (claude-code),
-/// rather than as file paths on the argv.
-#[must_use]
-pub fn images_ride_stdin_frame(id: &str) -> bool {
-    matches!(
-        translation(id, Setting::Images)
-            .knobs
-            .first()
-            .map(|k| k.knob),
-        Some(Knob::StdinFrame(_))
-    )
-}
-
-/// The argv a path-taking harness adds for `images` (codex, opencode,
-/// copilot); empty for claude-code, whose images ride its stdin frame.
-#[must_use]
-pub fn image_args(id: &str, images: &[ImageInput]) -> Vec<String> {
-    let t = translation(id, Setting::Images);
-    let Some(Knob::Flag(flag)) = t.knobs.first().map(|k| k.knob) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for image in images {
-        if id == CODEX {
-            out.push(format!("{flag}={}", image.path()));
-        } else {
-            out.push(flag.to_string());
-            out.push(image.path().to_string());
-        }
-    }
-    out
-}
-
-/// The one stream-json user frame that carries `images` and then `prompt` to
-/// claude-code, newline-terminated.
-#[must_use]
-pub fn claude_image_frame(prompt: &str, images: &[ImageInput]) -> String {
-    let mut content: Vec<Value> = images
-        .iter()
-        .map(|image| {
-            serde_json::json!({
-                "type": "image",
-                "source": {"type": "base64", "media_type": image.format.media_type(), "data": image.base64},
-            })
-        })
-        .collect();
-    content.push(serde_json::json!({"type": "text", "text": prompt}));
-    let frame = serde_json::json!({
-        "type": "user",
-        "message": {"role": "user", "content": content},
-    });
-    format!("{frame}\n")
 }
 
 /// The prompt-size figures of a Claude Code usage record — what each call
@@ -2416,35 +2339,5 @@ mod tests {
             vec![3, 1],
             "one list per turn, oldest first"
         );
-    }
-
-    #[test]
-    fn images_are_sniffed_and_delivered_per_harness() {
-        assert_eq!(
-            ImageFormat::sniff(b"\x89PNG\r\n\x1a\nxx"),
-            Some(ImageFormat::Png)
-        );
-        assert_eq!(ImageFormat::sniff(b"plain"), None);
-        assert_eq!(base64_encode(b"ABC"), "QUJD");
-        assert_eq!(base64_encode(b"AB"), "QUI=");
-        assert_eq!(base64_encode(b"A"), "QQ==");
-        assert_eq!(base64_encode(b""), "");
-        assert!(ImageInput::from_bytes("/p/a.txt", b"ABC").is_none());
-        let img = ImageInput::from_bytes("/p/a.png", b"\x89PNG\r\n\x1a\n").expect("a png");
-        let one = std::slice::from_ref(&img);
-        assert_eq!(image_args(CODEX, one), vec!["--image=/p/a.png"]);
-        assert_eq!(image_args("opencode", one), vec!["-f", "/p/a.png"]);
-        assert_eq!(image_args("copilot", one), vec!["--attachment", "/p/a.png"]);
-        assert!(image_args(CLAUDE, one).is_empty());
-        let frame: Value = serde_json::from_str(&claude_image_frame("hi", one)).unwrap();
-        assert_eq!(
-            frame["message"]["content"][0]["source"]["data"],
-            "iVBORw0KGgo="
-        );
-        assert_eq!(
-            frame["message"]["content"][0]["source"]["media_type"],
-            "image/png"
-        );
-        assert_eq!(frame["message"]["content"][1]["text"], "hi");
     }
 }

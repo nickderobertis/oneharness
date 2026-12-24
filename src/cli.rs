@@ -1264,8 +1264,12 @@ pub struct RunArgs {
     pub replace_system: bool,
 
     /// Attach an image file to the prompt as an image the model sees
-    /// (repeatable). A missing or unreadable file is refused before any
-    /// harness starts; a harness without image input is refused for the run
+    /// (repeatable), in the order named; a file named twice is attached once.
+    /// Each is labelled `Image: <PATH>` as typed, and one over its harness's
+    /// unscaled limit is cut into full-resolution parts, each labelled with
+    /// its region. A missing or unreadable file is refused before any
+    /// harness starts; a harness without image input, or one that cannot
+    /// carry this many images in a turn, is refused for the run
     /// (`unsupported_input`), so a fallback chain moves on.
     #[arg(long = "image", value_name = "PATH")]
     pub image: Vec<PathBuf>,

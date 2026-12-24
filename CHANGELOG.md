@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.3](https://github.com/nickderobertis/oneharness/compare/v0.41.2...v0.41.3) - 2026-12-24
+
+### Fixed
+
+- *(e2e)* decide the usage probe's directory independence by a hook marker, not by timing ([#1821](https://github.com/nickderobertis/oneharness/pull/1821))
+
 ## [0.41.2](https://github.com/nickderobertis/oneharness/compare/v0.41.1...v0.41.2) - 2026-12-24
 
 ### Added

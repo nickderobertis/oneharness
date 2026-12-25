@@ -1,6 +1,6 @@
 //! Resolving the declared domains' guarded paths, and the guard's own command.
 use super::{DomainError, Result};
-use crate::domain::boundary::{Guarded, GuardedPath, KeyringService};
+use crate::domain::boundary::{self, Guarded, GuardedPath, KeyringService};
 use crate::domain::config::{DomainKeyDeclaration, DomainName, FileConfig};
 use std::path::{Path, PathBuf};
 
@@ -88,7 +88,7 @@ fn spellings(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
 }
 
 /// `tool_input` beside the resolved spelling of each absolute path it names,
-/// for [`crate::domain::boundary::denies`] to read: a call that reaches a
+/// for [`denies_call`] to read: a call that reaches a
 /// domain through a link nobody declared (macOS's `/var`, a link to an
 /// ancestor of the root) names it by a spelling no declaration holds, and
 /// resolves to the one the guard does. A path is a whole string or one
@@ -132,6 +132,23 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
         }
     }
     serde_json::json!([tool_input, resolved])
+}
+
+/// Whether the guard refuses `harness`'s call of `tool` with `tool_input` from
+/// a process inside `own` or outside every domain. The file text of a
+/// file-writing tool is split off before paths are resolved, so a resolved
+/// spelling of that text is held to the same check as the text itself.
+#[must_use]
+pub fn denies_call(
+    harness: &str,
+    tool: Option<&str>,
+    tool_input: &serde_json::Value,
+    domains: &[Guarded],
+    own: Option<&DomainName>,
+) -> bool {
+    let split = boundary::split_written(harness, tool, tool_input);
+    boundary::denies(&resolving(&split.acted_on), domains, own)
+        || boundary::names_guarded(&resolving(&split.written), domains, own)
 }
 
 /// The oneharness executable a per-run guard hook runs: `current` (this

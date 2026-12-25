@@ -37,7 +37,7 @@ const NOT_A_CAPABILITY: &[(&str, &str)] = &[
     ),
     (
         "domain guard",
-        "the hook command a harness runs with its own native payload on stdin; a program has no such payload to forward, and decides through `oneharness_core::domain::boundary::denies` instead",
+        "the hook command a harness runs with its own native payload on stdin; a program has no such payload to forward, and decides through `oneharness_core::io::confidentiality::denies_call` instead",
     ),
     (
         "domain exec",

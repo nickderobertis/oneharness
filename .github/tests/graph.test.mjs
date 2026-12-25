@@ -506,6 +506,7 @@ test("budget-results collects after check on every pull request and alone on eve
     ["not collect-only", (c) => { action(pr(c)).with["collect-only"] = false; }, /ci\.yml\/budget-results must be collect-only/],
     ["an upload it does not read", (c) => { action(pr(c)).with["saved-results-artifacts"] = "budget-check-results-test"; }, /does not read the budget-check-results-check upload/],
     ["another release", (c) => { action(pr(c)).uses = "nickderobertis/onebudgetspec-github-action@v0.4.1"; }, /runs nickderobertis\/onebudgetspec-github-action@v0\.4\.1/],
+    ["a branch", (c) => { action(pr(c)).uses = "nickderobertis/onebudgetspec-github-action@main"; }, /runs nickderobertis\/onebudgetspec-github-action@main, not/],
     ["one group for every pull request", (c) => { pr(c).concurrency.group = "budget-results"; }, /shared by two pull requests/],
     ["no push workflow", (c) => { delete c["budget-history.yml"]; }, /budget-history\.yml, which collects on every push to main, is missing/],
     ["a push workflow on pull requests too", (c) => { push(c).on.pull_request = null; }, /must run on push to main alone/],

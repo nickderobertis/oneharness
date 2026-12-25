@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { render, resolveJobs } from "../workflow-graph.mjs";
 
-export const collector = "nickderobertis/onebudgetspec-github-action@v0.5.0";
+export const collector = "nickderobertis/onebudgetspec-github-action@v1";
 export const collectJob = "budget-results";
 export const collectPermissions = { contents: "read", actions: "read", "pull-requests": "write" };
 // The checks main requires (branch protection), none of which may wait for budget-results.

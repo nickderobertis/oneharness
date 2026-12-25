@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { assertRevision } from "../git-input.mjs";
 import { unpinnedRun } from "../harness-pins.mjs";
 import { workflows, validateWorkflow, triggered, resolveJobs, expand, render, evaluate } from "../workflow-graph.mjs";
+import { collector } from "./budget-wiring.mjs";
 
 // The tree this change merges into supplies the actual workflow declarations,
 // rather than a hand-maintained inventory that could forget a retained lane.
@@ -60,6 +61,11 @@ const stepRetirements = [
 ];
 const retiredStep = (file, job, step) => stepRetirements.some(retirement =>
   retirement.file === file && retirement.job === job && isDeepStrictEqual(stepSignature(step), retirement.step));
+// The budget report action is referenced by its moving v1 tag: a base step at
+// an exact release of it must have moved there, and to no other reference.
+const [budgetAction] = collector.split("@");
+const movedToCollector = signature =>
+  signature.uses?.startsWith(`${budgetAction}@`) && /@v\d+\.\d+\.\d+$/.test(signature.uses) ? { ...signature, uses: collector } : signature;
 const retired = (file, kind, name) => retirements[file]?.[kind].includes(name) ?? false;
 const laneKey = row => JSON.stringify([row.job, row.name, row.runner, row.target]);
 const retained = rows => rows.filter(row => /^(ubuntu-|windows-)/.test(row.runner));
@@ -137,7 +143,7 @@ function compareSteps(file, before, after, row, scenario) {
     let offset = 0;
     for (const step of selected(oldJob, oldContext)) {
       if (retiredCodexLogin(file, row.job, step) || retiredStep(file, row.job, step)) continue;
-      const signature = stepSignature(step);
+      const signature = movedToCollector(stepSignature(step));
       const index = current.findIndex((candidate, position) => position >= offset && isDeepStrictEqual(candidate, signature));
       assert.ok(index >= 0, `${file}/${row.name}: removed or changed retained assertion/install step ${step.name ?? step.run ?? step.uses}`);
       offset = index + 1;
@@ -279,5 +285,21 @@ test("a harness CLI pin keeps its install step, but a swapped, dropped or floati
   assert.throws(() => compare(original, installs(pinned, "true")), changed);
   // A non-exact version is no pin: which exact version is right is check-harness-cli-pins.sh's call.
   assert.throws(() => compare(original, installs(pinned, "npm install -g @openai/codex@latest")), changed);
+});
+test("the budget report action moves from an exact release to v1, and to no branch or other release", () => {
+  const file = "budget-history.yml";
+  const at = ref => {
+    const workflow = structuredClone(workflows()[file]);
+    workflow.jobs["budget-results"].steps.find(step => step.uses?.startsWith(`${budgetAction}@`)).uses = `${budgetAction}@${ref}`;
+    return workflow;
+  };
+  const scenario = scenarios(at("v1")).find(candidate => triggered(at("v1"), candidate));
+  const [row] = retained(resolveJobs(file, scenario, { [file]: at("v1") }, [], scenario.input));
+  const move = (from, to) => compareSteps(file, at(from), at(to), row, scenario);
+  for (const from of ["v0.5.0", "v1"]) {
+    move(from, "v1");
+    for (const to of ["main", "v0.4.1"])
+      assert.throws(() => move(from, to), /budget-history\.yml\/budget-results: removed or changed retained assertion\/install step/, `${from} to ${to}`);
+  }
 });
 // llmlint: ignore-end[shell_test_tiers_stay_split]

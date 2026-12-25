@@ -232,6 +232,15 @@ for command in \
     fail "the check did not name the invalid workflow budget target"
 done
 cp "$tmp/saved-github.json" "$ws/.github/project.json"
+# The core's store budgets are offline too, and as exact.
+cp "$ws/crates/oneharness-core/project.json" "$tmp/saved-core.json"
+sed 's#check crates/oneharness-core/budgets.yaml#check live/pr-matrix/harness/codex/budgets.yaml#' \
+  "$tmp/saved-core.json" >"$ws/crates/oneharness-core/project.json"
+check
+cp "$tmp/saved-core.json" "$ws/crates/oneharness-core/project.json"
+[ "$status" -ne 0 ] || fail "oneharness-core:budgets running the live network budgets should have failed the boundary check"
+grep -qF "oneharness-core:budgets must run exactly" "$tmp/err" ||
+  fail "the check failed but did not name the core budgets target that runs another check"
 cp "$ws/justfile" "$tmp/saved.just"
 sed "s/--exclude='live-\*,explore-\*'/--exclude='explore-*'/" "$tmp/saved.just" >"$ws/justfile"
 check

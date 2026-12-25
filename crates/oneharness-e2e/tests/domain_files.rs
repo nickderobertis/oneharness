@@ -508,25 +508,30 @@ fn a_tampered_stored_file_opens_no_area_and_reveals_nothing() {
     ));
     let stored = world.root().join("files/terms.yaml");
     let original = std::fs::read(&stored).unwrap();
-    let record: serde_json::Value = serde_json::from_slice(&original).unwrap();
-    let with = |field: &str, value: serde_json::Value| {
-        let mut changed = record.clone();
-        changed[field] = value;
-        serde_json::to_vec(&changed).unwrap()
+    // A frame's tag and length, its nonce, its ciphertext, then the version id.
+    let flipped = |at: usize| {
+        let mut changed = original.clone();
+        changed[at] ^= 1;
+        changed
     };
-    let mut flipped = record["data"].as_array().unwrap().clone();
-    flipped[0] = serde_json::json!((flipped[0].as_u64().unwrap() + 1) % 256);
+    let last = original.len() - 1;
     for (label, tampered) in [
         ("not a stored record", b"not json".to_vec()),
-        ("a short nonce", with("nonce", serde_json::json!([1, 2, 3]))),
         (
-            "a changed ciphertext",
-            with("data", serde_json::json!(flipped)),
+            "an older record with a short nonce",
+            serde_json::json!({
+                "version": "0198f0d0-7b31-7000-8000-000000000001",
+                "nonce": [1, 2, 3],
+                "data": [4],
+            })
+            .to_string()
+            .into_bytes(),
         ),
-        (
-            "another version's binding",
-            with("version", serde_json::json!("forged-version")),
-        ),
+        ("another kind of object", flipped(3)),
+        ("a changed nonce", flipped(12)),
+        ("a changed ciphertext", flipped(36)),
+        ("a record cut short", original[..last].to_vec()),
+        ("another version's binding", flipped(last)),
     ] {
         std::fs::write(&stored, &tampered).unwrap();
         let ran = world.path("ran");

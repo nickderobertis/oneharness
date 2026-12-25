@@ -37,6 +37,9 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
     let domain = Domain::from_config(&config).unwrap().unwrap();
     domain.init().unwrap();
     let live = domain.open_live("concurrent").unwrap();
+    // Neither its length nor its bytes are those of a file the runs write.
+    let archived: Vec<u8> = (0..=255).cycle().take(12_345).collect();
+    std::fs::write(live.work_dir().join("archived.bin"), &archived).unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("ONEHARNESS_") {
@@ -58,6 +61,29 @@ fn running_history_cli_journey(cli: &Path, mock: &Path, test_name: &str) {
     let ids = live.history_ids().unwrap();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
+    // Cancelled together, both runs archived the file at the same moment.
+    for id in &ids {
+        let reference = format!("hidden:history/{id}").parse().unwrap();
+        let bytes = domain
+            .store()
+            .unwrap()
+            .get(&reference, "archive-check")
+            .unwrap();
+        let shown: Vec<serde_json::Value> = String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|record: &serde_json::Value| record["path"] == "work/archived.bin")
+            .collect();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0]["bytes"], serde_json::json!(archived));
+    }
+    // An object is its content and 52 bytes (docs/confidentiality-domains.md).
+    let stored = std::fs::read_dir(root.join("content"))
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().metadata().unwrap().len() == 12_345 + 52)
+        .count();
+    assert_eq!(stored, 1);
     assert!(domain
         .store()
         .unwrap()

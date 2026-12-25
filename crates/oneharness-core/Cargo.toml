@@ -27,7 +27,7 @@ path = "examples/generate_sdk_schema.rs"
 required-features = ["sdk-schema"]
 
 [dependencies]
-chacha20poly1305 = "0.10"
+chacha20poly1305 = { workspace = true }
 # Vendor D-Bus so Linux builds need no separately installed development headers.
 # llmlint: ignore[new_command_or_client_gets_its_own_project] Task item 6 and the stacked-task seam require Domain::store in the single oneharness-core crate; acceptance checks explicitly run these integrations in the existing core/e2e projects.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "vendored"] }
@@ -43,7 +43,7 @@ toml = { workspace = true }
 # `reqwest` they pull), keeping the engine offline and portable — in-document
 # `$ref`s still resolve. Pinned to a 0.33.x line whose MSRV (1.71) stays at or
 # below the crate's declared `rust-version`.
-jsonschema = { version = "0.33", default-features = false }
+jsonschema = { workspace = true }
 # Regex matching for mock rulesets (`domain::mock` MatchSpec `*_regex` / input
 # predicates). The `regex` crate is the linear-time RE2-style engine — no
 # catastrophic backtracking, so a caller-supplied (untrusted) pattern can never
@@ -60,6 +60,9 @@ fs2 = { workspace = true }
 # The digest a located skill's `SKILL.md` is recorded under, so a consumer can
 # tell which revision of the skill a run was given.
 sha2 = { workspace = true }
+# Names each archived file's stored content by a digest only the domain's key
+# can compute (`io::confidentiality`).
+hmac = "0.12"
 # Reads an attached image's size, and cuts one over its harness's unscaled
 # limit into full-resolution parts encoded losslessly as PNG
 # (`domain::lean::images`): the formats `--image` accepts.

@@ -39,6 +39,9 @@ uuid = { workspace = true, features = ["v5"] }
 # Digests a skill's SKILL.md independently of the engine, so a journey checks
 # the `sha256` a run records against the bytes it wrote.
 sha2 = { workspace = true }
+# Opens a sealed domain's stored objects independently of the engine, so a
+# journey checks what is on disk rather than what the engine reads back.
+chacha20poly1305 = { workspace = true }
 
 # Signals the pooled app-server journeys send by pid: SIGKILL a dispatch, or a
 # shared server, the journey itself started.

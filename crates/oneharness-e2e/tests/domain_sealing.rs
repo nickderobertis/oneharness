@@ -6,9 +6,9 @@ use oneharness_core::domain::config::FileConfig;
 use oneharness_core::io::confidentiality::{Domain, LiveArea};
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const SEALING_FAILED: &str = "sealed domain operation failed";
 
@@ -73,12 +73,16 @@ impl World {
     // llmlint: ignore-block[e2e_not_mocked] These variables script the mock harness `World::new` configures in place of the paid Claude Code, which the deterministic gate cannot run: what it answers is the harness's side of a successful turn, and the sealing under test is the built `oneharness`'s own.
     /// A sealed run whose turn succeeds, started inside the live area.
     fn run(&self) -> Command {
+        self.run_in(&self.live)
+    }
+
+    fn run_in(&self, live: &LiveArea) -> Command {
         let mut command = cli();
         command
             .args(["run", "--config"])
             .arg(&self.config)
             .args(["--prompt", "seal", "--timeout", "30", "--format", "json"])
-            .envs(self.live.child_env())
+            .envs(live.child_env())
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
             .env(
@@ -86,21 +90,28 @@ impl World {
                 r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
             )
             .env("MOCK_STDOUT", r#"{"type":"result","result":"done"}"#)
-            .current_dir(self.live.work_dir());
+            .current_dir(live.work_dir());
         command
     }
     // llmlint: ignore-end[e2e_not_mocked]
 
-    /// Every `live-artifact` the latest run sealed from the area's `work`
-    /// directory, by its path there.
-    fn sealed_work_files(&self) -> BTreeMap<String, Value> {
-        let id = self.live.history_ids().unwrap().pop().unwrap();
-        let shown = cli()
-            .args(["history", "show", "--domain", "hidden", &id, "--config"])
+    fn show(&self, id: &str) -> Output {
+        cli()
+            .args(["history", "show", "--domain", "hidden", id, "--config"])
             .arg(&self.config)
             .env("ONEHARNESS_DOMAIN", "hidden")
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Every `live-artifact` the latest run sealed from the area's `work`
+    /// directory, by its path there.
+    fn sealed_work_files(&self) -> BTreeMap<String, Value> {
+        self.work_files_of(&self.live.history_ids().unwrap().pop().unwrap())
+    }
+
+    fn work_files_of(&self, id: &str) -> BTreeMap<String, Value> {
+        let shown = self.show(id);
         assert!(shown.status.success(), "{shown:?}");
         String::from_utf8(shown.stdout)
             .unwrap()
@@ -121,6 +132,269 @@ fn assert_turn_succeeded(output: &Output) {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["results"][0]["status"], "ok", "{report}");
+}
+
+/// One object of the encrypted store, opened with the domain's key from the
+/// layout docs/confidentiality-domains.md gives under "On disk".
+struct Opened {
+    tag: String,
+    plaintext: Vec<u8>,
+}
+
+fn open_frames(key: &[u8], name: &str, mut stored: &[u8]) -> Vec<Opened> {
+    use chacha20poly1305::{
+        aead::{Aead, KeyInit, Payload},
+        XChaCha20Poly1305, XNonce,
+    };
+    let mut opened = Vec::new();
+    while !stored.is_empty() {
+        let (tag, rest) = stored.split_at(4);
+        let (length, rest) = rest.split_at(8);
+        let (nonce, rest) = rest.split_at(24);
+        let length = u64::from_le_bytes(length.try_into().unwrap());
+        let (encrypted, rest) = rest.split_at(usize::try_from(length).unwrap());
+        let plaintext = XChaCha20Poly1305::new(key.into())
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: encrypted,
+                    aad: &[name.as_bytes(), b"\0", tag].concat(),
+                },
+            )
+            .unwrap();
+        opened.push(Opened {
+            tag: String::from_utf8(tag.to_vec()).unwrap(),
+            plaintext,
+        });
+        stored = rest;
+    }
+    opened
+}
+
+impl World {
+    fn root(&self) -> PathBuf {
+        self._scratch.join("private")
+    }
+
+    /// Every stored object under `dir` of the domain's root, decrypted, by its
+    /// file name.
+    fn stored(&self, dir: &str, kind: &str) -> BTreeMap<String, Vec<Opened>> {
+        let key = std::fs::read(self.root().join("key")).unwrap();
+        std::fs::read_dir(self.root().join(dir))
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let id = entry.file_name().into_string().unwrap();
+                let stored = std::fs::read(entry.path()).unwrap();
+                let opened = open_frames(&key, &format!("hidden:{kind}/{id}"), &stored);
+                (id, opened)
+            })
+            .collect()
+    }
+
+    /// The content object the run `id` recorded for the area's `work/<name>`.
+    fn content_of(&self, id: &str, name: &str) -> String {
+        let sessions = self.stored("history/history", "history");
+        let named: Vec<Value> = sessions[id]
+            .iter()
+            .filter(|frame| frame.tag == "OH1a")
+            .map(|frame| serde_json::from_slice(&frame.plaintext).unwrap())
+            .filter(|record: &Value| record["path"] == format!("work/{name}"))
+            .collect();
+        assert_eq!(named.len(), 1, "{named:?}");
+        named[0]["content"].as_str().unwrap().to_string()
+    }
+}
+
+fn holds(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+/// Two runs of the built binary, so the store closes and reopens between them.
+#[test]
+fn a_sealed_file_is_stored_once_as_its_own_bytes_however_many_runs_archive_it() {
+    let world = World::new("ds-once");
+    let binary: Vec<u8> = (0..=255).cycle().take(5000).collect();
+    let text = "sealed-text-canary na\u{ef}ve\n".repeat(200).into_bytes();
+    world.write("blob.bin", &binary);
+    world.write("notes.txt", &text);
+
+    let mut objects = Vec::new();
+    for _ in 0..2 {
+        assert_turn_succeeded(&world.run().output().unwrap());
+        let shown = world.sealed_work_files();
+        assert_eq!(shown["blob.bin"]["bytes"], serde_json::json!(binary));
+        assert_eq!(shown["blob.bin"]["text"], Value::Null);
+        assert_eq!(shown["notes.txt"]["bytes"], serde_json::json!(text));
+        assert_eq!(
+            shown["notes.txt"]["text"].as_str().unwrap().as_bytes(),
+            text
+        );
+        let id = world.live.history_ids().unwrap().pop().unwrap();
+        objects.push((
+            id.clone(),
+            ["blob.bin", "notes.txt"].map(|name| world.content_of(&id, name)),
+        ));
+    }
+    let [(first, stored), (second, again)] = &objects[..] else {
+        panic!("two runs");
+    };
+    assert_ne!(first, second);
+    assert_eq!(stored, again);
+
+    let contents = world.stored("content", "content");
+    for (id, bytes) in stored.iter().zip([&binary, &text]) {
+        let [object] = &contents[id][..] else {
+            panic!("one frame per object");
+        };
+        assert_eq!(object.tag, "OH1c");
+        assert_eq!(&object.plaintext, bytes);
+        let holding = contents
+            .values()
+            .flatten()
+            .filter(|object| holds(&object.plaintext, &bytes[..256]))
+            .count();
+        assert_eq!(holding, 1);
+    }
+    // No session record carries the content, as text or as numbers.
+    let numbers = serde_json::to_string(&binary[..64]).unwrap();
+    let numbers = numbers.trim_end_matches(']').as_bytes();
+    for frame in world
+        .stored("history/history", "history")
+        .values()
+        .flatten()
+    {
+        assert!(!holds(&frame.plaintext, b"sealed-text-canary"));
+        assert!(!holds(&frame.plaintext, numbers));
+    }
+}
+
+/// Runs of the built binary ending together, two in each of two live areas.
+#[test]
+fn concurrent_runs_archiving_one_file_all_succeed_and_store_it_once() {
+    let world = World::new("ds-race");
+    let config: FileConfig =
+        toml::from_str(&std::fs::read_to_string(&world.config).unwrap()).unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    let other = domain.open_live("other").unwrap();
+    let bytes: Vec<u8> = (0..=255).rev().cycle().take(5000).collect();
+    for live in [&world.live, &other] {
+        std::fs::write(live.work_dir().join("blob.bin"), &bytes).unwrap();
+    }
+    let runs: Vec<_> = [&world.live, &world.live, &other, &other]
+        .map(|live| {
+            world
+                .run_in(live)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .into_iter()
+        .map(|run| run.wait_with_output().unwrap())
+        .collect();
+    runs.iter().for_each(assert_turn_succeeded);
+
+    let mut ids = world.live.history_ids().unwrap();
+    ids.extend(other.history_ids().unwrap());
+    assert_eq!(ids.len(), 4);
+    let objects: BTreeSet<String> = ids
+        .iter()
+        .map(|id| {
+            let shown = world.work_files_of(id);
+            assert_eq!(shown["blob.bin"]["bytes"], serde_json::json!(bytes));
+            world.content_of(id, "blob.bin")
+        })
+        .collect();
+    assert_eq!(objects.len(), 1, "{objects:?}");
+    let holding = world
+        .stored("content", "content")
+        .into_values()
+        .flatten()
+        .filter(|object| object.plaintext == bytes)
+        .count();
+    assert_eq!(holding, 1);
+    other.close().unwrap();
+}
+
+#[test]
+fn a_shown_session_whose_archived_content_is_gone_fails_and_names_nothing_of_it() {
+    let world = World::new("ds-lost");
+    world.write("notes.txt", b"lost-content-canary");
+    assert_turn_succeeded(&world.run().output().unwrap());
+    let id = world.live.history_ids().unwrap().pop().unwrap();
+    let object = world
+        .root()
+        .join("content")
+        .join(world.content_of(&id, "notes.txt"));
+    let kept = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    let shown = world.show(&id);
+    assert_eq!(shown.status.code(), Some(2), "{shown:?}");
+    assert!(!holds(&shown.stdout, b"work/notes.txt"), "{shown:?}");
+    let stderr = String::from_utf8(shown.stderr).unwrap();
+    assert!(!stderr.contains(world.root().to_str().unwrap()), "{stderr}");
+    assert!(!stderr.contains("notes.txt"), "{stderr}");
+
+    std::fs::write(&object, kept).unwrap();
+    // What it printed before failing is every record before the lost one.
+    let whole = String::from_utf8(world.show(&id).stdout).unwrap();
+    let before: String = whole
+        .split_inclusive('\n')
+        .take_while(|line| !line.contains("work/notes.txt"))
+        .collect();
+    assert!(!before.is_empty());
+    assert_eq!(String::from_utf8(shown.stdout).unwrap(), before);
+    assert_eq!(
+        world.sealed_work_files()["notes.txt"]["text"],
+        "lost-content-canary"
+    );
+}
+
+/// `history show` prints a session's text whatever appends its characters were
+/// split between, and stops at bytes that are no text.
+#[test]
+fn a_shown_session_is_text_across_its_appends_and_fails_where_it_is_not() {
+    let world = World::new("ds-text");
+    let config: FileConfig =
+        toml::from_str(&std::fs::read_to_string(&world.config).unwrap()).unwrap();
+    let store = Domain::from_config(&config)
+        .unwrap()
+        .unwrap()
+        .store()
+        .unwrap();
+    let cases: [(&str, &[&[u8]], i32, &str); 3] = [
+        // One four-byte character over three appends.
+        (
+            "split",
+            &[b"first \xf0\x9f", b"\xa6", b"\x80 last\n"],
+            0,
+            "first \u{1f980} last\n",
+        ),
+        (
+            "invalid",
+            &[b"first\n", b"ok \xff\n", b"last\n"],
+            2,
+            "first\n",
+        ),
+        (
+            "unfinished",
+            &[b"first\n", b"second\n\xf0\x9f"],
+            2,
+            "first\nsecond\n",
+        ),
+    ];
+    for (id, appends, code, printed) in cases {
+        for bytes in appends {
+            // llmlint: ignore[tests_mirror_real_usage] `DomainStore::put` is the documented interface a library caller appends its own bytes through (docs/confidentiality-domains.md), and the only one that can: the CLI appends whole JSON lines, so no CLI journey leaves a character split between appends or bytes that are no text. The reader under test is the built binary.
+            store.put("history", id, bytes).unwrap();
+        }
+        let shown = world.show(id);
+        assert_eq!(shown.status.code(), Some(code), "{id}: {shown:?}");
+        assert_eq!(String::from_utf8(shown.stdout).unwrap(), printed, "{id}");
+    }
 }
 
 /// `<asm-generic/fcntl.h>`'s value, which the `libc` crate does not export.

@@ -195,13 +195,51 @@ Hook-driven `history record` honors `ONEHARNESS_DOMAIN` too.
 
 The full transcript, including all child outputs and failures, is encrypted
 under `<root>/history/` with XChaCha20-Poly1305 and a fresh 24-byte nonce per
-appended line. Key files require Unix mode 0600. OS keyrings use macOS
+appended record (*On disk* below). Key files require Unix mode 0600. OS keyrings use macOS
 Keychain, Windows Credential Manager, or Linux Secret Service when available.
 `Domain::store` opens the configured backend; `DomainKey::from_bytes` and
 `store_with` support a caller-held key. `put(kind,name,bytes)` returns the safe
 opaque reference `<domain>:<kind>/<id>`. Each `get(reference,reader)` appends
 an audit record before it decrypts, including supplied-key history reads. A
 wrong key cannot decrypt.
+
+**On disk.** Every encrypted object is one frame of raw bytes, its plaintext's
+length plus 52:
+
+| Bytes | Holds |
+| --- | --- |
+| 4 | the tag naming its kind (below) |
+| 8 | the length of the ciphertext and its authentication tag, little-endian |
+| 24 | the nonce |
+| the plaintext's length, then 16 | the ciphertext, then its authentication tag |
+
+The associated data is the object's name, a zero byte and the frame's tag.
+
+| Tag | At | Named | Holds |
+| --- | --- | --- | --- |
+| `OH1b` | `history/<kind>/<id>`, one frame per append | `<domain>:<kind>/<id>` | the bytes `put` was given |
+| `OH1a` | the same | the same | an archived file's record: its `path` and its `content` id |
+| `OH1c` | `content/<content id>` | `<domain>:content/<content id>` | one archived file's bytes |
+| `OH1f` | `files/<name>`, followed by the version's 16-byte UUID | `<domain>:files/<name>@<version>` | a shared file |
+
+When a sealed run ends, each regular file of its live area is archived: its
+bytes under `content/`, once per domain however many turns, runs or paths hold
+them, and a record of its path in the run's session. The content id is an
+HMAC-SHA256 of the bytes under the domain's key, so without the key the store
+does not show which files it holds. A session needs the content its records
+name: remove `content/` only with every session of the domain.
+
+Every reader (`history show --domain`, `get`, `read_sealed_session`) is given an
+archived file as one JSON line: `type` (`live-artifact`), `path`, `bytes` (the
+file's exact bytes, an array of numbers) and `text` (the same bytes when they
+are UTF-8, else `null`). `history show` prints one record at a time, and
+`DomainStore::records_as` gives a library caller the same, so neither holds more
+than one archived file at once. A content object that is missing or altered ends
+the read with an error; `history show` exits 2, after the records before it.
+
+Objects written before this layout, as JSON arrays of byte numbers, still read
+back the same, and a session begun in it goes on in this one. An older
+oneharness cannot read what this one writes.
 
 **Every audit record names its reader.** Beside `at` (time), `pid` and `ref`
 (the reference), a record carries:

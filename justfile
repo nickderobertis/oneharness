@@ -93,7 +93,8 @@ budgets tier="all":
 
 # The offline `budgets` targets of the projects the diff since the base reaches
 # (github-workflows' macOS scheduling budgets, over the telemetry its `test`
-# records), never a host-reading `budgets-host`. ci.yml's affected-tier legs run
+# records, and oneharness-core's sealed store growth, over a fixed fixture),
+# never a host-reading `budgets-host`. ci.yml's affected-tier legs run
 # it on Linux after `just check`; the full sweep's `just budgets` covers them.
 budgets-offline:
     #!/usr/bin/env bash

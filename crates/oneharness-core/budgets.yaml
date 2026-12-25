@@ -1,0 +1,33 @@
+schema_version: 1
+# What a sealed run's archive adds to its domain's encrypted store. The figures
+# are byte counts of a fixed fixture, the same on every host. Each threshold is
+# computed from the fixture in examples/sealed_store_growth.rs and the store's
+# fixed overheads (docs/confidentiality-domains.md, "On disk"), never from a
+# measurement:
+#   fixture   3 files holding 65,536 + 32,768 + 0 = 98,304 bytes, whose paths
+#             (work/blob.bin, work/notes.txt, work/empty) hold 37
+#   frame     52 bytes: 4 tag, 8 length, 24 nonce, 16 authentication tag
+#   record    a frame, 111 bytes of JSON naming a 64-digit content id, the path
+budgets:
+  - id: oneharness-sealed-store-first-run-bytes
+    description: >-
+      Bytes the store grows by when one run seals the fixture into an empty
+      store: each file's content in one frame, 98,304 + 3 x 52 = 98,460, and
+      its record, 3 x (52 + 111) + 37 = 526. A second encoding or a second copy
+      of any content exceeds it.
+    measure: reported
+    command: [cargo, run, --quiet, --locked, --example, sealed_store_growth, --, first-run]
+    unit: bytes
+    direction: max
+    threshold: 98986
+    timeout_seconds: 900
+  - id: oneharness-sealed-store-unchanged-run-bytes
+    description: >-
+      Bytes the store grows by when a second run seals the same unchanged
+      fixture: its records alone, 3 x (52 + 111) + 37 = 526, and no content.
+    measure: reported
+    command: [cargo, run, --quiet, --locked, --example, sealed_store_growth, --, unchanged-run]
+    unit: bytes
+    direction: max
+    threshold: 526
+    timeout_seconds: 900

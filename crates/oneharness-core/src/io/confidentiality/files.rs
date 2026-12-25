@@ -1,11 +1,8 @@
 //! A domain's shared files: each one kept encrypted in the domain store,
 //! decrypted into a live area when it opens, and sealed back when it closes.
 use super::{
-    directory, owned_file, private_options, DomainError, DomainStore, LiveArea, LiveId, Result,
-};
-use chacha20poly1305::{
-    aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
-    XChaCha20Poly1305, XNonce,
+    directory, frame, owned_file, private_options, DomainError, DomainStore, LiveArea, LiveId,
+    Result,
 };
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
@@ -145,10 +142,11 @@ enum Materialized {
     Present { version: Uuid, digest: [u8; 32] },
 }
 
-/// One stored version of a shared file: its id (bound into the
-/// ciphertext's associated data), its XChaCha20 nonce, and the ciphertext.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Stored {
+/// One stored version of a shared file as older releases wrote it: its id
+/// (bound into the ciphertext's associated data), its XChaCha20 nonce, and the
+/// ciphertext. A version written now is one frame, then its id's 16 bytes.
+#[derive(serde::Deserialize)]
+struct JsonStored {
     version: Uuid,
     nonce: [u8; 24],
     data: Vec<u8>,
@@ -173,22 +171,27 @@ impl DomainStore {
         let name = name.component();
         let path = self.files_dir().join(&name);
         owned_file(&self.domain.root, &path)?;
-        let text = match fs::read(&path) {
-            Ok(text) => text,
+        let stored = match fs::read(&path) {
+            Ok(stored) => stored,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(DomainError::Io),
         };
-        let stored: Stored =
-            serde_json::from_slice(&text).map_err(|_| DomainError::Authentication)?;
-        let plaintext = XChaCha20Poly1305::new((&self.key.0).into())
-            .decrypt(
-                XNonce::from_slice(&stored.nonce),
-                chacha20poly1305::aead::Payload {
-                    msg: &stored.data,
-                    aad: self.aad(&name, &stored.version).as_bytes(),
-                },
-            )
-            .map_err(|_| DomainError::Authentication)?;
+        if let Some((found, version)) = frame::Frame::split(&stored) {
+            let version = Uuid::from_slice(version).map_err(|_| DomainError::Authentication)?;
+            if found.kind != frame::Kind::SharedFile {
+                return Err(DomainError::Authentication);
+            }
+            let plaintext = found.open(&self.key, &self.aad(&name, &version))?;
+            return Ok(Some((version, plaintext)));
+        }
+        let stored: JsonStored =
+            serde_json::from_slice(&stored).map_err(|_| DomainError::Authentication)?;
+        let plaintext = frame::decrypt(
+            &self.key,
+            &stored.nonce,
+            &stored.data,
+            self.aad(&name, &stored.version).as_bytes(),
+        )?;
         Ok(Some((stored.version, plaintext)))
     }
 
@@ -199,38 +202,14 @@ impl DomainStore {
         let dir = self.files_dir();
         directory(&dir)?;
         let version = Uuid::now_v7();
-        let mut nonce = [0; 24];
-        OsRng
-            .try_fill_bytes(&mut nonce)
-            .map_err(|_| DomainError::Key)?;
-        let data = XChaCha20Poly1305::new((&self.key.0).into())
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                chacha20poly1305::aead::Payload {
-                    msg: bytes,
-                    aad: self.aad(&name, &version).as_bytes(),
-                },
-            )
-            .map_err(|_| DomainError::Authentication)?;
-        let encoded = serde_json::to_vec(&Stored {
-            version,
-            nonce,
-            data,
-        })
-        .map_err(|_| DomainError::Io)?;
-        let staged = dir.join(format!(".{}.{}", uuid::Uuid::now_v7(), "partial"));
-        // llmlint: ignore[boundary_inputs_validated] The threat model in docs/confidentiality-domains.md excludes adversarial concurrent same-user symlink swaps: the user chose guard/instructions and encryption, not a hard OS boundary. The staged name is fresh and created exclusively.
-        private_options()
-            .create_new(true)
-            .open(&staged)
-            .and_then(|mut file| file.write_all(&encoded))
-            .map_err(|_| DomainError::Io)?;
-        let target = dir.join(&name);
-        owned_file(&self.domain.root, &target)?;
-        fs::rename(&staged, &target).map_err(|_| {
-            let _ = fs::remove_file(&staged);
-            DomainError::Io
-        })
+        let mut sealed = frame::seal(
+            &self.key,
+            frame::Kind::SharedFile,
+            &self.aad(&name, &version),
+            bytes,
+        )?;
+        sealed.extend_from_slice(version.as_bytes());
+        self.replace(&dir.join(&name), &sealed)
     }
 
     fn remove_file(&self, name: &StoredName) -> Result<()> {

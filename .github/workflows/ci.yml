@@ -243,8 +243,9 @@ jobs:
         if: matrix.os == 'ubuntu-latest' || (matrix.os == 'macos-latest' && needs.macos-policy.outputs.macos_required == 'true')
         run: just skill-isolation
       # llmlint: ignore-end[external_service_suite_stays_out_of_the_affected_tier]
-      # `just check` names no budget target, so the offline workflow budgets
-      # (github-workflows:budgets, after its telemetry-recording test) run here
+      # `just check` names no budget target, so the offline budgets
+      # (github-workflows:budgets, after its telemetry-recording test, and
+      # oneharness-core:budgets, over a fixed sealed fixture) run here
       # when the diff reaches them; the full sweep's `just budgets` covers them.
       - name: Offline budgets (just budgets-offline)
         if: steps.tier.outputs.tier == 'affected' && runner.os == 'Linux'

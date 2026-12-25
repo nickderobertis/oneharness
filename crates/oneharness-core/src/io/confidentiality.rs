@@ -69,7 +69,13 @@ fn directory(path: &Path) -> Result<()> {
         }
     }
     if !owned_directory(path)? {
-        fs::create_dir(path).map_err(|_| DomainError::Io)?;
+        if let Err(error) = fs::create_dir(path) {
+            // A concurrent run may have created it since the check.
+            let raced = error.kind() == std::io::ErrorKind::AlreadyExists;
+            if !raced || !owned_directory(path)? {
+                return Err(DomainError::Io);
+            }
+        }
     }
     #[cfg(unix)]
     {

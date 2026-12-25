@@ -109,8 +109,9 @@ impl DomainStore {
         let path = dir.join(&id.0);
         owned_file(&self.domain.root, &path)?;
         // An object cut short (a host that lost power) is stored again.
-        let whole = (content.len() + frame::OVERHEAD) as u64;
-        if fs::metadata(&path).is_ok_and(|stored| stored.len() == whole) {
+        let length = (content.len() + frame::OVERHEAD) as u64;
+        let whole = || fs::metadata(&path).is_ok_and(|stored| stored.len() == length);
+        if whole() {
             return Ok(id);
         }
         let sealed = frame::seal(
@@ -119,7 +120,10 @@ impl DomainStore {
             &self.content_name(&id),
             content,
         )?;
-        self.replace(&path, &sealed)?;
+        // Windows may refuse to rename onto a name a concurrent run is renaming
+        // onto; that run stored these same bytes.
+        self.replace(&path, &sealed)
+            .or_else(|error| if whole() { Ok(()) } else { Err(error) })?;
         Ok(id)
     }
 

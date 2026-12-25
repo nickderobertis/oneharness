@@ -6,9 +6,9 @@ use oneharness_core::domain::config::FileConfig;
 use oneharness_core::io::confidentiality::{Domain, LiveArea};
 use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const SEALING_FAILED: &str = "sealed domain operation failed";
 
@@ -73,12 +73,16 @@ impl World {
     // llmlint: ignore-block[e2e_not_mocked] These variables script the mock harness `World::new` configures in place of the paid Claude Code, which the deterministic gate cannot run: what it answers is the harness's side of a successful turn, and the sealing under test is the built `oneharness`'s own.
     /// A sealed run whose turn succeeds, started inside the live area.
     fn run(&self) -> Command {
+        self.run_in(&self.live)
+    }
+
+    fn run_in(&self, live: &LiveArea) -> Command {
         let mut command = cli();
         command
             .args(["run", "--config"])
             .arg(&self.config)
             .args(["--prompt", "seal", "--timeout", "30", "--format", "json"])
-            .envs(self.live.child_env())
+            .envs(live.child_env())
             .env("ANTHROPIC_API_KEY", "synthetic-key")
             .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
             .env(
@@ -86,7 +90,7 @@ impl World {
                 r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
             )
             .env("MOCK_STDOUT", r#"{"type":"result","result":"done"}"#)
-            .current_dir(self.live.work_dir());
+            .current_dir(live.work_dir());
         command
     }
     // llmlint: ignore-end[e2e_not_mocked]
@@ -103,8 +107,11 @@ impl World {
     /// Every `live-artifact` the latest run sealed from the area's `work`
     /// directory, by its path there.
     fn sealed_work_files(&self) -> BTreeMap<String, Value> {
-        let id = self.live.history_ids().unwrap().pop().unwrap();
-        let shown = self.show(&id);
+        self.work_files_of(&self.live.history_ids().unwrap().pop().unwrap())
+    }
+
+    fn work_files_of(&self, id: &str) -> BTreeMap<String, Value> {
+        let shown = self.show(id);
         assert!(shown.status.success(), "{shown:?}");
         String::from_utf8(shown.stdout)
             .unwrap()
@@ -262,6 +269,54 @@ fn a_sealed_file_is_stored_once_as_its_own_bytes_however_many_runs_archive_it() 
         assert!(!holds(&frame.plaintext, b"sealed-text-canary"));
         assert!(!holds(&frame.plaintext, numbers));
     }
+}
+
+/// Runs of the built binary ending together, two in each of two live areas.
+#[test]
+fn concurrent_runs_archiving_one_file_all_succeed_and_store_it_once() {
+    let world = World::new("ds-race");
+    let config: FileConfig =
+        toml::from_str(&std::fs::read_to_string(&world.config).unwrap()).unwrap();
+    let domain = Domain::from_config(&config).unwrap().unwrap();
+    let other = domain.open_live("other").unwrap();
+    let bytes: Vec<u8> = (0..=255).rev().cycle().take(5000).collect();
+    for live in [&world.live, &other] {
+        std::fs::write(live.work_dir().join("blob.bin"), &bytes).unwrap();
+    }
+    let runs: Vec<_> = [&world.live, &world.live, &other, &other]
+        .map(|live| {
+            world
+                .run_in(live)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .into_iter()
+        .map(|run| run.wait_with_output().unwrap())
+        .collect();
+    runs.iter().for_each(assert_turn_succeeded);
+
+    let mut ids = world.live.history_ids().unwrap();
+    ids.extend(other.history_ids().unwrap());
+    assert_eq!(ids.len(), 4);
+    let objects: BTreeSet<String> = ids
+        .iter()
+        .map(|id| {
+            let shown = world.work_files_of(id);
+            assert_eq!(shown["blob.bin"]["bytes"], serde_json::json!(bytes));
+            world.content_of(id, "blob.bin")
+        })
+        .collect();
+    assert_eq!(objects.len(), 1, "{objects:?}");
+    let holding = world
+        .stored("content", "content")
+        .into_values()
+        .flatten()
+        .filter(|object| object.plaintext == bytes)
+        .count();
+    assert_eq!(holding, 1);
+    other.close().unwrap();
 }
 
 #[test]

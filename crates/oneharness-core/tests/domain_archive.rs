@@ -144,6 +144,45 @@ fn an_area_sealed_twice_into_one_session_reads_back_twice_and_stores_each_file_o
     live.close().unwrap();
 }
 
+/// Each round is a new domain, whose first archives race to create its
+/// `content` directory as well as the one object they share.
+#[test]
+fn runs_sealing_one_content_at_the_same_moment_all_succeed_and_store_it_once() {
+    const SEALERS: usize = 8;
+    for _ in 0..12 {
+        let world = World::new("archive-race");
+        // Half of the sealers share one live area; the others own theirs.
+        let areas: Vec<_> = (0..=SEALERS / 2)
+            .map(|at| {
+                let live = world.domain.open_live(&format!("area-{at}")).unwrap();
+                std::fs::remove_file(live.path().join("files-state.json")).unwrap();
+                std::fs::write(live.work_dir().join("blob"), BINARY).unwrap();
+                live
+            })
+            .collect();
+        let together = std::sync::Barrier::new(SEALERS);
+        std::thread::scope(|scope| {
+            for at in 0..SEALERS {
+                let live = &areas[at.saturating_sub(SEALERS / 2 - 1)];
+                let (world, together) = (&world, &together);
+                scope.spawn(move || {
+                    together.wait();
+                    let sealed = world.domain.seal_live(live, &reference(&at.to_string()));
+                    sealed.unwrap_or_else(|error| panic!("sealer {at}: {error:?}"));
+                });
+            }
+        });
+        let lengths: Vec<u64> = world.contents().iter().map(|(_, length)| *length).collect();
+        assert_eq!(lengths, [BINARY.len() as u64 + OVERHEAD]);
+        for at in 0..SEALERS {
+            assert_eq!(
+                world.records(&reference(&at.to_string())).unwrap(),
+                [shown("blob", BINARY)]
+            );
+        }
+    }
+}
+
 #[test]
 fn every_stored_object_is_its_plaintext_and_a_fixed_overhead_on_disk() {
     let world = World::new("archive-length");

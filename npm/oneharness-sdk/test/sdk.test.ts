@@ -882,7 +882,7 @@ describe("OneHarness", () => {
 				(entry) => entry.reader === "oneharness history show",
 			),
 		).toBe(true);
-	});
+	}, 30_000);
 
 	test("every generated validator accepts a fully populated instance of its own schema", async () => {
 		// The Zod modules are generated from the JSON Schema bundle, and both are

@@ -438,6 +438,9 @@ fn enters_other(text: &str, domains: &[Guarded], own: Option<&DomainName>) -> bo
 /// other domain's, or steps into another declared domain (sets its
 /// membership, runs `domain exec` into it, or decrypts it with `history show
 /// --domain`).
+///
+/// Reads every string as one a tool may act on. A file-writing call's text is
+/// split off first ([`split_written`]) and held to [`names_guarded`] alone.
 #[must_use]
 pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
     denies_matching(tool_input, domains, own, PLATFORM_PATH_CASE)
@@ -450,6 +453,77 @@ pub fn denies(tool_input: &Value, domains: &[Guarded], own: Option<&DomainName>)
 /// more.
 #[must_use]
 pub fn denies_matching(
+    tool_input: &Value,
+    domains: &[Guarded],
+    own: Option<&DomainName>,
+    case: PathCase,
+) -> bool {
+    let mut texts = Vec::new();
+    strings(tool_input, &mut texts);
+    names_guarded_matching(tool_input, domains, own, case)
+        || texts
+            .into_iter()
+            .any(|text| enters_other(text, domains, own))
+}
+
+/// Whether `written`, the text a file-writing call puts in a file, names a
+/// path of a domain other than `own` or runs a keyring lookup [`denies`]
+/// refuses. Naming a step into a domain is no refusal here: writing the line
+/// starts nothing, and the command that later runs it is checked itself.
+#[must_use]
+pub fn names_guarded(written: &Value, domains: &[Guarded], own: Option<&DomainName>) -> bool {
+    names_guarded_matching(written, domains, own, PLATFORM_PATH_CASE)
+}
+
+/// A tool call's input split by what the tool does with each string.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitInput {
+    /// The input without its file text: everything the tool may act on.
+    pub acted_on: Value,
+    /// The file text or patch a file-writing tool was given.
+    pub written: Value,
+}
+
+/// Splits the file text off the input of `harness`'s file-writing tools:
+/// Claude Code's `Write`, `Edit`, `MultiEdit` and `NotebookEdit`, and Codex's
+/// `apply_patch`, whose hook payload carries the patch as `command`. An edit's
+/// `old_string` is file text too, or a line that names a domain could be
+/// written but never changed. Any other tool, field or value that is no
+/// string stays in [`SplitInput::acted_on`].
+#[must_use]
+pub fn split_written(harness: &str, tool: Option<&str>, tool_input: &Value) -> SplitInput {
+    const EDIT: &[&str] = &["old_string", "new_string"];
+    let mut acted_on = tool_input.clone();
+    let (holders, fields): (Vec<&mut Value>, &[&str]) = match (harness, tool) {
+        ("claude-code", Some("Write")) => (vec![&mut acted_on], &["content"]),
+        ("claude-code", Some("Edit")) => (vec![&mut acted_on], EDIT),
+        ("claude-code", Some("MultiEdit")) => (
+            acted_on
+                .get_mut("edits")
+                .and_then(Value::as_array_mut)
+                .map(|edits| edits.iter_mut().collect())
+                .unwrap_or_default(),
+            EDIT,
+        ),
+        ("claude-code", Some("NotebookEdit")) => (vec![&mut acted_on], &["new_source"]),
+        ("codex", Some("apply_patch")) => (vec![&mut acted_on], &["command"]),
+        _ => (Vec::new(), &[]),
+    };
+    let mut written = Vec::new();
+    for holder in holders {
+        for field in fields {
+            if let Some(text) = holder.get_mut(*field).filter(|text| text.is_string()) {
+                written.push(text.take());
+            }
+        }
+    }
+    SplitInput {
+        acted_on,
+        written: Value::Array(written),
+    }
+}
+
+fn names_guarded_matching(
     tool_input: &Value,
     domains: &[Guarded],
     own: Option<&DomainName>,
@@ -483,7 +557,7 @@ pub fn denies_matching(
             .filter_map(service)
             .any(|other| names_word(text, other.as_str()));
         let keyring = keyring_lookup(matched) && (!own_lookup || other_named);
-        path || keyring || enters_other(text, domains, own)
+        path || keyring
     })
 }
 

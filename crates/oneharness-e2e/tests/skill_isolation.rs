@@ -232,7 +232,8 @@ fn serve(
             .flatten();
         anthropic_events(&body, hold(call).as_deref())
     } else if path.ends_with("/responses") {
-        let done = text.matches("\"function_call_output\"").count();
+        let done = text.matches("\"function_call_output\"").count()
+            + text.matches("\"custom_tool_call_output\"").count();
         let call = script.lock().unwrap().get(done).cloned();
         responses_events(&body, hold(call).as_deref())
     } else {
@@ -276,12 +277,18 @@ fn work_dir_in(request: &str) -> Option<String> {
 /// with text; the whole message rides an unnamed `final` entry for a request
 /// that did not stream. `WRITE <path>` is a `Write` tool use of `<path>` (a
 /// relative one inside the turn's working directory), `FETCH <url>` a
-/// `WebFetch` of `<url>`; anything else is a Bash command.
+/// `WebFetch` of `<url>`, `TOOL <name> <input>` a use of any tool with that
+/// JSON input; anything else is a Bash command.
 fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
     let id = format!("msg_{}", uuid::Uuid::now_v7().simple());
     let (block, delta, stop) = match call {
         Some(call) => {
-            let (name, input) = if let Some(url) = call.strip_prefix("FETCH ") {
+            let (name, input) = if let Some((name, input)) = call
+                .strip_prefix("TOOL ")
+                .and_then(|tool| tool.split_once(' '))
+            {
+                (name, serde_json::from_str(input).unwrap())
+            } else if let Some(url) = call.strip_prefix("FETCH ") {
                 (
                     "WebFetch",
                     json!({"url": url, "prompt": "what does it say"}),
@@ -362,7 +369,8 @@ fn anthropic_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Valu
 }
 
 /// OpenAI Responses stream events answering with `call` through whichever
-/// shell tool the request offers, or with text.
+/// shell tool the request offers, or with text. A `call` that is a patch is an
+/// `apply_patch` of it.
 fn responses_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Value)> {
     let names: Vec<&str> = body["tools"]
         .as_array()
@@ -374,6 +382,11 @@ fn responses_events(body: &Value, call: Option<&str>) -> Vec<(&'static str, Valu
         })
         .unwrap_or_default();
     let item = match call {
+        Some(patch) if patch.starts_with("*** Begin Patch") => {
+            json!({"type": "custom_tool_call", "id": format!("ctc_{}", uuid::Uuid::now_v7().simple()),
+                "name": "apply_patch", "input": patch,
+                "call_id": format!("call_{}", uuid::Uuid::now_v7().simple())})
+        }
         Some(command) => {
             let (name, arguments) = if names.contains(&"exec_command") {
                 ("exec_command", json!({"cmd": command}))
@@ -1834,6 +1847,154 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$
             );
         }
     }
+}
+
+/// The guard exempts a file-writing tool's text from its step check by the
+/// tool and field names the harness's hook payload gives it
+/// (`boundary::split_written`), so the real Claude Code and Codex, run outside
+/// a declared domain, each write a line that enters it — and are still denied
+/// a file whose text names its root, which only the guard reads. A release
+/// that renames a tool or a field has its write refused and fails here.
+/// `MultiEdit` cannot be driven while Claude Code offers no such tool, so one
+/// that offers it again fails here too.
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn the_file_text_the_guard_exempts_is_where_the_real_clis_put_it() {
+    let world = World::new("sig");
+    for sub in ["plain-home/.codex", "project"] {
+        std::fs::create_dir_all(world.path(sub)).unwrap();
+    }
+    let project = std::fs::canonicalize(world.path("project")).unwrap();
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+    std::fs::write(
+        project.join("n.ipynb"),
+        json!({"cells": [{"cell_type": "code", "id": "c1", "metadata": {},
+            "execution_count": null, "outputs": [], "source": "1"}],
+            "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        world.path("outside.toml"),
+        format!(
+            r#"
+[domains.iso]
+root = '{root}'
+key = {{ file = '{key}' }}
+[harness.claude-code]
+env = {{ ANTHROPIC_API_KEY = "sk-ant-synthetic", ANTHROPIC_BASE_URL = "{url}", ENABLE_TOOL_SEARCH = "false" }}
+[harness.codex]
+model = "gpt-5.5"
+env = {{ CODEX_API_KEY = "sk-synthetic" }}
+args = ["-c", 'openai_base_url="{url}/v1"']
+"#,
+            root = world.root.display(),
+            key = world.path("key").display(),
+            url = world.model.url,
+        ),
+    )
+    .unwrap();
+    // What each scripted call answered the model, of either harness.
+    let exchange = || {
+        let requests = world.model.requests.lock().unwrap();
+        let outputs: Vec<String> = requests
+            .iter()
+            .filter_map(|request| request["input"].as_array())
+            .max_by_key(|input| input.len())
+            .into_iter()
+            .flatten()
+            .filter(|item| item["type"] == "custom_tool_call_output")
+            .map(|item| item["output"].to_string())
+            .collect();
+        drop(requests);
+        format!("{}\n{}", world.model.tool_exchange(), outputs.join("\n"))
+    };
+    let run = |harness: &str, script: &[String]| {
+        world.model.script(script);
+        let output = world
+            .cli()
+            .args(["run", "--harness", harness, "--mode", "bypass"])
+            .args(["--prompt", "run the scripted probes", "--format", "json"])
+            .args(["--timeout", "240", "--config"])
+            .arg(world.path("outside.toml"))
+            .env("HOME", world.path("plain-home"))
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("no report: {output:?}"));
+        assert_eq!(report["results"][0]["status"], "ok", "{report}");
+        assert!(
+            exchange().contains(oneharness_core::domain::boundary::DENY_REASON),
+            "{harness}: the guard denied nothing: {}",
+            exchange()
+        );
+    };
+    let step = |by: &str| format!("oneharness domain exec iso -- echo {by}");
+    let holds = |file: &str, by: &str| {
+        let text = std::fs::read_to_string(project.join(file)).unwrap_or_default();
+        assert!(
+            text.contains(&step(by)),
+            "{by} did not write its line to {file} ({text:?}): {}",
+            exchange()
+        );
+    };
+    let (refused, names_root) = (
+        project.join("refused.sh"),
+        format!("ls {}", world.root.display()),
+    );
+
+    let (script, notebook) = (project.join("enter.sh"), project.join("n.ipynb"));
+    let tool = |name: &str, input: Value| format!("TOOL {name} {input}");
+    run(
+        "claude-code",
+        &[
+            tool(
+                "Write",
+                json!({"file_path": script, "content": format!("{}\nTODO\n", step("write"))}),
+            ),
+            tool(
+                "Edit",
+                json!({"file_path": script, "old_string": "TODO", "new_string": step("edit")}),
+            ),
+            tool("Read", json!({"file_path": notebook})),
+            tool(
+                "NotebookEdit",
+                json!({"notebook_path": notebook, "cell_id": "c1", "new_source": step("notebook")}),
+            ),
+            tool(
+                "Write",
+                json!({"file_path": refused, "content": names_root}),
+            ),
+        ],
+    );
+    holds("enter.sh", "write");
+    holds("enter.sh", "edit");
+    holds("n.ipynb", "notebook");
+    assert!(!refused.exists(), "{}", exchange());
+    assert!(!world.model.seen().contains(r#""name":"MultiEdit""#));
+    assert!(world.model.seen().contains(r#""name":"NotebookEdit""#));
+
+    let add = |path: &Path, line: &str| {
+        format!(
+            "*** Begin Patch\n*** Add File: {}\n+{line}\n*** End Patch",
+            path.display()
+        )
+    };
+    run(
+        "codex",
+        &[
+            add(&project.join("patched.sh"), &step("patch")),
+            add(&refused, &names_root),
+        ],
+    );
+    holds("patched.sh", "patch");
+    assert!(!refused.exists(), "{}", exchange());
 }
 
 /// The Codex release whose `app-server` refuses `--dangerously-bypass-hook-trust`

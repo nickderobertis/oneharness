@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.4](https://github.com/nickderobertis/oneharness/compare/v0.41.3...v0.41.4) - 2026-12-25
+
+### Fixed
+
+- *(domain)* let a file-writing tool write a line that enters a domain, and still refuse running it ([#1820](https://github.com/nickderobertis/oneharness/pull/1820))
+
 ## [0.41.3](https://github.com/nickderobertis/oneharness/compare/v0.41.2...v0.41.3) - 2026-12-24
 
 ### Fixed

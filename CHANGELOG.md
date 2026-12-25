@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.6](https://github.com/nickderobertis/oneharness/compare/v0.41.5...v0.41.6) - 2026-12-25
+
+### Fixed
+
+- *(confidentiality)* store each sealed file once, compactly, and unchanged content once per domain ([#1823](https://github.com/nickderobertis/oneharness/pull/1823))
+
 ## [0.41.5](https://github.com/nickderobertis/oneharness/compare/v0.41.4...v0.41.5) - 2026-12-25
 
 ### Fixed

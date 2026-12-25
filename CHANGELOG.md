@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.41.5](https://github.com/nickderobertis/oneharness/compare/v0.41.4...v0.41.5) - 2026-12-25
+
+### Fixed
+
+- *(sdk)* give the domain administration test the time limit its multi-process journey needs ([#1825](https://github.com/nickderobertis/oneharness/pull/1825))
+
 ## [0.41.4](https://github.com/nickderobertis/oneharness/compare/v0.41.3...v0.41.4) - 2026-12-25
 
 ### Fixed

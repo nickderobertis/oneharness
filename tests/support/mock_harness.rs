@@ -382,9 +382,8 @@
 //!                              through its `PreToolUse` command hooks as Codex
 //!                              loads them: only with `features.hooks=true`,
 //!                              from `$CODEX_HOME/hooks.json`, its
-//!                              `config.toml`, the cwd's `.codex/hooks.json`
-//!                              and any `-c hooks.PreToolUse=<toml>`, and
-//!                              only when trusted
+//!                              `config.toml` and the cwd's
+//!                              `.codex/hooks.json`, and only when trusted
 //!                              (`exec --dangerously-bypass-hook-trust`, or a
 //!                              thread whose `config.bypass_hook_trust` is
 //!                              true). A deny (`permissionDecision: deny`, or
@@ -3484,8 +3483,7 @@ const HOOK_TRUST_FLAG: &str = "--dangerously-bypass-hook-trust";
 /// Codex loads them, each layer beside the others: none unless
 /// `features.hooks=true`; else those of `$CODEX_HOME/hooks.json`, of
 /// `$CODEX_HOME/config.toml`'s `[[hooks.PreToolUse]]`, of the project's
-/// `.codex/hooks.json` (where `--mock-rules` delivers), then those of each
-/// `-c hooks.PreToolUse=<toml>`.
+/// `.codex/hooks.json` (where `--mock-rules` delivers).
 fn codex_pre_tool_use_hooks(argv: &[String]) -> Vec<String> {
     let overrides: Vec<&str> = argv
         .windows(2)
@@ -3522,15 +3520,6 @@ fn codex_pre_tool_use_hooks(argv: &[String]) -> Vec<String> {
                 .cloned()
                 .unwrap_or_default(),
         );
-    }
-    for value in overrides
-        .iter()
-        .filter_map(|given| given.strip_prefix("hooks.PreToolUse="))
-    {
-        let table: toml::Table = toml::from_str(&format!("v = {value}"))
-            .expect("a hooks.PreToolUse override is a TOML value");
-        let json = serde_json::to_value(&table["v"]).unwrap_or_default();
-        groups.extend(json.as_array().cloned().unwrap_or_default());
     }
     groups
         .iter()

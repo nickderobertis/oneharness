@@ -1739,9 +1739,12 @@ pub enum DomainCommand {
     /// Exits 0 on a pass, 1 on a fail, 2 on an error; a kind with no declared
     /// check fails with none run.
     Export(DomainExportArgs),
-    /// A PreToolUse hook: read the harness's hook payload on stdin and deny a
-    /// tool call that names another declared domain's root, key or `protect`
-    /// path, or runs a keyring lookup, from a process outside that domain.
+    /// The PreToolUse hook a turn sealed in a domain runs, on the harness's hook
+    /// payload on stdin: it denies a tool call that names another declared
+    /// domain's root, key or `protect` path, steps into that domain, or runs a
+    /// keyring lookup. Outside every domain and without `--allowlist` it
+    /// allows every call. Not for a host to register.
+    #[command(hide = true)]
     Guard(DomainGuardArgs),
     /// Run a command inside the domain: a live area of its own, the sealed
     /// environment, and the area removed when the command exits.

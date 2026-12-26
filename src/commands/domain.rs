@@ -142,10 +142,21 @@ fn export(args: &DomainExportArgs) -> Result<i32, OneharnessError> {
     })
 }
 
-/// Deny on anything this cannot decide: a payload that is not a hook payload
-/// carrying a tool's input, or a configuration that does not load or names a
-/// path the guard cannot place, is a call nobody checked.
+/// Outside every domain and with no allowlist every call is allowed, whatever it
+/// holds and whatever the configuration says: turns and hook files of earlier
+/// releases still run this there.
+///
+/// Otherwise deny on anything this cannot decide: a payload that is not a hook
+/// payload carrying a tool's input, or a configuration that does not load or
+/// names a path the guard cannot place, is a call nobody checked.
 fn guard(args: &DomainGuardArgs) -> Result<i32, OneharnessError> {
+    let outside = std::env::var_os(boundary::MEMBERSHIP_VARIABLE).is_none_or(|own| own.is_empty());
+    if outside && args.allowlist.is_none() {
+        // Drained and discarded: a harness still writing its payload to a
+        // closed pipe would report its hook as failed.
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        return Ok(0);
+    }
     let shape = harness::by_id(args.format.harness_id())
         .and_then(|spec| spec.gate_deny)
         .ok_or_else(error)?;

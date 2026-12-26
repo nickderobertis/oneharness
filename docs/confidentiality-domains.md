@@ -18,7 +18,7 @@ held to it. Naming `cursor` is also what switches Cursor on in the domain
 sealed tool command reaches no host) or `open` (*Network* below). A `network`
 value other than those two, or a `harness_billing` entry naming no registry
 harness or no billing, exits 2, naming the entry. `protect` contains
-absolute paths guarded like the root and defaults to empty. `skills` lists
+absolute paths protected like the root and defaults to empty. `skills` lists
 absolute skill directories (no two with one directory name) copied into each
 sealed run's fresh configuration directory, and `files` names shared domain
 files (`[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}`, never holding `.conflict-`); both
@@ -770,8 +770,8 @@ undeclared FILE, an unreadable or missing `--from`, an uninitialized domain or
 an unreadable key. It never decrypts or reads a stored file, opens no live
 area, runs nothing in the domain, reads no history or audit record and writes
 none, and prints no path under the root. Sending work into a domain exposes
-nothing it holds, so the guard lets any session outside the domain run `put`
-and `init` (below).
+nothing it holds, so any session may run `put` and `init`: the guard of a turn
+sealed in another domain lets them through (below).
 
 ### Export and exec
 
@@ -808,7 +808,7 @@ billing = "api-key"                    # every run of the domain must bill an AP
 network = "none"                       # the default; "open" lets sealed shell commands reach any host (see Network)
 skills = ["/abs/skills/sealed-domain"] # copied into each sealed run's fresh config dir
 files = ["privateterms.yaml"]          # shared, encrypted; at $ONEHARNESS_DOMAIN_FILES/privateterms.yaml while a live area is open
-protect = ["/home/me/.config/chromium"] # more paths guarded like the root
+protect = ["/home/me/.config/chromium"] # more paths protected like the root
 
 [domains.phi.harness_billing]          # a harness not named uses `billing`; naming cursor switches it on
 cursor = "subscription"
@@ -831,9 +831,10 @@ allowed_tools = ["Read", "Edit", "Bash($GIT:*)"] # the existing run-level allowl
 ## The boundary
 
 Three things make a domain's edge: the checks content passes to leave it
-(`export`), the guard that holds agents outside it away from it (`guard` and
-the per-run rules), and the way a cleared person gets in (`exec`). With no
-domain declared none of them changes anything.
+(`export`), the rules each run is handed that keep it off the paths of every
+domain but its own, with a guard hook beside them in a turn sealed in another
+domain, and the way a cleared person gets in (`exec`). With no domain declared
+none of them changes anything.
 
 ### Export
 
@@ -892,12 +893,56 @@ exit code, stdout and stderr. That record is the only place a check's output
 exists. The verdict, in every format, carries each check's configured name and
 its outcome and nothing else.
 
-### Keeping other agents out
+### Outside every domain
 
-`oneharness domain guard --format claude-code|codex` is a PreToolUse hook. It
-reads the harness's hook payload on stdin and answers a deny in that harness's
-own shape (the nested `hookSpecificOutput` verdict both Claude Code and Codex
-read), or nothing at all for a call it allows. It denies a tool call whose
+A run outside every domain works on nothing a domain protects, so oneharness
+never inspects its tool calls: no shell command and no file write is refused
+because of the words in it. While its configuration declares a domain, the run
+is handed path rules only, for each declared root, key and `protect` path:
+
+- **Claude Code** gets a per-run `--settings` file with a `Read` and an `Edit`
+  deny for each path and everything beneath it, and no hook of oneharness's.
+  The file is removed when the run ends.
+- **Codex** gets no hook, no hook-trust flag and no rule: it runs on its own
+  `CODEX_HOME` with that home's own hooks, exactly as with no domain declared,
+  on `exec` and `app-server` alike. A run that carries a run-level grant needs
+  a per-run overlay home for its rules anyway (Linux and macOS), so there the
+  overlay's rules file also forbids common file commands (`cat`, `ls`, `rm` and
+  the like) from taking one of those paths as their first argument. It forbids
+  no key-lookup command, and the overlay links the home's own `hooks.json`.
+
+**What is not refused.** Outside a domain, oneharness does not refuse a shell
+command that names the domain's key or root, reads its key from the OS keyring,
+or steps into it (`oneharness domain exec`, or setting `ONEHARNESS_DOMAIN`). The
+path rules above are the harness's own to apply, and stop only what it matches
+against them: Claude Code holds a shell command it recognizes as reading a file
+to its `Read` denies too, so it refuses `cat <key>` itself, while
+`test -s <key>` runs. The domain's records stay encrypted, a decrypting read is still
+refused outside the domain (`history show`, above), and one made inside it is
+audited. None of that stops a determined process running as the same user, which
+can read the key file and decrypt by itself: separate OS accounts or separate
+machines are what keep one out.
+
+A declared root, key or `protect` path that is not absolute, is not Unicode or
+holds a control character stops every `oneharness run` under that configuration
+with exit 2, before any harness starts.
+
+### Keeping a sealed turn out of other domains
+
+A turn sealed in one domain is held out of every other declared one by the
+same path rules and by a guard hook that reads its tool calls. Oneharness
+registers that hook itself, for sealed turns only; it is no command for a host
+to register, and `oneharness domain --help` does not list it. Run outside every
+domain (`ONEHARNESS_DOMAIN` unset or empty) and without `--allowlist`, it reads
+no configuration, judges nothing, prints nothing and exits 0, so a hook an
+earlier release registered refuses nothing. Any other value of
+`ONEHARNESS_DOMAIN`, one that is no domain's name included, or an
+`--allowlist`, brings every check below.
+
+`oneharness domain guard --format claude-code|codex` reads the harness's
+PreToolUse payload on stdin and answers a deny in that harness's own shape
+(the nested `hookSpecificOutput` verdict both Claude Code and Codex read), or
+nothing at all for a call it allows. It denies a tool call whose
 input names:
 
 - a declared domain's root, its key file, or one of its `protect` paths (the
@@ -939,7 +984,7 @@ input names:
 
   The same calls for the caller's own domain are allowed, and a call naming
   no domain is unchanged. `domain put` and `domain init` read nothing the
-  domain holds, so they pass from outside it — unless the call also names a
+  domain holds, so they pass from another domain — unless the call also names a
   guarded path, as a `put --from` under the root or at the key does. Commands are split at shell operators (an operator
   inside quotes splits too, which only ever finds more), so a substitution
   `$(...)` or a chained command is read as its own command.
@@ -948,7 +993,7 @@ input names:
   writing a line starts nothing: Claude Code's `Write` (`content`), `Edit` and
   `MultiEdit` (`old_string`, `new_string`) and `NotebookEdit` (`new_source`),
   and Codex's `apply_patch` (the patch). A script or document that says how to
-  enter a domain can so be written from outside it. That text is still denied
+  enter a domain can so be written from inside another. That text is still denied
   for a guarded path or a keyring lookup, the call's other fields (its file
   path) are checked in full, and a shell command is too, even one that only
   writes such a line into a file (a heredoc, `echo ... > file`): the guard
@@ -956,36 +1001,25 @@ input names:
 
 A payload that is not a hook payload carrying a tool's input object, a
 configuration it cannot load, or a declared root, key or `protect` path that is
-not absolute, is not Unicode or holds a control character is denied (and a
-`oneharness run` under that configuration exits 2 before any harness starts):
-the guard never waves through a call it could not
-check. A root or key held by an environment variable that is unset where the
-guard runs names no path there, so only that domain's other paths are guarded.
+not absolute, is not Unicode or holds a control character is denied: inside a
+domain the guard never waves through a call it could not check. A root or key
+held by an environment variable that is unset where the guard runs names no
+path there, so only that domain's other paths are guarded.
 The deny's reason names no path, domain or command.
 
-Isolation is per target domain. While any domain is declared, every
-`oneharness run`, whether outside every domain or sealed in another, is handed
-rules for each root, key and `protect` path of every declared domain but its
-own, plus the guard hook:
+Isolation is per target domain. While another domain is declared, a sealed
+turn is handed rules for each root, key and `protect` path of every declared
+domain but its own, plus the guard hook:
 
-- **Claude Code** gets a per-run `--settings` file: a `Read` and an `Edit`
-  deny for each path and everything beneath it, and the guard under
-  `hooks.PreToolUse`. A mocked run's own hook rides the same file. The file is
-  removed when the run ends; a sealed run's is inside its live area.
-- **Codex** outside every domain keeps its own `CODEX_HOME` — the
-  identity's login, sessions and transcripts stay its own, and two identities
-  with different homes stay apart in one run. The guard rides its argv as a
-  `-c hooks.PreToolUse=[…]` config override, which Codex loads beside the
-  home's own `hooks.json` and `config.toml` hooks (Linux and macOS). A run that also
-  carries a run-level grant needs a per-run overlay home for its rules anyway,
-  so there the overlay's rules file also forbids each keyring lookup command
-  and common file commands taking a guarded path as their first argument (an
-  exec-policy rule matches whole leading words only, so the guard is what
-  matches a path anywhere in a call), and the overlay's `hooks.json` registers
-  the guard beside the real home's own hooks, never reaching the real home; a
-  hooks file of the home's own that cannot be read as a hooks document stops
-  that run before the turn starts. A sealed turn's guard is in its sealed
-  home. On Windows the guard is withheld with a warning on stderr.
+- **Claude Code** gets the `Read` and `Edit` denies above and the guard under
+  `hooks.PreToolUse` in its per-run `--settings` file, which is inside its live
+  area. A mocked run's own hook rides the same file.
+- **Codex** gets an overlay of its sealed home (Linux and macOS) whose rules
+  file forbids each keyring lookup command and common file commands taking a
+  guarded path as their first argument (an exec-policy rule matches whole
+  leading words only, so the guard is what matches a path anywhere in a call),
+  and whose `hooks.json` registers the guard beside the sealed home's own,
+  which holds the turn to its allowlist (above).
 - **Codex hook trust.** A hook nobody reviewed runs only under trust:
   `codex exec` takes `-c features.hooks=true --dangerously-bypass-hook-trust`
   on its argv. `codex app-server` (every `--control` turn) refuses that flag
@@ -1000,20 +1034,20 @@ own, plus the guard hook:
   Without it that session's Codex skipped the guard, and with it the run's
   allowlist.
 
-The guard reloads exactly the configuration files the run loaded (they ride
-its command line), because a sealed child's relocated home discovers none of
-them. This is a boundary of blocked patterns, not an OS wall: a command that
+The guard reloads exactly the configuration files the sealed run loaded (they
+ride its command line), because a sealed child's relocated home discovers none
+of them. This is a boundary of blocked patterns, not an OS wall: a command that
 never names a guarded path in its arguments is not stopped by it.
 
-**Membership is a guard against an agent's ordinary commands, not an OS
+**Membership is a check on an agent's ordinary commands, not an OS
 boundary.** It is one environment variable, decided the same way by the guard
 and by every decrypting read. On one machine under one account, a process
-that sets it by a route the guard does not read (a script file it wrote and
-then runs, another language's environment API) or reads the key file and
-decrypts by itself is not stopped: the check, the guard and the audit keep an
-agent's ordinary commands out of a domain and make every read through
-oneharness attributable, while separate OS accounts or machines are what
-hold a determined same-user process out.
+outside every domain can set it, and a sealed one can by a route the guard does
+not read (a script file it wrote and then runs, another language's environment
+API); either can read the key file and decrypt by itself. The check and the
+audit make every read through oneharness attributable, and the guard keeps a
+sealed turn's ordinary commands out of other domains, while separate OS
+accounts or machines are what hold a determined same-user process out.
 
 ### Exec
 

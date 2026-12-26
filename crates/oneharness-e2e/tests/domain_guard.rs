@@ -1,7 +1,7 @@
 //! Domain journeys for the boundary around each domain: the `oneharness domain
-//! guard` hook over real hook payloads, and the deny rules and guard a real
-//! `oneharness run`, sealed or outside every domain, hands each harness's
-//! process.
+//! guard` hook over real hook payloads, and what a real `oneharness run` hands
+//! each harness's process. A run outside every domain receives path denies
+//! only; a turn sealed in one receives the guard beside them.
 //!
 //! The harness process is the repository's mock harness at the existing
 //! `--bin` seam, since the paid, authenticated CLIs cannot run in the

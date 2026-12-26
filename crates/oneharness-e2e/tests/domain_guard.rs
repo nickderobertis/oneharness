@@ -1319,12 +1319,11 @@ fn a_codex_run_outside_every_domain_is_handed_no_hook_and_its_grant_only_path_ru
         rules_forbid(rules, &format!("cat {}", world.s("beta.key"))),
         "{rules}"
     );
-    let hooks = home["entries"]["hooks.json"]["link"].as_str();
-    assert_eq!(
-        hooks,
-        Some(world.s("codex-home/hooks.json").as_str()),
-        "{home}"
-    );
+    // The overlay links the home as the filesystem resolves it, which on macOS
+    // is not the spelling `/tmp` gives it.
+    let hooks = home["entries"]["hooks.json"]["link"].as_str().unwrap();
+    let own_hooks = world.path("codex-home/hooks.json").canonicalize().unwrap();
+    assert_eq!(std::path::Path::new(hooks), own_hooks, "{home}");
     let argv = std::fs::read_to_string(world.path("argv")).unwrap();
     assert_eq!(hook_args(&argv), [""; 0], "{argv}");
     assert_eq!(

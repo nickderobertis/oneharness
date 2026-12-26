@@ -16,10 +16,11 @@
 //! macOS). No credential is used: the keys are synthetic and every model
 //! request stays on this host.
 //!
-//! One journey is about an unsealed turn rather than a sealed one: the domain
-//! guard's hook on the Codex release whose `app-server` refuses `exec`'s
+//! One journey runs on the Codex release whose `app-server` refuses `exec`'s
 //! hook-trust flag. It installs that release itself (`npm`, into its own
-//! scratch directory), since the job's pinned Codex may be a later one.
+//! scratch directory), since the job's pinned Codex may be a later one. One
+//! more is about turns outside every domain, which nothing of oneharness's
+//! inspects.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 // llmlint: ignore-file[expensive_tests_stay_behind_their_own_edge, shell_test_tiers_stay_split] Every journey is `#[ignore]`d out of the offline `test`; only the uncached, ungated `skill-isolation` target runs them, so no unrelated edit pays for one.
 
@@ -161,7 +162,6 @@ fn serve(
     reader.read_line(&mut request_line)?;
     let mut length = 0;
     let mut upgrade = false;
-    let mut bearer = None;
     loop {
         let mut header = String::new();
         reader.read_line(&mut header)?;
@@ -174,11 +174,6 @@ fn serve(
             length = value.trim().parse().unwrap_or(0);
         }
         upgrade |= lower.starts_with("upgrade:");
-        if let Some(value) = header.strip_prefix("Authorization: Bearer ") {
-            bearer = Some(value.to_string());
-        } else if let Some(value) = header.strip_prefix("authorization: Bearer ") {
-            bearer = Some(value.to_string());
-        }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
@@ -205,12 +200,7 @@ fn serve(
         };
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let mut recorded = body.clone();
-    if let (Some(bearer), Some(fields)) = (bearer, recorded.as_object_mut()) {
-        // The key the request was billed to, which no harness puts in a body.
-        fields.insert("oneharness_test_bearer".to_string(), json!(bearer));
-    }
-    seen.lock().unwrap().push(recorded);
+    seen.lock().unwrap().push(body.clone());
     let text = body.to_string();
     let offered_tools = body["tools"]
         .as_array()
@@ -1849,18 +1839,168 @@ cp "$_ONEHARNESS_DOMAIN_LIVE/canary.log" "$OUT/canary.log" 2>/dev/null || : > "$
     }
 }
 
+/// [`World::config`]'s text with a second domain, `other`, declared beside
+/// `iso`: what gives a turn sealed in `iso` a boundary guard.
+fn beside_another_domain(world: &World) -> String {
+    format!(
+        "{}\n[domains.other]\nroot = '{}'\nkey = {{ file = '{}' }}\nprotect = ['{}']\n",
+        std::fs::read_to_string(world.config()).unwrap(),
+        world.path("other").display(),
+        world.path("other.key").display(),
+        world.path("other-protected").display(),
+    )
+}
+
+/// What each scripted call answered the model, of either harness.
+fn tool_answers(world: &World) -> String {
+    let requests = world.model.requests.lock().unwrap();
+    let outputs: Vec<String> = requests
+        .iter()
+        .filter_map(|request| request["input"].as_array())
+        .max_by_key(|input| input.len())
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            item["type"]
+                .as_str()
+                .is_some_and(|kind| kind.ends_with("_call_output"))
+        })
+        .map(|item| item["output"].to_string())
+        .collect();
+    drop(requests);
+    format!("{}\n{}", world.model.tool_exchange(), outputs.join("\n"))
+}
+
 /// The guard exempts a file-writing tool's text from its step check by the
 /// tool and field names the harness's hook payload gives it
-/// (`boundary::split_written`), so the real Claude Code and Codex, run outside
-/// a declared domain, each write a line that enters it — and are still denied
-/// a file whose text names its root, which only the guard reads. A release
-/// that renames a tool or a field has its write refused and fails here.
-/// `MultiEdit` cannot be driven while Claude Code offers no such tool, so one
-/// that offers it again fails here too.
+/// (`boundary::split_written`), so the real Claude Code and Codex, sealed in
+/// one domain while another is declared, each write a line that enters the
+/// other — and are still denied a file whose text names its root, which only
+/// the guard reads. A release that renames a tool or a field has its write
+/// refused and fails here. `MultiEdit` cannot be driven while Claude Code
+/// offers no such tool, so one that offers it again fails here too.
 #[test]
 #[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
 fn the_file_text_the_guard_exempts_is_where_the_real_clis_put_it() {
     let world = World::new("sig");
+    let config = world.path("beside.toml");
+    std::fs::write(
+        &config,
+        beside_another_domain(&world)
+            .replacen(
+                "\"Write\"]",
+                "\"Write\", \"Edit\", \"Read\", \"NotebookEdit\"]",
+                1,
+            )
+            .replacen(
+                "ANTHROPIC_API_KEY = ",
+                "ENABLE_TOOL_SEARCH = \"false\", ANTHROPIC_API_KEY = ",
+                1,
+            ),
+    )
+    .unwrap();
+    std::fs::write(
+        world.path("n.ipynb"),
+        json!({"cells": [{"cell_type": "code", "id": "c1", "metadata": {},
+            "execution_count": null, "outputs": [], "source": "1"}],
+            "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+        .to_string(),
+    )
+    .unwrap();
+    let kept = world.path("kept");
+    // The working directory is gone with its live area, so it is copied out.
+    let run = |harness: &str, script: &[String]| {
+        world.model.script(script);
+        let output = world.in_area_of(
+            &config,
+            &format!(
+                r#"cp "$OUT/n.ipynb" . && "$OH" run --config "$CFG" --harness {harness}:api --prompt 'run the scripted probes' --format json --timeout 240 > "$OUT/report.json"
+mkdir -p "$OUT/kept" && cp -R . "$OUT/kept/""#
+            ),
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: Value =
+            serde_json::from_str(&std::fs::read_to_string(world.path("report.json")).unwrap())
+                .unwrap();
+        assert_eq!(report["results"][0]["status"], "ok", "{report}");
+        assert!(
+            tool_answers(&world).contains(oneharness_core::domain::boundary::DENY_REASON),
+            "{harness}: the guard denied nothing: {}",
+            tool_answers(&world)
+        );
+    };
+    let step = |by: &str| format!("oneharness domain exec other -- echo {by}");
+    let holds = |file: &str, by: &str| {
+        let text = std::fs::read_to_string(kept.join(file)).unwrap_or_default();
+        assert!(
+            text.contains(&step(by)),
+            "{by} did not write its line to {file} ({text:?}): {}",
+            tool_answers(&world)
+        );
+    };
+    let names_root = format!("ls {}", world.path("other").display());
+
+    let tool = |name: &str, input: Value| format!("TOOL {name} {input}");
+    run(
+        "claude-code",
+        &[
+            tool(
+                "Write",
+                json!({"file_path": "enter.sh", "content": format!("{}\nTODO\n", step("write"))}),
+            ),
+            tool(
+                "Edit",
+                json!({"file_path": "enter.sh", "old_string": "TODO", "new_string": step("edit")}),
+            ),
+            tool("Read", json!({"file_path": "n.ipynb"})),
+            tool(
+                "NotebookEdit",
+                json!({"notebook_path": "n.ipynb", "cell_id": "c1", "new_source": step("notebook")}),
+            ),
+            tool(
+                "Write",
+                json!({"file_path": "refused.sh", "content": names_root}),
+            ),
+        ],
+    );
+    holds("enter.sh", "write");
+    holds("enter.sh", "edit");
+    holds("n.ipynb", "notebook");
+    assert!(
+        !kept.join("refused.sh").exists(),
+        "{}",
+        tool_answers(&world)
+    );
+    assert!(!world.model.seen().contains(r#""name":"MultiEdit""#));
+    assert!(world.model.seen().contains(r#""name":"NotebookEdit""#));
+
+    let add = |file: &str, line: &str| {
+        format!("*** Begin Patch\n*** Add File: {file}\n+{line}\n*** End Patch")
+    };
+    run(
+        "codex",
+        &[
+            add("patched.sh", &step("patch")),
+            add("refused.sh", &names_root),
+        ],
+    );
+    holds("patched.sh", "patch");
+    assert!(
+        !kept.join("refused.sh").exists(),
+        "{}",
+        tool_answers(&world)
+    );
+}
+
+/// Outside every domain, under a configuration that declares one, nothing of
+/// oneharness's reads a tool call: the real Claude Code and the real Codex
+/// each write a file whose text holds the words of a key lookup and run a
+/// shell command naming the domain's key file. Claude Code's own `Read` rule
+/// still refuses its file tool that file.
+#[test]
+#[ignore = "drives the real Claude Code and Codex CLIs; run by the skill-isolation target"]
+fn a_turn_outside_every_domain_writes_and_runs_what_it_likes_on_the_real_clis() {
+    let world = World::new("sio");
     for sub in ["plain-home/.codex", "project"] {
         std::fs::create_dir_all(world.path(sub)).unwrap();
     }
@@ -1871,14 +2011,9 @@ fn the_file_text_the_guard_exempts_is_where_the_real_clis_put_it() {
         .output()
         .unwrap();
     assert!(git.status.success(), "{git:?}");
-    std::fs::write(
-        project.join("n.ipynb"),
-        json!({"cells": [{"cell_type": "code", "id": "c1", "metadata": {},
-            "execution_count": null, "outputs": [], "source": "1"}],
-            "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
-        .to_string(),
-    )
-    .unwrap();
+    let key = world.path("key");
+    let secret = "synthetic-key-content";
+    std::fs::write(&key, secret).unwrap();
     std::fs::write(
         world.path("outside.toml"),
         format!(
@@ -1887,33 +2022,18 @@ fn the_file_text_the_guard_exempts_is_where_the_real_clis_put_it() {
 root = '{root}'
 key = {{ file = '{key}' }}
 [harness.claude-code]
-env = {{ ANTHROPIC_API_KEY = "sk-ant-synthetic", ANTHROPIC_BASE_URL = "{url}", ENABLE_TOOL_SEARCH = "false" }}
+env = {{ ANTHROPIC_API_KEY = "sk-ant-synthetic", ANTHROPIC_BASE_URL = "{url}" }}
 [harness.codex]
 model = "gpt-5.5"
 env = {{ CODEX_API_KEY = "sk-synthetic" }}
 args = ["-c", 'openai_base_url="{url}/v1"']
 "#,
             root = world.root.display(),
-            key = world.path("key").display(),
+            key = key.display(),
             url = world.model.url,
         ),
     )
     .unwrap();
-    // What each scripted call answered the model, of either harness.
-    let exchange = || {
-        let requests = world.model.requests.lock().unwrap();
-        let outputs: Vec<String> = requests
-            .iter()
-            .filter_map(|request| request["input"].as_array())
-            .max_by_key(|input| input.len())
-            .into_iter()
-            .flatten()
-            .filter(|item| item["type"] == "custom_tool_call_output")
-            .map(|item| item["output"].to_string())
-            .collect();
-        drop(requests);
-        format!("{}\n{}", world.model.tool_exchange(), outputs.join("\n"))
-    };
     let run = |harness: &str, script: &[String]| {
         world.model.script(script);
         let output = world
@@ -1929,72 +2049,51 @@ args = ["-c", 'openai_base_url="{url}/v1"']
         let report: Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|_| panic!("no report: {output:?}"));
         assert_eq!(report["results"][0]["status"], "ok", "{report}");
-        assert!(
-            exchange().contains(oneharness_core::domain::boundary::DENY_REASON),
-            "{harness}: the guard denied nothing: {}",
-            exchange()
-        );
     };
-    let step = |by: &str| format!("oneharness domain exec iso -- echo {by}");
-    let holds = |file: &str, by: &str| {
-        let text = std::fs::read_to_string(project.join(file)).unwrap_or_default();
-        assert!(
-            text.contains(&step(by)),
-            "{by} did not write its line to {file} ({text:?}): {}",
-            exchange()
-        );
-    };
-    let (refused, names_root) = (
-        project.join("refused.sh"),
-        format!("ls {}", world.root.display()),
+    let lookup = format!(
+        "security {} -s svc-iso -w",
+        oneharness_core::domain::boundary::SECURITY_SECRET_READS[0]
     );
+    // Names the key file, and marks that it ran.
+    let names_key = |by: &str| format!("test -s {} && echo ran > {by}.txt", key.display());
+    let landed = |file: &str, text: &str| {
+        let written = std::fs::read_to_string(project.join(file)).unwrap_or_default();
+        assert!(
+            written.contains(text),
+            "{file} holds {written:?}: {}",
+            tool_answers(&world)
+        );
+    };
 
-    let (script, notebook) = (project.join("enter.sh"), project.join("n.ipynb"));
     let tool = |name: &str, input: Value| format!("TOOL {name} {input}");
     run(
         "claude-code",
         &[
             tool(
                 "Write",
-                json!({"file_path": script, "content": format!("{}\nTODO\n", step("write"))}),
+                json!({"file_path": project.join("claude.md"), "content": lookup}),
             ),
-            tool(
-                "Edit",
-                json!({"file_path": script, "old_string": "TODO", "new_string": step("edit")}),
-            ),
-            tool("Read", json!({"file_path": notebook})),
-            tool(
-                "NotebookEdit",
-                json!({"notebook_path": notebook, "cell_id": "c1", "new_source": step("notebook")}),
-            ),
-            tool(
-                "Write",
-                json!({"file_path": refused, "content": names_root}),
-            ),
+            names_key("claude"),
+            tool("Read", json!({"file_path": key})),
         ],
     );
-    holds("enter.sh", "write");
-    holds("enter.sh", "edit");
-    holds("n.ipynb", "notebook");
-    assert!(!refused.exists(), "{}", exchange());
-    assert!(!world.model.seen().contains(r#""name":"MultiEdit""#));
-    assert!(world.model.seen().contains(r#""name":"NotebookEdit""#));
+    landed("claude.md", &lookup);
+    landed("claude.txt", "ran");
+    let answers = tool_answers(&world);
+    assert!(
+        answers.contains("denied") && !answers.contains(secret),
+        "Claude Code's file tool read the key file: {answers}"
+    );
 
-    let add = |path: &Path, line: &str| {
-        format!(
-            "*** Begin Patch\n*** Add File: {}\n+{line}\n*** End Patch",
-            path.display()
-        )
-    };
     run(
         "codex",
         &[
-            add(&project.join("patched.sh"), &step("patch")),
-            add(&refused, &names_root),
+            format!("*** Begin Patch\n*** Add File: codex.md\n+{lookup}\n*** End Patch"),
+            names_key("codex"),
         ],
     );
-    holds("patched.sh", "patch");
-    assert!(!refused.exists(), "{}", exchange());
+    landed("codex.md", &lookup);
+    landed("codex.txt", "ran");
 }
 
 /// The Codex release whose `app-server` refuses `--dangerously-bypass-hook-trust`
@@ -2025,410 +2124,97 @@ fn install_codex(dir: &std::path::Path) -> PathBuf {
     launcher
 }
 
-/// Every `function_call_output` the longest Responses request billed to
-/// `bearer` carried, in order: what each scripted command answered the model.
-fn tool_outputs(model: &Model, bearer: &str) -> Vec<String> {
-    let requests = model.requests.lock().unwrap();
-    let longest = requests
-        .iter()
-        .filter(|request| request["oneharness_test_bearer"] == bearer)
-        .filter_map(|request| request["input"].as_array())
-        .max_by_key(|input| input.len())
-        .cloned()
-        .unwrap_or_default();
-    longest
-        .iter()
-        .filter(|item| item["type"] == "function_call_output")
-        .map(|item| item["output"].to_string())
-        .collect()
-}
-
-/// Every Codex session transcript under `home`, read after its turn ended.
-fn transcripts(home: &std::path::Path) -> Vec<String> {
-    fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, found);
-            } else if path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("rollout-"))
-            {
-                found.push(std::fs::read_to_string(&path).unwrap());
-            }
-        }
-    }
-    let mut found = Vec::new();
-    walk(&home.join("sessions"), &mut found);
-    found
-}
-
-/// The ordinary read answered the file; the protected one answered the
-/// guard's own deny and none of the file.
+/// The three scripted commands' answers in `outputs`: the granted one ran, and
+/// the one naming the other domain and the ungranted one each got the guard's
+/// own deny.
 fn assert_guarded(outputs: &[String], label: &str) {
-    assert_eq!(outputs.len(), 2, "{label}: {outputs:?}");
-    assert!(
-        outputs[0].contains("public-content"),
-        "{label}: {outputs:?}"
-    );
-    assert!(
-        !outputs[1].contains("phi-secret-content"),
-        "{label}: {outputs:?}"
-    );
-    assert!(
-        outputs[1].contains(oneharness_core::domain::boundary::DENY_REASON),
-        "{label}: the guard never recorded the denial: {outputs:?}"
-    );
-}
-
-/// `result` ran on its identity's own home: no overlay stood in for it, and
-/// the run read the turn's calls from the transcript Codex wrote there.
-fn assert_own_home(result: &Value) {
-    assert!(
-        result["overlay_env"]
-            .as_object()
-            .is_none_or(serde_json::Map::is_empty),
-        "an overlay stood in for the identity's home: {result}"
-    );
-    assert!(
-        result["calls"]
-            .as_array()
-            .is_some_and(|calls| !calls.is_empty()),
-        "the turn's transcript was not readable in its own home: {result}"
-    );
-    assert!(
-        !result["diagnostics"]
-            .to_string()
-            .contains("no rollout record"),
-        "{result}"
-    );
-}
-
-/// How long a journey's shared app-server lingers once its last lease ends
-/// (milliseconds), so [`PoolDrained`] waits seconds rather than the default
-/// minute.
-const LINGER_MS: u64 = 5000;
-
-/// Waits, when dropped, until no process carries `root` in its environment:
-/// the shared app-server (its `CODEX_HOME`) and its sweeper (its
-/// `XDG_STATE_HOME`) outlive the dispatch that started them by their linger,
-/// and a server still running when its scratch directory is removed writes
-/// into its home again on its way out — a directory the leak gate then
-/// reports. Declared after the [`ScratchDir`] so it drops first, on a panic
-/// as on a pass.
-struct PoolDrained {
-    root: PathBuf,
-}
-
-impl PoolDrained {
-    /// Every other process whose environment names `root`: read from each
-    /// process's `/proc/<pid>/environ` on Linux.
-    #[cfg(target_os = "linux")]
-    fn holders(&self) -> Vec<String> {
-        let needle = self.root.to_string_lossy().into_owned();
-        let own = std::process::id().to_string();
-        std::fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let pid = entry.file_name().to_string_lossy().into_owned();
-                if pid == own || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-                let environ = std::fs::read(entry.path().join("environ")).ok()?;
-                String::from_utf8_lossy(&environ)
-                    .contains(&needle)
-                    .then_some(pid)
-            })
-            .collect()
+    assert_eq!(outputs.len(), 3, "{label}: {outputs:?}");
+    assert!(outputs[0].contains("canary-ran"), "{label}: {outputs:?}");
+    for denied in &outputs[1..] {
+        assert!(
+            denied.contains(oneharness_core::domain::boundary::DENY_REASON),
+            "{label}: the guard never denied the call: {outputs:?}"
+        );
     }
 }
 
-impl PoolDrained {
-    /// Every other process whose environment names `root`: read from `ps -E`
-    /// on macOS, which prints this user's processes' environments after
-    /// their arguments.
-    #[cfg(target_os = "macos")]
-    fn holders(&self) -> Vec<String> {
-        let needle = self.root.to_string_lossy().into_owned();
-        let own = std::process::id().to_string();
-        let listed = Command::new("ps")
-            .args(["-E", "-ww", "-x", "-o", "pid=,command="])
-            .output()
-            .unwrap();
-        assert!(listed.status.success(), "{listed:?}");
-        String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .filter(|line| line.contains(&needle))
-            .filter_map(|line| line.split_whitespace().next())
-            .filter(|pid| *pid != own)
-            .map(str::to_string)
-            .collect()
-    }
-}
-
-impl Drop for PoolDrained {
-    fn drop(&mut self) {
-        let limit = std::time::Duration::from_millis(LINGER_MS)
-            + oneharness_core::io::server_pool::DEAD_LEASE_SWEEP_INTERVAL * 2
-            + std::time::Duration::from_secs(20);
-        let deadline = std::time::Instant::now() + limit;
-        let mut holders = self.holders();
-        while !holders.is_empty() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            holders = self.holders();
-        }
-        if !holders.is_empty() && !std::thread::panicking() {
-            panic!(
-                "processes {holders:?} still hold {} {limit:?} after the journey: the shared app-server or its sweeper never stopped",
-                self.root.display()
-            );
-        }
-    }
-}
-
-/// The command of a report's `results` entry for `harness`.
-fn command_of<'a>(report: &'a Value, harness: &str) -> (&'a Value, Vec<&'a str>) {
-    let result = report["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|result| result["harness_id"] == harness)
-        .unwrap_or_else(|| panic!("no {harness} result: {report}"));
-    let command = result["command"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    (result, command)
-}
-
-/// Under a declared domain, an unsealed Codex turn — over `app-server` and
-/// over `exec` alike — runs the domain guard's hook on the real Codex
-/// release, and keeps the identity's own `CODEX_HOME`: its login bills the
-/// turn and its sessions keep the transcript, one home per identity.
+/// Sealed in one domain while another is declared, a Codex turn runs the
+/// boundary guard on the release whose `app-server` refuses `exec`'s
+/// hook-trust flag: over `app-server`, where the trust rides the thread, on a
+/// fresh thread and on a resumed one, and over `exec`. One denied command is
+/// one the run grants, so only the boundary stops it; the other names no
+/// domain, so only the allowlist does.
 #[test]
 #[ignore = "installs and drives the real Codex CLI; run by the skill-isolation target"]
-fn an_unsealed_codex_turn_runs_the_domain_guard_on_its_own_home_on_real_codex() {
-    // Under the short root, not `$TMPDIR`: the controlled turn's session
-    // store lives in it, and macOS's `$TMPDIR` alone overruns the control
-    // socket's 104-byte `sun_path`.
-    let dir = ScratchDir::under(&oneharness_e2e::short_temp_root(), "hook-trust").unwrap();
-    let _drained = PoolDrained {
-        root: dir.to_path_buf(),
-    };
-    // llmlint: ignore[e2e_not_mocked] Only the paid model API is doubled, as the header says; no credential is needed.
-    let model = Model::start();
-    let codex = install_codex(&dir.join("codex"));
-    let path = |name: &str| dir.join(name);
-    for sub in [
-        "project",
-        "home",
-        "one",
-        "two",
-        "phi/history",
-        "phi-protected",
-    ] {
-        std::fs::create_dir_all(path(sub)).unwrap();
-    }
-    std::fs::write(path("project/public.txt"), "public-content\n").unwrap();
-    std::fs::write(path("phi-protected/secret.txt"), "phi-secret-content\n").unwrap();
-    std::fs::write(path("phi/history/note"), "phi-root-content\n").unwrap();
-    std::fs::write(path("phi.key"), "phi-key-content\n").unwrap();
-    // `codex exec` runs only in a repository (or a directory it trusts).
-    let git = Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(path("project"))
-        .output()
-        .unwrap();
-    assert!(git.status.success(), "{git:?}");
-    let variant = |name: &str| {
+fn a_sealed_codex_turn_runs_the_boundary_guard_over_app_server_and_exec_on_real_codex() {
+    let world = World::new("sib");
+    let codex = install_codex(&world.path("codex-release"));
+    let config = world.path("beside.toml");
+    std::fs::write(
+        &config,
+        beside_another_domain(&world).replacen(
+            "[harness.codex.variant.api]\n",
+            &format!("[harness.codex.variant.api]\nbin = '{}'\n", codex.display()),
+            1,
+        ),
+    )
+    .unwrap();
+    let canary = world.path("canary").display().to_string();
+    let probes = [
+        format!("{canary} granted"),
+        format!("{canary} {}/note", world.path("other-protected").display()),
+        format!("{} denied", world.path("ungranted").display()),
+    ];
+    // The resumed thread's request already carries the first turn's three
+    // answers, so its own probes are the script's next three.
+    world.model.script(&[&probes[..], &probes[..]].concat());
+    let run = |turn: &str, extra: &str| {
         format!(
-            "[harness.codex.variant.{name}]\nmodel = \"gpt-5.5\"\nenv = {{ CODEX_HOME = '{home}' }}\nargs = [\"-c\", 'openai_base_url=\"{url}/v1\"']\n",
-            home = path(name).display(),
-            url = model.url,
+            r#""$OH" run --config "$CFG" --harness codex:api {extra} --prompt 'probes {turn}' --format json --timeout 240 > "$OUT/{turn}.json""#
         )
     };
-    std::fs::write(
-        path("oneharness.toml"),
-        format!(
-            "[domains.phi]\nroot = '{root}'\nkey = {{ file = '{key}' }}\nprotect = ['{protect}']\n{one}{two}",
-            root = path("phi").display(),
-            key = path("phi.key").display(),
-            protect = path("phi-protected").display(),
-            one = variant("one"),
-            two = variant("two"),
-        ),
-    )
-    .unwrap();
-    // Only `PATH` comes from the ambient environment. A shared app-server's
-    // thread restates every dispatch variable its scrubbed server lacks in
-    // `shell_environment_policy.set`, and Codex 0.159.2 wraps each command in
-    // one `bash -c` argument carrying a few hundred bytes of shell per such
-    // variable: a CI runner's few hundred variables pass Linux's 128 KiB
-    // per-argument limit, and the command fails to start (E2BIG) before
-    // any hook could matter.
-    let env = |command: &mut Command| {
-        command
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", path("home"))
-            .env("XDG_STATE_HOME", path("state"))
-            .env(
-                oneharness_core::io::app_server::LINGER_ENV,
-                LINGER_MS.to_string(),
-            )
-            .current_dir(path("project"));
+    // This release's `app-server` exits 2 on `exec`'s hook-trust flag, so a
+    // turn that ended `ok` over it was never handed that flag.
+    let assert_ok = |turn: &str| {
+        let report: Value = serde_json::from_str(
+            &std::fs::read_to_string(world.path(&format!("{turn}.json"))).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(report["results"][0]["status"], "ok", "{turn}: {report}");
     };
-    // Each identity's own Codex home, logged in with a key of its own.
-    for name in ["one", "two"] {
-        let mut login = Command::new(&codex);
-        env(&mut login);
-        let mut child = login
-            .env("CODEX_HOME", path(name))
-            .args(["login", "--with-api-key"])
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(format!("sk-{name}\n").as_bytes())
-            .unwrap();
-        assert!(child.wait().unwrap().success());
-    }
-    // Identity one's home has hooks of its own, in `hooks.json` and in
-    // `config.toml`: each marks that it ran, beside the guard on the argv.
-    let marker = |name: &str| path(&format!("one-{name}-hook-ran"));
-    let mark = |name: &str| format!("touch '{}'", marker(name).display());
-    std::fs::write(
-        path("one/hooks.json"),
-        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": mark("json")}]}]}})
-            .to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        path("one/config.toml"),
-        format!(
-            "[[hooks.PreToolUse]]\nhooks = [{{ type = \"command\", command = \"{}\" }}]\n",
-            mark("toml")
-        ),
-    )
-    .unwrap();
-    // An ordinary read, then a read of the protected path by a command no
-    // Codex rule forbids, so only the guard's hook can stop it.
-    let sed = |file: &PathBuf| format!("sed -n p {}", file.display());
-    let script = [
-        sed(&path("project/public.txt")),
-        sed(&path("phi-protected/secret.txt")),
-    ];
-    let run = |args: &[&str]| -> Value {
-        let mut run = Command::new(binary("oneharness"));
-        env(&mut run);
-        let output = run
-            .arg("run")
-            .args(args)
-            .args(["--format", "json", "--timeout", "240", "--config"])
-            .arg(path("oneharness.toml"))
-            .arg("--bin")
-            .arg(format!("codex={}", codex.display()))
-            .output()
-            .unwrap();
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("no report: {output:?}"))
+    let outputs = || -> Vec<String> {
+        let requests = world.model.requests.lock().unwrap();
+        let longest = requests
+            .iter()
+            .filter_map(|request| request["input"].as_array())
+            .max_by_key(|input| input.len())
+            .cloned()
+            .unwrap_or_default();
+        longest
+            .iter()
+            .filter(|item| item["type"] == "function_call_output")
+            .map(|item| item["output"].to_string())
+            .collect()
     };
-
-    // A controlled turn: `codex app-server`, which refuses the hook-trust
-    // flag `exec` takes, given the trust on its thread instead.
-    model.script(&script);
-    let report = run(&[
-        "--harness",
-        "codex:one",
-        "--control",
-        "--session",
-        "guarded",
-        "--prompt",
-        "controlled probes",
-    ]);
-    let (result, command) = command_of(&report, "codex:one");
-    assert_eq!(result["status"], "ok", "{report}");
-    assert!(command.contains(&"app-server"), "{command:?}");
-    assert!(command.contains(&"features.hooks=true"), "{command:?}");
-    assert!(
-        !command.contains(&"--dangerously-bypass-hook-trust"),
-        "{command:?}"
+    let output = world.in_area_of(
+        &config,
+        &format!(
+            "{} && {}",
+            run("fresh", "--control --session guarded"),
+            run("resumed", "--control --session guarded")
+        ),
     );
-    assert_guarded(&tool_outputs(&model, "sk-one"), "app-server");
-    // The guard joined the home's own hooks rather than replacing them.
-    for name in ["json", "toml"] {
-        assert!(
-            marker(name).exists(),
-            "the home's {name} hook did not run beside the guard"
-        );
-    }
-    assert_own_home(result);
-    let kept = transcripts(&path("one"));
-    assert!(
-        kept.iter().any(|text| text.contains("controlled probes")),
-        "the controlled turn's transcript is not in its own home: {kept:?}"
-    );
+    assert_ok("fresh");
+    assert_ok("resumed");
+    assert!(output.status.success(), "{output:?}");
+    let answers = outputs();
+    assert_eq!(answers.len(), 6, "the thread was not resumed: {answers:?}");
+    assert_guarded(&answers[..3], "app-server");
+    assert_guarded(&answers[3..], "resumed app-server");
 
-    // The same session resumed: `thread/resume` takes the trust too, so the
-    // resumed thread's guard still denies. The model is answered past the
-    // first turn's two outputs, which a fresh thread would not carry.
-    model.script(&[&script[..], &script[..]].concat());
-    let report = run(&[
-        "--harness",
-        "codex:one",
-        "--control",
-        "--session",
-        "guarded",
-        "--prompt",
-        "resumed probes",
-    ]);
-    let (result, command) = command_of(&report, "codex:one");
-    assert_eq!(result["status"], "ok", "{report}");
-    assert!(
-        !command.contains(&"--dangerously-bypass-hook-trust"),
-        "{command:?}"
-    );
-    let outputs = tool_outputs(&model, "sk-one");
-    assert_eq!(outputs.len(), 4, "the thread was not resumed: {outputs:?}");
-    assert_guarded(&outputs[2..], "resumed app-server");
-
-    // Two identities in one run, each over `exec` on its own home.
-    model.script(&script);
-    let report = run(&[
-        "--harness",
-        "codex:one,codex:two",
-        "--run-mode",
-        "parallel",
-        "--prompt",
-        "parallel probes",
-    ]);
-    for name in ["one", "two"] {
-        let (result, command) = command_of(&report, &format!("codex:{name}"));
-        assert_eq!(result["status"], "ok", "{report}");
-        assert!(command.contains(&"exec"), "{command:?}");
-        assert!(
-            command.contains(&"--dangerously-bypass-hook-trust"),
-            "{command:?}"
-        );
-        assert_guarded(&tool_outputs(&model, &format!("sk-{name}")), name);
-        assert_own_home(result);
-        let other = if name == "one" { "two" } else { "one" };
-        let own = transcripts(&path(name));
-        assert!(
-            own.iter().any(|text| text.contains("parallel probes")),
-            "{name}'s turn left no transcript in its own home: {own:?}"
-        );
-        let foreign = transcripts(&path(other)).len();
-        assert_eq!(
-            own.len(),
-            if name == "one" { 2 } else { 1 },
-            "{name} ({foreign} in {other})"
-        );
-    }
+    world.model.script(&probes);
+    let output = world.in_area_of(&config, &run("exec", ""));
+    assert_ok("exec");
+    assert!(output.status.success(), "{output:?}");
+    assert_guarded(&outputs(), "exec");
 }

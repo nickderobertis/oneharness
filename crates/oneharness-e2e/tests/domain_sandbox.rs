@@ -658,9 +658,10 @@ fn a_sealed_turns_grant_is_applied_on_linux_and_macos_and_refused_before_spawn_e
 /// The run-level grant an unsealed run beside the declared domain applies:
 /// on Linux and macOS Claude Code is started in `dontAsk` with exactly the
 /// resolved rules as `--allowedTools`, and Codex on a per-run overlay whose
-/// rules allow exactly the granted executable and whose hooks carry the
-/// domain guard, and no withheld diagnostic is printed; on Windows the run
-/// goes ahead with the grant dropped, its report naming the withheld rules.
+/// rules allow exactly the granted executable, with no hooks file of the
+/// run's, and no withheld diagnostic is printed; on Windows the run goes ahead
+/// with the grant dropped, its report naming the withheld rules and its stderr
+/// no guard, since there is none to withhold.
 #[test]
 fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagnostic_elsewhere() {
     let world = World::new("unsealed-grant");
@@ -714,6 +715,7 @@ fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagn
             .filter(|diagnostic| diagnostic["setting"] == "allowed_tools")
             .cloned()
             .collect();
+        assert!(!stderr.contains("guard"), "{harness}: {stderr}");
         let records = world.records();
         assert_eq!(records.len(), 1, "{harness}: {records:?}");
         let record = &records[0];
@@ -758,10 +760,7 @@ fn an_unsealed_runs_grant_is_applied_on_linux_and_macos_and_dropped_with_a_diagn
             rules.contains(&format!("\"{root}\"], decision=\"forbidden\")")),
             "{rules}"
         );
-        let hooks = config["hooks.json"]["file"]
-            .as_str()
-            .unwrap_or_else(|| panic!("no hooks in the overlay: {config}"));
-        assert!(hooks.contains("domain guard"), "{hooks}");
+        assert!(config.get("hooks.json").is_none(), "{config}");
     }
 }
 
@@ -1676,8 +1675,9 @@ fn an_unsealed_run_is_handed_none_of_the_sealed_settings() {
         ] {
             assert!(!argv.contains(sealed), "{harness}: {sealed} in {argv}");
         }
-        // The declared domain still holds this run out of it (its deny rules
-        // and guard), as before; none of a sealed turn's own settings join.
+        assert!(!record.to_string().contains("domain guard"), "{record}");
+        // The declared domain's path denies still join; none of a sealed
+        // turn's own settings do.
         let settings = &record["settings"];
         assert!(settings.get("sandbox").is_none(), "{harness}: {settings}");
         assert!(

@@ -1,12 +1,15 @@
-//! A confidentiality domain's boundary against agents outside it: what a tool
-//! call may not name, and the per-run rules that say so to each harness.
+//! A confidentiality domain's boundary: the paths every run is kept off by its
+//! harness's own rules, and what a tool call of a turn sealed in one domain
+//! may not name of another.
 //!
 //! Pure. Resolving each declared domain's paths (environment-held roots and
 //! keys, canonical spellings) is the `io` layer's
 //! (`io::confidentiality::guarded`); this module decides over the result.
 //!
-//! Isolation is per target domain: a process inside domain A is held out of
-//! every other declared domain exactly as a process outside all of them is.
+//! Isolation is per target domain: a turn sealed in domain A is held out of
+//! every other declared domain by those rules and by the `domain guard` hook.
+//! A run outside every domain gets the path rules alone, and nothing reads its
+//! tool calls.
 
 use crate::domain::config::DomainName;
 use crate::domain::hooks::{self, HookShape, HookSpec};
@@ -18,8 +21,8 @@ pub const DENY_REASON: &str = "blocked by a confidentiality domain boundary";
 
 /// The file commands a Codex rule forbids from taking a guarded path as their
 /// first argument. A `prefix_rule` matches whole leading tokens only, so this
-/// stops the plain spelling and nothing more; `domain guard` is what matches a
-/// path anywhere in a call.
+/// stops the plain spelling and nothing more; in a sealed turn `domain guard`
+/// matches a path anywhere in a call.
 const PATH_COMMANDS: [&str; 12] = [
     "cat", "ls", "head", "tail", "less", "cp", "mv", "rm", "grep", "find", "tar", "cd",
 ];
@@ -29,7 +32,7 @@ const PATH_COMMANDS: [&str; 12] = [
 /// `find-key`), a whole keychain's (`dump-keychain`), or its keys and
 /// identities (`export`). The guard denies each, the own domain's plain
 /// `find-generic-password -s <its service>` lookup excepted, and each is a
-/// forbidden Codex `prefix_rule`.
+/// forbidden Codex `prefix_rule` of a sealed turn.
 pub const SECURITY_SECRET_READS: [&str; 5] = [
     "find-generic-password",
     "find-internet-password",
@@ -432,7 +435,7 @@ fn enters_other(text: &str, domains: &[Guarded], own: Option<&DomainName>) -> bo
 }
 
 /// Whether a tool call with input `tool_input` crosses a boundary the calling
-/// process, inside `own` or outside every domain, is held behind: the input
+/// process, inside `own` or in no declared domain, is held behind: the input
 /// names a path of another declared domain, runs a keyring lookup other
 /// than the one plain lookup of the keyring service of `own` that names no
 /// other domain's, or steps into another declared domain (sets its
@@ -561,11 +564,11 @@ fn names_guarded_matching(
     })
 }
 
-/// Claude Code's per-run settings holding a process inside `own` out of every
-/// other declared domain: a `Read` and an `Edit` deny for each guarded path
-/// and everything beneath it, and the guard as a `PreToolUse` hook.
+/// Claude Code's per-run settings denying a process inside `own` (or outside
+/// every domain) every other declared domain: a `Read` and an `Edit` deny for
+/// each guarded path and everything beneath it.
 #[must_use]
-pub fn claude_settings(domains: &[Guarded], own: Option<&DomainName>, guard: &str) -> Value {
+pub fn claude_denies(domains: &[Guarded], own: Option<&DomainName>) -> Value {
     let mut deny = Vec::new();
     for path in others(domains, own).flat_map(|domain| &domain.paths) {
         // Claude Code spells an absolute filesystem path `//<path>`.
@@ -578,37 +581,49 @@ pub fn claude_settings(domains: &[Guarded], own: Option<&DomainName>, guard: &st
             deny.push(format!("{tool}({rooted}/**)"));
         }
     }
-    json!({
-        "permissions": { "deny": deny },
-        "hooks": hooks::render(
-            &HookSpec::command(guard),
-            HookShape::Nested { event: "PreToolUse", with_timeout: false },
-        ),
-    })
+    json!({"permissions": { "deny": deny }})
 }
 
-/// The Codex exec-policy statements of the same isolation: each keyring
-/// lookup command forbidden, and each plain file command (`cat`, `ls`, `rm`
-/// and the like) forbidden from taking a guarded path as its first argument.
+/// The per-run settings of a Claude Code turn sealed in `own`:
+/// [`claude_denies`], and the guard as a `PreToolUse` hook.
+#[must_use]
+pub fn sealed_claude_settings(domains: &[Guarded], own: &DomainName, guard: &str) -> Value {
+    let mut settings = claude_denies(domains, Some(own));
+    settings["hooks"] = hooks::render(
+        &HookSpec::command(guard),
+        HookShape::Nested {
+            event: "PreToolUse",
+            with_timeout: false,
+        },
+    );
+    settings
+}
+
+/// The Codex exec-policy statements of the same isolation: each plain file
+/// command (`cat`, `ls`, `rm` and the like) forbidden from taking a guarded
+/// path as its first argument and, for a turn sealed in `own`, each keyring
+/// lookup command forbidden.
 /// A [`GuardedPath`] holds no control character, so its JSON string literal
 /// is a Starlark one too.
 #[must_use]
 pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
     let literal = |text: &str| Value::String(text.to_string()).to_string();
     let mut rules = String::from("\n# Confidentiality domain boundary.\n");
-    let security = SECURITY_SECRET_READS
-        .iter()
-        .map(|subcommand| vec!["security", subcommand]);
-    for lookup in [vec!["secret-tool"]]
-        .into_iter()
-        .chain(security)
-        .chain([vec!["cmdkey"]])
-    {
-        let pattern: Vec<String> = lookup.into_iter().map(literal).collect();
-        rules.push_str(&format!(
-            "prefix_rule(pattern=[{}], decision=\"forbidden\")\n",
-            pattern.join(", ")
-        ));
+    if own.is_some() {
+        let security = SECURITY_SECRET_READS
+            .iter()
+            .map(|subcommand| vec!["security", subcommand]);
+        for lookup in [vec!["secret-tool"]]
+            .into_iter()
+            .chain(security)
+            .chain([vec!["cmdkey"]])
+        {
+            let pattern: Vec<String> = lookup.into_iter().map(literal).collect();
+            rules.push_str(&format!(
+                "prefix_rule(pattern=[{}], decision=\"forbidden\")\n",
+                pattern.join(", ")
+            ));
+        }
     }
     let commands: Vec<String> = PATH_COMMANDS
         .iter()
@@ -622,26 +637,6 @@ pub fn codex_rules(domains: &[Guarded], own: Option<&DomainName>) -> String {
         ));
     }
     rules
-}
-
-/// The `-c` override that hands a Codex run the guard as a `PreToolUse` hook
-/// without touching its home: Codex's config carries hooks inline under
-/// `hooks.<Event>` (`HooksToml`), and a `-c` value is read as one more
-/// config layer (codex-cli 0.159.2 lists it with `source: sessionFlags`), so
-/// the home's own `hooks.json` and `config.toml` hooks load beside it. Like
-/// any hook nobody reviewed it runs only under the run's hook trust.
-#[must_use]
-pub fn codex_hook_override(guard: &str) -> String {
-    let rendered = hooks::render(
-        &HookSpec::command(guard),
-        HookShape::Nested {
-            event: "PreToolUse",
-            with_timeout: false,
-        },
-    );
-    let groups = toml::Value::try_from(&rendered["PreToolUse"])
-        .expect("a rendered hook group is plain strings and arrays");
-    format!("hooks.PreToolUse={groups}")
 }
 
 /// The Codex `hooks.json` document registering the guard as a `PreToolUse`
@@ -904,20 +899,6 @@ mod tests {
         DomainName::try_from(name.to_string()).unwrap()
     }
 
-    /// The override is one `key=value` Codex reads back as TOML: the same
-    /// command `hooks.json` would carry, its quotes and backslashes intact.
-    #[test]
-    fn the_codex_hook_override_is_the_hooks_json_group_as_inline_toml() {
-        let guard = r#"'/opt/one harness' domain guard --config '/c "x"\y.toml' --format codex"#;
-        let given = codex_hook_override(guard);
-        let value = given.strip_prefix("hooks.PreToolUse=").unwrap();
-        let parsed: toml::Table = toml::from_str(&format!("v = {value}")).unwrap();
-        let as_json = serde_json::to_value(&parsed["v"]).unwrap();
-        assert_eq!(as_json, codex_hooks(None, guard)["hooks"]["PreToolUse"]);
-        assert_eq!(as_json[0]["hooks"][0]["command"], guard);
-        assert!(!given.contains('\n'), "one argv word: {given}");
-    }
-
     fn paths(spellings: &[&str]) -> Vec<GuardedPath> {
         spellings
             .iter()
@@ -1162,7 +1143,7 @@ mod tests {
     #[test]
     fn each_harness_is_handed_every_other_domains_paths_and_none_of_its_own() {
         let domains = domains();
-        let settings = claude_settings(&domains, Some(&name("a")), "oh domain guard");
+        let settings = sealed_claude_settings(&domains, &name("a"), "oh domain guard");
         assert_eq!(
             settings["permissions"]["deny"],
             json!([

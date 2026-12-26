@@ -135,7 +135,7 @@ pub fn resolving(tool_input: &serde_json::Value) -> serde_json::Value {
 }
 
 /// Whether the guard refuses `harness`'s call of `tool` with `tool_input` from
-/// a process inside `own` or outside every domain. The file text of a
+/// a process inside `own` or in no declared domain. The file text of a
 /// file-writing tool is split off before paths are resolved, so a resolved
 /// spelling of that text is held to the same check as the text itself.
 #[must_use]
@@ -151,7 +151,7 @@ pub fn denies_call(
         || boundary::names_guarded(&resolving(&split.written), domains, own)
 }
 
-/// The oneharness executable a per-run guard hook runs: `current` (this
+/// The oneharness executable a sealed turn's guard hook runs: `current` (this
 /// process) when it is the CLI, else the `oneharness` that `on_path` finds (a
 /// library embedder's own executable has no `domain guard`), else the bare
 /// name for the hook's own shell to resolve.
@@ -207,19 +207,31 @@ pub(crate) fn sealed_codex_guard(
     config_files: &[PathBuf],
     rules: &[crate::domain::grant::ResolvedRule],
 ) -> String {
-    let mut guard = format!("{} codex --allowlist", guard_command(config_files));
+    allowlist_guard(&guard_command(config_files), rules)
+}
+
+/// [`sealed_codex_guard`] over an already built [`guard_command`].
+fn allowlist_guard(guard: &str, rules: &[crate::domain::grant::ResolvedRule]) -> String {
+    let mut guard = format!("{guard} codex --allowlist");
     for rule in rules {
         guard.push_str(&format!(" {}", shell_word(&rule.resolved())));
     }
     guard
 }
 
-/// What holds one run out of every declared domain but its own: the deny
-/// rules and guard hook each harness is handed.
+/// What holds one run out of every declared domain but its own: the path rules
+/// each harness is handed, and a sealed turn's guard hook beside them.
 #[derive(Debug, Clone)]
 pub struct RunIsolation {
     domains: Vec<Guarded>,
-    own: Option<DomainName>,
+    /// The seal of a turn inside a domain; `None` outside every domain, where
+    /// nothing inspects the run's tool calls.
+    seal: Option<Seal>,
+}
+
+#[derive(Debug, Clone)]
+struct Seal {
+    own: DomainName,
     /// The guard's command line up to its `--format` value.
     guard: String,
 }
@@ -227,8 +239,8 @@ pub struct RunIsolation {
 impl RunIsolation {
     /// The isolation of a run of `config` inside `own` (or outside every
     /// domain), or `None` when no other domain is declared. `config_files`
-    /// are the files `config` was loaded from: the guard reloads exactly
-    /// those, since a sealed child's relocated home discovers none of them.
+    /// are the files `config` was loaded from: a sealed turn's guard reloads
+    /// exactly those, since its relocated home discovers none of them.
     ///
     /// # Errors
     ///
@@ -239,49 +251,49 @@ impl RunIsolation {
         config_files: &[PathBuf],
     ) -> Result<Option<Self>> {
         let domains = guarded(config)?;
-        if crate::domain::boundary::others(&domains, own)
-            .next()
-            .is_none()
-        {
+        if boundary::others(&domains, own).next().is_none() {
             return Ok(None);
         }
         Ok(Some(Self {
             domains,
-            own: own.cloned(),
-            guard: guard_command(config_files),
+            seal: own.map(|own| Seal {
+                own: own.clone(),
+                guard: guard_command(config_files),
+            }),
         }))
     }
 
     /// Claude Code's per-run `--settings` document.
     #[must_use]
     pub fn claude_settings(&self) -> serde_json::Value {
-        crate::domain::boundary::claude_settings(
-            &self.domains,
-            self.own.as_ref(),
-            &format!("{} claude-code", self.guard),
-        )
+        match &self.seal {
+            Some(seal) => boundary::sealed_claude_settings(
+                &self.domains,
+                &seal.own,
+                &format!("{} claude-code", seal.guard),
+            ),
+            None => boundary::claude_denies(&self.domains, None),
+        }
     }
 
     /// The statements joining a Codex run's per-run overlay rules file.
     #[must_use]
     pub fn codex_rules(&self) -> String {
-        crate::domain::boundary::codex_rules(&self.domains, self.own.as_ref())
+        boundary::codex_rules(&self.domains, self.seal.as_ref().map(|seal| &seal.own))
     }
 
-    /// The `-c` override handing a Codex run the guard on its argv, leaving
-    /// its own `CODEX_HOME` as it is.
+    /// The `hooks.json` of a sealed Codex turn's overlay: the sealed home's own
+    /// guard, holding the turn to `rules`, and the boundary beside it. `None`
+    /// outside every domain.
     #[must_use]
-    pub fn codex_hook_args(&self) -> [String; 2] {
-        [
-            "-c".to_string(),
-            crate::domain::boundary::codex_hook_override(&format!("{} codex", self.guard)),
-        ]
-    }
-
-    /// The overlay home's `hooks.json`, over the real home's own (`existing`).
-    #[must_use]
-    pub fn codex_hooks(&self, existing: Option<&serde_json::Value>) -> serde_json::Value {
-        crate::domain::boundary::codex_hooks(existing, &format!("{} codex", self.guard))
+    pub fn codex_hooks(
+        &self,
+        rules: &[crate::domain::grant::ResolvedRule],
+    ) -> Option<serde_json::Value> {
+        self.seal.as_ref().map(|seal| {
+            let own = boundary::codex_hooks(None, &allowlist_guard(&seal.guard, rules));
+            boundary::codex_hooks(Some(&own), &format!("{} codex", seal.guard))
+        })
     }
 }
 
@@ -295,7 +307,7 @@ mod tests {
         let found = || Some(PathBuf::from("/usr/bin/oneharness"));
         assert_eq!(guard_executable(Some(cli), found), "/opt/bin/oneharness");
         // An embedder's executable has no `domain guard`: the CLI on PATH is
-        // what its runs register, and the bare name where there is none.
+        // what its sealed runs register, and the bare name where there is none.
         let embedder = || Some(PathBuf::from("/opt/bin/orchestrator"));
         assert_eq!(guard_executable(embedder(), found), "/usr/bin/oneharness");
         assert_eq!(guard_executable(embedder(), || None), "oneharness");

@@ -143,8 +143,9 @@ fn a_root_declared_through_a_link_is_one_resolved_path_and_guarded_by_every_spel
     let live = domain.open_live("area").unwrap();
     assert_eq!(live.path(), root.join("live").join("area"));
 
-    // The guard holds an outside process off the root by the declared spelling
-    // and the resolved one, and lets a process inside the domain through.
+    // The guard holds a process of another domain off the root by the declared
+    // spelling and the resolved one, and lets through a process inside the
+    // domain and one outside every domain.
     let asked = |own: Option<&str>, named: &std::path::Path| {
         let mut guard = Command::new(binary("oneharness"));
         for (key, _) in std::env::vars_os() {
@@ -190,10 +191,11 @@ fn a_root_declared_through_a_link_is_one_resolved_path_and_guarded_by_every_spel
     let undeclared = scratch.join("link").join("via").join("real").join("root");
     assert_ne!(undeclared, root);
     for spelling in [&declared, &root, &undeclared] {
-        assert!(asked(None, spelling), "{}", spelling.display());
+        assert!(asked(Some("other"), spelling), "{}", spelling.display());
+        assert!(!asked(None, spelling), "{}", spelling.display());
         assert!(!asked(Some("priv"), spelling), "{}", spelling.display());
     }
-    assert!(!asked(None, &scratch.join("elsewhere")));
+    assert!(!asked(Some("other"), &scratch.join("elsewhere")));
 }
 
 /// The `initialize` account a sealed `api-key` Claude Code run accepts.

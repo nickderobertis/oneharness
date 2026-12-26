@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.44.4...oneharness-core-v0.45.0) - 2026-12-26
+
+### Added
+
+- *(domain)* [**breaking**] hand a run outside every domain no tool-call guard, and stop offering one to hosts ([#1832](https://github.com/nickderobertis/oneharness/pull/1832))
+
 ## [0.44.4](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.44.3...oneharness-core-v0.44.4) - 2026-12-25
 
 ### Fixed

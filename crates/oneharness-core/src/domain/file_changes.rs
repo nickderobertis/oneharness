@@ -114,17 +114,139 @@ impl std::fmt::Display for RelativePath {
 
 /// One changed file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ChangedFileJson", into = "ChangedFileJson")]
 pub struct ChangedFile {
     pub path: RelativePath,
-    /// The path a renamed file had before.
-    pub old_path: Option<RelativePath>,
     pub status: FileStatus,
-    /// Lines added; `null` for a binary file.
-    pub added: Option<u64>,
-    /// Lines removed; `null` for a binary file.
-    pub removed: Option<u64>,
+    /// `None` for a binary file.
+    pub lines: Option<LineCounts>,
     /// Why the file's content is not in the event's diff, when it is not.
     pub omitted: Option<Omitted>,
+}
+
+/// How many lines of a text file changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCounts {
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// What happened to a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed {
+        old_path: RelativePath,
+    },
+    /// A word a later release introduced, with the old path it may come with.
+    Other {
+        word: String,
+        old_path: Option<RelativePath>,
+    },
+}
+
+impl FileStatus {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Added => "added",
+            Self::Modified => "modified",
+            Self::Deleted => "deleted",
+            Self::Renamed { .. } => "renamed",
+            Self::Other { word, .. } => word,
+        }
+    }
+
+    /// The path the file had before, when it had another.
+    #[must_use]
+    pub fn old_path(&self) -> Option<&RelativePath> {
+        match self {
+            Self::Added | Self::Modified | Self::Deleted => None,
+            Self::Renamed { old_path } => Some(old_path),
+            Self::Other { old_path, .. } => old_path.as_ref(),
+        }
+    }
+}
+
+/// The error returned when JSON describes a file no change leaves.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChangedFileError {
+    #[error("a renamed file must have an `old_path`")]
+    RenamedFromNowhere,
+    #[error("a file that is {0} has no `old_path`")]
+    OldPathWithoutRename(String),
+    #[error("`added` and `removed` must both be numbers or both be null")]
+    OneLineCount,
+}
+
+/// A [`ChangedFile`] as the event's JSON spells it.
+#[derive(Serialize, Deserialize)]
+struct ChangedFileJson {
+    path: RelativePath,
+    old_path: Option<RelativePath>,
+    status: String,
+    added: Option<u64>,
+    removed: Option<u64>,
+    omitted: Option<Omitted>,
+}
+
+impl From<ChangedFile> for ChangedFileJson {
+    fn from(file: ChangedFile) -> Self {
+        Self {
+            path: file.path,
+            old_path: file.status.old_path().cloned(),
+            status: file.status.as_str().to_string(),
+            added: file.lines.map(|lines| lines.added),
+            removed: file.lines.map(|lines| lines.removed),
+            omitted: file.omitted,
+        }
+    }
+}
+
+impl TryFrom<ChangedFileJson> for ChangedFile {
+    type Error = ChangedFileError;
+
+    fn try_from(json: ChangedFileJson) -> Result<Self, Self::Error> {
+        let status = match (json.status.as_str(), json.old_path) {
+            ("added", None) => FileStatus::Added,
+            ("modified", None) => FileStatus::Modified,
+            ("deleted", None) => FileStatus::Deleted,
+            ("renamed", Some(old_path)) => FileStatus::Renamed { old_path },
+            ("renamed", None) => return Err(ChangedFileError::RenamedFromNowhere),
+            ("added" | "modified" | "deleted", Some(_)) => {
+                return Err(ChangedFileError::OldPathWithoutRename(json.status));
+            }
+            (_, old_path) => FileStatus::Other {
+                word: json.status,
+                old_path,
+            },
+        };
+        let lines = match (json.added, json.removed) {
+            (Some(added), Some(removed)) => Some(LineCounts { added, removed }),
+            (None, None) => None,
+            _ => return Err(ChangedFileError::OneLineCount),
+        };
+        Ok(Self {
+            path: json.path,
+            status,
+            lines,
+            omitted: json.omitted,
+        })
+    }
+}
+
+impl ChangedFile {
+    /// This file with no credential in its names.
+    fn redacted(&self, redactor: &Redactor) -> Self {
+        let mut file = self.clone();
+        file.path = file.path.redacted(redactor);
+        if let FileStatus::Renamed { old_path } = &mut file.status {
+            *old_path = old_path.redacted(redactor);
+        }
+        file
+    }
 }
 
 /// An enum over an open set of words: a word this release does not know is kept
@@ -169,16 +291,6 @@ macro_rules! open_words {
             }
         }
     };
-}
-
-open_words! {
-    /// What happened to a file.
-    FileStatus {
-        Added = "added",
-        Modified = "modified",
-        Deleted = "deleted",
-        Renamed = "renamed",
-    }
 }
 
 open_words! {
@@ -281,29 +393,23 @@ impl ChangeList {
             let [_, _, _, _, status] = record.split(' ').collect::<Vec<_>>()[..] else {
                 return None;
             };
+            let mut named = || RelativePath::try_from(fields.next()?.into_owned()).ok();
             let (status, sections) = match status.chars().next()? {
                 'A' => (FileStatus::Added, 1),
                 'D' => (FileStatus::Deleted, 1),
                 'M' => (FileStatus::Modified, 1),
-                'R' => (FileStatus::Renamed, 1),
+                // Its old name comes before its new one.
+                'R' => (FileStatus::Renamed { old_path: named()? }, 1),
                 'T' => (FileStatus::Modified, 2),
                 _ => return None,
             };
-            let mut named = || RelativePath::try_from(fields.next()?.into_owned()).ok();
-            let first = named()?;
-            let (old_path, path) = if status == FileStatus::Renamed {
-                (Some(first), named()?)
-            } else {
-                (None, first)
-            };
+            let path = named()?;
             list.sections.push(sections);
             if list.summary.files.len() < MAX_LISTED_FILES {
                 list.summary.files.push(ChangedFile {
                     path,
-                    old_path,
                     status,
-                    added: None,
-                    removed: None,
+                    lines: None,
                     omitted: None,
                 });
             }
@@ -313,10 +419,13 @@ impl ChangeList {
         for at in 0..list.sections.len() {
             let row = fields.next()?;
             let mut cells = row.splitn(3, '\t');
-            let (added, removed) = match (cells.next()?, cells.next()?) {
+            let lines = match (cells.next()?, cells.next()?) {
                 // Git counts no lines of a binary file.
-                ("-", "-") => (None, None),
-                (added, removed) => (Some(added.parse().ok()?), Some(removed.parse().ok()?)),
+                ("-", "-") => None,
+                (added, removed) => Some(LineCounts {
+                    added: added.parse().ok()?,
+                    removed: removed.parse().ok()?,
+                }),
             };
             let named = cells.next()?;
             let path = if named.is_empty() {
@@ -326,15 +435,16 @@ impl ChangeList {
             } else {
                 named.into()
             };
-            list.summary.added += added.unwrap_or(0);
-            list.summary.removed += removed.unwrap_or(0);
+            if let Some(lines) = lines {
+                list.summary.added += lines.added;
+                list.summary.removed += lines.removed;
+            }
             if let Some(file) = list.summary.files.get_mut(at) {
                 if file.path.as_str() != path {
                     return None;
                 }
-                file.added = added;
-                file.removed = removed;
-                if added.is_none() {
+                file.lines = lines;
+                if lines.is_none() {
                     file.omitted = Some(Omitted::Binary);
                 }
             }
@@ -471,11 +581,7 @@ impl<'a> DiffCollector<'a> {
         let diff: String = kept.into_iter().map(|part| part.text).collect();
         let mut summary = self.list.summary;
         for file in &mut summary.files {
-            file.path = file.path.redacted(self.redactor);
-            file.old_path = file
-                .old_path
-                .as_ref()
-                .map(|path| path.redacted(self.redactor));
+            *file = file.redacted(self.redactor);
         }
         (summary, (!diff.is_empty()).then_some(diff))
     }
@@ -488,18 +594,12 @@ const MAX_HUNK_HEADING_BYTES: usize = 60;
 
 /// `section` — one file's part of a diff — with no credential in it.
 fn redacted_section(section: &str, file: &ChangedFile, redactor: &Redactor) -> String {
-    let path = file.path.redacted(redactor);
-    let old_path = file
-        .old_path
-        .as_ref()
-        .map_or_else(|| path.clone(), |old| old.redacted(redactor));
+    let masked = file.redacted(redactor);
+    let path = &masked.path;
+    let old_path = masked.status.old_path().unwrap_or(path);
     // Git quotes a name with special characters, so a credential in one may
     // be spelled differently in the section's header than in the name itself.
-    let renamed = path != file.path
-        || file
-            .old_path
-            .as_ref()
-            .is_some_and(|original| *original != old_path);
+    let renamed = masked != *file;
     let mut out = String::with_capacity(section.len());
     let mut in_header = true;
     for line in section.split_inclusive('\n') {
@@ -594,16 +694,14 @@ mod tests {
         let summary = json!(FilesChanged::default());
         let file = json!(ChangedFile {
             path: path("a"),
-            old_path: None,
             status: FileStatus::Added,
-            added: None,
-            removed: None,
+            lines: None,
             omitted: None,
         });
         let fields = [&summary, &file].map(|shape| shape.as_object().expect("an object").keys());
         let words = [KIND]
             .into_iter()
-            .chain(FileStatus::WORDS.iter().copied())
+            .chain(["added", "modified", "deleted", "renamed"])
             .chain(Omitted::WORDS.iter().copied())
             .chain(Unavailable::WORDS.iter().copied());
         for name in fields
@@ -639,10 +737,13 @@ mod tests {
         let summary = FilesChanged {
             files: vec![ChangedFile {
                 path: path("new.rs"),
-                old_path: Some(path("old.rs")),
-                status: FileStatus::Renamed,
-                added: Some(1),
-                removed: None,
+                status: FileStatus::Renamed {
+                    old_path: path("old.rs"),
+                },
+                lines: Some(LineCounts {
+                    added: 1,
+                    removed: 0,
+                }),
                 omitted: Some(Omitted::SessionLimit),
             }],
             files_total: 1,
@@ -656,7 +757,7 @@ mod tests {
             written,
             json!({
                 "files": [{"path": "new.rs", "old_path": "old.rs", "status": "renamed",
-                    "added": 1, "removed": null, "omitted": "session_limit"}],
+                    "added": 1, "removed": 0, "omitted": "session_limit"}],
                 "files_total": 1, "added": 1, "removed": 0,
                 "tool_call_ids": ["c1"], "unavailable": null
             })
@@ -667,9 +768,12 @@ mod tests {
     #[test]
     fn a_word_a_later_release_introduced_is_kept_as_text() {
         let input = json!({
-            "files": [{"path": "a", "old_path": null, "status": "copied",
-                "added": 1, "removed": 0, "omitted": "secret"}],
-            "files_total": 1, "added": 1, "removed": 0, "tool_call_ids": [],
+            "files": [
+                {"path": "a", "old_path": "b", "status": "copied",
+                    "added": 1, "removed": 0, "omitted": "secret"},
+                {"path": "c", "old_path": null, "status": "locked",
+                    "added": null, "removed": null, "omitted": null}],
+            "files_total": 2, "added": 1, "removed": 0, "tool_call_ids": [],
             "unavailable": "asleep"
         });
         let read = FilesChanged::of(&summary_event(input.clone())).unwrap();
@@ -677,6 +781,29 @@ mod tests {
         assert_eq!(read.files[0].omitted, Some(Omitted::Other("secret".into())));
         assert_eq!(read.unavailable, Some(Unavailable::Other("asleep".into())));
         assert_eq!(serde_json::to_value(read).unwrap(), input);
+    }
+
+    #[test]
+    fn a_file_no_change_leaves_is_refused() {
+        let read = |old_path: Option<&str>, status: &str, added: Option<u64>| {
+            let file = json!({"path": "a", "old_path": old_path, "status": status,
+                "added": added, "removed": 0, "omitted": null});
+            serde_json::from_value::<ChangedFile>(file).map_err(|error| error.to_string())
+        };
+        assert!(read(Some("b"), "renamed", Some(1)).is_ok());
+        for (refused, why) in [
+            (
+                read(None, "renamed", Some(1)),
+                ChangedFileError::RenamedFromNowhere,
+            ),
+            (
+                read(Some("b"), "deleted", Some(1)),
+                ChangedFileError::OldPathWithoutRename("deleted".to_string()),
+            ),
+            (read(None, "added", None), ChangedFileError::OneLineCount),
+        ] {
+            assert_eq!(refused, Err(why.to_string()));
+        }
     }
 
     #[test]
@@ -714,19 +841,18 @@ mod tests {
             .map(|file| {
                 (
                     file.status.as_str(),
-                    file.old_path.as_ref().map(RelativePath::as_str),
+                    file.status.old_path().map(RelativePath::as_str),
                     file.path.as_str(),
-                    file.added,
-                    file.removed,
+                    file.lines.map(|lines| (lines.added, lines.removed)),
                 )
             })
             .collect();
         assert_eq!(
             files,
             [
-                ("added", None, "image.bin", None, None),
-                ("renamed", Some("old.txt"), "new.txt", Some(2), Some(1)),
-                ("modified", None, "link", Some(1), Some(3)),
+                ("added", None, "image.bin", None),
+                ("renamed", Some("old.txt"), "new.txt", Some((2, 1))),
+                ("modified", None, "link", Some((1, 3))),
             ]
         );
         assert_eq!(list.summary.files[0].omitted, Some(Omitted::Binary));
@@ -825,10 +951,13 @@ mod tests {
         let redactor = Redactor::new().with_secret(secret.to_string());
         let file = ChangedFile {
             path: path(&format!("\u{7}{secret}\"new")),
-            old_path: Some(path(&format!("{secret}-old"))),
-            status: FileStatus::Renamed,
-            added: Some(1),
-            removed: Some(0),
+            status: FileStatus::Renamed {
+                old_path: path(&format!("{secret}-old")),
+            },
+            lines: Some(LineCounts {
+                added: 1,
+                removed: 0,
+            }),
             omitted: None,
         };
         // Git quotes the odd name, and may write its characters as escapes.

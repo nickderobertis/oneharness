@@ -584,22 +584,15 @@ impl Change {
             .files
             .iter()
             .map(|file| {
-                let count = |lines: Option<u64>| {
-                    lines.map_or_else(|| "?".to_string(), |lines| lines.to_string())
-                };
-                let path = match &file.old_path {
+                let path = match file.status.old_path() {
                     Some(old) => format!("{old} => {}", file.path),
                     None => file.path.to_string(),
                 };
-                format!(
-                    "{} {path} +{} -{}",
-                    serde_json::to_value(&file.status)
-                        .unwrap()
-                        .as_str()
-                        .unwrap(),
-                    count(file.added),
-                    count(file.removed)
-                )
+                let counts = file.lines.map_or_else(
+                    || "+? -?".to_string(),
+                    |lines| format!("+{} -{}", lines.added, lines.removed),
+                );
+                format!("{} {path} {counts}", file.status.as_str())
             })
             .collect()
     }

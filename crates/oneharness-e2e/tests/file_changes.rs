@@ -602,6 +602,25 @@ impl Change {
     }
 }
 
+/// The changes among `events`.
+fn changes_in(events: &[Value]) -> Vec<Change> {
+    events
+        .iter()
+        .filter(|event| event["kind"] == "files_changed")
+        .map(|event| {
+            let read: ActionEvent = serde_json::from_value(event.clone()).unwrap();
+            let summary = FilesChanged::of(&read).expect("a readable summary");
+            assert!(event["started_at"].is_string() && event["finished_at"].is_string());
+            assert!(event["started_at"].as_str() <= event["finished_at"].as_str());
+            Change {
+                summary,
+                diff: read.output,
+                event: event.clone(),
+            }
+        })
+        .collect()
+}
+
 /// `events` as every reader sees them: a call's times are only in the report,
 /// read once it has ended; a change is the same everywhere.
 fn one_numbering(events: &[Value]) -> Vec<Value> {
@@ -630,16 +649,30 @@ impl Ran {
         let result = &self.report["results"][at];
         assert_eq!(result["status"], "ok", "{result:#}\n{}", self.stderr);
         assert_eq!(result["text"], ANSWER, "{result:#}");
+        let (_, recorded) = self.recorded(at);
+        if self.streams {
+            assert_eq!(
+                self.live, recorded,
+                "the live stream and the history differ"
+            );
+        }
+        changes_in(&recorded)
+    }
+
+    /// The history record of the run's result at `at`, and the events under it:
+    /// the ones the report gives that result, by the same numbers.
+    fn recorded(&self, at: usize) -> (Value, Vec<Value>) {
+        let result = &self.report["results"][at];
         let reported = result["events"].as_array().cloned().unwrap_or_default();
         for (index, event) in reported.iter().enumerate() {
             assert_eq!(event["index"], index, "{reported:#?}");
         }
         let lines = json_lines(&self.history);
         let mut runs = lines.iter().filter(|line| line["type"] == "run-started");
-        let id = &runs.nth(at).expect("a run of its own in history")["history_id"];
+        let run = runs.nth(at).expect("a run of its own in history").clone();
         let recorded: Vec<Value> = lines
             .iter()
-            .filter(|line| line["type"] == "event" && line["run_id"] == *id)
+            .filter(|line| line["type"] == "event" && line["run_id"] == run["history_id"])
             .map(|line| line["event"].clone())
             .collect();
         assert_eq!(
@@ -647,27 +680,7 @@ impl Ran {
             one_numbering(&reported),
             "the history and the report differ"
         );
-        if self.streams {
-            assert_eq!(
-                self.live, recorded,
-                "the live stream and the history differ"
-            );
-        }
-        reported
-            .into_iter()
-            .filter(|event| event["kind"] == "files_changed")
-            .map(|event| {
-                let read: ActionEvent = serde_json::from_value(event.clone()).unwrap();
-                let summary = FilesChanged::of(&read).expect("a readable summary");
-                assert!(event["started_at"].is_string() && event["finished_at"].is_string());
-                assert!(event["started_at"].as_str() <= event["finished_at"].as_str());
-                Change {
-                    summary,
-                    diff: read.output,
-                    event,
-                }
-            })
-            .collect()
+        (run, recorded)
     }
 
     fn only_change(&self) -> Change {
@@ -1325,6 +1338,57 @@ fn a_turn_tried_again_keeps_one_capture_and_one_count() {
             ),
         ]
     );
+}
+
+/// Each harness a fallback run tries keeps the changes of its own turn, the one
+/// it fell through included: under its own record, numbered from its own first
+/// event.
+#[test]
+fn each_harness_of_a_fallback_run_keeps_its_own_changes() {
+    for streams in [true, false] {
+        let world = World::new(if streams { "chain" } else { "chain-buffered" });
+        // No call: a harness that did any of the task's work ends the chain.
+        let mut refused = world
+            .turn(Driver::CodexExec)
+            .config("server_overloaded_max_retries = 0\n")
+            .sh("echo first > first.txt");
+        refused.overloaded = true;
+        refused.streams = streams;
+        let mut next = world.turn(Driver::Claude);
+        next.streams = streams;
+        let ran = refused
+            .then(next.call("shell-1", "echo second > second.txt"))
+            .arg("--harness")
+            .arg("claude-code")
+            .arg("--bin")
+            .arg(&harness_bin("claude-code"))
+            .run();
+
+        let fallback = &ran.report["fallback"];
+        assert_eq!(fallback["ran"], "claude-code", "{fallback:#}");
+        assert_eq!(fallback["fell_through"][0]["harness"], "codex");
+        let mut live = Vec::new();
+        for (at, harness, file, calls) in [
+            (0, "codex", "first.txt", vec![]),
+            (
+                1,
+                "claude-code",
+                "second.txt",
+                if streams { vec!["shell-1"] } else { vec![] },
+            ),
+        ] {
+            let (record, events) = ran.recorded(at);
+            assert_eq!(record["harness_id"], harness, "{record:#}");
+            let changes = changes_in(&events);
+            assert_eq!(changes.len(), 1, "{harness}: {changes:#?}");
+            assert_eq!(changes[0].files(), [format!("added {file} +1 -0")]);
+            assert_eq!(changes[0].summary.tool_call_ids, calls, "{harness}");
+            live.extend(events);
+        }
+        if streams {
+            assert_eq!(ran.live, live, "the live stream and the history differ");
+        }
+    }
 }
 
 /// Each prompt of a batch gets the changes of its own turn, under its own

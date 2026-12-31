@@ -479,14 +479,17 @@ struct Snapshots {
 
 /// Every setting a snapshot's git runs with: no hook, monitor or maintenance of
 /// the repository's fires, no fetch can start, and the throwaway objects are
-/// never flushed.
-const SETTINGS: [&str; 10] = [
+/// never flushed. The private index is in git's smallest form and unhashed: each
+/// snapshot rewrites it whole, with the old one still there.
+const SETTINGS: [&str; 12] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
     "core.splitIndex=false",
     "core.safecrlf=false",
     "core.quotePath=false",
     "core.fsync=none",
+    "index.version=4",
+    "index.skipHash=true",
     "gc.auto=0",
     "maintenance.auto=false",
     "protocol.allow=never",
@@ -568,7 +571,7 @@ impl Snapshots {
                 snapshots.env.push(("GIT_WORK_TREE", work_tree));
             }
         }
-        snapshots.private_index()?;
+        snapshots.private_index(deadline)?;
         Ok(snapshots)
     }
 
@@ -628,44 +631,39 @@ impl Snapshots {
             .collect())
     }
 
-    /// Start the private index and object directory: a copy of the real index,
-    /// so a file unchanged since git last looked is never read again.
-    fn private_index(&mut self) -> Outcome<()> {
+    /// Start the private index and object directory: the index begins as the real
+    /// one, so a file unchanged since git last looked is never read again.
+    fn private_index(&mut self, deadline: Instant) -> Outcome<()> {
         let index = self.area.dir.join("index");
         let objects = self.area.dir.join("objects");
-        for name in ["index", "index.lock"] {
-            let _ = fs::remove_file(self.area.dir.join(name));
-        }
-        fs::create_dir_all(&objects)?;
-        if let Some(real) = &self.real_index {
-            match fs::copy(real, &index) {
-                Ok(_) => {
-                    // Git takes a file changed after the index was written for
-                    // one that may have changed without its size or time
-                    // showing it, and reads it. The copy keeps the real index's
-                    // time so it still does.
-                    let written = fs::metadata(real)?.modified()?;
-                    fs::File::options()
-                        .write(true)
-                        .open(&index)?
-                        .set_modified(written)?;
-                }
-                // A repository with nothing staged yet has none.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
+        for path in [&index, &self.area.dir.join("index.lock")] {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
             }
         }
+        fs::create_dir_all(&objects)?;
+        let begun = match &self.real_index {
+            Some(real) => same_index(real, &index)?,
+            None => false,
+        };
         self.env
             .retain(|(name, _)| !matches!(*name, "GIT_INDEX_FILE" | "GIT_OBJECT_DIRECTORY"));
         self.env.push(("GIT_INDEX_FILE", index.into_os_string()));
         self.env
             .push(("GIT_OBJECT_DIRECTORY", objects.into_os_string()));
+        if begun {
+            // The setting is for a new index only.
+            let mut shrink = self.git();
+            shrink.args(["update-index", "--index-version", "4"]);
+            self.output(shrink, deadline)?;
+        }
         Ok(())
     }
 
     /// A fresh first snapshot, after one that failed.
     fn start_over(&mut self, deadline: Instant) -> Outcome<String> {
-        self.private_index()?;
+        self.private_index(deadline)?;
         self.take(deadline)
     }
 
@@ -845,6 +843,34 @@ impl Snapshots {
     }
 }
 
+/// Make `private`, which does not exist, the same index as `real`: another name
+/// for it where that can be, since git replaces an index and never writes into
+/// one, and else a copy. `false` when there is none, as in a repository with
+/// nothing staged yet.
+fn same_index(real: &Path, private: &Path) -> io::Result<bool> {
+    // On Windows a file open under one name cannot be replaced under another,
+    // so the agent's own git would fail. Git writes through a symbolic link, so
+    // one is never another name for it.
+    let plain = fs::symlink_metadata(real).is_ok_and(|metadata| metadata.is_file());
+    if cfg!(unix) && plain && fs::hard_link(real, private).is_ok() {
+        return Ok(true);
+    }
+    match fs::copy(real, private) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    // Git takes a file changed after the index was written for one that may have
+    // changed without its size or time showing it, and reads it. The copy keeps
+    // the real index's time so it still does.
+    let written = fs::metadata(real)?.modified()?;
+    fs::File::options()
+        .write(true)
+        .open(private)?
+        .set_modified(written)?;
+    Ok(true)
+}
+
 /// The pathspecs that keep what is not the turn's work out of its snapshots:
 /// `own` and any capture's snapshot directory under `scratch_root`, where they
 /// lie inside `cwd`.
@@ -964,6 +990,22 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn a_private_index_never_leads_git_to_the_real_one() {
+        let scratch = ScratchDir::new("same-index").unwrap();
+        let [real, link, private] = ["real", "link", "private"].map(|name| scratch.join(name));
+        assert!(!same_index(&real, &private).unwrap());
+        fs::write(&real, "entries").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for named in [&real, &link] {
+            assert!(same_index(named, &private).unwrap());
+            assert!(fs::symlink_metadata(&private).unwrap().is_file());
+            assert_eq!(fs::read(&private).unwrap(), b"entries");
+            fs::remove_file(&private).unwrap();
+        }
+    }
+
     #[test]
     fn an_object_directory_with_a_separator_in_its_path_is_quoted() {
         assert_eq!(as_alternate(Path::new("/a/b")), "/a/b");

@@ -2436,18 +2436,29 @@ fn the_size_told_is_what_can_be_read_of_the_newest_index() {
     }
 }
 
-/// `oneharness` run on a launcher in front of the Codex double: a shell script
-/// that runs `prelude` and becomes the double.
-fn run_behind_a_launcher(seeding: &Seeding, prelude: &str, envs: &[(&str, &str)]) -> Output {
+/// Write a launcher in front of the Codex double: a script that `interpreter`
+/// runs, which does `prelude` and becomes the double.
+fn codex_launcher(seeding: &Seeding, interpreter: &str, prelude: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let launcher = seeding.world.path("codex-launcher");
-    let script = format!("#!/bin/sh\n{prelude}\nexec '{}' \"$@\"\n", mock());
+    let script = format!("#!{interpreter}\n{prelude}\nexec '{}' \"$@\"\n", mock());
     std::fs::write(&launcher, script).unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    launcher
+}
+
+/// `oneharness` run on a [`codex_launcher`] that does `prelude`.
+fn run_behind_a_launcher(
+    seeding: &Seeding,
+    prelude: &str,
+    stream: bool,
+    envs: &[(&str, &str)],
+) -> Output {
+    let launcher = codex_launcher(seeding, "/bin/sh", prelude);
     seeding
         .world
         .command(
-            &granted_codex(false),
+            &granted_codex(stream),
             &seeding.config,
             &seeding.envs(envs),
             &ProfileScratch::new(),
@@ -2456,6 +2467,42 @@ fn run_behind_a_launcher(seeding: &Seeding, prelude: &str, envs: &[(&str, &str)]
         .args(["--bin", &format!("codex={}", launcher.display())])
         .output()
         .unwrap()
+}
+
+/// A seed that cannot be built or carried over, though no helper failed: the
+/// second attempt's directory cannot be made, or part of what the helper left
+/// cannot be copied. Each is told like every other give-up, and the turn runs
+/// on an index of its own, with nothing left of the seed's.
+#[test]
+fn a_seed_that_cannot_be_built_or_copied_is_told_and_the_turn_still_runs() {
+    for (tag, helper_does, reply, asked) in [
+        // The first helper leaves a file where the second one's home goes.
+        ("template", "echo > \"$CODEX_HOME-2\"", "silent,ok", 1),
+        // A directory under an index file's name cannot be copied as a file.
+        ("copy", "mkdir \"$CODEX_HOME/state_5.sqlite-wal\"", "ok", 1),
+    ] {
+        let seeding = Seeding::new(&format!("seed-unusable-{tag}"));
+        let prelude = format!("case \"$*\" in *app-server*) {helper_does} ;; esac");
+        let mut envs = vec![("MOCK_CODEX_SEED_REPLY", reply)];
+        if tag == "template" {
+            envs.push(("MOCK_CODEX_SEED_DEADLINE_MS", "2000"));
+        }
+        let output = run_behind_a_launcher(&seeding, &prelude, true, &envs);
+        let lines = lines(&output);
+        let result = &lines.last().unwrap()["report"]["results"][0];
+        assert_eq!(result["status"], "ok", "{tag}: {result}");
+        assert_eq!(result["text"], "judged", "{tag}: {result}");
+        let told = &result["codex_reindex"];
+        assert_eq!(told["reason"], "seed_unusable", "{tag}: {told}");
+        assert_eq!(told["real_index_bytes"], seeding.index_bytes, "{tag}");
+        assert_eq!(lines[0]["type"], "codex-reindex", "{tag}: {lines:?}");
+        assert_eq!(&lines[0]["reindex"], told, "{tag}");
+        assert_eq!(seeding.seeds_asked_for(), asked, "{tag}");
+        assert_eq!(seeding.index_built_in(), "codex-home", "{tag}");
+        let entries = overlay_snapshot(&seeding.snapshot)["entries"].clone();
+        assert!(entries.get("state_5.sqlite-wal").is_none(), "{entries}");
+        assert!(seeding.world.overlays().is_empty(), "{tag}");
+    }
 }
 
 /// A real home that can no longer be listed when the seed is given up has no
@@ -2469,7 +2516,12 @@ fn a_real_home_that_cannot_be_listed_is_told_as_no_bytes() {
         "case \"$*\" in *app-server*) chmod 300 '{}' ;; esac",
         home.display()
     );
-    let output = run_behind_a_launcher(&seeding, &shut, &[("MOCK_CODEX_SEED_REPLY", "error")]);
+    let output = run_behind_a_launcher(
+        &seeding,
+        &shut,
+        false,
+        &[("MOCK_CODEX_SEED_REPLY", "error")],
+    );
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
     let report = json(&output);
     let result = &report["results"][0];
@@ -2510,6 +2562,7 @@ fn what_a_failed_seeding_helper_started_is_stopped_before_the_next_codex() {
         let output = run_behind_a_launcher(
             &seeding,
             &prelude,
+            false,
             &[
                 ("MOCK_CODEX_SEED_REPLY", reply),
                 ("MOCK_CODEX_SEED_DEADLINE_MS", "4000"),
@@ -2612,13 +2665,61 @@ fn a_signal_ends_the_wait_for_a_seed_and_no_codex_turn_starts() {
     }
 }
 
+/// A library run of one granted Codex turn on `codex`, watched by `sink`.
+fn run_in_process(
+    seeding: &Seeding,
+    codex: &Path,
+    extra: &[(&str, &str)],
+    sink: &mut dyn oneharness_core::io::run::EventSink,
+) -> oneharness_core::io::run::RunOutcome {
+    use oneharness_core::io::run::{run, RunControls, RunRequest};
+    static STATE_DIR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    let world = &seeding.world;
+    // Every binary this suite spawns names its own state directory, so only
+    // the runs made here read the process's, one at a time.
+    let _state_dir = STATE_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::env::set_var("XDG_STATE_HOME", world.path("state"));
+    let profiles = ProfileScratch::new();
+    let mut env = vec![
+        profiles.as_str().to_string(),
+        format!("CODEX_HOME={}", world.s("codex-home")),
+    ];
+    env.extend(
+        seeding
+            .envs(extra)
+            .iter()
+            .map(|(key, value)| format!("{key}={value}")),
+    );
+    run(
+        &RunRequest {
+            harness: vec!["codex".to_string()],
+            prompt: vec!["judge it".to_string()],
+            mode: Some(oneharness_core::domain::mode::PermissionMode::ReadOnly),
+            config: vec![seeding.config.clone()],
+            cwd: Some(world.path("project")),
+            // llmlint: ignore[e2e_not_mocked] The same `--bin` seam as the block above `mock()`: the real engine runs in process and only Codex's process is the repository's mock harness; live/control/run_allowlist_live.py holds this configuration to the real Codex.
+            bin: vec![format!("codex={}", codex.display())],
+            env,
+            ..RunRequest::default()
+        },
+        RunControls {
+            events: Some(sink),
+            ..RunControls::default()
+        },
+    )
+    .unwrap()
+}
+
 /// An embedder's sink hears of it on a buffered run too, before Codex starts,
 /// and may end the run there rather than wait.
 #[test]
 fn a_library_sink_can_stop_the_run_before_codex_reindexes() {
     use oneharness_core::domain::events::ActionEvent;
     use oneharness_core::domain::report::CodexReindexStarted;
-    use oneharness_core::io::run::{run, EventSink, RunControls, RunRequest, SinkStep};
+    use oneharness_core::io::run::{EventSink, SinkStep};
 
     struct StopAtReindex(Vec<CodexReindexStarted>);
     impl EventSink for StopAtReindex {
@@ -2632,44 +2733,17 @@ fn a_library_sink_can_stop_the_run_before_codex_reindexes() {
     }
 
     let seeding = Seeding::new("seed-library");
-    let world = &seeding.world;
-    // Every binary this suite spawns names its own state directory, so only
-    // this run reads the process's.
-    std::env::set_var("XDG_STATE_HOME", world.path("state"));
-    let profiles = ProfileScratch::new();
-    let turns = world.s("exec.log");
-    let mut env = vec![
-        profiles.as_str().to_string(),
-        format!("CODEX_HOME={}", world.s("codex-home")),
-    ];
-    env.extend(
-        seeding
-            .envs(&[
-                ("MOCK_CODEX_SEED_REPLY", "error"),
-                ("MOCK_LOG_FILE", &turns),
-            ])
-            .iter()
-            .map(|(key, value)| format!("{key}={value}")),
-    );
+    let turns = seeding.world.s("exec.log");
     let mut sink = StopAtReindex(Vec::new());
-    let outcome = run(
-        &RunRequest {
-            harness: vec!["codex".to_string()],
-            prompt: vec!["judge it".to_string()],
-            mode: Some(oneharness_core::domain::mode::PermissionMode::ReadOnly),
-            config: vec![seeding.config.clone()],
-            cwd: Some(world.path("project")),
-            // llmlint: ignore[e2e_not_mocked] The same `--bin` seam as the block above `mock()`: the real engine runs in process and only Codex's process is the repository's mock harness; live/control/run_allowlist_live.py holds this configuration to the real Codex.
-            bin: vec![bin("codex")],
-            env,
-            ..RunRequest::default()
-        },
-        RunControls {
-            events: Some(&mut sink),
-            ..RunControls::default()
-        },
-    )
-    .unwrap();
+    let outcome = run_in_process(
+        &seeding,
+        Path::new(&mock()),
+        &[
+            ("MOCK_CODEX_SEED_REPLY", "error"),
+            ("MOCK_LOG_FILE", &turns),
+        ],
+        &mut sink,
+    );
     assert!(!outcome.streamed);
     assert_eq!(sink.0.len(), 1, "{:?}", sink.0);
     assert_eq!(sink.0[0].harness_id.to_string(), "codex");
@@ -2678,6 +2752,51 @@ fn a_library_sink_can_stop_the_run_before_codex_reindexes() {
     assert_eq!(result.status.as_str(), "cancelled");
     assert!(result.codex_reindex.is_none(), "no Codex was started");
     assert!(!Path::new(&turns).exists(), "Codex started after the stop");
+}
+
+/// A helper that cannot even be started is given up like one that ended. The
+/// turn runs the same executable, so it is made startable in between: Codex is
+/// a script whose interpreter is missing until the sink, which the engine
+/// calls before the turn, puts it there.
+#[test]
+fn a_seeding_helper_that_cannot_be_started_is_told_and_the_turn_still_runs() {
+    use oneharness_core::domain::events::ActionEvent;
+    use oneharness_core::domain::report::{CodexReindexReason, CodexReindexStarted};
+    use oneharness_core::io::run::{EventSink, SinkStep};
+
+    struct RepairAtReindex {
+        interpreter: PathBuf,
+        told: Vec<CodexReindexStarted>,
+    }
+    impl EventSink for RepairAtReindex {
+        fn event(&mut self, _harness_id: &str, _event: &ActionEvent) -> SinkStep {
+            SinkStep::Continue
+        }
+        fn codex_reindex(&mut self, started: &CodexReindexStarted) -> SinkStep {
+            self.told.push(started.clone());
+            std::os::unix::fs::symlink("/bin/sh", &self.interpreter).unwrap();
+            SinkStep::Continue
+        }
+    }
+
+    let seeding = Seeding::new("seed-unstarted");
+    let interpreter = seeding.world.path("sh");
+    let launcher = codex_launcher(&seeding, &interpreter.display().to_string(), "");
+    let mut sink = RepairAtReindex {
+        interpreter,
+        told: Vec::new(),
+    };
+    let outcome = run_in_process(&seeding, &launcher, &[], &mut sink);
+    let result = &outcome.report.results[0];
+    assert_eq!(result.status.as_str(), "ok", "{result:?}");
+    assert_eq!(result.text.as_deref(), Some("judged"), "{result:?}");
+    assert_eq!(seeding.seeds_asked_for(), 0, "a helper was started");
+    assert_eq!(seeding.index_built_in(), "codex-home");
+    assert_eq!(sink.told.len(), 1, "{:?}", sink.told);
+    let told = &sink.told[0].reindex;
+    assert_eq!(told.reason, CodexReindexReason::HelperEnded, "{told:?}");
+    assert_eq!(told.real_index_bytes, seeding.index_bytes, "{told:?}");
+    assert_eq!(result.codex_reindex.as_ref(), Some(told));
 }
 
 #[cfg(unix)]

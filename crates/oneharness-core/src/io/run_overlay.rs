@@ -792,9 +792,7 @@ fn symlink(target: &Path, link: &Path) -> io::Result<()> {
 /// answering how many there were. A copy
 /// that fails part-way removes every destination it reached — the one whose
 /// copy failed included, which `fs::copy` may already have created or
-/// truncated — so `home` holds the whole index or none of it. The unit tests
-/// beside it prove that, since no journey can make one copy within the
-/// overlay fail and not the others.
+/// truncated — so `home` holds the whole index or none of it.
 fn copy_thread_index(template: &Path, home: &Path) -> io::Result<usize> {
     let mut copied = Vec::new();
     let result = (|| {

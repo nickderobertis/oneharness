@@ -109,6 +109,10 @@
     "value": false,
     "source": "default"
   },
+  "history_file_changes": {
+    "value": true,
+    "source": "default"
+  },
   "history_dir": {
     "value": null,
     "source": null

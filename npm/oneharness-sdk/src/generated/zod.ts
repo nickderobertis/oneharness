@@ -378,6 +378,7 @@ export const ConfigReportSchema: z.ZodType<ConfigReport> = z.looseObject({
   harnesses: z.lazy(() => Field3Schema).refine((value) => value !== undefined, { message: "Required" }),
   history: z.lazy(() => Field2Schema).refine((value) => value !== undefined, { message: "Required" }),
   history_dir: z.lazy(() => FieldSchema).refine((value) => value !== undefined, { message: "Required" }),
+  history_file_changes: z.lazy(() => Field2Schema).refine((value) => value !== undefined, { message: "Required" }),
   history_labels: z
     .record(
       z.string(),
@@ -2643,7 +2644,9 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                             z.intersection(
                               z.lazy(() => ActionEventSchema),
                               z.looseObject({
-                                kind: z.union([z.literal("message"), z.literal("reasoning")]).optional(),
+                                kind: z
+                                  .union([z.literal("message"), z.literal("reasoning"), z.literal("files_changed")])
+                                  .optional(),
                               }),
                             ),
                           ]),
@@ -2774,7 +2777,12 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                           z.union([
                             z.looseObject({
                               kind: z
-                                .union([z.literal("message"), z.literal("reasoning"), z.literal("tool_result")])
+                                .union([
+                                  z.literal("message"),
+                                  z.literal("reasoning"),
+                                  z.literal("tool_result"),
+                                  z.literal("files_changed"),
+                                ])
                                 .optional(),
                             }),
                             z.looseObject({
@@ -2897,7 +2905,9 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                             z.intersection(
                               z.lazy(() => ActionEventSchema),
                               z.looseObject({
-                                kind: z.union([z.literal("message"), z.literal("reasoning")]).optional(),
+                                kind: z
+                                  .union([z.literal("message"), z.literal("reasoning"), z.literal("files_changed")])
+                                  .optional(),
                               }),
                             ),
                           ]),
@@ -3022,25 +3032,36 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                   events: z
                     .union([
                       z.array(
-                        z.looseObject({
-                          duration_ms: z.null().optional(),
-                          finished_at: z.null().optional(),
-                          index: z
-                            .int()
-                            .gte(0)
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
-                          kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                          name: z
-                            .union([z.string(), z.null()])
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          output: z
-                            .union([z.string(), z.null()])
-                            .refine((value) => value !== undefined, { message: "Required" }),
-                          started_at: z.null().optional(),
-                          status: z.null().optional(),
-                          tool_call_id: z.union([z.string(), z.null()]).optional(),
-                        }),
+                        z.intersection(
+                          z.looseObject({
+                            duration_ms: z.null().optional(),
+                            finished_at: z.union([z.string(), z.null()]).optional(),
+                            index: z
+                              .int()
+                              .gte(0)
+                              .refine((value) => value !== undefined, { message: "Required" }),
+                            input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
+                            kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                            name: z
+                              .union([z.string(), z.null()])
+                              .refine((value) => value !== undefined, { message: "Required" }),
+                            output: z
+                              .union([z.string(), z.null()])
+                              .refine((value) => value !== undefined, { message: "Required" }),
+                            started_at: z.union([z.string(), z.null()]).optional(),
+                            status: z.null().optional(),
+                            tool_call_id: z.union([z.string(), z.null()]).optional(),
+                          }),
+                          z.union([
+                            z.looseObject({
+                              kind: z.literal("files_changed").optional(),
+                            }),
+                            z.looseObject({
+                              finished_at: z.null().optional(),
+                              started_at: z.null().optional(),
+                            }),
+                          ]),
+                        ),
                       ),
                       z.null(),
                     ])
@@ -3659,25 +3680,36 @@ export const HistoryRecordSchema: z.ZodType<HistoryRecord> = z.intersection(
                     .union([
                       z.array(
                         z.intersection(
-                          z.looseObject({
-                            duration_ms: z.null().optional(),
-                            finished_at: z.null().optional(),
-                            index: z
-                              .int()
-                              .gte(0)
-                              .refine((value) => value !== undefined, { message: "Required" }),
-                            input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
-                            kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
-                            name: z
-                              .union([z.string(), z.null()])
-                              .refine((value) => value !== undefined, { message: "Required" }),
-                            output: z
-                              .union([z.string(), z.null()])
-                              .refine((value) => value !== undefined, { message: "Required" }),
-                            started_at: z.null().optional(),
-                            status: z.null().optional(),
-                            tool_call_id: z.union([z.string(), z.null()]).optional(),
-                          }),
+                          z.intersection(
+                            z.looseObject({
+                              duration_ms: z.null().optional(),
+                              finished_at: z.union([z.string(), z.null()]).optional(),
+                              index: z
+                                .int()
+                                .gte(0)
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              input: z.unknown().refine((value) => value !== undefined, { message: "Required" }),
+                              kind: z.string().refine((value) => value !== undefined, { message: "Required" }),
+                              name: z
+                                .union([z.string(), z.null()])
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              output: z
+                                .union([z.string(), z.null()])
+                                .refine((value) => value !== undefined, { message: "Required" }),
+                              started_at: z.union([z.string(), z.null()]).optional(),
+                              status: z.null().optional(),
+                              tool_call_id: z.union([z.string(), z.null()]).optional(),
+                            }),
+                            z.union([
+                              z.looseObject({
+                                kind: z.literal("files_changed").optional(),
+                              }),
+                              z.looseObject({
+                                finished_at: z.null().optional(),
+                                started_at: z.null().optional(),
+                              }),
+                            ]),
+                          ),
                           z.looseObject({
                             timing_source: z.never().optional(),
                           }),

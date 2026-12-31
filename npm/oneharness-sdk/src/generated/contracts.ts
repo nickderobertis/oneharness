@@ -762,9 +762,12 @@ export interface ActionEvent {
   /**
    * The kind of event: `tool_call` (the model invoked a tool),
    * `tool_result` (the observation returned to the model), `message` (the
-   * agent's own text, in `output`) or `reasoning` (its reasoning text, in
-   * `output`). A `message` or `reasoning` event is one finished item, never
-   * a token delta. Left open for future kinds rather than an enum, so a new
+   * agent's own text, in `output`), `reasoning` (its reasoning text, in
+   * `output`) or `files_changed` (what changed on disk under the working
+   * directory during a window of the turn, however it was changed and by
+   * whichever process: a summary in `input`, a unified diff in `output`).
+   * A `message` or `reasoning` event is one finished item, never a token
+   * delta. Left open for future kinds rather than an enum, so a new
    * shape never breaks the field — a consumer counting tool calls filters on
    * it (see [`ActionEvent::is_tool_activity`]).
    */
@@ -781,7 +784,9 @@ export interface ActionEvent {
    */
   output?: string | null | undefined;
   /**
-   * UTC interval bounds for tool execution, populated on history records.
+   * UTC interval bounds for tool execution, populated on history records. On
+   * a `files_changed` event, the window its change was seen in, always
+   * present.
    */
   started_at: string | null;
   /**

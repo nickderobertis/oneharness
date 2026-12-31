@@ -744,6 +744,7 @@ max_parallel = 4                # --max-parallel
 run_mode = "parallel"           # --run-mode ("fallback", the default, or "parallel")
 require_available = false       # --require-available
 history = false                 # --history / --no-history (opt-in run history)
+history_file_changes = true     # no flag: record each turn's file changes, with content, in the history
 history_dir = "~/logs/oh"       # --history-dir (default: platform state dir)
 history_pointer_file = "run/pointers.jsonl"  # --history-pointer-file (see Run history)
 # allowed_tools = ["Bash($TOOL)"] # the run-level allowlist: applied to each run

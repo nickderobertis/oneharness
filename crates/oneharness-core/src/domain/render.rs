@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::domain::context::{ContextStatus, SessionContext};
 use crate::domain::events::{ActionEvent, ToolCallStatus};
+use crate::domain::file_changes;
 use crate::domain::report::{RunReport, RunResult, Status};
 
 /// `text` with every control character except the newline flattened to a
@@ -85,6 +86,7 @@ const COMMAND_MARK: &str = "$ ";
 const FILE_MARK: &str = "✎ ";
 const TOOL_MARK: &str = "▸ ";
 const FAILED_MARK: &str = "✗ ";
+const CHANGES_MARK: &str = "± ";
 /// The widest a tool call's argument summary is drawn before it is cut.
 const SUMMARY_MAX_CHARS: usize = 120;
 
@@ -107,18 +109,52 @@ const SUMMARY_MAX_CHARS: usize = 120;
 ///   result reports the call `failed` (a Claude Code `is_error` block), which
 ///   the already-drawn call could not show: then one `✗ <name>  failed` line,
 ///   naming the tool the call named (`tool` when unknown).
+/// - `files_changed` → `± +<added> -<removed> <paths>`, the paths cut at the
+///   width of a tool call's summary, or `± file changes unavailable: <reason>`.
 #[must_use]
 pub fn render_event(event: &ActionEvent) -> Option<String> {
     match event.kind.as_str() {
         "message" => text_lines(MESSAGE_MARK, event.output.as_deref()?),
         "reasoning" => text_lines(REASONING_MARK, event.output.as_deref()?),
         "tool_call" => Some(render_tool_call(event)),
+        file_changes::KIND => file_changes::FilesChanged::of(event).map(|c| render_changes(&c)),
         "tool_result" if event.status == Some(ToolCallStatus::Failed) => Some(format!(
             "{FAILED_MARK}{}  failed",
             printable(event.name.as_deref().unwrap_or("tool"))
         )),
         _ => None,
     }
+}
+
+fn render_changes(changes: &file_changes::FilesChanged) -> String {
+    if let Some(why) = &changes.unavailable {
+        return format!(
+            "{CHANGES_MARK}file changes unavailable: {}",
+            printable(why.as_str())
+        );
+    }
+    let mut paths = String::new();
+    let mut named = 0;
+    for file in &changes.files {
+        let path = printable(&file.path).replace('\n', " ");
+        let width = paths.chars().count() + path.chars().count();
+        if named > 0 && width > SUMMARY_MAX_CHARS {
+            break;
+        }
+        if named > 0 {
+            paths.push_str(", ");
+        }
+        paths.push_str(&path);
+        named += 1;
+    }
+    let unnamed = changes.files_total.saturating_sub(named);
+    if unnamed > 0 {
+        paths.push_str(&format!(" and {unnamed} more"));
+    }
+    format!(
+        "{CHANGES_MARK}+{} -{} {paths}",
+        changes.added, changes.removed
+    )
 }
 
 /// `text` under `mark`, continuation lines indented to sit under the first;

@@ -562,6 +562,15 @@ impl HistoryWriter {
         })
     }
 
+    /// What this writer changes on disk while a run is recorded: the store and
+    /// the pointer file.
+    pub(crate) fn written_paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![self.dir.as_path().to_path_buf()];
+        paths.extend(self.path.parent().map(Path::to_path_buf));
+        paths.extend(self.pointer_file.clone());
+        paths
+    }
+
     /// The absolute-or-relative path of the session file (as opened).
     pub fn path(&self) -> &Path {
         &self.path
@@ -2383,7 +2392,7 @@ struct CollectedSession {
 /// project is on the session line it points at) or a legacy entry (which
 /// carries the whole record).
 enum FirstRun {
-    Entry(RunIndexEntry),
+    Entry(Box<RunIndexEntry>),
     Legacy(Box<HistoryRunRecord>),
 }
 
@@ -2456,7 +2465,7 @@ fn collect_sessions(
                     sessions
                         .entry(session_path)
                         .or_default()
-                        .close(FirstRun::Entry(run), &harness_id);
+                        .close(FirstRun::Entry(Box::new(run)), &harness_id);
                 }
                 Ok(HistoryIndexEntry::Event(event)) => {
                     let session_path = LegacySessionPath::from(&event.session_path);

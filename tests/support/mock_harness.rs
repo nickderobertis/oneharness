@@ -181,6 +181,16 @@
 //!                   `MOCK_STDOUT_<n>` is set for that 1-based attempt) emits that
 //!                   instead of MOCK_STDOUT — used to script the structured-output
 //!                   retry loop, where attempt 1 is invalid and a later one valid.
+//!   MOCK_TURN_STEPS path to a JSON array the turn plays in order instead of
+//!                   answering at once, each entry one step: `{"say": <line>}`
+//!                   prints one line of the harness's output (on an app-server
+//!                   one notification, whose thread and turn are filled in; on
+//!                   the HTTP server one event), `{"sh": <script>}` runs a
+//!                   shell script, and `{"snapshots": {"under": <dir>,
+//!                   "reach": <n>}}` waits until oneharness has taken `n`
+//!                   snapshots of the working directory, which it notes in its
+//!                   snapshot directory under `dir`. The CLI, both Codex
+//!                   app-servers and the OpenCode HTTP server all play it.
 //!   MOCK_STREAM_DELAY_MS  if set, emit MOCK_STDOUT one line at a time, flushing
 //!                   and sleeping this many ms between lines (so a streaming
 //!                   consumer sees events arrive over time). On completion,
@@ -2100,6 +2110,12 @@ fn run_http_control_server(log_path: &str) -> ! {
                             &mut socket,
                             "{\"type\":\"session.next.prompt.admitted\",\"data\":{}}",
                         );
+                        if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
+                            play_turn(&steps, &mut |event| send(&mut socket, &event.to_string()));
+                            send(&mut socket, "{\"type\":\"session.idle\",\"data\":{}}");
+                            exit_shortly();
+                            return;
+                        }
                         // A server that stops talking mid-turn: the stream ends
                         // with no end-of-turn event on it at all.
                         if fault == HttpControlFault::CloseStream {
@@ -2758,13 +2774,25 @@ fn run_codex_app_server(log_path: &str) -> ! {
                         send(&frame);
                     }
                 }
+                let steps = turn_steps(std::env::var("MOCK_TURN_STEPS").ok());
+                if let Some(steps) = &steps {
+                    play_turn(steps, &mut |frame| {
+                        let mut frame = frame.clone();
+                        frame["params"]["threadId"] = json!(thread);
+                        frame["params"]["turnId"] = json!("mock-codex-turn");
+                        send(&frame);
+                    });
+                }
                 // A turn that ends on its own, for the exchanges that are about
                 // what the client SENT rather than about interrupting it. The
                 // default fixture holds the turn open until an interrupt
                 // arrives, which a run nobody interrupts would wait out. Only
                 // the run's own turn is held: a later one — the turn a
                 // redirection opens — ends as soon as it has its message.
-                if mock_var_os("MOCK_CODEX_COMPLETE_TURN").is_some() || turns_started > 1 {
+                if mock_var_os("MOCK_CODEX_COMPLETE_TURN").is_some()
+                    || turns_started > 1
+                    || steps.is_some()
+                {
                     if mock_var_os("MOCK_CODEX_ROLLOUT_CALLS").is_some() {
                         append_rollout_calls(std::env::var_os("CODEX_HOME"), &thread);
                     }
@@ -4375,6 +4403,16 @@ pub fn run() -> ! {
         finish(0);
     }
 
+    if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
+        let mut out = std::io::stdout();
+        play_turn(&steps, &mut |line| {
+            if writeln!(out, "{line}").is_err() || out.flush().is_err() {
+                std::process::exit(0); // reader gone, as below
+            }
+        });
+        finish(0);
+    }
+
     // Incremental streaming mode: with MOCK_STREAM_DELAY_MS set, emit MOCK_STDOUT
     // one line at a time, flushing and sleeping between lines — so a streaming
     // consumer sees events arrive over time and can short-circuit mid-stream. On
@@ -4413,6 +4451,70 @@ pub fn run() -> ! {
         })
         .unwrap_or(0);
     finish(code);
+}
+
+/// One step of a MOCK_TURN_STEPS turn.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum TurnStep {
+    Say(serde_json::Value),
+    Sh(String),
+    Snapshots {
+        under: std::path::PathBuf,
+        reach: usize,
+    },
+}
+
+/// The steps the file MOCK_TURN_STEPS names holds.
+fn turn_steps(path: Option<String>) -> Option<Vec<TurnStep>> {
+    let text = std::fs::read(path?).expect("MOCK_TURN_STEPS is readable");
+    Some(serde_json::from_slice(&text).expect("MOCK_TURN_STEPS holds an array of steps"))
+}
+
+/// Play `steps` in order, handing each line said to `say`.
+fn play_turn(steps: &[TurnStep], say: &mut dyn FnMut(&serde_json::Value)) {
+    for step in steps {
+        match step {
+            TurnStep::Say(line) => say(line),
+            TurnStep::Sh(script) => {
+                let status = std::process::Command::new("sh")
+                    .args(["-ec", script])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .status()
+                    .expect("mock harness: run a step's script");
+                assert!(status.success(), "mock harness: `{script}` {status}");
+            }
+            TurnStep::Snapshots { under, reach } => {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while snapshots_taken(under) < *reach {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "mock harness: snapshot {reach} was never taken"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+    }
+}
+
+/// How many snapshots the capture keeping its files under `dir` has taken.
+fn snapshots_taken(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("oneharness-file-changes-")
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("taken")).ok())
+        .map(|taken| taken.lines().count())
+        .max()
+        .unwrap_or(0)
 }
 
 /// Exit with `code` once the run's answer is written, finishing that exit
@@ -4756,7 +4858,7 @@ fn mock_var_os(name: &str) -> Option<std::ffi::OsString> {
 /// MOCK_CODEX_UNLISTEN_AFTER_OVERLOAD (instead, the server stops accepting
 /// connections there and keeps running until the leases held on it then are
 /// released, so the retry's reconnection is refused by a running server),
-/// MOCK_CODEX_TOOL_EVENTS, MOCK_CODEX_MODEL, MOCK_CODEX_RUN_COMMAND (a `sh -c`
+/// MOCK_CODEX_TOOL_EVENTS, MOCK_TURN_STEPS, MOCK_CODEX_MODEL, MOCK_CODEX_RUN_COMMAND (a `sh -c`
 /// command each turn runs), MOCK_CODEX_REQUEST_APPROVAL (ask for approval of
 /// that command first), MOCK_CODEX_INTERRUPT_SILENT (never answer
 /// `turn/interrupt`), MOCK_CODEX_INTERRUPT_THREAD_NOT_FOUND (answer it with
@@ -6387,6 +6489,21 @@ mod listen_server {
                 s.save();
                 return;
             }
+        }
+        if let Some(steps) = super::turn_steps(knob("MOCK_TURN_STEPS")) {
+            // Off this thread, so the server answers other requests meanwhile.
+            let server = Arc::clone(server);
+            std::thread::spawn(move || {
+                super::play_turn(&steps, &mut |frame| {
+                    let mut frame = frame.clone();
+                    frame["params"]["threadId"] = json!(thread_id);
+                    frame["params"]["turnId"] = json!(turn);
+                    lock(&server).emit(&thread_id, &frame);
+                });
+                lock(&server).complete_turn(&thread_id, "completed");
+            });
+            s.save();
+            return;
         }
         let reply_text = if knob("MOCK_CODEX_ECHO_PROMPT").is_some() {
             input.clone()

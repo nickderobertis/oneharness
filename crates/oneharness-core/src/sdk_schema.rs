@@ -8,6 +8,7 @@ use schemars::{schema_for, Schema};
 use serde::Serialize;
 
 use crate::domain::fallback::RunWork;
+use crate::domain::file_changes::KIND as FILES_CHANGED;
 use crate::domain::history::{
     gated_failure_kind_version, HistoryLine, HistoryRecord, HistoryShowEntry,
     HistoryStreamEnvelope, FIRST_CANCELLED_SCHEMA_VERSION, FIRST_ERROR_SCHEMA_VERSION,
@@ -128,86 +129,106 @@ impl Serialize for SdkSchemaBundle {
         } = self;
         let mut out = serializer.serialize_struct("SdkSchemaBundle", 36 + 10)?;
         out.serialize_field("capabilities", capabilities)?;
-        out.serialize_field("run_report", run_report)?;
-        out.serialize_field("run_stream_envelope", run_stream_envelope)?;
-        out.serialize_field("run_options", run_options)?;
-        out.serialize_field("history_lookup", history_lookup)?;
-        out.serialize_field("history_list_options", history_list_options)?;
-        out.serialize_field("history_watch_options", history_watch_options)?;
-        out.serialize_field("history_line", history_line)?;
-        out.serialize_field("history_record", history_record)?;
-        out.serialize_field("history_stream_envelope", history_stream_envelope)?;
-        out.serialize_field("history_show_entries", history_show_entries)?;
-        out.serialize_field("history_list", history_list)?;
-        out.serialize_field("list_report", list_report)?;
-        out.serialize_field("detect_report", detect_report)?;
-        out.serialize_field("detect_options", detect_options)?;
-        out.serialize_field("config_options", config_options)?;
-        out.serialize_field("config_report", config_report)?;
-        out.serialize_field("sync_options", sync_options)?;
-        out.serialize_field("sync_report", sync_report)?;
-        out.serialize_field("init_options", init_options)?;
-        out.serialize_field("usage_options", usage_options)?;
-        out.serialize_field("usage_report", usage_report)?;
-        out.serialize_field("gate_options", gate_options)?;
-        out.serialize_field("mock_options", mock_options)?;
-        out.serialize_field("interrupt_options", interrupt_options)?;
-        out.serialize_field("interrupt_response", interrupt_response)?;
-        out.serialize_field("compact_options", compact_options)?;
-        out.serialize_field("compact_outcome", compact_outcome)?;
+        out.serialize_field("run_report", &ordered(run_report))?;
+        out.serialize_field("run_stream_envelope", &ordered(run_stream_envelope))?;
+        out.serialize_field("run_options", &ordered(run_options))?;
+        out.serialize_field("history_lookup", &ordered(history_lookup))?;
+        out.serialize_field("history_list_options", &ordered(history_list_options))?;
+        out.serialize_field("history_watch_options", &ordered(history_watch_options))?;
+        out.serialize_field("history_line", &ordered(history_line))?;
+        out.serialize_field("history_record", &ordered(history_record))?;
+        out.serialize_field("history_stream_envelope", &ordered(history_stream_envelope))?;
+        out.serialize_field("history_show_entries", &ordered(history_show_entries))?;
+        out.serialize_field("history_list", &ordered(history_list))?;
+        out.serialize_field("list_report", &ordered(list_report))?;
+        out.serialize_field("detect_report", &ordered(detect_report))?;
+        out.serialize_field("detect_options", &ordered(detect_options))?;
+        out.serialize_field("config_options", &ordered(config_options))?;
+        out.serialize_field("config_report", &ordered(config_report))?;
+        out.serialize_field("sync_options", &ordered(sync_options))?;
+        out.serialize_field("sync_report", &ordered(sync_report))?;
+        out.serialize_field("init_options", &ordered(init_options))?;
+        out.serialize_field("usage_options", &ordered(usage_options))?;
+        out.serialize_field("usage_report", &ordered(usage_report))?;
+        out.serialize_field("gate_options", &ordered(gate_options))?;
+        out.serialize_field("mock_options", &ordered(mock_options))?;
+        out.serialize_field("interrupt_options", &ordered(interrupt_options))?;
+        out.serialize_field("interrupt_response", &ordered(interrupt_response))?;
+        out.serialize_field("compact_options", &ordered(compact_options))?;
+        out.serialize_field("compact_outcome", &ordered(compact_outcome))?;
         // Roots that joined after the struct's fields froze (see the type).
         out.serialize_field(
             "session_context_options",
-            &schema_for!(crate::domain::sdk::SessionContextOptions),
+            &ordered(&schema_for!(crate::domain::sdk::SessionContextOptions)),
         )?;
         out.serialize_field(
             "session_context",
-            &schema_for_serialize::<crate::domain::context::SessionContext>(),
+            &ordered(&schema_for_serialize::<
+                crate::domain::context::SessionContext,
+            >()),
         )?;
-        out.serialize_field("history_clear_options", history_clear_options)?;
-        out.serialize_field("history_clear_report", history_clear_report)?;
-        out.serialize_field("history_migrate_options", history_migrate_options)?;
-        out.serialize_field("history_migrate_report", history_migrate_report)?;
-        out.serialize_field("history_reindex_options", history_reindex_options)?;
-        out.serialize_field("history_reindex_report", history_reindex_report)?;
-        out.serialize_field("history_pointers_options", history_pointers_options)?;
-        out.serialize_field("history_pointers", history_pointers)?;
+        out.serialize_field("history_clear_options", &ordered(history_clear_options))?;
+        out.serialize_field("history_clear_report", &ordered(history_clear_report))?;
+        out.serialize_field("history_migrate_options", &ordered(history_migrate_options))?;
+        out.serialize_field("history_migrate_report", &ordered(history_migrate_report))?;
+        out.serialize_field("history_reindex_options", &ordered(history_reindex_options))?;
+        out.serialize_field("history_reindex_report", &ordered(history_reindex_report))?;
+        out.serialize_field(
+            "history_pointers_options",
+            &ordered(history_pointers_options),
+        )?;
+        out.serialize_field("history_pointers", &ordered(history_pointers))?;
         // llmlint: ignore-block[code_lands_in_the_domain_that_owns_it] This bundle is the engine-owned SDK schema wire inventory, not an application-domain registry. Confidentiality is implemented in the same core project; registering its schema here is required for both SDK generators and their drift checks.
         out.serialize_field(
             "domain_put_options",
-            &schema_for!(crate::domain::sdk::DomainPutOptions),
+            &ordered(&schema_for!(crate::domain::sdk::DomainPutOptions)),
         )?;
         // llmlint: ignore-end[code_lands_in_the_domain_that_owns_it]
         out.serialize_field(
             "domain_options",
-            &schema_for!(crate::domain::sdk::DomainOptions),
+            &ordered(&schema_for!(crate::domain::sdk::DomainOptions)),
         )?;
         out.serialize_field(
             "domain_init_report",
-            &schema_for_serialize::<crate::domain::sdk::DomainInitReport>(),
+            &ordered(&schema_for_serialize::<crate::domain::sdk::DomainInitReport>()),
         )?;
         out.serialize_field(
             "domain_declaration",
-            &schema_for_serialize::<crate::domain::config::DomainDeclaration>(),
+            &ordered(&schema_for_serialize::<
+                crate::domain::config::DomainDeclaration,
+            >()),
         )?;
         out.serialize_field(
             "domain_audit",
-            &schema_for_serialize::<Vec<crate::io::confidentiality::AuditRecord>>(),
+            &ordered(&schema_for_serialize::<
+                Vec<crate::io::confidentiality::AuditRecord>,
+            >()),
         )?;
         out.serialize_field(
             "domain_history_lookup",
-            &schema_for!(crate::domain::sdk::DomainHistoryLookup),
+            &ordered(&schema_for!(crate::domain::sdk::DomainHistoryLookup)),
         )?;
         out.serialize_field(
             "domain_export_options",
-            &schema_for!(crate::domain::sdk::DomainExportOptions),
+            &ordered(&schema_for!(crate::domain::sdk::DomainExportOptions)),
         )?;
         out.serialize_field(
             "export_verdict",
-            &schema_for_serialize::<crate::io::confidentiality::ExportVerdict>(),
+            &ordered(&schema_for_serialize::<
+                crate::io::confidentiality::ExportVerdict,
+            >()),
         )?;
         out.end()
     }
+}
+
+/// `schema` with every object's keys in one order. The order `serde_json` gives
+/// them otherwise depends on a feature any crate in the build may turn on, and
+/// the checked-in SDK sources are generated from these bytes.
+fn ordered(schema: &Schema) -> Schema {
+    let mut value = schema.clone().to_value();
+    value.sort_all_objects();
+    Schema::try_from(value).unwrap_or_else(|_| schema.clone())
 }
 
 /// Generate the shared SDK schema roots from their Rust contract types.
@@ -1073,14 +1094,19 @@ fn add_v03_condition(value: &mut serde_json::Value) {
                             "type": "object",
                             "properties": {"kind": {"const": "tool_result", "type": "string"}}
                         }]},
-                        // The agent's own text: one finished item, never timed.
+                        // The agent's own text, one finished item and never
+                        // timed; or what changed on disk, whose times are the
+                        // window it was seen in.
                         // Ungated by version on purpose — `kind` is an open
                         // string on the wire, and a version bump would make
                         // every earlier reader refuse the record outright.
                         {"allOf": [event_base, {
                             "type": "object",
                             "properties": {
-                                "kind": {"enum": ["message", "reasoning"], "type": "string"}
+                                "kind": {
+                                    "enum": ["message", "reasoning", FILES_CHANGED],
+                                    "type": "string"
+                                }
                             }
                         }]}
                     ]
@@ -1117,11 +1143,20 @@ fn add_v03_condition(value: &mut serde_json::Value) {
                         "output": {"type": ["string", "null"]},
                         "index": {"type": "integer", "minimum": 0},
                         "tool_call_id": {"type": ["string", "null"]},
-                        "started_at": {"type": "null"},
-                        "finished_at": {"type": "null"},
+                        "started_at": {"type": ["string", "null"]},
+                        "finished_at": {"type": ["string", "null"]},
                         "duration_ms": {"type": "null"},
                         "status": {"type": "null"}
                     },
+                    // The window a change on disk was seen in is no timing of
+                    // the run's.
+                    "anyOf": [
+                        {"type": "object", "properties": {"kind": {"const": FILES_CHANGED}}},
+                        {"type": "object", "properties": {
+                            "started_at": {"type": "null"},
+                            "finished_at": {"type": "null"}
+                        }}
+                    ],
                     "required": ["kind", "name", "input", "output", "index"]
                 });
                 // A run that failed has no timing *because* it failed, and the
@@ -1197,7 +1232,7 @@ fn add_v03_condition(value: &mut serde_json::Value) {
                 let identity_gate = serde_json::json!({"anyOf": [
                     {"type": "object", "properties": {"domain": {"type": "string"}}, "required": ["domain"]},
                     {"type": "object", "properties": {"events": {"type": ["array", "null"], "items": {"anyOf": [
-                        {"type": "object", "properties": {"kind": {"enum": ["message", "reasoning", "tool_result"]}}},
+                        {"type": "object", "properties": {"kind": {"enum": ["message", "reasoning", "tool_result", FILES_CHANGED]}}},
                         {"type": "object", "properties": {"tool_call_id": {"type": "string", "minLength": 1}}, "required": ["tool_call_id"]}
                     ]}}}}
                 ]});

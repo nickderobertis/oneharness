@@ -15,6 +15,8 @@ pub mod control;
 // the run driver.
 pub(crate) mod crush_store;
 pub mod detect;
+// Watching the working directory while a turn runs; internal to `run`.
+pub(crate) mod file_changes;
 pub mod history;
 pub mod hooks;
 // Public on purpose, unlike the shared machinery below it: an embedder that

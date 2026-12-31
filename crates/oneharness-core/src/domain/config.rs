@@ -240,6 +240,10 @@ pub struct FileConfig {
     /// off by default; like `--history` / `--no-history`). Most naturally set in
     /// a user-level `config.toml` so one turns it on across every project.
     pub history: Option<bool>,
+    /// Record what changed on disk under the working directory during each turn
+    /// as `files_changed` events, wherever history is recorded (on by default;
+    /// no flag). The events carry file content, as a diff, into the history.
+    pub history_file_changes: Option<bool>,
     /// Directory the history is written to and read from (like `--history-dir`).
     /// Defaults to `<platform state dir>/oneharness/history` when unset.
     pub history_dir: Option<String>,
@@ -1503,6 +1507,7 @@ pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<FileConfi
         run_mode: env_run_mode(&read)?,
         require_available: env_bool(&read, "ONEHARNESS_REQUIRE_AVAILABLE")?,
         history: env_bool(&read, "ONEHARNESS_HISTORY")?,
+        history_file_changes: env_bool(&read, "ONEHARNESS_HISTORY_FILE_CHANGES")?,
         history_dir: read("ONEHARNESS_HISTORY_DIR"),
         history_pointer_file: read("ONEHARNESS_HISTORY_POINTER_FILE"),
         history_labels: read("ONEHARNESS_HISTORY_LABELS")
@@ -1688,6 +1693,7 @@ pub fn merge(base: FileConfig, over: FileConfig) -> FileConfig {
         run_mode: over.run_mode.or(base.run_mode),
         require_available: over.require_available.or(base.require_available),
         history: over.history.or(base.history),
+        history_file_changes: over.history_file_changes.or(base.history_file_changes),
         history_dir: over.history_dir.or(base.history_dir),
         history_pointer_file: over.history_pointer_file.or(base.history_pointer_file),
         history_labels,
@@ -2319,6 +2325,7 @@ pub struct ConfigReport {
     pub run_mode: Field<RunMode>,
     pub require_available: Field<bool>,
     pub history: Field<bool>,
+    pub history_file_changes: Field<bool>,
     pub history_dir: Field<String>,
     pub history_pointer_file: Field<String>,
     /// Per-key provenance for history labels.
@@ -2749,6 +2756,7 @@ pub fn explain(layers: &[(String, FileConfig)]) -> ConfigReport {
         run_mode: pick(layers, |c| c.run_mode).or_default(RunMode::default()),
         require_available: pick(layers, |c| c.require_available).or_default(false),
         history: pick(layers, |c| c.history).or_default(false),
+        history_file_changes: pick(layers, |c| c.history_file_changes).or_default(true),
         history_dir: pick(layers, |c| c.history_dir.clone()),
         history_pointer_file: pick(layers, |c| c.history_pointer_file.clone()),
         history_labels,
@@ -3130,6 +3138,7 @@ SHARED = "variant"
             run_mode = "fallback"
             require_available = true
             history = true
+            history_file_changes = false
             history_dir = "/var/hist"
             history_pointer_file = "/run/pointers.jsonl"
 
@@ -3156,6 +3165,7 @@ SHARED = "variant"
         assert_eq!(c.run_mode, Some(RunMode::Fallback));
         assert_eq!(c.require_available, Some(true));
         assert_eq!(c.history, Some(true));
+        assert_eq!(c.history_file_changes, Some(false));
         assert_eq!(c.history_dir.as_deref(), Some("/var/hist"));
         assert_eq!(
             c.history_pointer_file.as_deref(),
@@ -4377,6 +4387,7 @@ args = ["--variant-arg"]
             ("ONEHARNESS_RUN_MODE", "fallback"),
             ("ONEHARNESS_REQUIRE_AVAILABLE", "1"),
             ("ONEHARNESS_HISTORY", "true"),
+            ("ONEHARNESS_HISTORY_FILE_CHANGES", "false"),
             ("ONEHARNESS_HISTORY_DIR", "/var/hist"),
             ("ONEHARNESS_HISTORY_POINTER_FILE", "/run/pointers.jsonl"),
             ("ONEHARNESS_HISTORY_LABELS", "graph=release,task=test"),
@@ -4399,6 +4410,7 @@ args = ["--variant-arg"]
         assert_eq!(c.run_mode, Some(RunMode::Fallback));
         assert_eq!(c.require_available, Some(true));
         assert_eq!(c.history, Some(true));
+        assert_eq!(c.history_file_changes, Some(false));
         assert_eq!(c.history_dir.as_deref(), Some("/var/hist"));
         assert_eq!(
             c.history_pointer_file.as_deref(),
@@ -4479,10 +4491,11 @@ args = ["--variant-arg"]
         // `history`/`history_dir` layer like any scalar; a project value beats
         // the user one and `explain` attributes it, defaulting `history` to false.
         let merged = merge(
-            parsed("history = false\nhistory_dir = \"/user/h\""),
-            parsed("history = true"),
+            parsed("history = false\nhistory_file_changes = true\nhistory_dir = \"/user/h\""),
+            parsed("history = true\nhistory_file_changes = false"),
         );
         assert_eq!(merged.history, Some(true));
+        assert_eq!(merged.history_file_changes, Some(false));
         assert_eq!(merged.history_dir.as_deref(), Some("/user/h"));
 
         let report = explain(&layers(
@@ -4496,6 +4509,7 @@ args = ["--variant-arg"]
         // Unset everywhere: history defaults to false, dir stays null.
         let report = explain(&[]);
         assert_eq!(report.history, Field::default_value(false));
+        assert_eq!(report.history_file_changes, Field::default_value(true));
         assert_eq!(report.history_dir, Field::unset());
         assert_eq!(report.history_pointer_file, Field::unset());
     }

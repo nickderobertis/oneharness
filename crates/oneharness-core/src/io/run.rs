@@ -28,7 +28,8 @@
 //! Diagnostics still go to the host's stderr (`eprintln!`), exactly as the CLI
 //! emitted them, so a warning a run produces is never silently dropped.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,7 @@ use crate::domain::control::{self, ControlReport, ControlShape, DialAddress};
 use crate::domain::dialogue::{Dialogue, DialogueConfig, DialogueResume};
 use crate::domain::events::ActionEvent;
 use crate::domain::fallback::{self, RunMode};
+use crate::domain::file_changes::WindowChange;
 use crate::domain::grant;
 use crate::domain::harness::{
     self, BuildCtx, HarnessIdentity, HarnessSpec, NativeSchemaArg, PromptDelivery, SystemFile,
@@ -65,6 +67,7 @@ use crate::io::config as config_io;
 use crate::io::control as control_io;
 use crate::io::crush_store as crush_store_io;
 use crate::io::detect::{self, BinOverrides};
+use crate::io::file_changes as file_changes_io;
 use crate::io::history::{self, HistoryWriter};
 use crate::io::hooks::{self as hooks_io, HookSnapshot, Scope};
 use crate::io::http_turn;
@@ -81,7 +84,6 @@ use crate::io::session as session_io;
 use crate::io::skill_invocation as skill_invocation_io;
 use crate::io::skill_ledger::{HeldSkill, SkillLedger};
 use crate::skills::{self, LoadedSkill};
-use std::path::PathBuf;
 
 /// Every harness the run drove succeeded (or was tolerably absent).
 pub const EXIT_OK: i32 = 0;
@@ -855,6 +857,7 @@ fn run_inner(
     let spawn = SpawnControls {
         cancel: &cancel,
         supervisor,
+        turns: None,
     };
     // Project config is discovered from where the harnesses will run (--cwd,
     // else the current directory): the project being operated on is the one
@@ -1283,6 +1286,10 @@ fn run_inner(
     // harness's behavior"). The absolute path is echoed in the report as the
     // programmatic handle a consumer reads the session back with.
     let history_writer = open_history_writer(args, cfg, &project_start, &prompts, sealed)?;
+    let change_watch = history_writer
+        .as_ref()
+        .filter(|_| cfg.history_file_changes.unwrap_or(true))
+        .map(|writer| ChangeWatch::new(writer, sealed));
     let history_file = history_writer.as_ref().map(|w| {
         std::path::absolute(w.path())
             .unwrap_or_else(|_| w.path().to_path_buf())
@@ -2438,6 +2445,8 @@ fn run_inner(
             server_overloaded_max_retries,
             sealed,
             args.session.as_deref(),
+            change_watch.as_ref(),
+            stream_run,
         );
         // A driven turn's signals are applied per candidate, inside the driver:
         // they come off that candidate's own protocol conversation, and the next
@@ -2485,6 +2494,7 @@ fn run_inner(
                 &control_cwd(args)?,
                 mode,
                 effective_timeout(requested_timeout, timeout_policy(specs[0], mode))?,
+                change_watch.as_ref(),
             )
         };
         (results, None, begun)
@@ -2516,7 +2526,8 @@ fn run_inner(
         let results = if cancel.is_cancelled() {
             unstarted_results(plan, &jobs, schema.as_ref())
         } else {
-            loop {
+            let watched = change_watch.as_ref().map(|watch| watch.start(&jobs[0]));
+            let mut results = loop {
                 attempts += 1;
                 let pooled = chain.bind(
                     shape,
@@ -2578,7 +2589,11 @@ fn run_inner(
                     break results;
                 }
                 server_overloaded_backoff(attempts);
+            };
+            if let (Some(watched), Some(result)) = (watched, results.first_mut()) {
+                add_file_changes(result, watched.finish());
             }
+            results
         };
         (results, None, begun)
     } else if drive_fallback_chain && !args.print_command {
@@ -2602,6 +2617,7 @@ fn run_inner(
             spawn,
             sealed,
             args.session.as_deref(),
+            change_watch.as_ref(),
         );
         earlier_attempts = earlier;
         (results, Some(fb), begun)
@@ -2658,6 +2674,7 @@ fn run_inner(
             &cancel,
         );
         attribute_plan(&mut jobs, &plan, &begun, args.session.as_deref());
+        let watched_jobs = change_watch.as_ref().map(WatchedJobs::new);
         let outcomes = if fork_batch {
             let o = run_fork_batch(
                 &mut jobs,
@@ -2666,6 +2683,7 @@ fn run_inner(
                 max_retries,
                 max_parallel,
                 spawn,
+                watched_jobs.as_ref(),
             );
             // The fan-out actually forked iff the warm-up exposed a session to
             // branch (run_fork_batch sets the fan-out plans' `resume` only then).
@@ -2690,6 +2708,7 @@ fn run_inner(
                 max_parallel,
                 &waves,
                 spawn,
+                watched_jobs.as_ref(),
             )
         };
 
@@ -2716,7 +2735,7 @@ fn run_inner(
                     // The argv actually run (fork-batch rewrites the fan-out jobs
                     // to resume+fork the warmed session, so read it back).
                     let command = jobs[job_index].argv.clone();
-                    executed_result(
+                    let mut result = executed_result(
                         spec,
                         bin,
                         command,
@@ -2726,7 +2745,11 @@ fn run_inner(
                         outcome.attempts,
                         prompt,
                         model,
-                    )
+                    );
+                    if let Some(watched) = &watched_jobs {
+                        add_file_changes(&mut result, watched.take(job_index));
+                    }
+                    result
                 }
             })
             .collect();
@@ -4183,10 +4206,10 @@ struct StreamedPlan {
 /// why the name is the ordering, not the protocol.
 ///
 /// Publishing a candidate before the chain has settled is safe: one that
-/// published an event has, by construction, a tool event in its result (the
-/// streamed line and the reported array come from the same recognizer over the
-/// same stdout), which is [`fallback::RunWork::Done`] — so it cannot then fall
-/// through, and a candidate that does fall through published nothing.
+/// published a tool event has it in its result too (the report's events are the
+/// published ones), which is [`fallback::RunWork::Done`] — so it cannot then
+/// fall through. A candidate that does fall through published at most text and
+/// `files_changed` events, under its own identity.
 // llmlint: ignore[suppressions_justified] The allow is justified here: every parameter is one already-resolved input of the streamed chain — the plan and its jobs, the two mode flags the chain reads, and the four side channels (history, attribution, control, sink/cancel) — assembled by the single caller from four different places, so a struct would move the list one call up rather than shorten it.
 #[allow(clippy::too_many_arguments)]
 fn drive_plan_sequentially(
@@ -4203,6 +4226,8 @@ fn drive_plan_sequentially(
     server_overloaded_max_retries: u32,
     sealed: Option<&SealedRun>,
     session: Option<&str>,
+    watch: Option<&ChangeWatch>,
+    streams: bool,
 ) -> StreamedPlan {
     let mut results: Vec<RunResult> = Vec::new();
     let mut history: Vec<BegunHistory> = Vec::new();
@@ -4255,7 +4280,15 @@ fn drive_plan_sequentially(
                     model,
                     harness_id: unit_ids[index].as_str(),
                 };
-                let mut run_candidate = || {
+                let mut turn = TurnEvents::new(
+                    history_writer.zip(run_id),
+                    unit.harness_id,
+                    watch
+                        .filter(|_| !crate::io::cancel::cancellation_requested(spawn.cancel))
+                        .map(|watch| watch.start(&job)),
+                    streams,
+                );
+                let run_candidate = |turn: &mut TurnEvents<'_>, sink: &mut _| {
                     if crate::io::cancel::cancellation_requested(spawn.cancel) {
                         return cancelled_streamed_harness(unit.clone());
                     }
@@ -4268,34 +4301,31 @@ fn drive_plan_sequentially(
                             unit.clone(),
                             chain,
                             index,
-                            history_writer.zip(run_id),
+                            turn,
                             sink,
                             spawn,
                         ),
-                        None => stream_one_harness(
-                            unit.clone(),
-                            history_writer.zip(run_id),
-                            None,
-                            sink,
-                            spawn,
-                        ),
+                        None => stream_one_harness(unit.clone(), turn, None, sink, spawn),
                     }
                 };
-                let mut streamed = run_candidate();
+                let mut result = run_candidate(&mut turn, sink);
                 for retry in 0..server_overloaded_max_retries {
-                    if streamed.result.failure_kind != Some(signals::FailureKind::ServerOverloaded)
-                        || fallback::RunWork::from_result(&streamed.result)
-                            != fallback::RunWork::None
+                    if result.failure_kind != Some(signals::FailureKind::ServerOverloaded)
+                        || fallback::RunWork::from_result(&result) != fallback::RunWork::None
                     {
                         break;
                     }
                     server_overloaded_backoff(retry + 1);
-                    streamed = run_candidate();
+                    result = run_candidate(&mut turn, sink);
                 }
                 if let Some(chain) = controlled {
                     chain.end_candidate();
                 }
-                streamed
+                let persisted_event_indexes = turn.close(&mut result, sink);
+                StreamedHarness {
+                    result,
+                    persisted_event_indexes,
+                }
             }
         };
         let StreamedHarness {
@@ -4335,10 +4365,10 @@ fn drive_controlled_candidate(
     unit: StreamedUnit<'_>,
     chain: &ControlledRun<'_>,
     index: usize,
-    history: Option<(&HistoryWriter, crate::domain::history::HistoryId)>,
+    turn: &mut TurnEvents<'_>,
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
-) -> StreamedHarness {
+) -> RunResult {
     let spec = unit.spec;
     // A chain's candidate with no control surface runs as it would without
     // `--control`: nothing is bound, so an interrupt while it serves finds no
@@ -4349,14 +4379,14 @@ fn drive_controlled_candidate(
             unit.harness_id
         );
         eprintln!("{line}");
-        let mut streamed = stream_one_harness(unit, history, None, sink, spawn);
+        let mut result = stream_one_harness(unit, turn, None, sink, spawn);
         // The result says so in its own stderr, after what the harness wrote.
-        if !streamed.result.stderr.is_empty() && !streamed.result.stderr.ends_with('\n') {
-            streamed.result.stderr.push('\n');
+        if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
+            result.stderr.push('\n');
         }
-        streamed.result.stderr.push_str(&line);
-        streamed.result.stderr.push('\n');
-        return streamed;
+        result.stderr.push_str(&line);
+        result.stderr.push('\n');
+        return result;
     };
     let prompt = chain.prompt(index);
     // A server-submitted candidate never spawns the harness CLI at all, so it
@@ -4364,24 +4394,21 @@ fn drive_controlled_candidate(
     // it. Nothing about that is shared with the candidate beside it in the
     // chain — which is exactly why the mechanism is bound per candidate.
     if let Some(http) = HttpShape::of(shape) {
-        return StreamedHarness {
-            result: http_controlled_result(
-                http,
-                chain.handle,
-                HttpCandidate {
-                    spec,
-                    bin: unit.bin.to_string(),
-                    output_format: unit.output_format,
-                    result_prompt: unit.prompt,
-                    model: unit.model,
-                    timeout: unit.job.timeout,
-                },
-                &prompt,
-                &chain.cwd,
-                chain.mode,
-            ),
-            persisted_event_indexes: BTreeSet::new(),
-        };
+        return http_controlled_result(
+            http,
+            chain.handle,
+            HttpCandidate {
+                spec,
+                bin: unit.bin.to_string(),
+                output_format: unit.output_format,
+                result_prompt: unit.prompt,
+                model: unit.model,
+                timeout: unit.job.timeout,
+            },
+            &prompt,
+            &chain.cwd,
+            chain.mode,
+        );
     }
     let pooled = chain.bind(
         shape,
@@ -4392,9 +4419,9 @@ fn drive_controlled_candidate(
         index,
         unit.job,
     );
-    let mut streamed = stream_one_harness(
+    let mut result = stream_one_harness(
         unit,
-        history,
+        turn,
         Some(&runner::ControlledInput {
             handle: chain.handle,
             prompt,
@@ -4406,9 +4433,9 @@ fn drive_controlled_candidate(
     // Read off the conversation before it is released: the session id and the
     // answer a driven turn produced are knowable only from its protocol frames,
     // and the next candidate's binding replaces them.
-    apply_dialogue_signals(&mut streamed.result, chain.handle);
+    apply_dialogue_signals(&mut result, chain.handle);
     chain.handle.release();
-    streamed
+    result
 }
 
 /// One harness's finished streaming run. The events *outside*
@@ -4434,22 +4461,313 @@ struct StreamedUnit<'a> {
     harness_id: &'a str,
 }
 
-fn cancelled_streamed_harness(unit: StreamedUnit<'_>) -> StreamedHarness {
+fn cancelled_streamed_harness(unit: StreamedUnit<'_>) -> RunResult {
     let capture = runner::unstarted_capture(unit.job);
-    StreamedHarness {
-        result: executed_result(
-            unit.spec,
-            unit.bin.to_string(),
-            unit.job.argv.clone(),
-            unit.output_format,
-            &capture,
-            None,
-            0,
-            unit.prompt,
-            unit.model,
-        ),
-        persisted_event_indexes: BTreeSet::new(),
+    executed_result(
+        unit.spec,
+        unit.bin.to_string(),
+        unit.job.argv.clone(),
+        unit.output_format,
+        &capture,
+        None,
+        0,
+        unit.prompt,
+        unit.model,
+    )
+}
+
+/// Notices what each turn of a run changes on disk, for the run's history.
+struct ChangeWatch {
+    /// What this process writes for itself while a turn runs.
+    own_files: Vec<PathBuf>,
+    sealed: Option<file_changes_io::SealedArea>,
+    budget: std::sync::Arc<file_changes_io::SessionBudget>,
+}
+
+impl ChangeWatch {
+    fn new(writer: &HistoryWriter, sealed: Option<&SealedRun>) -> Self {
+        Self {
+            own_files: writer.written_paths(),
+            sealed: sealed.map(|sealed| file_changes_io::SealedArea {
+                live: sealed.live.path().to_path_buf(),
+                own: sealed.live.own_dirs(),
+            }),
+            budget: std::sync::Arc::default(),
+        }
     }
+
+    /// Start watching the working directory of the turn `job` is about to take.
+    fn start(&self, job: &Job) -> file_changes_io::Capture {
+        self.start_in(job.cwd.as_deref().unwrap_or(Path::new(".")), &job.env)
+    }
+
+    fn start_in(&self, cwd: &Path, agent_env: &[(String, String)]) -> file_changes_io::Capture {
+        file_changes_io::Capture::start(file_changes_io::CapturePlan {
+            cwd: cwd.to_path_buf(),
+            own_files: self.own_files.clone(),
+            sealed: self.sealed.clone(),
+            redactor: std::sync::Arc::new(file_changes_io::redactor(agent_env)),
+            budget: std::sync::Arc::clone(&self.budget),
+        })
+    }
+}
+
+/// The turns of jobs that run together, each watched from its first spawn to
+/// its last exit.
+struct WatchedJobs<'a> {
+    watch: &'a ChangeWatch,
+    running: std::sync::Mutex<BTreeMap<usize, file_changes_io::Capture>>,
+    found: std::sync::Mutex<BTreeMap<usize, Vec<WindowChange>>>,
+}
+
+impl<'a> WatchedJobs<'a> {
+    fn new(watch: &'a ChangeWatch) -> Self {
+        Self {
+            watch,
+            running: std::sync::Mutex::default(),
+            found: std::sync::Mutex::default(),
+        }
+    }
+
+    /// What the job at `index` changed, once it has ended.
+    fn take(&self, index: usize) -> Vec<WindowChange> {
+        locked(&self.found).remove(&index).unwrap_or_default()
+    }
+}
+
+/// A subset of [`WatchedJobs`], as one call to the runner numbers its own jobs.
+struct WatchedWave<'a> {
+    jobs: &'a WatchedJobs<'a>,
+    /// Each of the call's jobs' index among all of them.
+    indexes: &'a [usize],
+}
+
+impl runner::TurnWatch for WatchedWave<'_> {
+    fn starting(&self, index: usize, job: &Job) {
+        let capture = self.jobs.watch.start(job);
+        locked(&self.jobs.running).insert(self.indexes[index], capture);
+    }
+
+    fn ended(&self, index: usize) {
+        let index = self.indexes[index];
+        let capture = locked(&self.jobs.running).remove(&index);
+        // Waited for with no lock held: the other jobs' turns go on.
+        if let Some(capture) = capture {
+            let found = capture.finish();
+            locked(&self.jobs.found).insert(index, found);
+        }
+    }
+}
+
+fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Add the changes a turn that did not stream made to its result, numbered
+/// after its other events. `events_source` says where a harness's own trace came
+/// from, so changes alone leave it null.
+fn add_file_changes(result: &mut RunResult, changes: Vec<WindowChange>) {
+    if changes.is_empty() {
+        return;
+    }
+    let events = result.events.get_or_insert_with(Vec::new);
+    let first = events.last().map_or(0, |event| event.index + 1);
+    events.extend(
+        changes
+            .into_iter()
+            .zip(first..)
+            .map(|(change, index)| change.into_event(index)),
+    );
+}
+
+/// One turn's events as they are read, numbered once: what a streaming consumer
+/// and the history see live is what the turn's result reports.
+struct TurnEvents<'a> {
+    history: Option<(&'a HistoryWriter, crate::domain::history::HistoryId)>,
+    harness_id: &'a str,
+    changes: Option<file_changes_io::Capture>,
+    /// Whether the run streams, so its tool calls divide the turn's changes. A
+    /// run that does not gives them as one event, whichever way it is driven.
+    streams: bool,
+    stream: events::EventStream,
+    recorded: Vec<ActionEvent>,
+    persisted: BTreeSet<usize>,
+    /// A digest of every line read live, in order: what the harness wrote
+    /// beyond them is read from its captured output once it has ended.
+    lines: std::collections::VecDeque<u64>,
+    /// The consumer closed the stream.
+    stopped: bool,
+}
+
+impl<'a> TurnEvents<'a> {
+    fn new(
+        history: Option<(&'a HistoryWriter, crate::domain::history::HistoryId)>,
+        harness_id: &'a str,
+        changes: Option<file_changes_io::Capture>,
+        streams: bool,
+    ) -> Self {
+        Self {
+            history,
+            harness_id,
+            changes,
+            streams,
+            stream: events::EventStream::default(),
+            recorded: Vec::new(),
+            persisted: BTreeSet::new(),
+            lines: std::collections::VecDeque::new(),
+            stopped: false,
+        }
+    }
+
+    /// Read one line as the harness writes it. An open item (a codex call's
+    /// `item.started`) yields nothing until the record that completes it.
+    fn line(&mut self, line: &str, sink: &mut Option<&mut dyn EventSink>) -> runner::StreamStep {
+        self.lines.push_back(digest(line));
+        if self.file_changes(sink) == runner::StreamStep::Stop {
+            return runner::StreamStep::Stop;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            return runner::StreamStep::Continue;
+        };
+        for event in self.stream.push(&value) {
+            if self.deliver(event, sink) == runner::StreamStep::Stop {
+                return runner::StreamStep::Stop;
+            }
+        }
+        if let Some(changes) = self.changes.as_ref().filter(|_| self.streams) {
+            changes.line(&value);
+        }
+        runner::StreamStep::Continue
+    }
+
+    /// Deliver the changes found on disk since the last call.
+    fn file_changes(&mut self, sink: &mut Option<&mut dyn EventSink>) -> runner::StreamStep {
+        let found = self
+            .changes
+            .as_ref()
+            .map(file_changes_io::Capture::found)
+            .unwrap_or_default();
+        self.deliver_changes(found, sink)
+    }
+
+    fn deliver_changes(
+        &mut self,
+        changes: Vec<WindowChange>,
+        sink: &mut Option<&mut dyn EventSink>,
+    ) -> runner::StreamStep {
+        for change in changes {
+            let event = self.stream.insert(change);
+            if self.deliver(event, sink) == runner::StreamStep::Stop {
+                return runner::StreamStep::Stop;
+            }
+        }
+        runner::StreamStep::Continue
+    }
+
+    /// Persist and publish one numbered event.
+    fn deliver(
+        &mut self,
+        event: ActionEvent,
+        sink: &mut Option<&mut dyn EventSink>,
+    ) -> runner::StreamStep {
+        let harness_id = self.harness_id;
+        if let Some((writer, run_id)) = self.history {
+            match writer.append_event_tracked(run_id, harness_id, event.clone()) {
+                Ok(outcome) => {
+                    self.persisted.insert(event.index);
+                    if let Some(err) = outcome.index_error {
+                        eprintln!(
+                            "oneharness: warning: could not index history event for `{harness_id}`: {err}"
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!(
+                        "oneharness: warning: could not write history event for `{harness_id}`: {err}"
+                    );
+                }
+            }
+        }
+        // A sink that cannot take the event (the CLI's stdout pipe broke: the
+        // consumer short-circuited and left) is the stop signal — stop reading
+        // and tear the child down.
+        if !self.stopped {
+            if let Some(sink) = sink.as_mut() {
+                self.stopped = sink.event(harness_id, &event) == SinkStep::Stop;
+            }
+        }
+        self.recorded.push(event);
+        if self.stopped {
+            runner::StreamStep::Stop
+        } else {
+            runner::StreamStep::Continue
+        }
+    }
+
+    /// The turn's events so far as its result reports them: the ones delivered,
+    /// then those in output the live reading never saw (written as the harness
+    /// was stopped, or readable only as one whole document), then the calls that
+    /// never finished. The added ones still owe their history line.
+    fn reading(
+        &mut self,
+        capture: &Capture,
+        format: OutputFormat,
+    ) -> Option<events::EventsReading> {
+        let mut delivered = std::mem::take(&mut self.lines);
+        for line in capture.stdout.lines() {
+            if delivered.front() == Some(&digest(line)) {
+                delivered.pop_front();
+            } else if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+                self.recorded.extend(self.stream.push(&value));
+            }
+        }
+        if self.stream.recognizer().is_none() {
+            for value in events::json_candidates(&capture.stdout) {
+                self.recorded.extend(self.stream.push(&value));
+            }
+        }
+        self.recorded.extend(self.stream.finish());
+        let recognizer = self.stream.recognizer()?;
+        Some(events::EventsReading {
+            source: format!("{}:{recognizer}", events::format_prefix(format)),
+            events: self.recorded.clone(),
+        })
+    }
+
+    /// End the turn: take what the last snapshot found, and complete `result`
+    /// with it. Returns the indexes of the events history already holds.
+    fn close(
+        mut self,
+        result: &mut RunResult,
+        sink: &mut Option<&mut dyn EventSink>,
+    ) -> BTreeSet<usize> {
+        let reported = self.recorded.len();
+        if let Some(changes) = self.changes.take() {
+            let found = changes.finish();
+            // A consumer that has left still leaves the change to history.
+            let _ = self.deliver_changes(found, sink);
+        }
+        match &mut result.events {
+            Some(events) => events.extend(self.recorded.drain(reported..)),
+            // No trace was read, which the result keeps saying by its null
+            // `events_source`; what changed on disk was still seen.
+            None => {
+                self.recorded
+                    .retain(|event| event.kind == crate::domain::file_changes::KIND);
+                result.events = (!self.recorded.is_empty()).then_some(self.recorded);
+            }
+        }
+        self.persisted
+    }
+}
+
+fn digest(line: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    line.trim_end_matches(['\n', '\r']).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Run one harness with streaming: feed each stdout line through the event
@@ -4461,59 +4779,27 @@ fn cancelled_streamed_harness(unit: StreamedUnit<'_>) -> StreamedHarness {
 /// mutually exclusive, enforced up front).
 fn stream_one_harness(
     unit: StreamedUnit<'_>,
-    history: Option<(&HistoryWriter, crate::domain::history::HistoryId)>,
+    turn: &mut TurnEvents<'_>,
     controlled: Option<&runner::ControlledInput>,
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
-) -> StreamedHarness {
-    use crate::io::runner::StreamStep;
-    use serde_json::Value;
-
-    let harness_id = unit.harness_id;
-    // The same fold `extract_events` makes over the captured stdout, so each
-    // event streamed here carries the index the report gives it — which is
-    // what lets the closing history record skip exactly the ones already
-    // persisted. An open item (a codex call's `item.started`) yields nothing
-    // until the record that completes it arrives.
-    let mut stream = events::EventStream::default();
-    let mut persisted_event_indexes = BTreeSet::new();
-    let capture = runner::run_job_streaming_supervised(unit.job, controlled, spawn, |line| {
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            return StreamStep::Continue;
-        };
-        let evs = stream.push(&value);
-        for ev in &evs {
-            if let Some((writer, run_id)) = history {
-                match writer.append_event_tracked(run_id, harness_id, ev.clone()) {
-                    Ok(outcome) => {
-                        persisted_event_indexes.insert(ev.index);
-                        if let Some(err) = outcome.index_error {
-                            eprintln!(
-                                "oneharness: warning: could not index history event for `{}`: {err}",
-                                harness_id
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        eprintln!(
-                            "oneharness: warning: could not write history event for `{}`: {err}",
-                            harness_id
-                        );
-                    }
-                }
-            }
-            // A sink that cannot take the event (the CLI's stdout pipe broke:
-            // the consumer short-circuited and left) is the stop signal —
-            // stop reading and tear the child down.
-            if let Some(sink) = sink.as_mut() {
-                if sink.event(harness_id, ev) == SinkStep::Stop {
-                    return StreamStep::Stop;
-                }
-            }
-        }
-        StreamStep::Continue
-    });
-    let result = executed_result(
+) -> RunResult {
+    let live = std::cell::RefCell::new((&mut *turn, sink));
+    let capture = runner::run_job_streaming_attended(
+        unit.job,
+        controlled,
+        spawn,
+        |line| {
+            let (turn, sink) = &mut *live.borrow_mut();
+            turn.line(line, sink)
+        },
+        &|| {
+            let (turn, sink) = &mut *live.borrow_mut();
+            turn.file_changes(sink)
+        },
+    );
+    let reading = turn.reading(&capture, unit.output_format);
+    result_with_events(
         unit.spec,
         unit.bin.to_string(),
         unit.job.argv.clone(),
@@ -4523,11 +4809,8 @@ fn stream_one_harness(
         1,
         unit.prompt,
         unit.model,
-    );
-    StreamedHarness {
-        result,
-        persisted_event_indexes,
-    }
+        reading,
+    )
 }
 
 /// Validate a `--control` request and return the mechanism the channel *starts*
@@ -4740,6 +5023,7 @@ fn validate_control(
 /// Every failure here is a result, never a panic: a server that will not start
 /// or a route that refuses is `spawn_error`/`nonzero` with the reason in
 /// `error`, exactly like a harness that could not be spawned.
+#[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input of the server-driven run, read at its single call site; a struct would only move the list.
 fn run_http_controlled(
     shape: HttpShape,
     handle: &control_io::ControlHandle,
@@ -4748,6 +5032,7 @@ fn run_http_controlled(
     cwd: &control::AbsolutePath,
     mode: PermissionMode,
     timeout: Duration,
+    watch: Option<&ChangeWatch>,
 ) -> Vec<RunResult> {
     plan.into_iter()
         .map(|entry| match entry {
@@ -4759,21 +5044,29 @@ fn run_http_controlled(
                 prompt: result_prompt,
                 model,
                 ..
-            } => http_controlled_result(
-                shape,
-                handle,
-                HttpCandidate {
-                    spec,
-                    bin,
-                    output_format,
-                    result_prompt,
-                    model,
-                    timeout,
-                },
-                prompt,
-                cwd,
-                mode,
-            ),
+            } => {
+                // The server runs in this process's own environment.
+                let watched = watch.map(|watch| watch.start_in(cwd.as_path(), &[]));
+                let mut result = http_controlled_result(
+                    shape,
+                    handle,
+                    HttpCandidate {
+                        spec,
+                        bin,
+                        output_format,
+                        result_prompt,
+                        model,
+                        timeout,
+                    },
+                    prompt,
+                    cwd,
+                    mode,
+                );
+                if let Some(watched) = watched {
+                    add_file_changes(&mut result, watched.finish());
+                }
+                result
+            }
         })
         .collect()
 }
@@ -5235,6 +5528,7 @@ fn resolve_stream(args: &RunRequest, cfg: &crate::domain::config::FileConfig) ->
 /// back to the right `job_plans` entry. Every index in `0..jobs.len()` must
 /// appear in exactly one wave (guaranteed by `batch::waves` and the single-wave
 /// fallback), so every outcome slot is filled exactly once.
+#[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] Each argument is one input every wave is run with, read at the single call site; a struct would only move the list.
 fn run_in_waves(
     jobs: &[Job],
     job_plans: &[HarnessPlan],
@@ -5243,10 +5537,16 @@ fn run_in_waves(
     max_parallel: usize,
     waves: &[Vec<usize>],
     spawn: SpawnControls<'_>,
+    watched: Option<&WatchedJobs<'_>>,
 ) -> Vec<Outcome> {
     let mut slots: Vec<Option<Outcome>> = (0..jobs.len()).map(|_| None).collect();
     for wave in waves {
         let wave_jobs: Vec<Job> = wave.iter().map(|&i| jobs[i].clone()).collect();
+        let watched = watched.map(|jobs| WatchedWave {
+            jobs,
+            indexes: wave,
+        });
+        let spawn = watching(spawn, &watched);
         let overload_attempts: Vec<_> = wave.iter().map(|_| AtomicU32::new(0)).collect();
         let schema_attempts: Vec<_> = wave.iter().map(|_| AtomicU32::new(0)).collect();
         let outs = match schema {
@@ -5316,6 +5616,17 @@ fn run_in_waves(
         .collect()
 }
 
+/// `spawn`, with `watched` told of each of its jobs' turns.
+fn watching<'a>(
+    spawn: SpawnControls<'a>,
+    watched: &'a Option<WatchedWave<'_>>,
+) -> SpawnControls<'a> {
+    SpawnControls {
+        turns: watched.as_ref().map(|watched| watched as _),
+        ..spawn
+    }
+}
+
 /// Execute a fork-based `min-tokens` batch (job 0 is the warm-up, jobs 1.. the
 /// fan-out). Runs the warm-up to establish a session, then — if it exposed a
 /// session id — rewrites each fan-out job to `--resume <sid> --fork` (dropping
@@ -5333,10 +5644,20 @@ fn run_fork_batch(
     max_retries: u32,
     max_parallel: usize,
     spawn: SpawnControls<'_>,
+    watched: Option<&WatchedJobs<'_>>,
 ) -> Vec<Outcome> {
     let n = jobs.len();
+    let indexes: Vec<usize> = (0..n).collect();
+    let wave = |range: std::ops::Range<usize>| {
+        watched.map(|jobs| WatchedWave {
+            jobs,
+            indexes: &indexes[range],
+        })
+    };
     // Warm-up: job 0 alone (its own wave).
-    let warm = runner::run_jobs_supervised(&jobs[0..1], 1, spawn, |_, attempt, capture| {
+    let warm_watch = wave(0..1);
+    let warm_spawn = watching(spawn, &warm_watch);
+    let warm = runner::run_jobs_supervised(&jobs[0..1], 1, warm_spawn, |_, attempt, capture| {
         schema.and_then(|s| retry_decision(&job_plans[0], s, attempt, max_retries, capture))
     })
     .into_iter()
@@ -5369,6 +5690,8 @@ fn run_fork_batch(
         ),
     }
     // Fan-out: jobs 1..n concurrently (local index k → job 1 + k).
+    let fan_watch = wave(1..n);
+    let spawn = watching(spawn, &fan_watch);
     let fan =
         runner::run_jobs_supervised(&jobs[1..n], max_parallel, spawn, |k, attempt, capture| {
             schema.and_then(|s| retry_decision(&job_plans[1 + k], s, attempt, max_retries, capture))
@@ -5538,6 +5861,7 @@ fn run_fallback(
     spawn: SpawnControls<'_>,
     sealed: Option<&SealedRun>,
     session: Option<&str>,
+    watch: Option<&ChangeWatch>,
 ) -> (
     Vec<RunResult>,
     FallbackReport,
@@ -5576,10 +5900,13 @@ fn run_fallback(
             } => {
                 let mut job = jobs[job_index].clone();
                 attribute_job(&mut job, session, run_id);
+                let watched = watch
+                    .filter(|_| !crate::io::cancel::cancellation_requested(spawn.cancel))
+                    .map(|watch| watch.start(&job));
                 let outcome = run_one_job(&job, &job_plans[job_index], schema, retry_limits, spawn);
                 let command = jobs[job_index].argv.clone();
                 let replaced = earlier_stdouts(&outcome);
-                let result = executed_result(
+                let mut result = executed_result(
                     spec,
                     bin,
                     command,
@@ -5590,6 +5917,9 @@ fn run_fallback(
                     prompt,
                     model,
                 );
+                if let Some(watched) = watched {
+                    add_file_changes(&mut result, watched.finish());
+                }
                 (result, replaced)
             }
         };
@@ -6408,6 +6738,35 @@ fn executed_result(
     prompt: Option<String>,
     model: Option<String>,
 ) -> RunResult {
+    let reading = events::extract_events(&capture.stdout, output_format);
+    result_with_events(
+        spec,
+        bin,
+        command,
+        output_format,
+        capture,
+        schema,
+        attempts,
+        prompt,
+        model,
+        reading,
+    )
+}
+
+/// [`executed_result`], given the events its caller already read from the turn.
+#[allow(clippy::too_many_arguments)] // llmlint: ignore[suppressions_justified] `executed_result`'s own list, for its reason, plus the reading its one other caller made while the turn ran.
+fn result_with_events(
+    spec: &HarnessSpec,
+    bin: String,
+    command: Vec<String>,
+    output_format: OutputFormat,
+    capture: &Capture,
+    schema: Option<&Schema>,
+    attempts: u32,
+    prompt: Option<String>,
+    model: Option<String>,
+    events_reading: Option<events::EventsReading>,
+) -> RunResult {
     // A timeout does not invalidate bytes already captured from the process.
     // Normalize them best-effort exactly like an exited run. SpawnError retains
     // its existing null-signal semantics because a failed wait cannot establish
@@ -6460,9 +6819,7 @@ fn executed_result(
     let session_id = normalize_capture
         .then(|| signals::extract_session(&capture.stdout))
         .flatten();
-    let events_reading = normalize_capture
-        .then(|| events::extract_events(&capture.stdout, output_format))
-        .flatten();
+    let events_reading = events_reading.filter(|_| normalize_capture);
     let (mut normalized_events, events_source) = match events_reading {
         Some(r) => (Some(r.events), Some(r.source)),
         None => (None, None),

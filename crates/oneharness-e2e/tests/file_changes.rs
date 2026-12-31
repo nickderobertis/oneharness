@@ -1,0 +1,1290 @@
+//! End-to-end journeys for the `files_changed` events a recorded run adds: what
+//! a turn changed under its working directory, however it changed it.
+//!
+//! Each drives the real `oneharness run` over real files and a real git, with
+//! the mock harness playing a scripted turn (`MOCK_TURN_STEPS`) in place of the
+//! model: it says the lines the harness would print, runs the shell scripts a
+//! tool would run, and waits for oneharness's own sign that a snapshot was
+//! taken before it changes anything more, never for a length of time.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use oneharness_core::domain::events::ActionEvent;
+use oneharness_core::domain::file_changes::{
+    FilesChanged, Omitted, Unavailable, MAX_EVENT_DIFF_BYTES, MAX_SESSION_DIFF_BYTES,
+    MAX_UNTRACKED_BYTES, MAX_UNTRACKED_FILES,
+};
+use oneharness_core::io::scratch::ScratchDir;
+use oneharness_core::io::server_pool::{pid_alive, Pid};
+use serde_json::{json, Value};
+
+#[path = "../../../tests/profile-scratch/profile_scratch.rs"]
+mod profile_scratch;
+use profile_scratch::ProfileScratch;
+
+/// What every scripted turn answers, so a test can tell the turn's own result
+/// is the one the harness gave.
+const ANSWER: &str = "the turn's own answer";
+
+const SNAPSHOT_DIR: &str = "oneharness-file-changes-";
+
+fn workspace_bin(name: &str) -> PathBuf {
+    let test = std::env::current_exe().expect("test executable path");
+    let profile = test.parent().and_then(Path::parent).expect("target/<p>");
+    let path = profile.join(name);
+    assert!(
+        path.is_file(),
+        "{} is not built; run this suite through its Nx target (`just e2e`)",
+        path.display()
+    );
+    path
+}
+
+// llmlint: ignore-block[e2e_not_mocked] The deterministic gate cannot run the paid, authenticated CLIs, so the repository's mock harness stands in for each harness's process alone, at the existing `--bin` seam. The built `oneharness`, git, the files changed and the history they are recorded in are all real.
+fn harness_bin(id: &str) -> String {
+    format!(
+        "{id}={}",
+        workspace_bin("oneharness-mock-harness").display()
+    )
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
+/// Which harness, driven which way, takes the turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Driver {
+    Claude,
+    CodexExec,
+    /// Codex over its app-server, as `--control` drives it.
+    CodexControlled,
+    /// OpenCode over its HTTP server, as `--control` drives it.
+    OpenCodeHttp,
+}
+
+impl Driver {
+    fn harness(self) -> &'static str {
+        match self {
+            Self::Claude => "claude-code",
+            Self::CodexExec | Self::CodexControlled => "codex",
+            Self::OpenCodeHttp => "opencode",
+        }
+    }
+
+    fn controlled(self) -> bool {
+        matches!(self, Self::CodexControlled | Self::OpenCodeHttp)
+    }
+
+    /// The lines that open the turn.
+    fn opening(self) -> Vec<Value> {
+        match self {
+            Self::CodexExec => vec![
+                json!({"type": "thread.started", "thread_id": "0199a213-81c0-7800-8aa1-bbab2a035a53"}),
+                json!({"type": "turn.started"}),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The line that says tool call `id` began: an edit, or a shell command.
+    fn call_begins(self, id: &str, edit: bool) -> Value {
+        match self {
+            Self::Claude => {
+                let (name, input) = if edit {
+                    ("Edit", json!({"file_path": "a.txt"}))
+                } else {
+                    ("Bash", json!({"command": "sh work.sh"}))
+                };
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": id, "name": name, "input": input}]}})
+            }
+            Self::CodexExec if edit => json!({"type": "item.started", "item": {"id": id,
+                "type": "file_change", "changes": [{"path": "a.txt", "kind": "update"}],
+                "status": "in_progress"}}),
+            Self::CodexExec => json!({"type": "item.started", "item": {"id": id,
+                "type": "command_execution", "command": "sh work.sh", "aggregated_output": "",
+                "exit_code": null, "status": "in_progress"}}),
+            Self::CodexControlled if edit => json!({"method": "item/started", "params": {"item":
+                {"type": "fileChange", "id": id, "changes": [], "status": "inProgress"}}}),
+            Self::CodexControlled => json!({"method": "item/started", "params": {"item":
+                {"type": "commandExecution", "id": id, "command": "sh work.sh",
+                 "status": "inProgress"}}}),
+            // The HTTP server's stream shows no call.
+            Self::OpenCodeHttp => json!({"type": "session.next.tool.called", "data": {}}),
+        }
+    }
+
+    fn call_ends(self, id: &str, edit: bool) -> Value {
+        match self {
+            Self::Claude => json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}),
+            Self::CodexExec if edit => json!({"type": "item.completed", "item": {"id": id,
+                "type": "file_change", "changes": [{"path": "a.txt", "kind": "update"}],
+                "status": "completed"}}),
+            Self::CodexExec => json!({"type": "item.completed", "item": {"id": id,
+                "type": "command_execution", "command": "sh work.sh", "aggregated_output": "ok",
+                "exit_code": 0, "status": "completed"}}),
+            Self::CodexControlled if edit => json!({"method": "item/completed", "params": {"item":
+                {"type": "fileChange", "id": id, "changes": [], "status": "completed"}}}),
+            Self::CodexControlled => json!({"method": "item/completed", "params": {"item":
+                {"type": "commandExecution", "id": id, "command": "sh work.sh",
+                 "aggregatedOutput": "ok", "exitCode": 0, "status": "completed"}}}),
+            Self::OpenCodeHttp => json!({"type": "session.next.tool.success", "data": {}}),
+        }
+    }
+
+    /// The lines that answer and end the turn.
+    fn closing(self) -> Vec<Value> {
+        match self {
+            Self::Claude => vec![
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": ANSWER}),
+            ],
+            Self::CodexExec => vec![
+                json!({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": ANSWER}}),
+                json!({"type": "turn.completed"}),
+            ],
+            Self::CodexControlled => vec![
+                json!({"method": "item/agentMessage/delta", "params": {"itemId": "m1", "delta": ANSWER}}),
+                json!({"method": "item/completed", "params": {"item":
+                {"type": "agentMessage", "id": "m1", "text": ANSWER}}}),
+            ],
+            Self::OpenCodeHttp => {
+                vec![json!({"type": "session.next.text.ended", "data": {"text": ANSWER}})]
+            }
+        }
+    }
+}
+
+/// One test's working directory, temporary directory and history store.
+struct World {
+    dir: ScratchDir,
+}
+
+impl World {
+    /// A git repository holding `a.txt` (three lines), `old.txt` (ten) and
+    /// `gone.txt` (two), committed.
+    fn new(tag: &str) -> Self {
+        let world = Self::outside_git(tag);
+        world.sh("printf 'one\\ntwo\\nthree\\n' > a.txt
+            for n in 1 2 3 4 5 6 7 8 9 10; do echo \"line $n of old\"; done > old.txt
+            printf 'gone 1\\ngone 2\\n' > gone.txt
+            git init -q -b main .
+            git config user.name tester
+            git config user.email tester@example.com
+            git add -A
+            git commit -qm first");
+        world
+    }
+
+    /// An empty working directory in no repository.
+    fn outside_git(tag: &str) -> Self {
+        // Under /tmp: a control socket's path has to stay short.
+        let dir = ScratchDir::under(
+            &oneharness_e2e::short_temp_root(),
+            &format!("changes-{tag}"),
+        )
+        .unwrap();
+        for sub in [
+            "work", "tmp", "history", "sessions", "state", "codex", "mock",
+        ] {
+            std::fs::create_dir(dir.join(sub)).unwrap();
+        }
+        Self { dir }
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        self.dir.join(relative)
+    }
+
+    fn work(&self) -> PathBuf {
+        self.path("work")
+    }
+
+    /// Run `script` in the working directory, away from the machine's own git
+    /// configuration, and return what it printed.
+    fn sh(&self, script: &str) -> String {
+        let output = in_no_ones_git(Command::new("sh").args(["-ec", script]))
+            .current_dir(self.work())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "`{script}`: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn turn(&self, driver: Driver) -> Turn<'_> {
+        let mut turn = Turn {
+            world: self,
+            driver,
+            steps: Vec::new(),
+            streams: true,
+            captures: true,
+            cwd: self.work(),
+            taken: 0,
+            envs: Vec::new(),
+            agent_env: Vec::new(),
+        };
+        for line in driver.opening() {
+            turn.steps.push(json!({"say": line}));
+        }
+        turn
+    }
+
+    /// Every snapshot directory there is now.
+    fn snapshot_dirs(&self) -> Vec<PathBuf> {
+        snapshot_dirs_in(&self.path("tmp"))
+    }
+}
+
+fn snapshot_dirs_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(SNAPSHOT_DIR)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// `command` reading no git configuration but the repository's, and making each
+/// commit at one fixed time, so the same work gives the same objects.
+fn in_no_ones_git(command: &mut Command) -> &mut Command {
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
+        .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z")
+}
+
+/// A turn being scripted.
+struct Turn<'w> {
+    world: &'w World,
+    driver: Driver,
+    steps: Vec<Value>,
+    streams: bool,
+    captures: bool,
+    /// The turn's working directory.
+    cwd: PathBuf,
+    /// How many snapshots the script has waited for.
+    taken: usize,
+    envs: Vec<(String, String)>,
+    agent_env: Vec<String>,
+}
+
+impl Turn<'_> {
+    /// The run does not stream, so its changes come as one event.
+    fn buffered(mut self) -> Self {
+        self.streams = false;
+        self
+    }
+
+    /// The run records no file changes.
+    fn uncaptured(mut self) -> Self {
+        self.captures = false;
+        self
+    }
+
+    fn env(mut self, name: &str, value: &str) -> Self {
+        self.envs.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Run `script` in the working directory once the snapshot before it has
+    /// been taken.
+    fn sh(mut self, script: &str) -> Self {
+        if self.taken == 0 {
+            self = self.snapshot_taken();
+        }
+        let work = self.world.work();
+        self.steps.push(json!({
+            "sh": format!("cd '{}'\n{script}", work.display())
+        }));
+        self
+    }
+
+    /// Wait until oneharness has taken one more snapshot.
+    fn snapshot_taken(mut self) -> Self {
+        self.taken += 1;
+        if self.captures {
+            self.steps.push(json!({"snapshots":
+                {"under": self.world.path("tmp"), "reach": self.taken}}));
+        }
+        self
+    }
+
+    fn begins(mut self, id: &str) -> Self {
+        if self.taken == 0 {
+            self = self.snapshot_taken();
+        }
+        let line = self.driver.call_begins(id, id.starts_with("edit"));
+        self.steps.push(json!({"say": line}));
+        self
+    }
+
+    fn ends(mut self, id: &str) -> Self {
+        let line = self.driver.call_ends(id, id.starts_with("edit"));
+        self.steps.push(json!({"say": line}));
+        self
+    }
+
+    /// One whole tool call that runs `script`, alone in its window.
+    fn call(self, id: &str, script: &str) -> Self {
+        let divided = self.streams;
+        let turn = self.begins(id).sh(script).ends(id);
+        if divided {
+            turn.snapshot_taken()
+        } else {
+            turn
+        }
+    }
+
+    fn spawn(self) -> Running {
+        let world = self.world;
+        let mut steps = self.steps;
+        steps.extend(
+            self.driver
+                .closing()
+                .into_iter()
+                .map(|line| json!({"say": line})),
+        );
+        static TURNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let turn = TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let script = world.path(&format!("turn-{turn}.json"));
+        std::fs::write(&script, serde_json::to_vec(&steps).unwrap()).unwrap();
+        let config = world.path(&format!("turn-{turn}.toml"));
+        std::fs::write(
+            &config,
+            if self.captures {
+                "history = true\n"
+            } else {
+                "history = true\nhistory_file_changes = false\n"
+            },
+        )
+        .unwrap();
+
+        let profiles = ProfileScratch::new();
+        let mut command = Command::new(workspace_bin("oneharness"));
+        for (name, _) in std::env::vars_os() {
+            let shown = name.to_string_lossy();
+            if shown.starts_with("ONEHARNESS_") || shown.starts_with("MOCK_") {
+                command.env_remove(&name);
+            }
+        }
+        let history = world.path(&format!("history/{turn}"));
+        command
+            .args(["run", "--harness", self.driver.harness(), "--prompt", "go"])
+            .args(["--bin", &harness_bin(self.driver.harness())])
+            .args(["--mode", "bypass", "--format", "json", "--events"])
+            .args(["--timeout", "120", "--env", profiles.as_str()])
+            .arg("--config")
+            .arg(&config)
+            .arg("--history-dir")
+            .arg(&history)
+            .arg("--cwd")
+            .arg(&self.cwd);
+        if self.streams {
+            command.arg("--stream");
+        }
+        if self.driver.controlled() {
+            command
+                .args(["--control", "--session", &format!("s{turn}")])
+                .arg("--session-dir")
+                .arg(world.path("sessions"));
+        }
+        for assignment in &self.agent_env {
+            command.args(["--env", assignment]);
+        }
+        in_no_ones_git(&mut command)
+            .env("TMPDIR", world.path("tmp"))
+            .env("XDG_STATE_HOME", world.path("state"))
+            .env("CODEX_HOME", world.path("codex"))
+            .env("CODEX_MOCK_DIR", world.path("mock"))
+            .env("ONEHARNESS_INTERNAL_APP_SERVER_LINGER_MS", "300")
+            .env("MOCK_PRESERVE_STDOUT", "1")
+            .env("MOCK_TURN_STEPS", &script);
+        if self.driver == Driver::OpenCodeHttp {
+            command.env("MOCK_HTTP_CONTROL_LOG", world.path("http.log"));
+        }
+        for (name, value) in &self.envs {
+            command.env(name, value);
+        }
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn oneharness");
+        Running {
+            child,
+            history,
+            state: world.path("state"),
+            streams: self.streams,
+            started: Instant::now(),
+            _profiles: profiles,
+        }
+    }
+
+    fn run(self) -> Ran {
+        self.spawn().finish()
+    }
+}
+
+struct Running {
+    child: Child,
+    history: PathBuf,
+    state: PathBuf,
+    streams: bool,
+    started: Instant,
+    _profiles: ProfileScratch,
+}
+
+impl Running {
+    fn finish(self) -> Ran {
+        let output = self.child.wait_with_output().unwrap();
+        let took = self.started.elapsed();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        // A server a controlled turn left warm stops on its own; the scratch
+        // directory it lives in goes after it.
+        wait_until("the warm server to stop", || !a_server_runs(&self.state));
+        let lines: Vec<Value> = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let (live, report) = if self.streams {
+            let live = lines
+                .iter()
+                .filter(|line| line["type"] == "event")
+                .map(|line| line["event"].clone())
+                .collect();
+            let end = lines.last().unwrap();
+            assert_eq!(end["type"], "result", "{stdout}");
+            (live, end["report"].clone())
+        } else {
+            (Vec::new(), serde_json::from_str(&stdout).unwrap())
+        };
+        let session = PathBuf::from(report["history_file"].as_str().unwrap());
+        assert!(session.starts_with(&self.history), "{}", session.display());
+        Ran {
+            stdout,
+            stderr,
+            history: std::fs::read_to_string(session).unwrap(),
+            streams: self.streams,
+            live,
+            report,
+            took,
+        }
+    }
+}
+
+/// Whether a server recorded under `state` still runs.
+fn a_server_runs(state: &Path) -> bool {
+    std::fs::read_dir(state.join("oneharness/servers"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| std::fs::read(entry.path().join("server.json")).ok())
+        .filter_map(|record| serde_json::from_slice::<Value>(&record).ok())
+        .filter_map(|record| u32::try_from(record["pid"].as_u64()?).ok())
+        .filter_map(|pid| Pid::new(pid).ok())
+        .any(pid_alive)
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A finished run, as each of its readers saw it.
+struct Ran {
+    stdout: String,
+    stderr: String,
+    /// The history session file, whole.
+    history: String,
+    streams: bool,
+    /// The events streamed while the turn ran.
+    live: Vec<Value>,
+    report: Value,
+    took: Duration,
+}
+
+/// One recorded change.
+#[derive(Debug, Clone)]
+struct Change {
+    summary: FilesChanged,
+    diff: Option<String>,
+    event: Value,
+}
+
+impl Change {
+    /// Each file as `status path +added -removed`, a rename as `old => new`.
+    fn files(&self) -> Vec<String> {
+        self.summary
+            .files
+            .iter()
+            .map(|file| {
+                let count = |lines: Option<u64>| {
+                    lines.map_or_else(|| "?".to_string(), |lines| lines.to_string())
+                };
+                let path = match &file.old_path {
+                    Some(old) => format!("{old} => {}", file.path),
+                    None => file.path.clone(),
+                };
+                format!(
+                    "{} {path} +{} -{}",
+                    serde_json::to_value(&file.status)
+                        .unwrap()
+                        .as_str()
+                        .unwrap(),
+                    count(file.added),
+                    count(file.removed)
+                )
+            })
+            .collect()
+    }
+
+    fn diff(&self) -> &str {
+        self.diff.as_deref().unwrap_or_default()
+    }
+}
+
+/// `events` as every reader sees them: a call's times are only in the report,
+/// read once it has ended; a change is the same everywhere.
+fn one_numbering(events: &[Value]) -> Vec<Value> {
+    events
+        .iter()
+        .map(|event| {
+            if event["kind"] == "files_changed" {
+                event.clone()
+            } else {
+                json!([event["index"], event["kind"], event["tool_call_id"]])
+            }
+        })
+        .collect()
+}
+
+impl Ran {
+    /// The `files_changed` events, once the run is seen to be otherwise the one
+    /// the harness gave, and every reader to have seen each event under the
+    /// same number.
+    fn changes(&self) -> Vec<Change> {
+        let result = &self.report["results"][0];
+        assert_eq!(result["status"], "ok", "{result:#}\n{}", self.stderr);
+        assert_eq!(result["text"], ANSWER, "{result:#}");
+        let reported = result["events"].as_array().cloned().unwrap_or_default();
+        for (index, event) in reported.iter().enumerate() {
+            assert_eq!(event["index"], index, "{reported:#?}");
+        }
+        let recorded: Vec<Value> = self
+            .history
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["type"] == "event")
+            .map(|line| line["event"].clone())
+            .collect();
+        assert_eq!(
+            one_numbering(&recorded),
+            one_numbering(&reported),
+            "the history and the report differ"
+        );
+        if self.streams {
+            assert_eq!(
+                self.live, recorded,
+                "the live stream and the history differ"
+            );
+        }
+        reported
+            .into_iter()
+            .filter(|event| event["kind"] == "files_changed")
+            .map(|event| {
+                let read: ActionEvent = serde_json::from_value(event.clone()).unwrap();
+                let summary = FilesChanged::of(&read).expect("a readable summary");
+                assert!(event["started_at"].is_string() && event["finished_at"].is_string());
+                assert!(event["started_at"].as_str() <= event["finished_at"].as_str());
+                Change {
+                    summary,
+                    diff: read.output,
+                    event,
+                }
+            })
+            .collect()
+    }
+
+    fn only_change(&self) -> Change {
+        let mut changes = self.changes();
+        assert_eq!(changes.len(), 1, "{changes:#?}\n{}", self.stderr);
+        changes.remove(0)
+    }
+}
+
+/// Apply every diff of `changes` in turn to the repository's first commit: the
+/// tree that gives, which is the working directory's own when they say all that
+/// changed.
+fn replayed(world: &World, changes: &[Change]) -> String {
+    let copy = world.path("replayed");
+    world.sh(&format!(
+        "git worktree add -q --detach '{}' main",
+        copy.display()
+    ));
+    for (n, change) in changes.iter().enumerate() {
+        let patch = world.path(&format!("{n}.patch"));
+        std::fs::write(&patch, change.diff()).unwrap();
+        world.sh(&format!(
+            "cd '{}' && git apply --index '{}'",
+            copy.display(),
+            patch.display()
+        ));
+    }
+    world.sh(&format!("cd '{}' && git write-tree", copy.display()))
+}
+
+/// The tree the working directory is, written away from its own index.
+fn tree(world: &World) -> String {
+    world.sh("export GIT_INDEX_FILE=\"$PWD/../compared-index\"; git add -A; git write-tree")
+}
+
+/// The work every harness's turn does: an edit, a shell command, a script that
+/// creates, deletes and renames, and a change no call made.
+fn varied_work(turn: Turn<'_>) -> Turn<'_> {
+    turn.call("edit-1", "echo four >> a.txt")
+        .call(
+            "shell-2",
+            "sed 1d a.txt > a2; mv a2 a.txt; printf 'x\\ny\\n' > made.txt",
+        )
+        .call(
+            "script-3",
+            "echo fresh > fresh.txt; rm gone.txt; mv old.txt new.txt; echo tail >> new.txt",
+        )
+        .sh("mkdir -p sub; echo between > sub/between.txt")
+}
+
+fn each_way_a_turn_changes_files_is_recorded(tag: &str, driver: Driver) {
+    let world = World::new(tag);
+    let ran = varied_work(world.turn(driver)).run();
+    let changes = ran.changes();
+    let seen: Vec<(Vec<String>, &[String])> = changes
+        .iter()
+        .map(|change| (change.files(), change.summary.tool_call_ids.as_slice()))
+        .collect();
+    let words = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>()
+    };
+    let (edit, shell, script) = (
+        words(&["edit-1"]),
+        words(&["shell-2"]),
+        words(&["script-3"]),
+    );
+    assert_eq!(
+        seen,
+        [
+            (words(&["modified a.txt +1 -0"]), edit.as_slice()),
+            (
+                words(&["modified a.txt +0 -1", "added made.txt +2 -0"]),
+                shell.as_slice()
+            ),
+            (
+                words(&[
+                    "added fresh.txt +1 -0",
+                    "deleted gone.txt +0 -2",
+                    "renamed old.txt => new.txt +1 -0"
+                ]),
+                script.as_slice()
+            ),
+            (words(&["added sub/between.txt +1 -0"]), &[][..]),
+        ],
+        "{driver:?}: {changes:#?}"
+    );
+    assert_eq!(changes[2].summary.files_total, 3);
+    assert_eq!(
+        (changes[2].summary.added, changes[2].summary.removed),
+        (2, 2)
+    );
+    assert!(changes[0].diff().contains("\n+four\n"), "{changes:#?}");
+    assert_eq!(replayed(&world, &changes), tree(&world), "{changes:#?}");
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_claude_code_turn_records_every_change_however_it_was_made() {
+    each_way_a_turn_changes_files_is_recorded("claude", Driver::Claude);
+}
+
+#[test]
+fn a_codex_exec_turn_records_every_change_however_it_was_made() {
+    each_way_a_turn_changes_files_is_recorded("codex", Driver::CodexExec);
+}
+
+#[test]
+fn a_controlled_codex_turn_records_every_change_however_it_was_made() {
+    each_way_a_turn_changes_files_is_recorded("ctl", Driver::CodexControlled);
+}
+
+/// The one event of a turn that showed no call times, checked whole.
+fn the_whole_turn_is_one_event(tag: &str, turn: impl FnOnce(&World) -> Turn<'_>) {
+    let world = World::new(tag);
+    let ran = varied_work(turn(&world)).run();
+    let change = ran.only_change();
+    assert_eq!(
+        change.files(),
+        [
+            "modified a.txt +1 -1",
+            "added fresh.txt +1 -0",
+            "deleted gone.txt +0 -2",
+            "added made.txt +2 -0",
+            "renamed old.txt => new.txt +1 -0",
+            "added sub/between.txt +1 -0",
+        ]
+    );
+    assert_eq!(change.summary.tool_call_ids, Vec::<String>::new());
+    assert_eq!(replayed(&world, &[change]), tree(&world));
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_run_without_streaming_records_the_same_changes_as_one_event() {
+    for (tag, driver) in [
+        ("claude-whole", Driver::Claude),
+        ("codex-whole", Driver::CodexExec),
+        ("ctl-whole", Driver::CodexControlled),
+    ] {
+        the_whole_turn_is_one_event(tag, |world| world.turn(driver).buffered());
+    }
+}
+
+#[test]
+fn a_turn_driven_over_http_records_its_changes_as_one_event() {
+    // Such a turn has no line-by-line output, so `--stream` is refused for it.
+    the_whole_turn_is_one_event("http", |world| world.turn(Driver::OpenCodeHttp).buffered());
+}
+
+#[test]
+fn overlapping_calls_are_all_named_by_the_event_of_the_window_they_were_open_in() {
+    let world = World::new("overlap");
+    let ran = world
+        .turn(Driver::Claude)
+        .begins("a")
+        .sh("echo a >> a.txt")
+        .begins("b")
+        .sh("echo b > b.txt")
+        .ends("a")
+        .snapshot_taken()
+        .sh("echo more >> b.txt")
+        .ends("b")
+        .snapshot_taken()
+        // Three calls that end before one snapshot could answer the first.
+        .begins("c")
+        .begins("d")
+        .begins("e")
+        .sh("echo c > c.txt; echo d > d.txt; echo e > e.txt")
+        .ends("c")
+        .ends("d")
+        .ends("e")
+        .run();
+    let changes = ran.changes();
+    let seen: Vec<_> = changes
+        .iter()
+        .map(|change| (change.files(), change.summary.tool_call_ids.join(" ")))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                vec![
+                    "modified a.txt +1 -0".to_string(),
+                    "added b.txt +1 -0".to_string()
+                ],
+                "a b".to_string()
+            ),
+            (vec!["modified b.txt +1 -0".to_string()], "b".to_string()),
+            (
+                ["c", "d", "e"]
+                    .map(|name| format!("added {name}.txt +1 -0"))
+                    .to_vec(),
+                "c d e".to_string()
+            ),
+        ]
+    );
+    assert_eq!(replayed(&world, &changes), tree(&world));
+}
+
+/// Everything under the repository's own directory but the index, whose file
+/// times differ between two copies, byte for byte; and what git reports.
+fn git_state(world: &World) -> String {
+    let files = world.sh(
+        "cd .git; find . -type f ! -name index | LC_ALL=C sort | while read -r file; do
+            printf '%s ' \"$file\"; git hash-object --no-filters \"$file\"; done",
+    );
+    let reported = world.sh(
+        "git status --porcelain=v2 --branch; git ls-files --stage; git for-each-ref;
+         git stash list; git fsck --no-progress 2>&1; cat a.txt staged.txt loose.txt",
+    );
+    format!("{files}\n{reported}")
+}
+
+#[test]
+fn the_repository_is_left_as_the_same_turn_leaves_it_with_capture_off() {
+    let mut states = Vec::new();
+    for (tag, captured) in [("git-on", true), ("git-off", false)] {
+        let world = World::new(tag);
+        world.sh("echo stashed >> a.txt; git stash -q
+             echo staged > staged.txt; git add staged.txt; echo unstaged >> staged.txt
+             echo unstaged >> a.txt; echo loose > loose.txt; git branch other");
+        let turn = world.turn(Driver::Claude);
+        let turn = if captured { turn } else { turn.uncaptured() };
+        let ran = turn
+            .call("commit", "git commit -qm second")
+            .call(
+                "checkout",
+                "git checkout -q other 2>/dev/null || true; git checkout -q -b third",
+            )
+            .call(
+                "locked",
+                "touch .git/index.lock; echo while-locked >> loose.txt",
+            )
+            .call("unlocked", "rm .git/index.lock; git add loose.txt")
+            .run();
+        let changes = ran.changes();
+        if captured {
+            let files: Vec<_> = changes.iter().flat_map(Change::files).collect();
+            assert_eq!(files, ["modified loose.txt +1 -0"], "{changes:#?}");
+        } else {
+            assert_eq!(changes.len(), 0);
+        }
+        states.push(git_state(&world));
+    }
+    assert_eq!(states[0], states[1]);
+    assert!(states[0].contains("stash@{0}") && states[0].contains("refs/heads/third"));
+}
+
+#[test]
+fn git_work_that_leaves_the_files_as_they_were_is_no_change() {
+    let world = World::new("same-files");
+    world.sh("echo pending >> a.txt; echo loose > loose.txt");
+    let ran = world
+        .turn(Driver::Claude)
+        .call("commit", "git commit -qam second")
+        .call(
+            "stash",
+            "echo x >> a.txt; git stash -q -u; git stash pop -q; git checkout -q a.txt",
+        )
+        .call("checkout", "git checkout -q -b elsewhere")
+        .run();
+    assert!(ran.changes().is_empty(), "{:#?}", ran.changes());
+}
+
+#[test]
+fn a_large_file_costs_only_its_own_content() {
+    let world = World::new("large");
+    let ran = world
+        .turn(Driver::Claude)
+        .call(
+            "generate",
+            "seq 1 90000 > generated.txt; echo small > small.txt; echo four >> a.txt",
+        )
+        .run();
+    let change = ran.only_change();
+    assert_eq!(
+        change.files(),
+        [
+            "modified a.txt +1 -0",
+            "added generated.txt +90000 -0",
+            "added small.txt +1 -0"
+        ]
+    );
+    let omitted: Vec<_> = change.summary.files.iter().map(|f| &f.omitted).collect();
+    assert_eq!(omitted, [&None, &Some(Omitted::TooLarge), &None]);
+    assert!(change.diff().len() <= MAX_EVENT_DIFF_BYTES);
+    assert!(change.diff().contains("+small") && change.diff().contains("+four"));
+    assert!(!change.diff().contains("generated.txt"));
+}
+
+#[test]
+fn a_session_past_its_limit_keeps_the_list_and_counts_and_drops_the_content() {
+    let world = World::new("session");
+    let mut turn = world.turn(Driver::Claude);
+    // Each call writes one file whose diff is just under an event's limit.
+    let calls = MAX_SESSION_DIFF_BYTES / 250_000 + 2;
+    for n in 0..calls {
+        turn = turn.call(
+            &format!("fill-{n}"),
+            &format!("yes 'filler {n} ........................................' | head -c 245000 > fill-{n}.txt"),
+        );
+    }
+    let ran = turn
+        .call("small", "seq 1 30000 > last.txt; echo tiny > tiny.txt")
+        .run();
+    let changes = ran.changes();
+    assert_eq!(changes.len(), calls + 1);
+    let kept: usize = changes.iter().map(|change| change.diff().len()).sum();
+    assert!(
+        kept <= MAX_SESSION_DIFF_BYTES && kept > MAX_SESSION_DIFF_BYTES - 512 * 1024,
+        "{kept}"
+    );
+    let last = changes.last().unwrap();
+    assert_eq!(
+        last.files(),
+        ["added last.txt +30000 -0", "added tiny.txt +1 -0"]
+    );
+    assert_eq!(last.summary.files[0].omitted, Some(Omitted::SessionLimit));
+}
+
+#[test]
+fn a_binary_file_an_ignored_one_and_an_unreadable_one_cost_nothing_else() {
+    let world = World::new("kinds");
+    world.sh("echo '*.log' > .gitignore; git add .gitignore; git commit -qm ignore");
+    let ran = world
+        .turn(Driver::Claude)
+        .call(
+            "write",
+            "printf 'a\\000b' > image.bin; echo noise > run.log
+             echo hidden > hidden.txt; chmod 000 hidden.txt; echo seen > seen.txt",
+        )
+        .run();
+    world.sh("chmod 600 hidden.txt");
+    let change = ran.only_change();
+    assert_eq!(
+        change.files(),
+        ["added image.bin +? -?", "added seen.txt +1 -0"]
+    );
+    assert_eq!(change.summary.files[0].omitted, Some(Omitted::Binary));
+    assert!(change.diff().contains("+seen") && !change.diff().contains("image.bin"));
+    assert_eq!((change.summary.added, change.summary.removed), (1, 0));
+}
+
+#[test]
+fn more_files_than_are_listed_are_all_counted() {
+    let world = World::new("many");
+    let ran = world
+        .turn(Driver::Claude)
+        .call(
+            "many",
+            "for n in $(seq 1 250); do printf '1\\n2\\n' > made-$n.txt; done",
+        )
+        .run();
+    let summary = ran.only_change().summary;
+    assert_eq!(summary.files.len(), 200);
+    assert_eq!(
+        (summary.files_total, summary.added, summary.removed),
+        (250, 500, 0)
+    );
+}
+
+#[test]
+fn a_small_directory_outside_git_is_covered_and_left_with_no_repository() {
+    let world = World::outside_git("plain");
+    world.sh("printf 'one\\n' > a.txt");
+    let ran = world
+        .turn(Driver::Claude)
+        .call("edit-1", "echo two >> a.txt")
+        .call("shell-2", "mkdir sub; echo new > sub/new.txt")
+        .run();
+    let files: Vec<_> = ran.changes().iter().map(Change::files).collect();
+    assert_eq!(
+        files,
+        [["modified a.txt +1 -0"], ["added sub/new.txt +1 -0"]]
+    );
+    assert!(ran.changes()[0].diff().contains("+two"));
+    assert_eq!(world.sh("ls -A"), "a.txt\nsub\n");
+}
+
+fn assert_unavailable(change: &Change, why: Unavailable) {
+    assert_eq!(change.summary.unavailable, Some(why));
+    assert_eq!(change.summary.files, []);
+    assert_eq!(change.diff, None);
+}
+
+#[test]
+fn a_directory_outside_git_past_either_limit_says_so_once() {
+    let too_many = format!(
+        "for n in $(seq 1 {}); do : > f$n; done",
+        MAX_UNTRACKED_FILES + 1
+    );
+    let too_big = format!("head -c {} /dev/zero > big", MAX_UNTRACKED_BYTES + 1);
+    for (tag, before, during, found) in [
+        ("many-files", too_many.as_str(), "echo x > x.txt", 0),
+        ("many-bytes", too_big.as_str(), "echo x > x.txt", 0),
+        // Small as the turn starts, and grown past the limit in it.
+        ("grown", "echo a > a.txt", too_many.as_str(), 1),
+    ] {
+        let world = World::outside_git(tag);
+        world.sh(before);
+        let mut turn = world.turn(Driver::Claude);
+        if found == 0 {
+            // Nothing is ever snapshotted, so there is no sign to wait for.
+            turn.taken = 1;
+            turn = turn.begins("c1").sh(during).ends("c1");
+        } else {
+            turn = turn
+                .call("c0", "echo b >> a.txt")
+                .begins("c1")
+                .sh(during)
+                .ends("c1");
+        }
+        let ran = turn
+            .begins("c2")
+            .sh("echo later > later.txt")
+            .ends("c2")
+            .run();
+        let changes = ran.changes();
+        assert_eq!(changes.len(), found + 1, "{tag}: {changes:#?}");
+        assert_unavailable(&changes[found], Unavailable::NotARepository);
+    }
+}
+
+#[test]
+fn a_snapshot_whose_object_is_gone_fails_its_own_window_only() {
+    let world = World::new("gone-object");
+    let ran = world
+        .turn(Driver::Claude)
+        .begins("lose")
+        .sh("object=$(git rev-parse HEAD:a.txt)
+             rm -f .git/objects/$(echo $object | cut -c1-2)/$(echo $object | cut -c3-)
+             echo four >> a.txt")
+        .ends("lose")
+        // The window that failed, and the first snapshot of the fresh start.
+        .snapshot_taken()
+        .snapshot_taken()
+        .call("after", "echo five >> a.txt")
+        .run();
+    let changes = ran.changes();
+    assert_eq!(changes.len(), 2, "{changes:#?}");
+    assert_unavailable(&changes[0], Unavailable::Failed);
+    assert_eq!(changes[0].summary.tool_call_ids, ["lose"]);
+    assert_eq!(changes[1].files(), ["modified a.txt +1 -0"]);
+    assert_eq!(changes[1].summary.tool_call_ids, ["after"]);
+}
+
+#[test]
+fn a_run_with_the_setting_off_records_no_change() {
+    let world = World::new("off");
+    let ran = varied_work(world.turn(Driver::Claude).uncaptured()).run();
+    assert!(ran.changes().is_empty());
+    assert!(!ran.history.contains("files_changed"));
+    assert!(ran.history.contains("shell-2"), "the calls are recorded");
+}
+
+#[test]
+fn a_merge_conflict_outside_the_working_directory_costs_nothing() {
+    let world = World::new("conflict");
+    world.sh(
+        "mkdir -p sub; echo s > sub/s.txt; git add -A; git commit -qm sub
+         git checkout -q -b theirs; echo theirs > a.txt; git commit -qam theirs
+         git checkout -q main; echo ours > a.txt; git commit -qam ours
+         git merge -q theirs >/dev/null 2>&1 || true
+         test -n \"$(git ls-files --unmerged)\"",
+    );
+    let mut turn = world.turn(Driver::Claude);
+    turn.cwd = world.path("work/sub");
+    let ran = turn.call("edit-1", "echo t >> sub/s.txt").run();
+    assert_eq!(ran.only_change().files(), ["modified s.txt +1 -0"]);
+}
+
+/// A `git` that never ends once the file it is told of exists.
+fn git_that_can_hang(world: &World) -> (String, PathBuf) {
+    let hang = world.path("hang");
+    let dir = world.path("bin");
+    std::fs::create_dir(&dir).unwrap();
+    let git = dir.join("git");
+    let real = world.sh("command -v git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nif [ -e '{}' ]; then exec sleep 600; fi\nexec '{}' \"$@\"\n",
+            hang.display(),
+            real.trim()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    (path, hang)
+}
+
+/// A snapshot that never finishes ends capture for its turn alone. `script`
+/// makes the turn from one whose `git` can be made to hang.
+fn a_snapshot_that_never_finishes(
+    tag: &str,
+    script: impl for<'w> FnOnce(Turn<'w>, &str) -> Turn<'w>,
+) {
+    let world = World::new(tag);
+    let (path, hang) = git_that_can_hang(&world);
+    let stop_git = format!("touch '{}'", hang.display());
+    let ran = script(
+        world
+            .turn(Driver::Claude)
+            .env("PATH", &path)
+            .call("before", "echo four >> a.txt")
+            // Its snapshot follows the whole of the one before, so no part of
+            // that is left for a hanging git to stop.
+            .call("nothing", "true"),
+        &stop_git,
+    )
+    .run();
+    let changes = ran.changes();
+    assert_eq!(changes.len(), 2, "{changes:#?}");
+    assert_eq!(changes[0].files(), ["modified a.txt +1 -0"]);
+    assert_unavailable(&changes[1], Unavailable::TooSlow);
+    assert!(
+        (Duration::from_secs(10)..Duration::from_secs(40)).contains(&ran.took),
+        "{:?}",
+        ran.took
+    );
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+
+    std::fs::remove_file(hang).unwrap();
+    let next = world
+        .turn(Driver::Claude)
+        .env("PATH", &path)
+        .call("next", "echo next > next.txt")
+        .run();
+    assert_eq!(next.only_change().files(), ["added next.txt +1 -0"]);
+}
+
+#[test]
+fn a_snapshot_that_never_finishes_mid_turn_ends_capture_for_that_turn() {
+    a_snapshot_that_never_finishes("slow-mid", |turn, stop_git| {
+        turn.begins("stuck")
+            .sh(&format!("echo five >> a.txt; {stop_git}"))
+            .ends("stuck")
+            .begins("later")
+            .sh("echo later > later.txt")
+            .ends("later")
+    });
+}
+
+#[test]
+fn a_snapshot_that_never_finishes_at_the_end_ends_the_run_in_bounded_time() {
+    a_snapshot_that_never_finishes("slow-end", |turn, stop_git| {
+        turn.sh(&format!("echo five >> a.txt; {stop_git}"))
+    });
+}
+
+#[test]
+fn a_credential_reaches_no_reader_of_a_change() {
+    // Assembled here, so no scanner takes this file for one that leaks them.
+    let known_shape = format!("{}_{}", "ghp", "Zq7Rk2Lm9Xw4Tb6Vn1Cd8Hs3Jf5Pg0YaUeIo");
+    let from_env = "correct-horse-battery-staple-7315";
+    let for_agent = "agent-only-value-90417-zebra";
+    let several_lines = "first-secret-line-5521\nsecond-secret-line-8840\nthird-secret-line-1207";
+    let secrets = [known_shape.as_str(), from_env, for_agent, several_lines];
+
+    let world = World::new("secrets");
+    // Each value as it may lie in a file: alone, after a name, in quotes.
+    let written = |prefix: &str| {
+        for (n, secret) in secrets.iter().enumerate() {
+            std::fs::write(
+                world.path(&format!("work/{prefix}-{n}.txt")),
+                format!("kept before\n{secret}\nNAME={secret}\nquoted: \"{secret}\"\nkept after\n"),
+            )
+            .unwrap();
+        }
+    };
+    written("removed");
+    world.sh("git add -A; git commit -qm secrets");
+    std::fs::create_dir(world.path("ready")).unwrap();
+    written("ready");
+    world.sh("mv ready-* ../ready/");
+
+    let mut script = String::from(
+        "for n in 0 1 2 3; do printf 'kept before\\nkept after\\n' > removed-$n.txt; done
+         cp ../ready/* .\n",
+    );
+    for secret in [known_shape.as_str(), from_env, for_agent] {
+        script.push_str(&format!("echo named > '{secret}.txt'\n"));
+    }
+    // The script is the agent's own work, kept apart from what it says.
+    std::fs::write(world.path("write-secrets.sh"), script).unwrap();
+    let mut turn = world
+        .turn(Driver::Claude)
+        .env("SERVICE_API_KEY", from_env)
+        .env("DEPLOY_PRIVATE_KEY", several_lines);
+    turn.agent_env.push(format!("AGENT_TOKEN={for_agent}"));
+    let ran = turn.call("write", "sh ../write-secrets.sh").run();
+
+    let change = ran.only_change();
+    assert_eq!(change.summary.files_total, 11);
+    assert_eq!((change.summary.added, change.summary.removed), (29, 18));
+    let diff = change.diff();
+    assert!(
+        diff.contains("+kept before") && diff.contains("+NAME="),
+        "{diff}"
+    );
+    assert!(diff.contains("-quoted: \""), "{diff}");
+    let event = change.event.to_string();
+    for piece in secrets.iter().flat_map(|secret| secret.lines()) {
+        for (reader, text) in [
+            ("event", &event),
+            ("history", &ran.history),
+            ("live stream and report", &ran.stdout),
+            ("diagnostics", &ran.stderr),
+        ] {
+            assert!(!text.contains(piece), "the {reader} holds `{piece}`");
+        }
+    }
+}
+
+/// Scripts a turn that has changed a file and then goes on until `release`
+/// exists.
+fn working_until<'w>(turn: Turn<'w>, release: &Path) -> Turn<'w> {
+    turn.sh(&format!(
+        "echo working >> a.txt; while [ ! -e '{}' ]; do sleep 0.05; done",
+        release.display()
+    ))
+}
+
+fn assert_private(dir: &Path) {
+    let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+    assert_eq!(
+        mode & 0o077,
+        0,
+        "{}: others may enter ({mode:o})",
+        dir.display()
+    );
+}
+
+#[test]
+fn what_a_killed_run_left_is_removed_by_the_next_and_a_working_run_keeps_its_own() {
+    let world = World::new("killed");
+    let release = world.path("release");
+    let taken = |dirs: &[PathBuf]| dirs.iter().filter(|dir| dir.join("taken").exists()).count();
+    let mut killed = working_until(world.turn(Driver::Claude), &release).spawn();
+    wait_until("the first run's snapshot", || {
+        taken(&world.snapshot_dirs()) == 1
+    });
+    let left = world.snapshot_dirs().remove(0);
+    assert_private(&left);
+    // The process this test started, by the handle it holds.
+    killed.child.kill().unwrap();
+    killed.child.wait().unwrap();
+    assert!(left.join("objects").is_dir(), "a killed run leaves its own");
+
+    // Its scripted turn waits for its own snapshot, not for the one left.
+    let mut working = working_until(world.turn(Driver::Claude), &release);
+    working.steps.retain(|step| step.get("snapshots").is_none());
+    let working = working.spawn();
+    wait_until("the second run to remove what the first left", || {
+        !left.exists() && taken(&world.snapshot_dirs()) == 1
+    });
+    let own = world.snapshot_dirs().remove(0);
+
+    let mut next = world.turn(Driver::Claude);
+    next.steps.retain(|step| step.get("snapshots").is_none());
+    next.run();
+    assert_eq!(world.snapshot_dirs(), [own], "a working run's are kept");
+    std::fs::write(&release, "").unwrap();
+    working.finish();
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}

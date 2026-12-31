@@ -213,6 +213,7 @@ pub const PRE_LIFECYCLE_RECORD_VERSIONS: [&str; 2] =
 /// One event-sourced history JSONL line.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // llmlint: ignore[suppressions_justified] Public: boxing the large variant would break every consumer that builds or matches it, to save bytes on a value held one line at a time.
 pub enum HistoryLine {
     #[serde(rename = "run-started")]
     RunStarted(HistoryRunStarted),
@@ -1482,6 +1483,7 @@ pub enum IncompleteRunType {
 /// in flight.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant)] // llmlint: ignore[suppressions_justified] Public: boxing the large variant would break every consumer that builds or matches it, and nearly every entry is that variant, so it would save nothing.
 pub enum HistoryShowEntry {
     /// A run whose closing record has landed.
     Record(HistoryRecord),
@@ -1804,15 +1806,16 @@ impl HistoryRecord {
     }
 
     /// With no run-level timing, no event may claim any — otherwise a
-    /// trace-capable harness silently writes half-measured data.
+    /// trace-capable harness silently writes half-measured data. The window a
+    /// `files_changed` event was seen in is no claim about the run's timing.
     fn untimed_trace_valid(&self) -> bool {
         if self.observed_tool_ms.is_some() {
             return true;
         }
         self.events.as_ref().is_none_or(|events| {
             events.iter().all(|event| {
-                event.started_at.is_none()
-                    && event.finished_at.is_none()
+                (event.kind == crate::domain::file_changes::KIND
+                    || (event.started_at.is_none() && event.finished_at.is_none()))
                     && event.duration_ms.is_none()
                     && event.status.is_none()
             })
@@ -2437,6 +2440,7 @@ impl LegacyActionEvent {
 /// `history_id` remains the resumable cursor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // llmlint: ignore[suppressions_justified] Public: boxing the large variant would break every consumer that builds or matches it, to save bytes on a value a watcher holds one at a time.
 pub enum HistoryStreamEnvelope {
     /// A newly observed history record.
     Record { record: HistoryRecord },
@@ -4471,15 +4475,10 @@ mod tests {
             })
             .collect();
         names.sort_unstable();
-        assert_eq!(
-            names,
-            begun
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-        );
+        let begun = begun.as_object().unwrap();
+        let mut keys: Vec<_> = begun.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(names, keys);
         let layout =
             format!("<history_dir>/<history_project>/<history_session>.{SESSION_FILE_EXT}");
         assert!(docs.contains(&format!("The file is `{layout}`.")));

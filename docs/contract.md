@@ -144,6 +144,7 @@ and `answer_settings` itself are report metadata, not settings.
 | `max_parallel` | routing | concurrency |
 | `stream` | routing | how events are published |
 | `history` | routing | recording |
+| `history_file_changes` | routing | recording |
 | `history_dir` | routing | recording |
 | `history_pointer_file` | routing | recording |
 | `history_labels` | routing | recording labels |

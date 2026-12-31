@@ -247,6 +247,95 @@ impl Drop for Process {
     }
 }
 
+/// How [`run_bounded`] ended.
+pub(crate) enum Bounded {
+    Exited {
+        code: Option<i32>,
+        /// The first [`STDERR_KEPT`] bytes the child wrote there.
+        stderr: String,
+    },
+    DeadlinePassed,
+}
+
+/// The most of a bounded child's stderr that is kept.
+const STDERR_KEPT: u64 = 64 * 1024;
+
+/// Run a short-lived helper to its end, or to `deadline`, when its whole tree
+/// is stopped. Its stdout is handed to `take` as it arrives and kept nowhere,
+/// so a large one costs no memory. The child is tethered as
+/// [`Process::spawn_tethered`] describes.
+pub(crate) fn run_bounded(
+    mut command: Command,
+    deadline: Instant,
+    take: &mut dyn FnMut(&[u8]),
+) -> io::Result<Bounded> {
+    use std::process::Stdio;
+
+    /// How many unread chunks may wait, which bounds what a fast child can
+    /// make this process hold.
+    const WAITING_CHUNKS: usize = 8;
+
+    let mut tree = platform::Tree::prepare_tethered(&mut command)?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Err(error) = tree
+        .attach(&mut child)
+        .and_then(|()| tree.start(&mut child))
+    {
+        tree.terminate(&mut child, TERM_GRACE);
+        return Err(error);
+    }
+    let (chunks, output) = mpsc::sync_channel(WAITING_CHUNKS);
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut chunk = vec![0u8; 64 * 1024];
+            while let Ok(count @ 1..) = stdout.read(&mut chunk) {
+                if chunks.send(chunk[..count].to_vec()).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    let (said, complaint) = mpsc::channel();
+    if let Some(mut stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            let _ = stderr.by_ref().take(STDERR_KEPT).read_to_end(&mut kept);
+            let _ = said.send(kept);
+            // Read on, so a child with more to say is never held by its pipe.
+            let _ = io::copy(&mut stderr, &mut io::sink());
+        });
+    }
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let finished = loop {
+        match output.recv_timeout(left()) {
+            Ok(chunk) => take(&chunk),
+            Err(RecvTimeoutError::Disconnected) => break child.wait_timeout(left()),
+            Err(RecvTimeoutError::Timeout) => break Ok(None),
+        }
+    };
+    match finished {
+        Ok(Some(status)) => {
+            let stderr = complaint.recv_timeout(PIPE_DRAIN_GRACE).unwrap_or_default();
+            Ok(Bounded::Exited {
+                code: status.code(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            })
+        }
+        Ok(None) => {
+            tree.terminate(&mut child, TERM_GRACE);
+            Ok(Bounded::DeadlinePassed)
+        }
+        Err(error) => {
+            tree.terminate(&mut child, TERM_GRACE);
+            Err(error)
+        }
+    }
+}
+
 enum PipeMessage {
     Data(Instant, Vec<u8>),
     Closed,

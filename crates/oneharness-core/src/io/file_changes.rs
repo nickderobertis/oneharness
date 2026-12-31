@@ -953,10 +953,11 @@ mod tests {
 
     #[test]
     fn what_is_not_the_turns_is_excluded_only_where_it_lies_inside() {
-        let cwd = Path::new("/live");
-        let own = [PathBuf::from("/live/harness"), PathBuf::from("/elsewhere")];
+        // Resolved as a capture's is: Windows puts the drive before it.
+        let cwd = &resolved(Path::new("/live"));
+        let own = [cwd.join("harness"), PathBuf::from("/elsewhere")];
         assert_eq!(
-            excluded(cwd, &own, Path::new("/live/t[m]p")),
+            excluded(cwd, &own, &cwd.join("t[m]p")),
             [
                 ":(exclude,literal)harness".to_string(),
                 format!(":(exclude,glob)t\\[m]p/{PREFIX}{TAG}*/**"),

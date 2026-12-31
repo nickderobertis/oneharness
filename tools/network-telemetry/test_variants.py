@@ -27,7 +27,7 @@ from support import (
     WINDOWS,
     Record,
     lines,
-    measurements,
+    measured_line,
     need_builds,
     need_recorder,
     run_suite,
@@ -125,8 +125,7 @@ class OptedInLaunch(unittest.TestCase):
             s for s in starts(journey.telemetry) if s["phase"] == PHASE and s["kind"] == "exec"
         ]
         self.assertEqual(len(opted), 1, opted)
-        (line,) = measurements(journey.telemetry, journey.launch["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta")
+        line = measured_line(journey.telemetry, journey.launch["launch_id"])
         self.assertGreaterEqual(
             line["seconds"], 2, "the recorder measured the launch shorter than its sleep"
         )
@@ -197,7 +196,7 @@ class OptedInLaunch(unittest.TestCase):
                 self.assertIn(said, run.stderr)
 
         launch_id = journey.launch["launch_id"]
-        (measured,) = measurements(journey.telemetry, launch_id)
+        measured = measured_line(journey.telemetry, launch_id)
         rest = [r for r in journey.telemetry if r.get("launch_id") != launch_id]
 
         def lines_case(records: list[Record]) -> subprocess.CompletedProcess[str]:

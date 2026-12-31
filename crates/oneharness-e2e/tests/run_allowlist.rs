@@ -2297,6 +2297,178 @@ fn a_helper_that_built_no_index_is_a_seed_given_up() {
     let told = json(&output)["results"][0]["codex_reindex"].clone();
     assert_eq!(told["reason"], "seed_unusable", "{told}");
     assert_eq!(told["real_index_bytes"], seeding.index_bytes, "{told}");
+
+    let output = seeding
+        .world
+        .command_as(
+            &granted_codex(false),
+            &seeding.config,
+            &[("MOCK_CODEX_APP_SERVER_LOG", seeding.log.as_str())],
+            &ProfileScratch::new(),
+            "text",
+        )
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("the index the helper Codex built could not be used")
+            && text.contains("built no thread index"),
+        "{text}"
+    );
+}
+
+/// A deadline that is not whole milliseconds is said to be ignored, and the
+/// real one stands: the slow helper still seeds the run.
+#[test]
+fn a_test_deadline_that_is_no_number_is_ignored_aloud() {
+    let seeding = Seeding::new("seed-bad-limit");
+    let output = seeding.run(
+        false,
+        &[
+            ("MOCK_CODEX_SEED_REPLY", "50"),
+            ("MOCK_CODEX_SEED_DEADLINE_MS", "soon"),
+        ],
+    );
+    let result = json(&output)["results"][0].clone();
+    assert_eq!(result["status"], "ok", "{result}");
+    assert!(result.get("codex_reindex").is_none(), "{result}");
+    assert_eq!(seeding.index_built_in(), "thread-index-seed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ignoring MOCK_CODEX_SEED_DEADLINE_MS=\"soon\""),
+        "{stderr}"
+    );
+}
+
+/// A reader that has closed the output cannot be told, so the run is over
+/// before the Codex it would wait hours for starts, in either view.
+#[test]
+fn a_reader_gone_before_the_announcement_keeps_codex_from_starting() {
+    for format in ["json", "text"] {
+        let seeding = Seeding::new(&format!("seed-closed-{format}"));
+        let turns = seeding.world.path("exec.log");
+        let mut run = seeding
+            .world
+            .command_as(
+                &granted_codex(true),
+                &seeding.config,
+                &seeding.envs(&[
+                    // Long enough that the reader is gone before the answer.
+                    ("MOCK_CODEX_SEED_REPLY", "silent"),
+                    ("MOCK_CODEX_SEED_DEADLINE_MS", "1000"),
+                    ("MOCK_LOG_FILE", turns.to_str().unwrap()),
+                ]),
+                &ProfileScratch::new(),
+                format,
+            )
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(run.stdout.take().unwrap());
+        let output = run.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("could not build the run overlay's Codex thread index"),
+            "{format}: the run ended before its announcement: {stderr}"
+        );
+        assert!(!stderr.contains("panicked"), "{format}: {stderr}");
+        assert_ne!(output.status.code(), Some(0), "{format}: {stderr}");
+        assert_eq!(seeding.seeds_asked_for(), 2, "{format}");
+        assert!(!turns.exists(), "{format}: Codex started with no reader");
+        assert!(seeding.world.overlays().is_empty(), "{format}");
+    }
+}
+
+/// With history on, the line that locates the run comes first and the
+/// announcement next, both ahead of the turn, and each is a line of the
+/// published stream contract.
+#[test]
+fn the_opening_line_comes_before_the_announcement() {
+    use oneharness_core::domain::report::RunStreamEnvelope;
+    let seeding = Seeding::new("seed-history");
+    let store = seeding.world.s("history");
+    let mut args = granted_codex(true);
+    args.extend(["--history", "--history-dir", &store]);
+    let output = seeding.world.oh(
+        &args,
+        &seeding.config,
+        &seeding.envs(&[("MOCK_CODEX_SEED_REPLY", "error")]),
+    );
+    let lines = lines(&output);
+    let kinds: Vec<&str> = lines.iter().filter_map(|l| l["type"].as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["run-started", "codex-reindex", "event", "event", "result"]
+    );
+    let told = &lines.last().unwrap()["report"]["results"][0]["codex_reindex"];
+    match serde_json::from_value(lines[1].clone()).unwrap() {
+        RunStreamEnvelope::CodexReindex(started) => {
+            assert_eq!(started.harness_id.to_string(), "codex");
+            assert_eq!(&serde_json::to_value(started.reindex).unwrap(), told);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A chain that falls through to its Codex tells of that Codex's reindex, on
+/// its result and not on the one it fell through, streamed or not.
+#[test]
+fn a_chain_that_falls_through_to_its_codex_tells_of_the_reindex() {
+    for stream in [true, false] {
+        let seeding = Seeding::new("seed-fell");
+        let mut args = granted_codex(stream);
+        args.splice(1..1, ["--harness", "claude-code"]);
+        let output = seeding
+            .world
+            .command(
+                &args,
+                &seeding.config,
+                &seeding.envs(&[("MOCK_CODEX_SEED_REPLY", "error")]),
+                &ProfileScratch::new(),
+            )
+            .args(["--bin", "claude-code=/nonexistent/claude"])
+            .output()
+            .unwrap();
+        let report = if stream {
+            let lines = lines(&output);
+            assert_eq!(lines[0]["type"], "codex-reindex", "{lines:?}");
+            assert_eq!(lines[0]["harness_id"], "codex", "{lines:?}");
+            lines.last().unwrap()["report"].clone()
+        } else {
+            json(&output)
+        };
+        assert_eq!(report["fallback"]["ran"], "codex", "{report}");
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2, "{report}");
+        assert!(results[0].get("codex_reindex").is_none(), "{report}");
+        assert_eq!(results[1]["codex_reindex"]["reason"], "helper_error");
+    }
+}
+
+/// A Codex whose login fails never starts, so nothing is told of a reindex
+/// though its overlay got no seed.
+#[test]
+fn a_codex_whose_login_fails_tells_of_no_reindex() {
+    let seeding = Seeding::new("seed-login");
+    let output = seeding.run(
+        true,
+        &[
+            ("OPENAI_API_KEY", "sk-granted"),
+            ("CODEX_API_KEY", ""),
+            ("MOCK_CODEX_LOGIN_EXIT", "1"),
+            ("MOCK_CODEX_SEED_REPLY", "error"),
+        ],
+    );
+    assert_eq!(seeding.seeds_asked_for(), 1, "the overlay was seeded");
+    let lines = lines(&output);
+    assert!(
+        lines.iter().all(|line| line["type"] != "codex-reindex"),
+        "{lines:?}"
+    );
+    let result = &lines.last().unwrap()["report"]["results"][0];
+    assert_eq!(result["status"], "nonzero", "{result}");
+    assert!(result.get("codex_reindex").is_none(), "{result}");
 }
 
 /// The silence the event is for: this Codex has started and holds back every
@@ -2350,34 +2522,59 @@ fn the_caller_holds_the_reindex_event_while_codex_is_still_silent() {
     assert_eq!(result["codex_reindex"], told["reindex"]);
 }
 
-/// A person reading the text view is told on a line of its own, above the turn.
+/// A person reading the text view is told on a line of its own, above the turn,
+/// with each reason in words.
 #[test]
 fn the_text_views_say_codex_indexes_the_real_sessions() {
-    let seeding = Seeding::new("seed-text");
-    let profiles = ProfileScratch::new();
-    let output = seeding
-        .world
-        .command_as(
-            &granted_codex(true),
-            &seeding.config,
-            &seeding.envs(&[("MOCK_CODEX_SEED_REPLY", "error")]),
-            &profiles,
-            "text",
-        )
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    let first = text.lines().next().unwrap();
-    assert!(
-        first.starts_with("Codex is indexing the real sessions itself")
-            && first.contains(&format!("{} bytes", seeding.index_bytes))
-            && first.contains("the mock refuses thread/list"),
-        "{text}"
-    );
-    assert!(
-        text.contains(&format!("  thread index: {first}\n")),
-        "{text}"
-    );
+    for (tag, extra, reason, detail) in [
+        (
+            "error",
+            &[("MOCK_CODEX_SEED_REPLY", "error")][..],
+            "the helper Codex answered with an error",
+            "the mock refuses thread/list",
+        ),
+        (
+            "ended",
+            &[("MOCK_CODEX_SEED_REPLY", "exit")],
+            "the helper Codex ended before it answered",
+            "the helper ended first",
+        ),
+        (
+            "missed",
+            &[
+                ("MOCK_CODEX_SEED_REPLY", "silent"),
+                ("MOCK_CODEX_SEED_DEADLINE_MS", "300"),
+            ],
+            "two helper Codexes missed their deadline",
+            "within 300ms",
+        ),
+    ] {
+        let seeding = Seeding::new(&format!("seed-text-{tag}"));
+        let output = seeding
+            .world
+            .command_as(
+                &granted_codex(true),
+                &seeding.config,
+                &seeding.envs(extra),
+                &ProfileScratch::new(),
+                "text",
+            )
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.starts_with("Codex is indexing the real sessions itself")
+                && first.contains(&format!("{} bytes", seeding.index_bytes))
+                && first.contains(reason)
+                && first.contains(detail),
+            "{tag}: {text}"
+        );
+        assert!(
+            text.contains(&format!("  thread index: {first}\n")),
+            "{tag}: {text}"
+        );
+    }
 }
 
 /// A helper's words cannot move the cursor of the terminal the text view is
@@ -2503,6 +2700,58 @@ fn a_seed_that_cannot_be_built_or_copied_is_told_and_the_turn_still_runs() {
         assert!(entries.get("state_5.sqlite-wal").is_none(), "{entries}");
         assert!(seeding.world.overlays().is_empty(), "{tag}");
     }
+}
+
+/// A helper that answers once and hangs up its input has ended the exchange,
+/// though its process lives on: the next request cannot be written, and the
+/// seed is given up there and not at the deadline.
+#[test]
+fn a_helper_that_hangs_up_on_the_next_request_is_a_seed_given_up_at_once() {
+    let seeding = Seeding::new("seed-hangup");
+    let prelude = "case \"$*\" in *app-server*)\n\
+         read -r _; exec 0</dev/null\n\
+         echo '{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}'\n\
+         exec sleep 90 ;;\n\
+         esac";
+    let started = std::time::Instant::now();
+    let output = run_behind_a_launcher(&seeding, prelude, false, &[]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "waited {:?}",
+        started.elapsed()
+    );
+    let report = json(&output);
+    let result = &report["results"][0];
+    assert_eq!(result["status"], "ok", "{report}");
+    let told = &result["codex_reindex"];
+    assert_eq!(told["reason"], "helper_ended", "{report}");
+    let detail = told["detail"].as_str().unwrap();
+    assert!(detail.contains("Broken pipe"), "{report}");
+    assert_eq!(told["real_index_bytes"], seeding.index_bytes, "{report}");
+}
+
+/// A repairing helper that ends before it answers costs the run a warning and
+/// nothing else, and is no reindex: that one is about the seed.
+#[test]
+fn a_repairing_helper_that_ends_early_leaves_the_run_whole() {
+    let seeding = Seeding::new("repair-ended");
+    // Only the repair's app-server is on the real home.
+    let prelude = format!(
+        "case \"$CODEX_HOME $*\" in '{} '*app-server*) exit 3 ;; esac",
+        seeding.world.s("codex-home")
+    );
+    let output = run_behind_a_launcher(&seeding, &prelude, true, &[]);
+    let lines = lines(&output);
+    let result = &lines.last().unwrap()["report"]["results"][0];
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(result["text"], "judged", "{result}");
+    assert!(result.get("codex_reindex").is_none(), "{result}");
+    assert_eq!(seeding.index_built_in(), "thread-index-seed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("could not record the granted run's Codex thread"),
+        "{stderr}"
+    );
 }
 
 /// A real home that can no longer be listed when the seed is given up has no
@@ -2672,6 +2921,19 @@ fn run_in_process(
     extra: &[(&str, &str)],
     sink: &mut dyn oneharness_core::io::run::EventSink,
 ) -> oneharness_core::io::run::RunOutcome {
+    use oneharness_core::io::run::RunRequest;
+    run_request_in_process(seeding, codex, extra, RunRequest::default(), sink)
+}
+
+/// [`run_in_process`], for what `request` asks beyond that: its prompts when it
+/// has any, streaming, and history.
+fn run_request_in_process(
+    seeding: &Seeding,
+    codex: &Path,
+    extra: &[(&str, &str)],
+    request: oneharness_core::io::run::RunRequest,
+    sink: &mut dyn oneharness_core::io::run::EventSink,
+) -> oneharness_core::io::run::RunOutcome {
     use oneharness_core::io::run::{run, RunControls, RunRequest};
     static STATE_DIR: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -2696,14 +2958,18 @@ fn run_in_process(
     run(
         &RunRequest {
             harness: vec!["codex".to_string()],
-            prompt: vec!["judge it".to_string()],
+            prompt: if request.prompt.is_empty() {
+                vec!["judge it".to_string()]
+            } else {
+                request.prompt
+            },
             mode: Some(oneharness_core::domain::mode::PermissionMode::ReadOnly),
             config: vec![seeding.config.clone()],
             cwd: Some(world.path("project")),
             // llmlint: ignore[e2e_not_mocked] The same `--bin` seam as the block above `mock()`: the real engine runs in process and only Codex's process is the repository's mock harness; live/control/run_allowlist_live.py holds this configuration to the real Codex.
             bin: vec![format!("codex={}", codex.display())],
             env,
-            ..RunRequest::default()
+            ..request
         },
         RunControls {
             events: Some(sink),
@@ -2752,6 +3018,152 @@ fn a_library_sink_can_stop_the_run_before_codex_reindexes() {
     assert_eq!(result.status.as_str(), "cancelled");
     assert!(result.codex_reindex.is_none(), "no Codex was started");
     assert!(!Path::new(&turns).exists(), "Codex started after the stop");
+}
+
+/// What a [`Watcher`] was called with, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    Opened,
+    Reindex,
+    Event,
+}
+
+/// A sink that notes every call and stops the run at the one numbered `stop_at`.
+struct Watcher {
+    heard: Vec<Heard>,
+    stop_at: Option<usize>,
+}
+
+impl Watcher {
+    fn hear(&mut self, what: Heard) -> oneharness_core::io::run::SinkStep {
+        use oneharness_core::io::run::SinkStep;
+        self.heard.push(what);
+        if self.stop_at == Some(self.heard.len()) {
+            SinkStep::Stop
+        } else {
+            SinkStep::Continue
+        }
+    }
+}
+
+impl oneharness_core::io::run::EventSink for Watcher {
+    fn run_began(
+        &mut self,
+        _begun: &oneharness_core::io::run::RunBegun,
+    ) -> oneharness_core::io::run::SinkStep {
+        self.hear(Heard::Opened)
+    }
+    fn event(
+        &mut self,
+        _harness_id: &str,
+        _event: &oneharness_core::domain::events::ActionEvent,
+    ) -> oneharness_core::io::run::SinkStep {
+        self.hear(Heard::Event)
+    }
+    fn codex_reindex(
+        &mut self,
+        _started: &oneharness_core::domain::report::CodexReindexStarted,
+    ) -> oneharness_core::io::run::SinkStep {
+        self.hear(Heard::Reindex)
+    }
+}
+
+/// With history on, however the run is driven — streamed, buffered, or a batch
+/// of two prompts — each opening comes before its announcement, and a caller
+/// that stops the run at an opening hears of no reindex after it. A stop at a
+/// later prompt also takes back what was told of an earlier one: none started.
+#[test]
+fn a_caller_that_stops_at_the_opening_hears_of_no_reindex() {
+    use oneharness_core::io::run::RunRequest;
+    use Heard::{Event, Opened, Reindex};
+    let batch: &[&str] = &["judge it", "judge another"];
+    for (how, prompts, stream, stop_at, heard) in [
+        (
+            "streamed",
+            &[][..],
+            true,
+            None,
+            &[Opened, Reindex, Event, Event][..],
+        ),
+        ("streamed", &[], true, Some(1), &[Opened]),
+        ("buffered", &[], false, None, &[Opened, Reindex]),
+        ("buffered", &[], false, Some(1), &[Opened]),
+        (
+            "batch",
+            batch,
+            false,
+            None,
+            &[Opened, Reindex, Opened, Reindex],
+        ),
+        ("batch", batch, false, Some(1), &[Opened, Opened]),
+        ("batch", batch, false, Some(3), &[Opened, Reindex, Opened]),
+        (
+            "batch",
+            batch,
+            false,
+            Some(4),
+            &[Opened, Reindex, Opened, Reindex],
+        ),
+    ] {
+        let case = format!("{how}, stopped at {stop_at:?}");
+        let seeding = Seeding::new("seed-opening");
+        let turns = seeding.world.s("exec.log");
+        let mut sink = Watcher {
+            heard: Vec::new(),
+            stop_at,
+        };
+        let outcome = run_request_in_process(
+            &seeding,
+            Path::new(&mock()),
+            &[
+                ("MOCK_CODEX_SEED_REPLY", "error"),
+                ("MOCK_LOG_FILE", &turns),
+            ],
+            RunRequest {
+                prompt: prompts.iter().map(|p| (*p).to_string()).collect(),
+                stream: Some(stream),
+                history: Some(true),
+                history_dir: Some(seeding.world.path("history")),
+                ..RunRequest::default()
+            },
+            &mut sink,
+        );
+        assert_eq!(sink.heard, heard, "{case}");
+        let results = &outcome.report.results;
+        assert_eq!(results.len(), prompts.len().max(1), "{case}");
+        for result in results {
+            let ran = stop_at.is_none();
+            let status = if ran { "ok" } else { "cancelled" };
+            assert_eq!(result.status.as_str(), status, "{case}: {result:?}");
+            assert_eq!(result.codex_reindex.is_some(), ran, "{case}: {result:?}");
+        }
+        assert_eq!(Path::new(&turns).exists(), stop_at.is_none(), "{case}");
+    }
+}
+
+/// An embedder whose sink predates the announcement is not stopped by it.
+#[test]
+fn a_library_sink_that_ignores_the_announcement_gets_its_run() {
+    struct EventsOnly;
+    impl oneharness_core::io::run::EventSink for EventsOnly {
+        fn event(
+            &mut self,
+            _harness_id: &str,
+            _event: &oneharness_core::domain::events::ActionEvent,
+        ) -> oneharness_core::io::run::SinkStep {
+            oneharness_core::io::run::SinkStep::Continue
+        }
+    }
+    let seeding = Seeding::new("seed-old-sink");
+    let outcome = run_in_process(
+        &seeding,
+        Path::new(&mock()),
+        &[("MOCK_CODEX_SEED_REPLY", "error")],
+        &mut EventsOnly,
+    );
+    let result = &outcome.report.results[0];
+    assert_eq!(result.status.as_str(), "ok", "{result:?}");
+    assert!(result.codex_reindex.is_some(), "{result:?}");
 }
 
 /// A helper that cannot even be started is given up like one that ended. The

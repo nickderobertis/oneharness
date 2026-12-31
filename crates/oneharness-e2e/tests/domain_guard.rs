@@ -191,6 +191,7 @@ LLVM_PROFILE_FILE = '{profile}'
         let mut command = self.cli();
         self.run_args(
             &mut command,
+            "json",
             &self.config(),
             harness,
             self.path("project").as_os_str(),
@@ -217,6 +218,18 @@ LLVM_PROFILE_FILE = '{profile}'
         envs: &[(&str, &str)],
         extra: &[&str],
     ) -> Output {
+        self.sealed_run_as("json", config, harness, envs, extra)
+    }
+
+    /// [`World::sealed_run_under`], printing as `--format <format>`.
+    fn sealed_run_as(
+        &self,
+        format: &str,
+        config: &std::path::Path,
+        harness: &str,
+        envs: &[(&str, &str)],
+        extra: &[&str],
+    ) -> Output {
         let mut command = self.cli();
         command
             .args(["domain", "exec", "alpha", "--config"])
@@ -229,7 +242,7 @@ LLVM_PROFILE_FILE = '{profile}'
                 "sh",
             ])
             .arg(binary("oneharness"));
-        self.run_args(&mut command, config, harness, ".".as_ref());
+        self.run_args(&mut command, format, config, harness, ".".as_ref());
         let output = command
             .args(extra)
             .envs(envs.iter().copied())
@@ -247,6 +260,7 @@ LLVM_PROFILE_FILE = '{profile}'
     fn run_args(
         &self,
         command: &mut Command,
+        format: &str,
         config: &std::path::Path,
         harness: &str,
         cwd: &std::ffi::OsStr,
@@ -260,7 +274,7 @@ LLVM_PROFILE_FILE = '{profile}'
                 "--prompt",
                 "work",
                 "--format",
-                "json",
+                format,
             ])
             .args(["--timeout", "30", "--config"])
             .arg(config)
@@ -1344,19 +1358,25 @@ fn a_codex_run_outside_every_domain_is_handed_no_hook_and_its_grant_only_path_ru
 #[test]
 fn a_sealed_reindex_is_told_without_the_helpers_words() {
     let world = World::new("codex-reindex");
-    let (url, served) = key_check_answering_200();
-    let sealed = world.sealed_run(
-        "codex:cleared",
-        &[
-            ("ONEHARNESS_DOMAIN", "alpha"),
-            ("ONEHARNESS_CODEX_KEY_CHECK_URL", &url),
-            ("MOCK_CODEX_INDEX", "1"),
-            ("MOCK_CODEX_APP_SERVER_LOG", &world.s("app-server.log")),
-            ("MOCK_CODEX_SEED_REPLY", "error"),
-        ],
-        &["--stream"],
-    );
-    served.join().unwrap();
+    let run_as = |format: &str| {
+        let (url, served) = key_check_answering_200();
+        let sealed = world.sealed_run_as(
+            format,
+            &world.config(),
+            "codex:cleared",
+            &[
+                ("ONEHARNESS_DOMAIN", "alpha"),
+                ("ONEHARNESS_CODEX_KEY_CHECK_URL", &url),
+                ("MOCK_CODEX_INDEX", "1"),
+                ("MOCK_CODEX_APP_SERVER_LOG", &world.s("app-server.log")),
+                ("MOCK_CODEX_SEED_REPLY", "error"),
+            ],
+            &["--stream"],
+        );
+        served.join().unwrap();
+        sealed
+    };
+    let sealed = run_as("json");
     let lines: Vec<Value> = String::from_utf8_lossy(&sealed.stdout)
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -1371,6 +1391,23 @@ fn a_sealed_reindex_is_told_without_the_helpers_words() {
     assert!(reindex.get("detail").is_none(), "{told}");
     let result = &lines.last().unwrap()["report"]["results"][0];
     assert_eq!(&result["codex_reindex"], reindex, "{result}");
+    assert!(
+        !format!("{sealed:?}").contains("the mock refuses"),
+        "{sealed:?}"
+    );
+
+    let sealed = run_as("text");
+    let text = String::from_utf8_lossy(&sealed.stdout);
+    let first = text.lines().next().unwrap();
+    assert!(
+        first.starts_with("Codex is indexing the real sessions itself")
+            && first.ends_with("the helper Codex answered with an error"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("  thread index: {first}\n")),
+        "{text}"
+    );
     assert!(
         !format!("{sealed:?}").contains("the mock refuses"),
         "{sealed:?}"
@@ -1527,6 +1564,7 @@ fn a_codex_turn_outside_every_domain_runs_unhooked_on_its_own_home_over_app_serv
         let mut command = world.cli();
         world.run_args(
             &mut command,
+            "json",
             &world.path(&format!("{label}.toml")),
             "codex:one",
             world.path("project").as_os_str(),

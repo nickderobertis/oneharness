@@ -2,7 +2,7 @@
 //! shared persistence or presentation; in-domain library callers retain originals.
 
 use super::events::{ActionEvent, ToolCategory};
-use super::report::{RunReport, RunResult};
+use super::report::{CodexReindex, RunReport, RunResult};
 
 pub fn event(full: &ActionEvent) -> ActionEvent {
     let mut shaped = full.clone();
@@ -40,6 +40,15 @@ pub fn event(full: &ActionEvent) -> ActionEvent {
     shaped
 }
 
+/// The helper's own words are dropped; why and how large name nothing a domain
+/// holds.
+pub fn codex_reindex(full: &CodexReindex) -> CodexReindex {
+    CodexReindex {
+        detail: None,
+        ..full.clone()
+    }
+}
+
 pub fn result(full: &RunResult) -> RunResult {
     let mut shaped = full.clone();
     shaped.text_chars = Some(
@@ -65,6 +74,7 @@ pub fn result(full: &RunResult) -> RunResult {
     shaped.structured = None;
     shaped.session_id = None;
     shaped.overlay_env.clear();
+    shaped.codex_reindex = full.codex_reindex.as_ref().map(codex_reindex);
     shaped.diagnostics.clear();
     shaped.skills.clear();
     shaped.skills_invoked = None;

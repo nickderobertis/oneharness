@@ -912,7 +912,8 @@ allowed_tools = ["Bash(git log:*)"]  # what `sync` writes; never applied to a ru
   history store behave as for the same run without one.
 - **In the report**, a result run through an overlay carries `overlay_env` (what
   the overlay set on the harness) and `overlay_timings` (`build_ms`,
-  `teardown_ms`); `run --print-command` shows the overlaid argv and
+  `teardown_ms`), and `codex_reindex` when Codex had to index the real sessions
+  itself (below); `run --print-command` shows the overlaid argv and
   `overlay_env` with `<run-overlay>` standing in for the directory, creating
   nothing. A harness that withholds the grant runs exactly as it would with no
   run-level allowlist and reports it in `diagnostics` (`setting:
@@ -959,7 +960,38 @@ recorded path no longer exists. So the overlay's index is seeded from one
 Codex builds over an empty home (already backfilled, so the run never rescans
 the real `sessions/` tree), and once the turn ends a short-lived app-server on
 the real home reads the thread, which Codex then indexes under its real path, so
-a granted thread resumes like any other. A granted `--control` turn
+a granted thread resumes like any other.
+
+That seed is worth waiting for: without it Codex indexes every saved session
+itself before the turn, silently, for an hour or more and into a second index as
+large as the real one where there are many. The helper Codex that builds it
+usually answers in under a second and is given up to 120 seconds, then replaced
+once by a second one with the same limit, before the turn starts and outside
+`--timeout`. A helper that ends or answers with an error is given up at once.
+When the seed is given up the run goes on and says so:
+
+- **As it starts**, a streamed run (`--stream --format json`) prints one line
+  right before that Codex is launched, so after its `run-started` line (with
+  history on), ahead of every event of its turn and while it is still silent:
+  `{"type":"codex-reindex","harness_id":"codex","reindex":{"reason":"helper_timeout","detail":"no reply to `thread/list` within 120s","real_index_bytes":29000000000}}`.
+  The text stream prints the same as a sentence, and a library caller's
+  `EventSink::codex_reindex` is called at that moment, streaming or not. A
+  caller that stops there, or has closed the output, keeps that Codex from
+  starting.
+- **In the report**, that result carries the same record as `codex_reindex`.
+  The field is absent from every other result, a chain's Codex that never
+  started included.
+- **On stderr**, a warning names the reason and the size.
+
+`reason` is `helper_ended` (it ended, or could not be started, before it
+answered), `helper_error` (it answered with an error or no result),
+`helper_timeout` (both helpers missed the limit) or `seed_unusable` (it built no
+index, or one that could not be copied). `detail` says what failed in words, and
+a sealed run's outward stream and report leave it out. `real_index_bytes` is the
+size of the real home's current index: about what Codex is about to write. An
+index file that cannot be read counts as 0.
+
+A granted `--control` turn
 runs on its own app-server, started on its overlay home and retired with the
 run, never the pooled one (a pooled server's rules are its home's); turns
 without a run-level rule keep the pooled server.
@@ -1740,7 +1772,10 @@ invalidating earlier ones):
   **Streaming** (`oneharness run --stream <one harness> --format json` — without
   `--format json` a stream is the readable text view instead) emits
   each event as an NDJSON `{"type":"event","event":{…}}` line as it finishes,
-  then a terminal `{"type":"result","report":{…}}` line with the full envelope. A
+  then a terminal `{"type":"result","report":{…}}` line with the full envelope.
+  With history on, a `run-started` line opens each candidate; a granted Codex
+  that must index the real sessions itself is announced by a `codex-reindex`
+  line before it starts ([Codex's overlay](#the-run-level-allowlist)). A
   consumer can **short-circuit** the moment it sees a disallowed action by
   closing the stream — oneharness's next write fails (broken pipe) and it tears
   the harness down, so a bad turn is cut off instead of paid for in full. Stream

@@ -20571,6 +20571,57 @@
           }
         ]
       },
+      "CodexReindex": {
+        "description": "A granted Codex run whose overlay got no seeded thread index, so Codex\nindexes the user's real sessions itself before its turn begins. The turn is\nslow to start, not hung: with many saved sessions that takes from minutes to\nhours, with no output, and writes an index about as large as the real one.",
+        "properties": {
+          "detail": {
+            "description": "What exactly failed, in words, including anything the helper Codex\nanswered. Absent from a sealed run's outward report and stream.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "real_index_bytes": {
+            "description": "Bytes the real home's current thread index holds on disk: about what\nCodex is about to write again. A file that cannot be read counts as 0.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/$defs/CodexReindexReason"
+          }
+        },
+        "required": [
+          "reason",
+          "real_index_bytes"
+        ],
+        "type": "object"
+      },
+      "CodexReindexReason": {
+        "description": "Why a granted Codex run started without the thread index its overlay seeds\n([`CodexReindex::reason`]).",
+        "oneOf": [
+          {
+            "const": "helper_ended",
+            "description": "The helper Codex ended, or could not be started, before it answered.",
+            "type": "string"
+          },
+          {
+            "const": "helper_error",
+            "description": "The helper Codex answered with an error, or with no result.",
+            "type": "string"
+          },
+          {
+            "const": "helper_timeout",
+            "description": "Two helper Codexes in turn missed their deadline.",
+            "type": "string"
+          },
+          {
+            "const": "seed_unusable",
+            "description": "The helper Codex answered, but its index was missing or could not be\ncopied into the overlay.",
+            "type": "string"
+          }
+        ]
+      },
       "ControlEvent": {
         "description": "One control request the run handled, recorded in the report so a consumer\ncan tell an interrupted turn from one that simply ended.\n\nA sum type discriminated by `outcome`, so a record can never say \"served,\nand here is the refusal reason\": the reason exists exactly when there was a\nrefusal. Serialized flat \u2014 `{\"outcome\":\"served\",\"verb\":\u2026,\"at\":\u2026}` /\n`{\"outcome\":\"refused\",\"verb\":\u2026,\"at\":\u2026,\"reason\":\u2026}`.",
         "oneOf": [
@@ -21140,6 +21191,17 @@
               "array",
               "null"
             ]
+          },
+          "codex_reindex": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CodexReindex"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when this run's Codex started without a seeded thread index and\nso indexed the real sessions itself before its turn. Absent otherwise.\nThe same record reaches a stream as a `codex-reindex` line right before\nCodex starts. Added in report schema `0.21`."
           },
           "command": {
             "description": "The exact argv oneharness built; its first element is the binary.",
@@ -22081,6 +22143,57 @@
           }
         ]
       },
+      "CodexReindex": {
+        "description": "A granted Codex run whose overlay got no seeded thread index, so Codex\nindexes the user's real sessions itself before its turn begins. The turn is\nslow to start, not hung: with many saved sessions that takes from minutes to\nhours, with no output, and writes an index about as large as the real one.",
+        "properties": {
+          "detail": {
+            "description": "What exactly failed, in words, including anything the helper Codex\nanswered. Absent from a sealed run's outward report and stream.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "real_index_bytes": {
+            "description": "Bytes the real home's current thread index holds on disk: about what\nCodex is about to write again. A file that cannot be read counts as 0.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/$defs/CodexReindexReason"
+          }
+        },
+        "required": [
+          "reason",
+          "real_index_bytes"
+        ],
+        "type": "object"
+      },
+      "CodexReindexReason": {
+        "description": "Why a granted Codex run started without the thread index its overlay seeds\n([`CodexReindex::reason`]).",
+        "oneOf": [
+          {
+            "const": "helper_ended",
+            "description": "The helper Codex ended, or could not be started, before it answered.",
+            "type": "string"
+          },
+          {
+            "const": "helper_error",
+            "description": "The helper Codex answered with an error, or with no result.",
+            "type": "string"
+          },
+          {
+            "const": "helper_timeout",
+            "description": "Two helper Codexes in turn missed their deadline.",
+            "type": "string"
+          },
+          {
+            "const": "seed_unusable",
+            "description": "The helper Codex answered, but its index was missing or could not be\ncopied into the overlay.",
+            "type": "string"
+          }
+        ]
+      },
       "ControlEvent": {
         "description": "One control request the run handled, recorded in the report so a consumer\ncan tell an interrupted turn from one that simply ended.\n\nA sum type discriminated by `outcome`, so a record can never say \"served,\nand here is the refusal reason\": the reason exists exactly when there was a\nrefusal. Serialized flat \u2014 `{\"outcome\":\"served\",\"verb\":\u2026,\"at\":\u2026}` /\n`{\"outcome\":\"refused\",\"verb\":\u2026,\"at\":\u2026,\"reason\":\u2026}`.",
         "oneOf": [
@@ -22815,6 +22928,17 @@
               "null"
             ]
           },
+          "codex_reindex": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CodexReindex"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when this run's Codex started without a seeded thread index and\nso indexed the real sessions itself before its turn. Absent otherwise.\nThe same record reaches a stream as a `codex-reindex` line right before\nCodex starts. Added in report schema `0.21`."
+          },
           "command": {
             "description": "The exact argv oneharness built; its first element is the binary.",
             "items": {
@@ -23469,6 +23593,31 @@
           "history_dir",
           "history_project",
           "history_session",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "The `codex-reindex` stream line: one candidate's [`CodexReindex`], delivered\nright before its Codex starts and so before any event of its turn.",
+        "properties": {
+          "harness_id": {
+            "not": {
+              "pattern": "[^A-Za-z0-9:_-]"
+            },
+            "pattern": "^(claude-code|codex|opencode|goose|qwen|crush|copilot|cursor)(:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "reindex": {
+            "$ref": "#/$defs/CodexReindex"
+          },
+          "type": {
+            "const": "codex-reindex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness_id",
+          "reindex",
           "type"
         ],
         "type": "object"

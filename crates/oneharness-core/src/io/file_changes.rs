@@ -56,9 +56,6 @@ const TAKEN: &str = "taken";
 /// leftover: its owner may be between making the directory and locking it.
 const UNLOCKED_GRACE: Duration = Duration::from_secs(60);
 
-/// The most nested repositories without a commit one capture steps around.
-const MAX_SKIPPED_REPOSITORIES: usize = 32;
-
 /// The diff bytes one history session still has room for, shared by every turn
 /// that writes to it.
 #[derive(Debug)]
@@ -668,7 +665,7 @@ impl Snapshots {
     }
 
     /// Take a snapshot: the name of the tree the working directory is now.
-    fn take(&mut self, deadline: Instant) -> Outcome<String> {
+    fn take(&self, deadline: Instant) -> Outcome<String> {
         self.within_covered_size(deadline)?;
         self.add(".", deadline)?;
         let tree = match self.write_tree(deadline) {
@@ -701,25 +698,16 @@ impl Snapshots {
     }
 
     /// Stage everything under `pathspec` in the private index.
-    fn add(&mut self, pathspec: &str, deadline: Instant) -> Outcome<()> {
-        for _ in 0..MAX_SKIPPED_REPOSITORIES {
-            let mut add = self.git();
-            add.args(["add", "-A", "--sparse", "--ignore-errors", "--", pathspec]);
-            add.args(&self.pathspecs);
-            match self.run(add, deadline, &mut |_| {})? {
-                // Exit 1: a file could not be read, and every other was staged.
-                (Some(0 | 1), _) => return Ok(()),
-                (_, why) => match repository_without_commit(&why) {
-                    Some(nested) => self
-                        .pathspecs
-                        .push(format!(":(top,exclude,literal){nested}")),
-                    None => return Err(Trouble::Failed(why)),
-                },
-            }
+    fn add(&self, pathspec: &str, deadline: Instant) -> Outcome<()> {
+        let mut add = self.git();
+        add.args(["add", "-A", "--sparse", "--ignore-errors", "--", pathspec]);
+        add.args(&self.pathspecs);
+        match self.run(add, deadline, &mut |_| {})? {
+            // Exit 1: a file could not be read, or a nested repository has no
+            // commit to record, and everything else was staged.
+            (Some(0 | 1), _) => Ok(()),
+            (_, why) => Err(Trouble::Failed(why)),
         }
-        Err(Trouble::Failed(
-            "too many nested repositories without a commit".to_string(),
-        ))
     }
 
     fn compare(
@@ -913,14 +901,6 @@ fn as_alternate(objects: &Path) -> std::ffi::OsString {
     }
 }
 
-/// The nested repository `git add` refused because it has no commit to record.
-fn repository_without_commit(why: &str) -> Option<&str> {
-    why.lines().find_map(|line| {
-        line.strip_prefix("error: '")?
-            .strip_suffix("/' does not have a commit checked out")
-    })
-}
-
 /// The most of one line that is ever kept: more than an event may carry, so
 /// what a cut line belongs to is left out as too large.
 const MAX_LINE: usize = 2 * crate::domain::file_changes::MAX_EVENT_DIFF_BYTES;
@@ -1010,14 +990,6 @@ mod tests {
     fn an_object_directory_with_a_separator_in_its_path_is_quoted() {
         assert_eq!(as_alternate(Path::new("/a/b")), "/a/b");
         assert_eq!(as_alternate(Path::new("/a:b/\"c")), "\"/a:b/\\\"c\"");
-    }
-
-    #[test]
-    fn the_nested_repository_git_refuses_is_named() {
-        let why =
-            "error: 'sub/new/' does not have a commit checked out\nfatal: adding files failed";
-        assert_eq!(repository_without_commit(why), Some("sub/new"));
-        assert_eq!(repository_without_commit("fatal: something else"), None);
     }
 
     #[test]

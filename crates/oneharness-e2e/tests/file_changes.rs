@@ -515,7 +515,12 @@ impl Running {
             (Vec::new(), serde_json::from_str(&stdout).unwrap())
         };
         let session = PathBuf::from(report["history_file"].as_str().unwrap());
-        assert!(session.starts_with(&self.history), "{}", session.display());
+        assert!(
+            session.starts_with(self.history.canonicalize().unwrap())
+                || session.starts_with(&self.history),
+            "{}",
+            session.display()
+        );
         Ran {
             stdout,
             stderr,
@@ -963,6 +968,37 @@ fn a_large_file_costs_only_its_own_content() {
     assert!(!change.diff().contains("generated.txt"));
 }
 
+/// One line longer than is ever held whole costs its own file's content, and
+/// the files after it keep theirs.
+#[test]
+fn a_file_of_one_huge_line_costs_only_its_own_content() {
+    let world = World::new("huge-line");
+    let ran = world
+        .turn(Driver::Claude)
+        .call(
+            "generate",
+            &format!(
+                "{{ head -c {} /dev/zero | tr '\\0' x; echo; echo end; }} > b.txt
+                 echo four >> a.txt; echo small > c.txt",
+                3 * MAX_EVENT_DIFF_BYTES
+            ),
+        )
+        .run();
+    let change = ran.only_change();
+    assert_eq!(
+        change.files(),
+        [
+            "modified a.txt +1 -0",
+            "added b.txt +2 -0",
+            "added c.txt +1 -0"
+        ]
+    );
+    let omitted: Vec<_> = change.summary.files.iter().map(|f| &f.omitted).collect();
+    assert_eq!(omitted, [&None, &Some(Omitted::TooLarge), &None]);
+    assert!(change.diff().contains("+four\n") && change.diff().contains("+small\n"));
+    assert!(!change.diff().contains("b.txt") && !change.diff().contains("xxx"));
+}
+
 #[test]
 fn a_session_past_its_limit_keeps_the_list_and_counts_and_drops_the_content() {
     let world = World::new("session");
@@ -1086,7 +1122,7 @@ fn more_files_than_are_listed_are_all_counted() {
 #[test]
 fn a_small_directory_outside_git_is_covered_and_left_with_no_repository() {
     let world = World::outside_git("plain");
-    world.sh("printf 'one\\n' > a.txt");
+    world.sh("printf 'one\\n' > a.txt; mkdir closed; echo x > closed/x.txt; chmod 000 closed");
     let ran = world
         .turn(Driver::Claude)
         .call("edit-1", "echo two >> a.txt")
@@ -1098,7 +1134,8 @@ fn a_small_directory_outside_git_is_covered_and_left_with_no_repository() {
         [["modified a.txt +1 -0"], ["added sub/new.txt +1 -0"]]
     );
     assert!(ran.changes()[0].diff().contains("+two"));
-    assert_eq!(world.sh("ls -A"), "a.txt\nsub\n");
+    world.sh("chmod 700 closed");
+    assert_eq!(world.sh("ls -A"), "a.txt\nclosed\nsub\n");
 }
 
 fn assert_unavailable(change: &Change, why: Unavailable) {
@@ -1188,15 +1225,12 @@ fn a_capture_that_cannot_start_afresh_ends_for_that_turn() {
         .begins("again")
         .sh(&lose_the_object_of("old.txt"))
         .ends("again")
-        .snapshot_taken()
+        // Capture ends here, seen by its directory going: the sign that this
+        // last snapshot was taken goes with it, maybe before anyone looks.
+        .sh("n=0; while ls ../tmp | grep -q file-changes; do
+                 [ $n -lt 600 ]; sleep 0.1; n=$((n + 1)); done")
         .begins("after")
-        .sh(
-            // Its snapshots go once capture has ended; one still going would
-            // see the change that follows.
-            "n=0; while ls ../tmp | grep -q file-changes && [ $n -lt 100 ]; do
-                 sleep 0.1; n=$((n + 1)); done
-             echo later > later.txt",
-        )
+        .sh("echo later > later.txt")
         .ends("after")
         .run();
     let changes = ran.changes();
@@ -1446,25 +1480,259 @@ fn a_merge_conflict_outside_the_working_directory_costs_nothing() {
 }
 
 #[test]
-fn a_content_filter_never_runs_and_a_nested_repository_costs_nothing_else() {
+fn no_program_of_the_repository_runs_and_a_nested_one_costs_nothing_else() {
     let world = World::new("filter");
-    let ran_filter = world.path("filter-ran");
+    let programs = ["filter", "hook", "monitor"].map(|name| world.path(&format!("{name}-ran")));
+    let [ran_filter, ran_hook, ran_monitor] = &programs;
     world.sh(&format!(
         "echo '*.big filter=spy' > .gitattributes; echo one > data.big
          git add -A; git commit -qm big
          git config filter.spy.clean \"touch '{0}'; cat\"
          git config filter.spy.required true
-         mkdir nested; git -C nested init -q; echo own > nested/own.txt",
-        ran_filter.display()
+         mkdir nested; git -C nested init -q; echo own > nested/own.txt
+         mkdir -p .git/hooks; printf '#!/bin/sh\\ntouch \"{1}\"\\n' > .git/hooks/post-index-change
+         printf '#!/bin/sh\\ntouch \"{2}\"\\nexit 1\\n' > ../monitor
+         chmod +x .git/hooks/post-index-change ../monitor
+         git config core.fsmonitor \"$PWD/../monitor\"",
+        ran_filter.display(),
+        ran_hook.display(),
+        ran_monitor.display()
     ));
     let ran = world
         .turn(Driver::Claude)
         .call("edit-1", "echo two >> data.big; echo x >> nested/own.txt")
         .run();
     assert_eq!(ran.only_change().files(), ["modified data.big +1 -0"]);
+    for program in &programs {
+        assert!(!program.exists(), "a snapshot ran {}", program.display());
+    }
+    world.sh("git add data.big");
+    for program in &programs {
+        assert!(program.exists(), "git never runs {}", program.display());
+    }
+}
+
+/// A `PATH` whose `git` answers as the real one does, but runs `instead` when
+/// asked something with `asked` among its arguments.
+fn a_git_that_fails(world: &World, asked: &str, instead: &str) -> String {
+    let bin = world.path("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let git = world.sh("command -v git");
+    // llmlint: ignore-block[e2e_not_mocked] No repository makes git fail at this one question alone: one it cannot read fails the first, and a missing object the listing before the diff. Every other question goes to the real git.
+    let script = format!(
+        "#!/bin/sh\nfor arg; do case $arg in {asked}) {instead};; esac; done\nexec '{}' \"$@\"\n",
+        git.trim()
+    );
+    // llmlint: ignore-end[e2e_not_mocked]
+    std::fs::write(bin.join("git"), script).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+}
+
+/// A repository no snapshot can be taken of gives one event that says so. That
+/// covers one with a content filter there is no way to turn off: a snapshot
+/// would run it.
+#[test]
+fn a_repository_that_cannot_be_read_safely_says_so_once() {
+    let world = World::new("filter-name");
+    let ran_filter = world.path("filter-ran");
+    world.sh(&format!(
+        "echo '*.big filter=a=b' > .gitattributes; echo one > data.big
+         git add -A; git commit -qm big
+         git config filter.a=b.clean \"touch '{}'; cat\"",
+        ran_filter.display()
+    ));
+    let broken = World::new("config");
+    broken.sh("echo '[' >> .git/config");
+    let unlisted = World::new("filter-list");
+    let failing = a_git_that_fails(&unlisted, "--get-regexp", "exit 3");
+    let without = World::new("no-git");
+    let bin = without.path("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let sh = without.sh("command -v sh");
+    std::os::unix::fs::symlink(sh.trim(), bin.join("sh")).unwrap();
+
+    for (world, path) in [
+        (&world, None),
+        (&broken, None),
+        (&unlisted, Some(failing)),
+        (&without, Some(bin.display().to_string())),
+    ] {
+        let mut turn = world.turn(Driver::Claude);
+        if let Some(path) = &path {
+            turn = turn.env("PATH", path);
+        }
+        // Nothing is ever snapshotted, so there is no sign to wait for.
+        turn.taken = 1;
+        let ran = turn
+            .begins("edit-1")
+            .sh("echo two >> data.big")
+            .ends("edit-1")
+            .run();
+        assert_unavailable(&ran.only_change(), Unavailable::Failed);
+        assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+    }
     assert!(!ran_filter.exists(), "a snapshot ran the filter");
     world.sh("git add data.big");
     assert!(ran_filter.exists(), "the filter runs when git is asked to");
+}
+
+/// Git failing between two snapshots, or answering in a form not known, is a
+/// window that could not be read, never one with fewer changes.
+#[test]
+fn a_comparison_git_does_not_finish_is_never_a_shorter_change() {
+    for (tag, asked, instead) in [
+        ("listing", "--numstat", "printf 'something else\\0'; exit 0"),
+        ("patch", "-p", "echo 'diff --git a/a.txt b/a.txt'; exit 3"),
+    ] {
+        let world = World::new(tag);
+        let path = a_git_that_fails(&world, asked, instead);
+        let ran = world
+            .turn(Driver::Claude)
+            .env("PATH", &path)
+            .call("edit-1", "echo four >> a.txt")
+            .run();
+        assert_unavailable(&ran.only_change(), Unavailable::Failed);
+    }
+}
+
+/// A repository with no index yet, and a bare one, which has no work tree and is
+/// covered as a directory outside git is.
+#[test]
+fn a_repository_with_nothing_staged_or_no_work_tree_is_covered() {
+    for (tag, init) in [
+        ("unstaged", "git init -q ."),
+        ("bare", "git init -q --bare ."),
+    ] {
+        let world = World::outside_git(tag);
+        world.sh(&format!("{init}; echo before > before.txt"));
+        let ran = world
+            .turn(Driver::Claude)
+            .call("edit-1", "echo new > new.txt; echo more >> before.txt")
+            .run();
+        assert_eq!(
+            ran.only_change().files(),
+            ["modified before.txt +1 -0", "added new.txt +1 -0"]
+        );
+    }
+}
+
+#[test]
+fn a_submodule_shows_a_commit_in_it_and_no_edit() {
+    let world = World::new("submodule");
+    world.sh("git init -q nested; cd nested; git config user.name tester
+         git config user.email tester@example.com; echo own > own.txt; git add -A
+         git commit -qm own; cd ..; git add nested 2>/dev/null; git commit -qm nested");
+    let ran = world
+        .turn(Driver::Claude)
+        .call("edit-1", "echo more >> nested/own.txt")
+        .call("commit", "git -C nested commit -qam more")
+        .run();
+    let change = ran.only_change();
+    assert_eq!(change.files(), ["modified nested +1 -1"]);
+    assert_eq!(change.summary.tool_call_ids, ["commit"]);
+    assert!(
+        change.diff().contains("\n+Subproject commit "),
+        "{change:#?}"
+    );
+}
+
+/// Git complains of each file it cannot read: more than is kept of it, and more
+/// than a pipe holds, stops nothing.
+#[test]
+fn a_thousand_unreadable_files_cost_nothing_else() {
+    let world = World::new("unreadable");
+    let ran = world
+        .turn(Driver::Claude)
+        .call(
+            "write",
+            "mkdir closed; cd closed; name=$(printf '%0150d' 0)
+             for n in $(seq 1 1000); do echo x > $n-$name; done
+             find . -type f -exec chmod 000 {} +; cd ..; echo seen > seen.txt",
+        )
+        .run();
+    assert_eq!(ran.only_change().files(), ["added seen.txt +1 -0"]);
+}
+
+/// The history a run writes, the files that lead to it and the snapshots
+/// themselves are no change of the turn's, wherever they are kept.
+#[test]
+fn what_oneharness_keeps_in_the_working_directory_is_no_change() {
+    for world in [World::new("inside"), World::outside_git("inside-plain")] {
+        for (name, inside) in [("history", "kept/history"), ("tmp", "kept/t[m]p")] {
+            let inside = world.work().join(inside);
+            std::fs::create_dir_all(&inside).unwrap();
+            std::fs::remove_dir(world.path(name)).unwrap();
+            std::os::unix::fs::symlink(&inside, world.path(name)).unwrap();
+        }
+        let ran = world
+            .turn(Driver::Claude)
+            .call("edit-1", "echo one > kept/one.txt")
+            .call("edit-2", "echo two > 'kept/t[m]p/two.txt'")
+            .run();
+        let files: Vec<_> = ran.changes().iter().map(Change::files).collect();
+        assert_eq!(
+            files,
+            [
+                ["added kept/one.txt +1 -0"],
+                ["added kept/t[m]p/two.txt +1 -0"]
+            ]
+        );
+        let kept = std::fs::read_dir(world.work().join("kept/history")).unwrap();
+        assert_ne!(kept.count(), 0, "the history was kept elsewhere");
+    }
+}
+
+/// Git takes a list of object directories, divided by `:`, so one with that in
+/// its path has to be quoted for a snapshot to find the repository's objects.
+#[test]
+fn a_repository_whose_path_holds_a_separator_or_a_quote_is_covered() {
+    let world = World::new("odd-path");
+    world.sh(r#"mv .git '../git:"dir'; echo 'gitdir: ../git:"dir' > .git
+           git status --porcelain"#);
+    let ran = world
+        .turn(Driver::Claude)
+        // The caller's own git variables name another repository.
+        .env("GIT_DIR", "/nowhere")
+        .env("GIT_INDEX_FILE", "/nowhere/index")
+        .call("edit-1", "echo four >> a.txt; mv old.txt new.txt")
+        .run();
+    let change = ran.only_change();
+    assert_eq!(
+        change.files(),
+        ["modified a.txt +1 -0", "renamed old.txt => new.txt +0 -0"]
+    );
+    assert_eq!(replayed(&world, &[change]), tree(&world));
+}
+
+/// An index that is a symbolic link is copied, and the copy says when the real
+/// one was written: git reads again a file as new as its index, whose change its
+/// size and time do not show.
+#[test]
+fn a_linked_index_is_left_alone_and_hides_no_earlier_change() {
+    let world = World::new("linked-index");
+    world.sh(
+        "git config core.trustctime false; git config core.checkStat minimal
+         touch -d 2026-01-02T03:04:05Z a.txt; git add a.txt
+         mv .git/index ../real-index; ln -s ../../real-index .git/index
+         printf 'ONE\\ntwo\\nthree\\n' > a.txt
+         touch -d 2026-01-02T03:04:05Z a.txt ../real-index",
+    );
+    let index = world.sh("git hash-object --no-filters ../real-index");
+    let ran = world
+        .turn(Driver::Claude)
+        .call("edit-1", "echo four >> a.txt")
+        .run();
+    let change = ran.only_change();
+    assert_eq!(change.files(), ["modified a.txt +1 -0"]);
+    assert!(change.diff().contains("\n ONE\n"), "{change:#?}");
+    assert!(std::fs::symlink_metadata(world.work().join(".git/index"))
+        .unwrap()
+        .is_symlink());
+    assert_eq!(
+        world.sh("git hash-object --no-filters ../real-index"),
+        index
+    );
 }
 
 /// Makes the next snapshot never finish: git reads the repository's own exclude
@@ -1594,6 +1862,8 @@ fn a_credential_reaches_no_reader_of_a_change() {
 #[test]
 fn a_credential_git_would_escape_or_cut_short_reaches_no_reader() {
     let secret = "emeraude\"battery-staple-7315-correct-horse-of-long-standing";
+    // One that spans two directories' names.
+    let divided = "first-half-of-it/second-half-of-it";
     let world = World::new("odd-secrets");
     // The heading is the last line that starts a block, here cut within the value.
     let heading = format!("fn configured_with_a_fairly_long_name(key: &str = \"{secret}\") {{");
@@ -1605,21 +1875,25 @@ fn a_credential_git_would_escape_or_cut_short_reaches_no_reader() {
     world.sh("git add -A; git commit -qm code");
     std::fs::write(
         world.path("name.sh"),
-        format!("sed 's/line 9/line nine/' code.rs > c; mv c code.rs; git mv plain.txt '{secret}\t.txt'"),
+        format!(
+            "sed 's/line 9/line nine/' code.rs > c; mv c code.rs; git mv plain.txt '{secret}\t.txt'
+             mkdir -p 'in/{divided}'; echo named > 'in/{divided}/f.txt'"
+        ),
     )
     .unwrap();
     let ran = world
         .turn(Driver::Claude)
         .env("SERVICE_API_KEY", secret)
+        .env("DIVIDED_TOKEN", divided)
         .call("write", "sh ../name.sh")
         .run();
     let change = ran.only_change();
-    assert_eq!(change.summary.files.len(), 2, "{change:#?}");
+    assert_eq!(change.summary.files.len(), 3, "{change:#?}");
     let diff = change.diff();
     assert!(diff.contains("+    line nine;"), "{diff}");
     assert!(diff.contains("rename from plain.txt"), "{diff}");
     // Whole, escaped, or the part a cut heading would have kept.
-    for piece in ["battery-staple", "meraude"] {
+    for piece in ["battery-staple", "meraude", "half-of-it"] {
         for (reader, text) in [
             ("event", &change.event.to_string()),
             ("history", &ran.history),
@@ -1634,13 +1908,19 @@ fn a_credential_git_would_escape_or_cut_short_reaches_no_reader() {
     }
 }
 
+/// Waits for `release` to exist, and not for ever: a test that fails first never
+/// makes it, and the shell outlives the run it belongs to.
+fn until(release: &Path) -> String {
+    format!(
+        "n=0; while [ ! -e '{}' ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done",
+        release.display()
+    )
+}
+
 /// Scripts a turn that has changed a file and then goes on until `release`
 /// exists.
 fn working_until<'w>(turn: Turn<'w>, release: &Path) -> Turn<'w> {
-    turn.sh(&format!(
-        "echo working >> a.txt; while [ ! -e '{}' ]; do sleep 0.05; done",
-        release.display()
-    ))
+    turn.sh(&format!("echo working >> a.txt; {}", until(release)))
 }
 
 fn assert_private(dir: &Path) {
@@ -1695,11 +1975,19 @@ fn a_leftover_its_owner_never_locked_is_removed_once_it_is_old() {
         std::fs::create_dir(dir).unwrap();
     }
     world.sh(&format!("touch -t 202601010000 '{}'", old.display()));
+    // A link of such a name leads to what is no capture's to remove.
+    let kept = world.path("kept");
+    std::fs::create_dir(&kept).unwrap();
+    std::fs::write(kept.join("owner.lock"), "").unwrap();
+    let link = world.path(&format!("tmp/{SNAPSHOT_DIR}link"));
+    std::os::unix::fs::symlink(&kept, &link).unwrap();
     let ran = world
         .turn(Driver::Claude)
         .call("write", "echo four >> a.txt")
         .run();
     assert_eq!(ran.only_change().files(), ["modified a.txt +1 -0"]);
+    assert!(kept.join("owner.lock").exists() && link.is_symlink());
+    std::fs::remove_file(link).unwrap();
     assert_eq!(world.snapshot_dirs(), [new], "its owner may be locking it");
 }
 
@@ -1738,12 +2026,18 @@ impl SealedWorld {
 
     /// Start a sealed run in `live` whose turn goes on until `release` exists.
     fn spawn(&self, live: &LiveArea, release: &Path) -> Child {
-        let steps = self.world.path("sealed-turn.json");
-        let script = json!([
-            {"sh": format!("while [ ! -e '{}' ]; do sleep 0.05; done", release.display())},
-            {"say": {"type": "result", "result": ANSWER}},
-        ]);
-        std::fs::write(&steps, script.to_string()).unwrap();
+        self.command(live, vec![json!({"sh": until(release)})])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// A sealed run in `live`, from its work directory, whose turn plays `steps`.
+    fn command(&self, live: &LiveArea, mut steps: Vec<Value>) -> Command {
+        steps.push(json!({"say": {"type": "result", "result": ANSWER}}));
+        let script = self.world.path("sealed-turn.json");
+        std::fs::write(&script, serde_json::to_vec(&steps).unwrap()).unwrap();
         let mut command = Command::new(workspace_bin("oneharness"));
         for (name, _) in std::env::vars_os() {
             let shown = name.to_string_lossy();
@@ -1762,12 +2056,10 @@ impl SealedWorld {
                 "MOCK_BILLING_ACCOUNT",
                 r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
             )
-            .env("MOCK_TURN_STEPS", &steps)
+            .env("MOCK_TURN_STEPS", &script)
             .current_dir(live.work_dir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command.spawn().unwrap()
+            .stdin(Stdio::null());
+        command
     }
 
     /// The one snapshot directory `live` holds, once a snapshot is in it.
@@ -1808,6 +2100,68 @@ fn what_a_killed_sealed_run_left_in_its_domain_is_removed_by_the_next() {
     std::fs::write(&release, "").unwrap();
     assert!(working.wait().unwrap().success() && next.wait().unwrap().success());
     assert!(!kept.exists() && !own.exists());
+}
+
+/// A sealed run working in its live area itself, whose domain lies in a
+/// repository that ignores it: what the area keeps for itself is no change, and
+/// the repository around the domain is not the run's.
+#[test]
+fn a_sealed_run_covers_its_whole_area_but_the_area_s_own_directories() {
+    let sealed = SealedWorld::new("sealed-area");
+    sealed
+        .world
+        .sh("cd ..; git init -q .; echo '*' > .gitignore");
+    let live = sealed.domain.open_live("area").unwrap();
+    let tmp = live.path().join("tmp");
+    let taken = |reach: usize| json!({"snapshots": {"under": tmp, "reach": reach}});
+    let call = |id: &str, script: &str| {
+        [
+            json!({"say": Driver::Claude.call_begins(id, false)}),
+            json!({"sh": format!("cd '{}'; {script}", live.path().display())}),
+            json!({"say": Driver::Claude.call_ends(id, false)}),
+        ]
+    };
+    let mut steps = vec![taken(1)];
+    steps.extend(call(
+        "own",
+        "mkdir -p tmp harness; echo x > tmp/x.txt; echo x > harness/x.txt",
+    ));
+    steps.push(taken(2));
+    steps.extend(call("work", "echo made > made.txt"));
+    let run = sealed
+        .command(&live, steps)
+        .args(["--stream", "--events", "--cwd"])
+        .arg(live.path())
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let changes: Vec<Value> = json_lines(&String::from_utf8(run.stdout).unwrap())
+        .into_iter()
+        .filter(|line| line["event"]["kind"] == "files_changed")
+        .collect();
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert!(changes[0]["event"]["chars"].as_u64().unwrap() > 100);
+}
+
+/// What git complains of can name a sealed run's files, so nobody outside is
+/// told more than that its changes could not be read.
+#[test]
+fn why_a_sealed_run_s_changes_could_not_be_read_is_withheld() {
+    let sealed = SealedWorld::new("sealed-why");
+    let live = sealed.domain.open_live("why").unwrap();
+    let path = a_git_that_fails(&sealed.world, "init", "echo ledger-of-names >&2; exit 3");
+    let run = sealed
+        .command(&live, Vec::new())
+        .arg("--events")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let said = String::from_utf8(run.stderr).unwrap();
+    assert!(said.contains("could not read what changed"), "{said}");
+    assert!(!said.contains("ledger-of-names"), "{said}");
+    let report: Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(report["results"][0]["events"][0]["kind"], "files_changed");
 }
 
 /// History recorded by the published 0.42.0, the release before file changes

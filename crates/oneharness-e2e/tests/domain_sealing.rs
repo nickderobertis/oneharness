@@ -598,12 +598,18 @@ fn a_file_a_sealed_turn_changes_is_recorded_in_the_domain_s_store_alone() {
         taken(1),
         {"say": {"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "work"}}]}}},
-        {"sh": "echo 'nobody outside'' may read this' > ledger-''of-names.txt"},
+        // Beside it, the snapshots of another run in the area, which works on.
+        {"sh": "echo 'nobody outside'' may read this' > ledger-''of-names.txt
+                mkdir ../tmp/oneharness-file-changes-other
+                echo held > ../tmp/oneharness-file-changes-other/index"},
         {"say": {"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}},
         taken(2),
         {"say": {"type": "assistant", "message": {"content": [{"type": "text", "text": "held"}]}}},
-        {"sh": format!("while [ ! -e '{}' ]; do sleep 0.05; done", release.display())},
+        {"sh": format!(
+            "n=0; while [ ! -e '{}' ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done",
+            release.display()
+        )},
         {"say": {"type": "result", "result": "done"}},
     ]);
     std::fs::write(&steps, script.to_string()).unwrap();

@@ -421,8 +421,12 @@ impl Area {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
         }
-        let lock = fs::File::create(dir.join(OWNER_LOCK))?;
+        // Named only once held: a capture starting now would take a lock file
+        // nobody holds yet for a dead owner's.
+        let unnamed = dir.join("lock-being-taken");
+        let lock = fs::File::create(&unnamed)?;
         lock.lock_exclusive()?;
+        fs::rename(&unnamed, dir.join(OWNER_LOCK))?;
         Ok(Self { _lock: lock, dir })
     }
 }
@@ -613,21 +617,39 @@ impl Snapshots {
             "^filter\\.",
         ]);
         let mut names = Vec::new();
-        // Exit 1 means none is configured.
-        self.run(listed, deadline, &mut |bytes| {
+        match self.run(listed, deadline, &mut |bytes| {
             names.extend_from_slice(bytes)
-        })?;
-        Ok(String::from_utf8_lossy(&names)
-            .split('\0')
-            .filter_map(|key| {
-                let (filter, setting) = key.rsplit_once('.')?;
-                match setting {
-                    "clean" | "process" => Some(format!("{filter}.{setting}=")),
-                    "required" => Some(format!("{filter}.required=false")),
-                    _ => None,
-                }
-            })
-            .collect())
+        })? {
+            // Exit 1 means none is configured.
+            (Some(0 | 1), _) => {}
+            (_, why) => {
+                return Err(Trouble::Failed(format!(
+                    "git could not list its content filters: {why}"
+                )))
+            }
+        }
+        let names = String::from_utf8(names)
+            .map_err(|_| Trouble::Failed("a content filter's name is not UTF-8".to_string()))?;
+        let mut off = Vec::new();
+        for key in names.split('\0') {
+            let Some((filter, setting)) = key.rsplit_once('.') else {
+                continue;
+            };
+            let value = match setting {
+                "clean" | "process" => "",
+                "required" => "false",
+                _ => continue,
+            };
+            // `-c` ends a setting's name at its first `=`, so this one would
+            // stay on and run.
+            if filter.contains('=') {
+                return Err(Trouble::Failed(
+                    "a content filter with `=` in its name cannot be turned off".to_string(),
+                ));
+            }
+            off.push(format!("{filter}.{setting}={value}"));
+        }
+        Ok(off)
     }
 
     /// Start the private index and object directory: the index begins as the real
@@ -753,6 +775,7 @@ impl Snapshots {
         let (mut files, mut bytes) = (0usize, 0u64);
         let mut directories = vec![self.cwd.clone()];
         while let Some(directory) = directories.pop() {
+            // llmlint: ignore[changed_behavior_has_e2e] Only a file system that takes ten seconds to list at most a thousand entries reaches this, which a test could stage only with a slow mount of its own, as root. It ends in the same `TooSlow` the two never-finishing-snapshot journeys drive through git.
             if Instant::now() >= deadline {
                 return Err(Trouble::TooSlow);
             }

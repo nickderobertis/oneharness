@@ -10,9 +10,8 @@ this CLI as its driver.
 Two crates publish: **`oneharness-core`**
 (`crates/oneharness-core`) is the reusable engine — the pure `domain` layer and
 the `io` boundary, including the harness registry, hook rendering/installation,
-config layering, and the sync merge — depending only on serde/toml/thiserror/
-which/wait-timeout (never `clap`). The root **`oneharness`** crate is the thin
-binary: the `clap` surface (`src/cli.rs`) and per-verb orchestration
+config layering, and the sync merge — with a lean dependency list and never
+`clap`. The root **`oneharness`** crate is the thin binary: the `clap` surface (`src/cli.rs`) and per-verb orchestration
 (`src/commands/`) over the core. The split exists so sibling tools (e.g.
 `nickderobertis/allowlister`) can depend on the engine — most of all
 `io::hooks::install`, which writes a normalized hook into any harness's native
@@ -64,7 +63,8 @@ follow-ups (see "After the main task").
   versions; the full sweep sits at release-prep (*Releasing*).
 - **Projects in the graph:** `oneharness-core`, `oneharness`,
   `oneharness-integration`, `oneharness-mock-harness`, `oneharness-e2e`,
-  `history-compat`, `mock-responder`, `profile-scratch`, `harness-captures`, `sdk-contract`,
+  `history-compat`, `change-capture-workload`, `mock-responder`,
+  `profile-scratch`, `harness-captures`, `sdk-contract`,
   `sdk-conformance`, `node-sdk`, `python-sdk`, `npm-launcher`,
   `install-surface`, `release-tooling`, `ci-contracts`, `github-workflows`,
   `github-workflows-integration`, `github-workflows-setup`,

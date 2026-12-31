@@ -235,7 +235,8 @@ for (const name of shellTests) {
 // `check` recipe excludes every live project. The exceptions are the offline
 // budgets, each target running exactly its own check: github-workflows:budgets
 // over the scheduling telemetry its `test` derives from committed workflow
-// files, and oneharness-core:budgets over the bytes a fixed fixture stores.
+// files, oneharness-core:budgets over the bytes a fixed fixture stores, and
+// change-capture-workload:budgets over a scripted turn in a repository it makes.
 // The pool maintenance budget builds the repository twice: only
 // `pool-maintenance:budgets-host`, a target no gate tier names, may run its
 // check (`just budgets`, after the release pull request's sweep).
@@ -243,6 +244,7 @@ const runsBudgetCheck = /e2e-network-budget|onebudgetspec check|just live-codex/
 const offlineBudgets = new Map([
 	["github-workflows:budgets", "onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json"],
 	["oneharness-core:budgets", "onebudgetspec check crates/oneharness-core/budgets.yaml --save-results budget-reports/oneharness-core.json"],
+	["change-capture-workload:budgets", "onebudgetspec check crates/change-capture-workload/budgets.yaml --save-results budget-reports/change-capture-workload.json"],
 ]);
 const poolBudgetCheck = /onebudgetspec check pool-maintenance\/budgets\.yaml/u;
 for (const [name, node] of Object.entries(graph.nodes)) {

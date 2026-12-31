@@ -37,6 +37,7 @@
             "oneharness-mock-harness",
             "oneharness-e2e",
             "history-compat",
+            "change-capture-workload",
             "sdk-contract",
             "sdk-conformance"
           ],

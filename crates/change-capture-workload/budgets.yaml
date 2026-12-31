@@ -1,0 +1,32 @@
+schema_version: 1
+# What recording a turn's file changes costs one whole `oneharness run`, over
+# the turn src/main.rs scripts: 50 tool calls, 20 of which change one to five
+# files each, 0.1 s apart, in a git repository of 100,000 files and 1 GB.
+budgets:
+  - id: oneharness-change-capture-turn-seconds
+    description: >-
+      Time change capture adds to an agent turn: the seconds recording file
+      changes adds to one whole `oneharness run`, start to exit, as the median
+      of 5 pairs with it on and off, taken in turn. The detail reports both
+      medians, the first snapshot, the median later snapshot, the wait at the
+      end of the turn, the bytes written to temporary storage and the largest
+      memory of the process.
+    measure: reported
+    command: [cargo, run, --quiet, --locked, --release, -p, change-capture-workload, --, turn-seconds]
+    unit: seconds
+    direction: max
+    threshold: 2
+    timeout_seconds: 1800
+  - id: oneharness-change-capture-turn-storage-megabytes
+    description: >-
+      Disk that change capture uses for one turn: how much more the history
+      file grows than over the same run with capture off, and the most its
+      temporary snapshot files held at any moment. The detail reports the two
+      parts, the history's growth split into diffs and file lists, the number
+      of events, and what is left in temporary storage after the run.
+    measure: reported
+    command: [cargo, run, --quiet, --locked, --release, -p, change-capture-workload, --, turn-storage]
+    unit: megabytes
+    direction: max
+    threshold: 15
+    timeout_seconds: 1800

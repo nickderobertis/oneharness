@@ -245,6 +245,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "change-capture-workload"
+version = "0.0.0"
+dependencies = [
+ "oneharness",
+ "oneharness-core 0.45.0",
+ "serde_json",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

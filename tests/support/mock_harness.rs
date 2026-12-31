@@ -3399,7 +3399,8 @@ fn record_sealed(argv: &[String]) {
         .append(true)
         .open(record)
     {
-        let _ = writeln!(file, "{line}");
+        // One write, so concurrent invocations' lines never interleave.
+        let _ = file.write_all(format!("{line}\n").as_bytes());
     }
 }
 

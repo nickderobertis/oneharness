@@ -901,6 +901,13 @@ mod tests {
             |interrupt| {
                 for body in ["data: {\"a\":true}\n\n", "{}"] {
                     let (mut socket, _) = listener.accept().unwrap();
+                    // Read whole, or closing the socket would reset the
+                    // connection under the answer.
+                    for line in io::BufReader::new(&socket).lines() {
+                        if line.unwrap().is_empty() {
+                            break;
+                        }
+                    }
                     interrupt();
                     write!(
                         socket,

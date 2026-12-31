@@ -335,11 +335,14 @@ LLVM_PROFILE_FILE = '{profile}'
         self.in_area(&command, envs)
     }
 
-    /// What every harness invocation was handed, the Codex logins left out.
+    /// What every harness invocation was handed, the Codex logins left out. A
+    /// line still being written, as a caller polling for one can meet, is not
+    /// a record yet.
     fn records(&self) -> Vec<Value> {
         std::fs::read_to_string(self.record())
             .unwrap_or_default()
-            .lines()
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'))
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .filter(|record| record["argv"][0] != "login")
             .collect()

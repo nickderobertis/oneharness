@@ -21,6 +21,12 @@ export type RunStreamEnvelope =
       [k: string]: unknown;
     }
   | {
+      harness_id: string;
+      reindex: CodexReindex;
+      type: "codex-reindex";
+      [k: string]: unknown;
+    }
+  | {
       event: ActionEvent;
       type: "event";
       [k: string]: unknown;
@@ -30,6 +36,11 @@ export type RunStreamEnvelope =
       type: "result";
       [k: string]: unknown;
     };
+/**
+ * Why a granted Codex run started without the thread index its overlay seeds
+ * ([`CodexReindex::reason`]).
+ */
+export type CodexReindexReason = "helper_ended" | "helper_error" | "helper_timeout" | "seed_unusable";
 /**
  * Content-free classification of tool activity.
  */
@@ -226,6 +237,26 @@ export type ExecutionTelemetry =
  */
 export type RunWork = "done" | "none";
 
+/**
+ * A granted Codex run whose overlay got no seeded thread index, so Codex
+ * indexes the user's real sessions itself before its turn begins. The turn is
+ * slow to start, not hung: with many saved sessions that takes from minutes to
+ * hours, with no output, and writes an index about as large as the real one.
+ */
+export interface CodexReindex {
+  /**
+   * What exactly failed, in words, including anything the helper Codex
+   * answered. Absent from a sealed run's outward report and stream.
+   */
+  detail?: string | null | undefined;
+  /**
+   * Bytes the real home's current thread index holds on disk: about what
+   * Codex is about to write again. A file that cannot be read counts as 0.
+   */
+  real_index_bytes: number;
+  reason: CodexReindexReason;
+  [k: string]: unknown;
+}
 /**
  * One normalized action a harness took, harness-agnostic so a single consumer
  * assertion works across harnesses. Sealed events omit content-bearing fields.
@@ -572,6 +603,13 @@ export interface RunResult {
    * run's `usage` total is unchanged by it. Added in report schema `0.13`.
    */
   calls?: Usage[] | null | undefined;
+  /**
+   * Present when this run's Codex started without a seeded thread index and
+   * so indexed the real sessions itself before its turn. Absent otherwise.
+   * The same record reaches a stream as a `codex-reindex` line right before
+   * Codex starts. Added in report schema `0.21`.
+   */
+  codex_reindex?: CodexReindex | null | undefined;
   /**
    * The exact argv oneharness built; its first element is the binary.
    */

@@ -379,8 +379,8 @@ out="$(ONEHARNESS_BIN_CRUSH="$mock" MOCK_STDOUT='{"name":"Ada","age":36}' \
   fail "structured-output run exited non-zero" "$LAST_CMD" "$out" \
     "the --schema validate path is broken"
 assert_contains "$out" '"schema_valid":true' "schema validation is broken"
-# serde_json serializes object keys sorted, so `age` precedes `name`.
-assert_contains "$out" '"structured":{"age":36,"name":"Ada"}' "structured value extraction is broken"
+# The value's keys keep the order the harness wrote them in.
+assert_contains "$out" '"structured":{"name":"Ada","age":36}' "structured value extraction is broken"
 assert_contains "$out" '"schema_attempts":1' "schema attempt count is broken"
 rm -rf "$schema_dir"
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.45.0...oneharness-core-v0.46.0) - 2026-12-31
+
+### Fixed
+
+- *(run)* wait for Codex's seeded index on a busy machine, and say when it is rebuilt instead ([#1838](https://github.com/nickderobertis/oneharness/pull/1838))
+
 ## [0.45.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.44.4...oneharness-core-v0.45.0) - 2026-12-26
 
 ### Added

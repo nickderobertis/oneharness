@@ -136,7 +136,7 @@ fn render_changes(changes: &file_changes::FilesChanged) -> String {
     let mut paths = String::new();
     let mut named = 0;
     for file in &changes.files {
-        let path = printable(&file.path).replace('\n', " ");
+        let path = printable(file.path.as_str()).replace('\n', " ");
         let width = paths.chars().count() + path.chars().count();
         if named > 0 && width > SUMMARY_MAX_CHARS {
             break;

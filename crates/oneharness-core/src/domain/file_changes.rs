@@ -12,10 +12,11 @@
 
 use std::collections::BinaryHeap;
 
-use onemessagebus::Redactor;
+use onemessagebus::{Redactor, REDACTED};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::events::ActionEvent;
+use crate::domain::report::RunInstant;
 
 /// The [`ActionEvent::kind`] of a file-change event.
 pub const KIND: &str = "files_changed";
@@ -58,13 +59,59 @@ pub struct FilesChanged {
     pub unavailable: Option<Unavailable>,
 }
 
+/// The error returned when text is not a [`RelativePath`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("must be a `/`-separated path below the working directory, got {0:?}")]
+pub struct RelativePathError(String);
+
+/// The `/`-separated path of a file below the turn's working directory: never
+/// absolute, and never leading out of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RelativePath(String);
+
+impl RelativePath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// This path with no credential in it.
+    fn redacted(&self, redactor: &Redactor) -> Self {
+        // A credential holding a separator can leave a path that is none.
+        Self::try_from(redactor.redact(&self.0)).unwrap_or_else(|_| Self(REDACTED.to_string()))
+    }
+}
+
+impl TryFrom<String> for RelativePath {
+    type Error = RelativePathError;
+
+    fn try_from(path: String) -> Result<Self, Self::Error> {
+        if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            return Err(RelativePathError(path));
+        }
+        Ok(Self(path))
+    }
+}
+
+impl From<RelativePath> for String {
+    fn from(path: RelativePath) -> Self {
+        path.0
+    }
+}
+
+impl std::fmt::Display for RelativePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// One changed file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedFile {
-    /// Relative to the turn's working directory, `/`-separated.
-    pub path: String,
+    pub path: RelativePath,
     /// The path a renamed file had before.
-    pub old_path: Option<String>,
+    pub old_path: Option<RelativePath>,
     pub status: FileStatus,
     /// Lines added; `null` for a binary file.
     pub added: Option<u64>,
@@ -175,8 +222,8 @@ impl FilesChanged {
 /// One window's change, before the event stream numbers it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WindowChange {
-    pub started_at: String,
-    pub finished_at: String,
+    pub started_at: RunInstant,
+    pub finished_at: RunInstant,
     pub summary: FilesChanged,
     pub diff: Option<String>,
 }
@@ -192,8 +239,8 @@ impl WindowChange {
             output: self.diff,
             index,
             tool_call_id: None,
-            started_at: Some(self.started_at),
-            finished_at: Some(self.finished_at),
+            started_at: Some(self.started_at.to_string()),
+            finished_at: Some(self.finished_at.to_string()),
             duration_ms: None,
             status: None,
             timing_source: None,
@@ -214,30 +261,41 @@ pub(crate) struct ChangeList {
 impl ChangeList {
     /// `None` when `bytes` is not that output.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+        let mut list = Self::default();
+        if bytes.is_empty() {
+            return Some(list);
+        }
         let mut fields = bytes
+            .strip_suffix(b"\0")?
             .split(|byte| *byte == 0)
             .map(String::from_utf8_lossy)
             .peekable();
-        let mut list = Self::default();
         while let Some(record) = fields.next_if(|field| field.starts_with(':')) {
-            let letter = record.rsplit(' ').next()?.chars().next()?;
-            let first = fields.next()?.into_owned();
-            let (old_path, path) = if letter == 'R' {
-                (Some(first), fields.next()?.into_owned())
+            // Two modes, two object names, and the status with its score.
+            let [_, _, _, _, status] = record.split(' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let (status, sections) = match status.chars().next()? {
+                'A' => (FileStatus::Added, 1),
+                'D' => (FileStatus::Deleted, 1),
+                'M' => (FileStatus::Modified, 1),
+                'R' => (FileStatus::Renamed, 1),
+                'T' => (FileStatus::Modified, 2),
+                _ => return None,
+            };
+            let mut named = || RelativePath::try_from(fields.next()?.into_owned()).ok();
+            let first = named()?;
+            let (old_path, path) = if status == FileStatus::Renamed {
+                (Some(first), named()?)
             } else {
                 (None, first)
             };
-            list.sections.push(if letter == 'T' { 2 } else { 1 });
+            list.sections.push(sections);
             if list.summary.files.len() < MAX_LISTED_FILES {
                 list.summary.files.push(ChangedFile {
                     path,
                     old_path,
-                    status: match letter {
-                        'A' => FileStatus::Added,
-                        'D' => FileStatus::Deleted,
-                        'R' => FileStatus::Renamed,
-                        _ => FileStatus::Modified,
-                    },
+                    status,
                     added: None,
                     removed: None,
                     omitted: None,
@@ -249,16 +307,25 @@ impl ChangeList {
         for at in 0..list.sections.len() {
             let row = fields.next()?;
             let mut cells = row.splitn(3, '\t');
-            let added = cells.next()?.parse::<u64>().ok();
-            let removed = cells.next()?.parse::<u64>().ok();
-            if cells.next()?.is_empty() {
+            let (added, removed) = match (cells.next()?, cells.next()?) {
+                // Git counts no lines of a binary file.
+                ("-", "-") => (None, None),
+                (added, removed) => (Some(added.parse().ok()?), Some(removed.parse().ok()?)),
+            };
+            let named = cells.next()?;
+            let path = if named.is_empty() {
                 // A rename names its two paths in fields of their own.
                 fields.next()?;
-                fields.next()?;
-            }
+                fields.next()?
+            } else {
+                named.into()
+            };
             list.summary.added += added.unwrap_or(0);
             list.summary.removed += removed.unwrap_or(0);
             if let Some(file) = list.summary.files.get_mut(at) {
+                if file.path.as_str() != path {
+                    return None;
+                }
                 file.added = added;
                 file.removed = removed;
                 if added.is_none() {
@@ -266,7 +333,7 @@ impl ChangeList {
                 }
             }
         }
-        Some(list)
+        fields.next().is_none().then_some(list)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -398,11 +465,11 @@ impl<'a> DiffCollector<'a> {
         let diff: String = kept.into_iter().map(|part| part.text).collect();
         let mut summary = self.list.summary;
         for file in &mut summary.files {
-            file.path = self.redactor.redact(&file.path);
+            file.path = file.path.redacted(self.redactor);
             file.old_path = file
                 .old_path
-                .as_deref()
-                .map(|path| self.redactor.redact(path));
+                .as_ref()
+                .map(|path| path.redacted(self.redactor));
         }
         (summary, (!diff.is_empty()).then_some(diff))
     }
@@ -415,18 +482,18 @@ const MAX_HUNK_HEADING_BYTES: usize = 60;
 
 /// `section` — one file's part of a diff — with no credential in it.
 fn redacted_section(section: &str, file: &ChangedFile, redactor: &Redactor) -> String {
-    let path = redactor.redact(&file.path);
+    let path = file.path.redacted(redactor);
     let old_path = file
         .old_path
-        .as_deref()
-        .map_or_else(|| path.clone(), |old| redactor.redact(old));
+        .as_ref()
+        .map_or_else(|| path.clone(), |old| old.redacted(redactor));
     // Git quotes a name with special characters, so a credential in one may
     // be spelled differently in the section's header than in the name itself.
     let renamed = path != file.path
         || file
             .old_path
-            .as_deref()
-            .is_some_and(|original| original != old_path);
+            .as_ref()
+            .is_some_and(|original| *original != old_path);
     let mut out = String::with_capacity(section.len());
     let mut in_header = true;
     for line in section.split_inclusive('\n') {
@@ -451,9 +518,9 @@ fn redacted_section(section: &str, file: &ChangedFile, redactor: &Redactor) -> S
         } else if line.starts_with("+++ ") && !line.starts_with("+++ /dev/null") {
             named("+++ ", &new)
         } else if line.starts_with("rename from ") {
-            named("rename from ", &old_path)
+            named("rename from ", old_path.as_str())
         } else if line.starts_with("rename to ") {
-            named("rename to ", &path)
+            named("rename to ", path.as_str())
         } else {
             line.to_string()
         });
@@ -498,10 +565,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn path(text: &str) -> RelativePath {
+        RelativePath::try_from(text.to_string()).unwrap()
+    }
+
     fn summary_event(input: serde_json::Value) -> ActionEvent {
         let window = WindowChange {
-            started_at: "2026-01-02T03:04:05.000Z".to_string(),
-            finished_at: "2026-01-02T03:04:06.000Z".to_string(),
+            started_at: RunInstant::from_epoch_millis(1_000),
+            finished_at: RunInstant::from_epoch_millis(2_000),
             summary: FilesChanged::default(),
             diff: None,
         };
@@ -516,7 +587,7 @@ mod tests {
         let doc = include_str!("../../../../docs/file-changes.md");
         let summary = json!(FilesChanged::default());
         let file = json!(ChangedFile {
-            path: String::new(),
+            path: path("a"),
             old_path: None,
             status: FileStatus::Added,
             added: None,
@@ -561,8 +632,8 @@ mod tests {
     fn a_summary_serializes_every_field_and_reads_back() {
         let summary = FilesChanged {
             files: vec![ChangedFile {
-                path: "new.rs".to_string(),
-                old_path: Some("old.rs".to_string()),
+                path: path("new.rs"),
+                old_path: Some(path("old.rs")),
                 status: FileStatus::Renamed,
                 added: Some(1),
                 removed: None,
@@ -637,7 +708,7 @@ mod tests {
             .map(|file| {
                 (
                     file.status.as_str(),
-                    file.old_path.as_deref(),
+                    file.old_path.as_ref().map(RelativePath::as_str),
                     file.path.as_str(),
                     file.added,
                     file.removed,
@@ -655,7 +726,46 @@ mod tests {
         assert_eq!(list.summary.files[0].omitted, Some(Omitted::Binary));
         assert_eq!((list.summary.added, list.summary.removed), (3, 4));
         assert!(ChangeList::parse(b"").unwrap().is_empty());
-        assert!(ChangeList::parse(b":100644 100644 a b M\0cut short\0").is_none());
+    }
+
+    #[test]
+    fn output_in_no_known_form_is_never_a_shorter_or_binary_change_list() {
+        let good = ":100644 100644 a b M\0f\x001\t2\tf\0";
+        assert!(ChangeList::parse(good.as_bytes()).is_some());
+        for bad in [
+            "warning: something else\0",
+            ":100644 100644 a b M\0cut short\0",
+            ":100644 100644 a b M\0f\x001\t2\tf",
+            ":100644 100644 a b M\0f\x001\t2\tf\0more\0",
+            ":100644 100644 a b M\0f\0one\t2\tf\0",
+            ":100644 100644 a b M\0f\0-\t2\tf\0",
+            ":100644 100644 a b M\0f\x001\t2\tg\0",
+            ":100644 100644 a b X\0f\x001\t2\tf\0",
+            ":100644 a b M\0f\x001\t2\tf\0",
+            ":100644 100644 a b M\0../f\x001\t2\t../f\0",
+        ] {
+            assert!(ChangeList::parse(bad.as_bytes()).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_one_below_the_working_directory() {
+        for good in ["a", "a/b.rs", "..a/.b", "a:b"] {
+            assert_eq!(path(good).as_str(), good);
+        }
+        for bad in ["", "/etc/passwd", "../a", "a/../b", "a//b", "a/", "./a"] {
+            assert!(RelativePath::try_from(bad.to_string()).is_err(), "{bad}");
+            let file = json!({"path": bad, "old_path": null, "status": "added",
+                "added": 1, "removed": 0, "omitted": null});
+            assert!(
+                serde_json::from_value::<ChangedFile>(file).is_err(),
+                "{bad}"
+            );
+        }
+        // Masking a credential that holds a separator leaves a path all the same.
+        let redactor = Redactor::new().with_secret("first/second-of-it".to_string());
+        let masked = path("d/first/second-of-it/f").redacted(&redactor);
+        assert!(!masked.as_str().contains("second-of-it"), "{masked}");
     }
 
     #[test]
@@ -700,8 +810,8 @@ mod tests {
         let secret = "hunter2-the-second-of-that-name";
         let redactor = Redactor::new().with_secret(secret.to_string());
         let file = ChangedFile {
-            path: format!("\u{7}{secret}\"new"),
-            old_path: Some(format!("{secret}-old")),
+            path: path(&format!("\u{7}{secret}\"new")),
+            old_path: Some(path(&format!("{secret}-old"))),
             status: FileStatus::Renamed,
             added: Some(1),
             removed: Some(0),

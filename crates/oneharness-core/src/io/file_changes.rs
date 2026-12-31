@@ -17,9 +17,8 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use fs2::FileExt;
@@ -31,9 +30,10 @@ use crate::domain::file_changes::{
     ChangeList, DiffCollector, FilesChanged, Unavailable, WindowChange, MAX_SESSION_DIFF_BYTES,
     MAX_UNTRACKED_BYTES, MAX_UNTRACKED_FILES,
 };
+use crate::domain::report::RunInstant;
 use crate::io::confidentiality::resolved;
 use crate::io::process::{self, Bounded};
-use crate::io::runner::utc_now;
+use crate::io::runner::epoch_millis;
 use crate::io::scratch::{ScratchDir, PREFIX};
 
 /// How long one snapshot, its comparison with the one before it included, may
@@ -58,26 +58,24 @@ const UNLOCKED_GRACE: Duration = Duration::from_secs(60);
 
 /// The diff bytes one history session still has room for, shared by every turn
 /// that writes to it.
+// llmlint: ignore[changed_behavior_has_e2e] Turns running together pass the limit only with some seventy of them, each filling an event: about a minute of the gate. `turns_that_end_together_never_spend_the_same_room_twice` below proves the sharing with real threads over a small budget, and the end-to-end session-limit journey proves the limit over one turn.
 #[derive(Debug)]
-pub(crate) struct SessionBudget(AtomicUsize);
+pub(crate) struct SessionBudget(Mutex<usize>);
 
 impl Default for SessionBudget {
     fn default() -> Self {
-        Self(AtomicUsize::new(MAX_SESSION_DIFF_BYTES))
+        Self(Mutex::new(MAX_SESSION_DIFF_BYTES))
     }
 }
 
 impl SessionBudget {
-    fn left(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    fn spend(&self, bytes: usize) {
-        let _ = self
-            .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                Some(left.saturating_sub(bytes))
-            });
+    /// Finish `collector` within the room left and take what it kept out of it,
+    /// in one step: turns that end together never spend the same room twice.
+    fn finish(&self, collector: DiffCollector<'_>) -> (FilesChanged, Option<String>) {
+        let mut left = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (summary, diff) = collector.finish(*left);
+        *left = left.saturating_sub(diff.as_ref().map_or(0, String::len));
+        (summary, diff)
     }
 }
 
@@ -194,6 +192,10 @@ impl Drop for Capture {
             self.end();
         }
     }
+}
+
+fn utc_now() -> RunInstant {
+    RunInstant::from_epoch_millis(epoch_millis())
 }
 
 /// Why a snapshot, or a comparison of two, gave nothing.
@@ -359,7 +361,7 @@ impl Worker {
     }
 
     /// Send the event that ends the turn's capture.
-    fn report(&mut self, since: &str, trouble: Trouble) {
+    fn report(&mut self, since: &RunInstant, trouble: Trouble) {
         let why = match trouble {
             Trouble::TooSlow => Unavailable::TooSlow,
             Trouble::NotCovered => Unavailable::NotARepository,
@@ -372,13 +374,13 @@ impl Worker {
             tool_call_ids: std::mem::take(&mut self.window),
             ..FilesChanged::unavailable(why)
         };
-        self.send(since.to_string(), utc_now(), summary, None);
+        self.send(since.clone(), utc_now(), summary, None);
     }
 
     fn send(
         &self,
-        started_at: String,
-        finished_at: String,
+        started_at: RunInstant,
+        finished_at: RunInstant,
         summary: FilesChanged,
         diff: Option<String>,
     ) {
@@ -739,9 +741,7 @@ impl Snapshots {
             (Some(0), _) => {}
             (_, why) => return Err(Trouble::Failed(why)),
         }
-        let (summary, diff) = collector.finish(plan.budget.left());
-        plan.budget.spend(diff.as_ref().map_or(0, String::len));
-        Ok(Some((summary, diff)))
+        Ok(Some(plan.budget.finish(collector)))
     }
 
     /// Outside git, whether the directory is small enough to cover. Counting
@@ -1018,6 +1018,38 @@ mod tests {
         reclaim_under(root.path());
         assert!(!leftover.exists());
         assert!(held.dir.path().exists() && unlocked.exists() && unrelated.exists());
+    }
+
+    #[test]
+    fn turns_that_end_together_never_spend_the_same_room_twice() {
+        let redactor = Redactor::new();
+        let section = format!("diff --git a/f b/f\n{}\n", "x".repeat(300));
+        let ends = || {
+            let list = b":100644 100644 a b M\0f\x001\t0\tf\0";
+            let mut collector = DiffCollector::new(ChangeList::parse(list).unwrap(), &redactor);
+            for line in section.split_inclusive('\n') {
+                collector.line(line.as_bytes());
+            }
+            collector
+        };
+        for _ in 0..50 {
+            // Room for three of the eight.
+            let budget = SessionBudget(Mutex::new(3 * section.len() + 1));
+            let together = std::sync::Barrier::new(8);
+            let kept: usize = std::thread::scope(|scope| {
+                let turns: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let collector = ends();
+                            together.wait();
+                            budget.finish(collector).1.map_or(0, |diff| diff.len())
+                        })
+                    })
+                    .collect();
+                turns.into_iter().map(|turn| turn.join().unwrap()).sum()
+            });
+            assert_eq!(kept, 3 * section.len());
+        }
     }
 
     #[test]

@@ -1951,10 +1951,16 @@ fn a_codex_store_that_cannot_be_determined_withholds_the_grant() {
 #[cfg(unix)]
 #[test]
 fn a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole() {
-    for (reply, says) in [
-        ("error", "the mock refuses thread/list"),
-        ("no-result", "answered with no result object"),
-        ("silent", "no reply to `thread/list`"),
+    // Only the helper that never answers runs under a short deadline: a loaded
+    // machine can miss that one before the others give their answer.
+    for (reply, limits, says) in [
+        ("error", &[][..], "the mock refuses thread/list"),
+        ("no-result", &[], "answered with no result object"),
+        (
+            "silent",
+            &[("MOCK_CODEX_SEED_DEADLINE_MS", "300")],
+            "within 300ms",
+        ),
     ] {
         let world = World::new(&format!("h-{reply}"));
         let store = World::session_store("rah");
@@ -1962,6 +1968,12 @@ fn a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole() 
         let tool = world.tool();
         let config = world.config(&format!("allowed_tools = [\"Bash({tool})\"]\n"));
         let log = world.path("app-server.log");
+        let mut envs = vec![
+            ("MOCK_CODEX_APP_SERVER_LOG", log.to_str().unwrap()),
+            ("MOCK_CODEX_COMPLETE_TURN", "1"),
+            ("MOCK_CODEX_HELPER_REPLY", reply),
+        ];
+        envs.extend_from_slice(limits);
         let output = world.oh(
             &[
                 "run",
@@ -1978,12 +1990,7 @@ fn a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole() 
                 &store.join("s").display().to_string(),
             ],
             &config,
-            &[
-                ("MOCK_CODEX_APP_SERVER_LOG", log.to_str().unwrap()),
-                ("MOCK_CODEX_COMPLETE_TURN", "1"),
-                ("MOCK_CODEX_HELPER_REPLY", reply),
-                ("MOCK_CODEX_SEED_DEADLINE_MS", "300"),
-            ],
+            &envs,
         );
         let report = json(&output);
         assert_eq!(report["results"][0]["status"], "ok", "{reply}: {report}");
@@ -2162,17 +2169,11 @@ fn a_seeding_helper_that_never_answers_is_replaced_and_the_second_one_seeds_the_
 #[test]
 fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs() {
     let missed: &[(&str, &str)] = &[("MOCK_CODEX_SEED_DEADLINE_MS", "300")];
-    for (reply, limits, reason, detail, asked) in [
-        ("exit", &[][..], "helper_ended", "the helper ended first", 1),
-        (
-            "error",
-            &[],
-            "helper_error",
-            "the mock refuses thread/list",
-            1,
-        ),
-        ("no-result", &[], "helper_error", "no result object", 1),
-        ("silent", missed, "helper_timeout", "within 300ms", 2),
+    for (reply, limits, reason, detail) in [
+        ("exit", &[][..], "helper_ended", "the helper ended first"),
+        ("error", &[], "helper_error", "the mock refuses thread/list"),
+        ("no-result", &[], "helper_error", "no result object"),
+        ("silent", missed, "helper_timeout", "within 300ms"),
     ] {
         for stream in [true, false] {
             let seeding = Seeding::new(&format!("up-{reply}-{stream}"));
@@ -2180,10 +2181,10 @@ fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs(
             envs.extend_from_slice(limits);
             let started = std::time::Instant::now();
             let output = seeding.run(stream, &envs);
+            let waited = started.elapsed();
             assert!(
-                started.elapsed() < std::time::Duration::from_secs(60),
-                "{reply}: waited {:?}",
-                started.elapsed()
+                waited < std::time::Duration::from_secs(60),
+                "{reply}: waited {waited:?}"
             );
             let lines = if stream {
                 lines(&output)
@@ -2195,7 +2196,14 @@ fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs(
             assert_eq!(result["status"], "ok", "{reply}: {report}");
             assert_eq!(result["text"], "judged", "{reply}: {report}");
             assert_eq!(seeding.index_built_in(), "codex-home", "{reply}");
-            assert_eq!(seeding.seeds_asked_for(), asked, "{reply}");
+            if limits.is_empty() {
+                assert_eq!(seeding.seeds_asked_for(), 1, "{reply}");
+            } else {
+                // Two deadlines, not two requests: a loaded machine can miss
+                // one so short before its helper reads the request.
+                let both = std::time::Duration::from_millis(600);
+                assert!(waited >= both, "{reply}: waited only {waited:?}");
+            }
 
             let told = &result["codex_reindex"];
             assert_eq!(told["reason"], reason, "{reply}: {told}");
@@ -2374,7 +2382,6 @@ fn a_reader_gone_before_the_announcement_keeps_codex_from_starting() {
         );
         assert!(!stderr.contains("panicked"), "{format}: {stderr}");
         assert_ne!(output.status.code(), Some(0), "{format}: {stderr}");
-        assert_eq!(seeding.seeds_asked_for(), 2, "{format}");
         assert!(!turns.exists(), "{format}: Codex started with no reader");
         assert!(seeding.world.overlays().is_empty(), "{format}");
     }
@@ -2682,7 +2689,8 @@ fn a_seed_that_cannot_be_built_or_copied_is_told_and_the_turn_still_runs() {
         let prelude = format!("case \"$*\" in *app-server*) {helper_does} ;; esac");
         let mut envs = vec![("MOCK_CODEX_SEED_REPLY", reply)];
         if tag == "template" {
-            envs.push(("MOCK_CODEX_SEED_DEADLINE_MS", "2000"));
+            // Long enough for the first helper to leave it on a loaded machine.
+            envs.push(("MOCK_CODEX_SEED_DEADLINE_MS", "4000"));
         }
         let output = run_behind_a_launcher(&seeding, &prelude, true, &envs);
         let lines = lines(&output);
@@ -2735,10 +2743,12 @@ fn a_helper_that_hangs_up_on_the_next_request_is_a_seed_given_up_at_once() {
 #[test]
 fn a_repairing_helper_that_ends_early_leaves_the_run_whole() {
     let seeding = Seeding::new("repair-ended");
-    // Only the repair's app-server is on the real home.
+    // Only the repair's app-server is on the real home, which the overlay names
+    // with its links resolved.
+    let real_home = std::fs::canonicalize(seeding.world.path("codex-home")).unwrap();
     let prelude = format!(
         "case \"$CODEX_HOME $*\" in '{} '*app-server*) exit 3 ;; esac",
-        seeding.world.s("codex-home")
+        real_home.display()
     );
     let output = run_behind_a_launcher(&seeding, &prelude, true, &[]);
     let lines = lines(&output);

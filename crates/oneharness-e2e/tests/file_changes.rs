@@ -1095,6 +1095,28 @@ fn a_merge_conflict_outside_the_working_directory_costs_nothing() {
     assert_eq!(ran.only_change().files(), ["modified s.txt +1 -0"]);
 }
 
+#[test]
+fn a_content_filter_never_runs_and_a_nested_repository_costs_nothing_else() {
+    let world = World::new("filter");
+    let ran_filter = world.path("filter-ran");
+    world.sh(&format!(
+        "echo '*.big filter=spy' > .gitattributes; echo one > data.big
+         git add -A; git commit -qm big
+         git config filter.spy.clean \"touch '{0}'; cat\"
+         git config filter.spy.required true
+         mkdir nested; git -C nested init -q; echo own > nested/own.txt",
+        ran_filter.display()
+    ));
+    let ran = world
+        .turn(Driver::Claude)
+        .call("edit-1", "echo two >> data.big; echo x >> nested/own.txt")
+        .run();
+    assert_eq!(ran.only_change().files(), ["modified data.big +1 -0"]);
+    assert!(!ran_filter.exists(), "a snapshot ran the filter");
+    world.sh("git add data.big");
+    assert!(ran_filter.exists(), "the filter runs when git is asked to");
+}
+
 /// A `git` that never ends once the file it is told of exists.
 fn git_that_can_hang(world: &World) -> (String, PathBuf) {
     let hang = world.path("hang");

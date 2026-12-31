@@ -190,11 +190,15 @@ fn serve(mut client: TcpStream, stopped: &AtomicBool, open: &Connections) {
 /// sends more than [`MAX_HEAD`] without ending its head (a longer head that
 /// does end is refused by `forward`).
 // llmlint: ignore[changed_behavior_has_e2e] A stalled head ends only after `HEAD_TIMEOUT` (30 s), a cost no gate test should pay; it takes the same `None` path as a client that closes mid-head, which `an_open_domains_claude_code_turn_reaches_any_host_through_a_loopback_proxy_gone_with_its_run` drives.
-fn read_head(client: &mut TcpStream) -> Option<(Vec<u8>, Vec<u8>)> {
+fn read_head(client: &mut impl Read) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
-        let read = client.read(&mut chunk).ok().filter(|read| *read > 0)?;
+        let read = match client.read(&mut chunk) {
+            // A signal's, such as the end of a child of this process.
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            read => read.ok().filter(|read| *read > 0)?,
+        };
         buffer.extend_from_slice(&chunk[..read]);
         if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
             let early = buffer.split_off(end + 4);
@@ -232,4 +236,25 @@ fn relay(client: TcpStream, origin: TcpStream) {
 fn copy_then_close(mut from: TcpStream, mut to: TcpStream) {
     let _ = std::io::copy(&mut from, &mut to);
     let _ = to.shutdown(Shutdown::Write);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signal_during_a_head_does_not_end_it() {
+        struct Interrupted(bool, &'static [u8]);
+        impl Read for Interrupted {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0 = !self.0;
+                if self.0 {
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                self.1.read(buf)
+            }
+        }
+        let head = read_head(&mut Interrupted(false, b"GET / HTTP/1.1\r\n\r\nmore"));
+        assert_eq!(head, Some((b"GET / HTTP/1.1".to_vec(), b"more".to_vec())));
+    }
 }

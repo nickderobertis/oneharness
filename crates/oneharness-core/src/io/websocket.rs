@@ -482,7 +482,10 @@ fn read_upgrade_response(stream: &mut impl UpgradeStream, key: &str) -> io::Resu
             Err(err)
                 if matches!(
                     err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        // A signal's, such as the end of a child of this process.
+                        | io::ErrorKind::Interrupted
                 ) =>
             {
                 continue
@@ -1194,6 +1197,55 @@ mod tests {
         );
         done.send(()).unwrap();
         server.join().unwrap();
+    }
+
+    /// A stream each of whose reads a signal interrupts once before it waits.
+    struct Interrupted(LocalStream, bool);
+
+    impl Read for Interrupted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.1 = !self.1;
+            if self.1 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Interrupted {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl UpgradeStream for Interrupted {
+        fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.set_read_timeout(timeout)
+        }
+
+        fn into_local(self) -> LocalStream {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_signal_during_the_upgrade_does_not_end_it() {
+        let dir = ScratchDir::new("ws-interrupted").unwrap();
+        let path = dir.join("s.sock");
+        let listener = listener::LocalListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap();
+            let request = read_upgrade(&mut stream);
+            stream.write_all(switching(&request).as_bytes()).unwrap();
+        });
+        let client = Interrupted(LocalStream::connect(&path).unwrap(), false);
+        let (mut reader, _writer) = upgrade(client).unwrap();
+        server.join().unwrap();
+        assert_eq!(reader.receive().unwrap(), Incoming::Closed);
     }
 
     /// A stream whose every socket-option call fails with the OS error it holds.

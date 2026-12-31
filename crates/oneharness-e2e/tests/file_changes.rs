@@ -2154,24 +2154,50 @@ fn what_a_killed_run_left_is_removed_by_the_next_and_a_working_run_keeps_its_own
 fn a_leftover_its_owner_never_locked_is_removed_once_it_is_old() {
     let world = World::new("unlocked");
     let [old, new] = ["old", "new"].map(|name| world.path(&format!("tmp/{SNAPSHOT_DIR}{name}")));
+    // llmlint: ignore-block[tests_mirror_real_usage] Only a run killed in the instant between making its directory and locking it leaves one without a lock. Nothing a run does or shows marks that instant, so no command, option or signal can be timed to it; the empty directory such a run leaves, and its age, are made on disk instead.
     for dir in [&old, &new] {
         std::fs::create_dir(dir).unwrap();
     }
     world.sh(&format!("touch -t 202601010000 '{}'", old.display()));
-    // A link of such a name leads to what is no capture's to remove.
-    let kept = world.path("kept");
-    std::fs::create_dir(&kept).unwrap();
-    std::fs::write(kept.join("owner.lock"), "").unwrap();
-    let link = world.path(&format!("tmp/{SNAPSHOT_DIR}link"));
-    std::os::unix::fs::symlink(&kept, &link).unwrap();
+    // llmlint: ignore-end[tests_mirror_real_usage]
     let ran = world
         .turn(Driver::Claude)
         .call("write", "echo four >> a.txt")
         .run();
     assert_eq!(ran.only_change().files(), ["modified a.txt +1 -0"]);
-    assert!(kept.join("owner.lock").exists() && link.is_symlink());
-    std::fs::remove_file(link).unwrap();
     assert_eq!(world.snapshot_dirs(), [new], "its owner may be locking it");
+}
+
+/// What a killed run left, moved elsewhere by its user and linked from where it
+/// was: a link leads to what is no capture's to remove.
+#[test]
+fn a_leftover_moved_away_and_linked_is_left_where_it_is() {
+    let world = World::new("linked");
+    let release = world.path("release");
+    let mut killed = working_until(world.turn(Driver::Claude), &release).spawn();
+    let left = || {
+        let mut dirs = world.snapshot_dirs();
+        dirs.retain(|dir| dir.join("taken").exists());
+        dirs.pop()
+    };
+    wait_until("the run's snapshot", || left().is_some());
+    let link = left().unwrap();
+    // The process this test started, by the handle it holds.
+    killed.child.kill().unwrap();
+    killed.child.wait().unwrap();
+    std::fs::write(&release, "").unwrap();
+    let kept = world.path("kept");
+    world.sh(&format!(
+        "mv '{link}' '{kept}'; ln -s '{kept}' '{link}'",
+        link = link.display(),
+        kept = kept.display()
+    ));
+
+    let mut next = world.turn(Driver::Claude);
+    next.steps.retain(|step| step.get("snapshots").is_none());
+    next.run();
+    assert!(kept.join("objects").is_dir(), "what the link leads to");
+    assert_eq!(world.snapshot_dirs(), [link]);
 }
 
 /// A domain whose sealed runs are started by hand in live areas of it.

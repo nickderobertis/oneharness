@@ -583,6 +583,7 @@ fn leaks(dir: &Path, words: &[&str], live: bool, found: &mut Vec<PathBuf>) {
 
 /// A sealed turn started the way `oneharness domain exec` sets one up, in a
 /// live area no test made a repository in, changes a file with a shell command.
+/// Beside it in the area another sealed run works on until the first is archived.
 #[test]
 fn a_file_a_sealed_turn_changes_is_recorded_in_the_domain_s_store_alone() {
     let world = World::new("seal-changes");
@@ -590,6 +591,13 @@ fn a_file_a_sealed_turn_changes_is_recorded_in_the_domain_s_store_alone() {
     let (name, content) = ("ledger-of-names.txt", "nobody outside may read this");
     let release = scratch.join("release");
     let steps = scratch.join("steps.json");
+    let [start, archived_first] = ["start", "archived"].map(|sign| scratch.join(sign));
+    let until = |sign: &Path| {
+        format!(
+            "n=0; while [ ! -e '{}' ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done",
+            sign.display()
+        )
+    };
     let taken =
         |reach: usize| serde_json::json!({"snapshots": {"under": "../tmp", "reach": reach}});
     // The file's name and content are put together by the shell alone, so what
@@ -598,30 +606,48 @@ fn a_file_a_sealed_turn_changes_is_recorded_in_the_domain_s_store_alone() {
         taken(1),
         {"say": {"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "work"}}]}}},
-        // Beside it, the snapshots of another run in the area, which works on.
-        {"sh": "echo 'nobody outside'' may read this' > ledger-''of-names.txt
-                mkdir ../tmp/oneharness-file-changes-other
-                echo held > ../tmp/oneharness-file-changes-other/index"},
+        // The other run starts after the change, so only this one records it.
+        {"sh": format!(
+            "echo 'nobody outside'' may read this' > ledger-''of-names.txt
+             : > '{}'; n=0
+             until [ $(ls ../tmp/oneharness-file-changes-*/taken | wc -l) -eq 2 ]; do
+                 n=$((n + 1)); [ $n -lt 1200 ]; sleep 0.05
+             done",
+            start.display()
+        )},
         {"say": {"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}},
         taken(2),
         {"say": {"type": "assistant", "message": {"content": [{"type": "text", "text": "held"}]}}},
-        {"sh": format!(
-            "n=0; while [ ! -e '{}' ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done",
-            release.display()
-        )},
+        {"sh": until(&release)},
         {"say": {"type": "result", "result": "done"}},
     ]);
     std::fs::write(&steps, script.to_string()).unwrap();
+    let other_steps = scratch.join("other-steps.json");
+    let other_script = serde_json::json!([
+        {"sh": until(&archived_first)},
+        {"say": {"type": "result", "result": "done"}},
+    ]);
+    std::fs::write(&other_steps, other_script.to_string()).unwrap();
+    // `$1` and `$2` are the two turns' steps, and the rest is the run both make.
+    let both = format!(
+        r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" || exit; first=$1; other=$2; shift 2
+           ({start}; MOCK_TURN_STEPS=$other exec "$@" > "$other.out" 2>&1) &
+           MOCK_TURN_STEPS=$first "$@"; ended=$?
+           : > '{archived}'; wait $! && exit $ended"#,
+        start = until(&start),
+        archived = archived_first.display(),
+    );
     let outside = scratch.join("outside.jsonl");
     // llmlint: ignore-block[e2e_not_mocked] These variables script the mock harness `World::new` configures in place of the paid Claude Code, which the deterministic gate cannot run; the area, the files, git, the snapshots and the encrypted store are all real.
     let mut child = cli()
         .args(["domain", "exec", "hidden", "--config"])
         .arg(&world.config)
         .args(["--", "sh", "-c"])
-        .arg(r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#)
-        .args(["sh", "env"])
-        .arg(format!("MOCK_TURN_STEPS={}", steps.display()))
+        .arg(both)
+        .arg("sh")
+        .args([&steps, &other_steps])
+        .arg("env")
         .arg(format!(
             "MOCK_CLAUDE_VERSION={}",
             oneharness_e2e::SEALED_CLAUDE_VERSION
@@ -693,19 +719,24 @@ fn a_file_a_sealed_turn_changes_is_recorded_in_the_domain_s_store_alone() {
 
     // Inside, it is whole.
     let stored = world.stored("history/history", "history");
-    let id = stored.keys().next().unwrap();
-    let shown = world.show(id);
-    assert!(shown.status.success(), "{shown:?}");
-    let records: Vec<Value> = String::from_utf8(shown.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+    assert_eq!(stored.len(), 2, "one session for each run");
+    let changed = |record: &Value| record["event"]["kind"] == "files_changed";
+    let mut recorded: Vec<Vec<Value>> = stored
+        .keys()
+        .map(|id| {
+            let shown = world.show(id);
+            assert!(shown.status.success(), "{shown:?}");
+            String::from_utf8(shown.stdout)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        })
         .collect();
-    let event = records
-        .iter()
-        .find(|record| record["event"]["kind"] == "files_changed")
-        .map(|record| &record["event"])
-        .unwrap_or_else(|| panic!("no change in {records:#?}"));
+    recorded.retain(|records| records.iter().any(changed));
+    assert_eq!(recorded.len(), 1, "the first run's alone: {recorded:#?}");
+    let records = recorded.remove(0);
+    let event = &records.iter().find(|record| changed(record)).unwrap()["event"];
     assert_eq!(event["input"]["files"][0]["path"], name, "{event}");
     assert_eq!(event["input"]["files"][0]["status"], "added");
     assert_eq!(event["input"]["tool_call_ids"], serde_json::json!(["c1"]));

@@ -33,8 +33,13 @@
 //! without resolving links, and codex-cli 0.159.2 refuses to resume a thread
 //! whose stored path no longer exists ("no rollout found for thread id"). So
 //! the overlay keeps its own index, seeded from one Codex builds over an empty
-//! home (already backfilled, so it never rescans the real `sessions/` tree),
-//! and after the turn [`RunOverlay::repair_threads`] asks a Codex app-server on the real
+//! home (already backfilled, so it never rescans the real `sessions/` tree).
+//! Without that seed Codex indexes the whole real `sessions/` tree before the
+//! turn — an hour or more, and an index as large as the real one, for a user
+//! with many sessions — so a slow helper is waited for (`SEED_DEADLINE`) and
+//! tried twice, and a seed still given up is returned as a [`CodexReindex`] for
+//! the run to report.
+//! After the turn [`RunOverlay::repair_threads`] asks a Codex app-server on the real
 //! home to read each thread the run touched: finding no row, Codex locates the
 //! rollout under the real `sessions/` and writes the row with its real path.
 //!
@@ -56,6 +61,9 @@ use wait_timeout::ChildExt;
 
 use crate::domain::dialogue;
 use crate::domain::grant::RUN_RULES_FILE;
+use crate::domain::render::printable;
+use crate::domain::report::{CodexReindex, CodexReindexReason};
+use crate::io::cancel::{cancellation_requested, CancelToken};
 use crate::io::marked_processes::{self, ProcessMarker};
 use crate::io::scratch::{ScratchDir, PREFIX};
 
@@ -101,10 +109,52 @@ const RUN_HOOKS_MARKER: &str = "run-hooks";
 /// an orphan (a run killed between creating the directory and locking it).
 const UNLOCKED_GRACE: Duration = Duration::from_secs(60);
 
-/// How long one helper app-server exchange may take before it is abandoned:
-/// a real Codex answers it in about 0.1-0.3 s, so a helper this slow is
-/// stuck, and the turn it serves must not wait on it longer.
+/// How long the exchange that repairs the real index may take before it is
+/// abandoned: a real Codex answers it in about 0.1-0.3 s, and a thread it does
+/// not record is still found by resume, so a run does not wait longer to end.
 const HELPER_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long each seeding helper may take. A heavily loaded machine needs far
+/// more than the usual 0.1-0.3 s, and giving up costs Codex a scan of every
+/// real session, so this waits for as long as the seed is worth.
+const SEED_DEADLINE: Duration = Duration::from_secs(120);
+
+/// The directories inside an overlay the seed is built over, one per attempt,
+/// so a second helper never shares a home with what is left of the first.
+const SEED_HOMES: [&str; 2] = ["thread-index-seed", "thread-index-seed-2"];
+
+/// How long a helper may take to exit once its stdin is closed.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
+
+/// How often a wait for a helper's reply looks for a cancelled run.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Milliseconds replacing [`SEED_DEADLINE`], so a journey can watch a helper
+/// miss it. Compiled only into the `mock-harness` test build, so no shipped
+/// `oneharness` reads it.
+#[cfg(feature = "mock-harness")]
+const SEED_DEADLINE_ENV: &str = "MOCK_CODEX_SEED_DEADLINE_MS";
+
+#[cfg(feature = "mock-harness")]
+fn seed_deadline() -> Duration {
+    let Ok(raw) = std::env::var(SEED_DEADLINE_ENV) else {
+        return SEED_DEADLINE;
+    };
+    raw.parse().map_or_else(
+        |_| {
+            eprintln!(
+                "oneharness: warning: ignoring {SEED_DEADLINE_ENV}={raw:?}: not whole milliseconds"
+            );
+            SEED_DEADLINE
+        },
+        Duration::from_millis,
+    )
+}
+
+#[cfg(not(feature = "mock-harness"))]
+fn seed_deadline() -> Duration {
+    SEED_DEADLINE
+}
 
 /// One granted run's overlay directory: locked while it lives, removed when
 /// dropped.
@@ -245,25 +295,51 @@ impl RunOverlay {
 
     /// Seed the overlay home's thread index with one `bin` builds over an
     /// empty home, so the run never backfills the real `sessions/` tree. Only
-    /// when the real home keeps an index. Every way a seed can fail — the
-    /// template directory, the helper's exchange, reading or copying what it
-    /// built — takes one path: a warning on stderr, no partial index in the
-    /// home, and Codex indexing what it finds, slower but correct. The
-    /// journey `a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole`
-    /// drives that path.
-    pub fn seed_thread_index(&self, launch: &HelperLaunch<'_>) {
-        let Some(codex) = self.codex.as_ref().filter(|codex| codex.indexed()) else {
-            return;
-        };
-        let template = self.dir.join("thread-index-seed");
-        let seeded = self.build_seed(launch, &template, &codex.home);
-        let _ = fs::remove_dir_all(&template);
-        if let Err(error) = seeded {
-            eprintln!(
-                "oneharness: warning: could not build the run overlay's Codex thread index \
-                 ({error}); Codex will index the home itself"
-            );
+    /// when the real home keeps an index. A helper that misses its deadline is
+    /// replaced once; one that ends or answers badly is given up at once.
+    ///
+    /// Answers why there is no seed when it is given up: the home then holds no
+    /// partial index, and the Codex started on it indexes the real sessions
+    /// itself. `None` when seeded, when there is nothing to seed, and when
+    /// `cancel` (or a host signal) ended the wait, since no Codex starts then.
+    pub fn seed_thread_index(
+        &self,
+        launch: &HelperLaunch<'_>,
+        cancel: &CancelToken,
+    ) -> Option<CodexReindex> {
+        let codex = self.codex.as_ref().filter(|codex| codex.indexed())?;
+        let deadline = seed_deadline();
+        let mut missed = String::new();
+        for template in SEED_HOMES {
+            let template = self.dir.join(template);
+            let seeded = self.build_seed(launch, &template, &codex.home, deadline, cancel);
+            if seeded.is_err() {
+                // The helper may be a launcher whose own child outlives it, and
+                // nothing else carries this overlay's marker yet.
+                let (name, value) = self.marker();
+                let _ = marked_processes::stop_marked(
+                    &ProcessMarker { name, value },
+                    Duration::from_secs(2),
+                );
+            }
+            let _ = fs::remove_dir_all(&template);
+            let (reason, detail) = match seeded {
+                Ok(()) | Err(SeedFailure::Helper(ExchangeFailure::Cancelled)) => return None,
+                Err(SeedFailure::Helper(ExchangeFailure::TimedOut(detail))) => {
+                    missed = detail;
+                    continue;
+                }
+                Err(SeedFailure::Helper(ExchangeFailure::Ended(detail))) => {
+                    (CodexReindexReason::HelperEnded, detail)
+                }
+                Err(SeedFailure::Helper(ExchangeFailure::Refused(detail))) => {
+                    (CodexReindexReason::HelperError, detail)
+                }
+                Err(SeedFailure::Unusable(detail)) => (CodexReindexReason::SeedUnusable, detail),
+            };
+            return Some(codex.reindex(reason, detail));
         }
+        Some(codex.reindex(CodexReindexReason::HelperTimeout, missed))
     }
 
     fn build_seed(
@@ -271,10 +347,24 @@ impl RunOverlay {
         launch: &HelperLaunch<'_>,
         template: &Path,
         home: &Path,
-    ) -> Result<(), String> {
-        fs::create_dir_all(template).map_err(|error| error.to_string())?;
-        exchange(launch, template, self.marker(), &[seed_request()])?;
-        copy_thread_index(template, home).map_err(|error| error.to_string())
+        deadline: Duration,
+        cancel: &CancelToken,
+    ) -> Result<(), SeedFailure> {
+        let unusable = |error: io::Error| SeedFailure::Unusable(error.to_string());
+        fs::create_dir_all(template).map_err(unusable)?;
+        let limits = Limits {
+            reply: deadline,
+            exit_after_failure: Duration::ZERO,
+            cancel: Some(cancel),
+        };
+        exchange(launch, template, self.marker(), &[seed_request()], &limits)
+            .map_err(SeedFailure::Helper)?;
+        if copy_thread_index(template, home).map_err(unusable)? == 0 {
+            return Err(SeedFailure::Unusable(
+                "the helper answered but built no thread index".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// After a granted Codex turn has ended, have a Codex app-server on the
@@ -292,10 +382,21 @@ impl RunOverlay {
             .iter()
             .map(|thread| repair_request(thread))
             .collect();
-        if let Err(error) = exchange(launch, &codex.real, self.marker(), &requests) {
+        let limits = Limits {
+            reply: HELPER_DEADLINE,
+            exit_after_failure: EXIT_GRACE,
+            cancel: None,
+        };
+        if let Err(
+            ExchangeFailure::Ended(error)
+            | ExchangeFailure::Refused(error)
+            | ExchangeFailure::TimedOut(error),
+        ) = exchange(launch, &codex.real, self.marker(), &requests, &limits)
+        {
             eprintln!(
                 "oneharness: warning: could not record the granted run's Codex thread in the \
-                 real home's index ({error}); resuming it still finds it"
+                 real home's index ({}); resuming it still finds it",
+                printable(&error)
             );
         }
     }
@@ -366,6 +467,34 @@ impl CodexHome {
                 .flatten()
                 .any(|entry| is_thread_index(&entry.file_name().to_string_lossy()))
         })
+    }
+
+    fn reindex(&self, reason: CodexReindexReason, detail: String) -> CodexReindex {
+        CodexReindex {
+            reason,
+            detail: Some(detail),
+            real_index_bytes: self.index_bytes(),
+        }
+    }
+
+    /// The size of the real home's current thread index: the newest
+    /// `state_<n>.sqlite` and its companions. An older Codex's index, left
+    /// behind by an upgrade, is not the one that is rebuilt. What cannot be
+    /// read counts as 0, since the run goes on whatever the size.
+    fn index_bytes(&self) -> u64 {
+        let names: Vec<String> = fs::read_dir(&self.real)
+            .and_then(Iterator::collect::<io::Result<Vec<_>>>)
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| is_thread_index(name))
+            .collect();
+        let newest = names.iter().map(|name| thread_index_version(name)).max();
+        names
+            .iter()
+            .filter(|name| Some(thread_index_version(name)) == newest)
+            .map(|name| fs::metadata(self.real.join(name)).map_or(0, |meta| meta.len()))
+            .sum()
     }
 
     /// Move every entry Codex created or replaced (a regular file or
@@ -494,17 +623,21 @@ fn move_entries(from: &Path, to: &Path) -> io::Result<()> {
 /// SQLite companions), which an overlay keeps for itself.
 #[must_use]
 pub fn is_thread_index(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("state_") else {
-        return false;
-    };
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    if digits == 0 {
-        return false;
-    }
-    matches!(
-        &rest[digits..],
-        ".sqlite" | ".sqlite-wal" | ".sqlite-shm" | ".sqlite-journal"
-    )
+    thread_index_version(name).is_some()
+}
+
+/// The `<n>` of a thread-index file's name (see [`is_thread_index`]), ordered
+/// as the number it is: how many digits it has, then the digits. No `<n>` is
+/// too long for it.
+fn thread_index_version(name: &str) -> Option<(usize, &str)> {
+    let rest = name.strip_prefix("state_")?;
+    let (digits, suffix) = rest.split_at(rest.chars().take_while(char::is_ascii_digit).count());
+    (!digits.is_empty()
+        && matches!(
+            suffix,
+            ".sqlite" | ".sqlite-wal" | ".sqlite-shm" | ".sqlite-journal"
+        ))
+    .then_some((digits.len(), digits))
 }
 
 /// Where every run's overlay directory is made: oneharness's per-user state
@@ -662,13 +795,12 @@ fn symlink(target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Copy every thread-index file at `template`'s top level into `home`. A copy
+/// Copy every thread-index file at `template`'s top level into `home`,
+/// answering how many there were. A copy
 /// that fails part-way removes every destination it reached — the one whose
 /// copy failed included, which `fs::copy` may already have created or
-/// truncated — so `home` holds the whole index or none of it. The unit tests
-/// beside it prove that, since no journey can make one copy within the
-/// overlay fail and not the others.
-fn copy_thread_index(template: &Path, home: &Path) -> io::Result<()> {
+/// truncated — so `home` holds the whole index or none of it.
+fn copy_thread_index(template: &Path, home: &Path) -> io::Result<usize> {
     let mut copied = Vec::new();
     let result = (|| {
         let mut names = Vec::new();
@@ -693,7 +825,35 @@ fn copy_thread_index(template: &Path, home: &Path) -> io::Result<()> {
             let _ = fs::remove_file(path);
         }
     }
-    result
+    result.map(|()| copied.len())
+}
+
+/// Why an overlay has no seeded thread index.
+enum SeedFailure {
+    Helper(ExchangeFailure),
+    /// The template directory, or what the helper left in it.
+    Unusable(String),
+}
+
+/// How long [`exchange`] waits, and what cuts the wait short.
+struct Limits<'a> {
+    /// From the helper's start to its last reply.
+    reply: Duration,
+    /// How long a helper that failed may still take to exit by itself.
+    exit_after_failure: Duration,
+    cancel: Option<&'a CancelToken>,
+}
+
+/// Why a helper's exchange failed, each with what happened in words.
+enum ExchangeFailure {
+    /// The helper could not be started, or ended before it answered.
+    Ended(String),
+    /// It answered a request with an error or with no result.
+    Refused(String),
+    /// A reply did not come within [`Limits::reply`].
+    TimedOut(String),
+    /// [`Limits::cancel`] ended the wait.
+    Cancelled,
 }
 
 /// Start a Codex app-server on `home`, initialize it, send `requests` in turn
@@ -703,7 +863,9 @@ fn exchange(
     home: &Path,
     marker: (String, String),
     requests: &[(&str, Value)],
-) -> Result<(), String> {
+    limits: &Limits<'_>,
+) -> Result<(), ExchangeFailure> {
+    let ended = |error: io::Error| ExchangeFailure::Ended(error.to_string());
     let mut command = Command::new(launch.bin);
     command
         .args(launch.args)
@@ -721,9 +883,9 @@ fn exchange(
     if let Some(cwd) = launch.cwd {
         command.current_dir(cwd);
     }
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let mut child = command.spawn().map_err(ended)?;
+    let mut stdin = child.stdin.take().expect("stdin was piped");
+    let stdout = child.stdout.take().expect("stdout was piped");
     let (tx, rx) = mpsc::channel::<Value>();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
@@ -735,29 +897,44 @@ fn exchange(
             }
         }
     });
-    let deadline = Instant::now() + HELPER_DEADLINE;
+    let deadline = Instant::now() + limits.reply;
     let send = |stdin: &mut std::process::ChildStdin,
                 id: u64,
                 method: &str,
                 frame: String|
-     -> Result<(), String> {
-        stdin
-            .write_all(frame.as_bytes())
-            .map_err(|e| e.to_string())?;
-        stdin.flush().map_err(|e| e.to_string())?;
+     -> Result<(), ExchangeFailure> {
+        stdin.write_all(frame.as_bytes()).map_err(ended)?;
+        stdin.flush().map_err(ended)?;
         loop {
+            if limits.cancel.is_some_and(cancellation_requested) {
+                return Err(ExchangeFailure::Cancelled);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
-            let reply = rx
-                .recv_timeout(left)
-                .map_err(|_| format!("no reply to `{method}`"))?;
+            let reply = match rx.recv_timeout(left.min(CANCEL_POLL)) {
+                Ok(reply) => reply,
+                Err(mpsc::RecvTimeoutError::Timeout) if left > CANCEL_POLL => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(ExchangeFailure::TimedOut(format!(
+                        "no reply to `{method}` within {:?}",
+                        limits.reply
+                    )))
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(ExchangeFailure::Ended(format!(
+                        "no reply to `{method}`: the helper ended first"
+                    )))
+                }
+            };
             if reply.get("id").and_then(Value::as_u64) == Some(id) {
                 return match (reply.get("error"), reply.get("result")) {
-                    (Some(error), _) => Err(format!("`{method}` failed: {error}")),
+                    (Some(error), _) => Err(ExchangeFailure::Refused(format!(
+                        "`{method}` failed: {error}"
+                    ))),
                     (None, Some(result)) if result.is_object() => Ok(()),
-                    (None, other) => Err(format!(
+                    (None, other) => Err(ExchangeFailure::Refused(format!(
                         "`{method}` answered with no result object: {}",
                         other.map_or_else(|| "nothing".to_string(), Value::to_string)
-                    )),
+                    ))),
                 };
             }
         }
@@ -774,7 +951,12 @@ fn exchange(
         }
     }
     drop(stdin);
-    let waited = child.wait_timeout(Duration::from_secs(5)).ok().flatten();
+    let grace = if outcome.is_ok() {
+        EXIT_GRACE
+    } else {
+        limits.exit_after_failure
+    };
+    let waited = child.wait_timeout(grace).ok().flatten();
     if waited.is_none() {
         let _ = child.kill();
         let _ = child.wait();

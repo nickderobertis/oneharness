@@ -52,8 +52,8 @@ use crate::domain::lean;
 use crate::domain::mock::{self, MockDelivery};
 use crate::domain::mode::{ApprovalPosture, ModeHeadless, PermissionMode};
 use crate::domain::report::{
-    BatchReport, Capture, FallThrough, FallbackReport, OutputFormat, RunReport, RunResult,
-    SessionReport, SkillDelivery, Status, SCHEMA_VERSION,
+    BatchReport, Capture, CodexReindex, CodexReindexStarted, FallThrough, FallbackReport,
+    OutputFormat, RunReport, RunResult, SessionReport, SkillDelivery, Status, SCHEMA_VERSION,
 };
 use crate::domain::select::select_specs;
 use crate::domain::session::{self, SessionPlan, SessionRecord};
@@ -122,6 +122,13 @@ pub trait EventSink {
     /// repeated harness is still attributable). Returning [`SinkStep::Stop`]
     /// ends the run.
     fn event(&mut self, harness_id: &str, event: &ActionEvent) -> SinkStep;
+
+    /// Codex is about to start without a seeded thread index and will index the
+    /// real sessions itself before its turn, silently and for up to hours.
+    /// Called right before that Codex starts, whether or not the run streams.
+    fn codex_reindex(&mut self, _started: &CodexReindexStarted) -> SinkStep {
+        SinkStep::Continue
+    }
 }
 
 struct StreamFilteredSink<'a> {
@@ -140,6 +147,10 @@ impl EventSink for StreamFilteredSink<'_> {
         } else {
             SinkStep::Continue
         }
+    }
+
+    fn codex_reindex(&mut self, started: &CodexReindexStarted) -> SinkStep {
+        self.sink.codex_reindex(started)
     }
 }
 
@@ -1419,6 +1430,9 @@ fn run_inner(
     let mut unit_overlays: Vec<Option<UnitOverlay>> = Vec::with_capacity(units.len());
     let mut unit_overlay_env: Vec<std::collections::BTreeMap<String, String>> =
         Vec::with_capacity(units.len());
+    // Per unit beside it: why its Codex has no seeded thread index, kept only
+    // for a unit whose Codex starts (`announce_reindex`).
+    let mut unit_reindexes: Vec<Option<CodexReindex>> = Vec::with_capacity(units.len());
     // Per unit beside it: the skill records its result carries if it runs, and
     // what its resumed session held before, for the ledger written after.
     let mut unit_skills: Vec<UnitSkills> = Vec::with_capacity(units.len());
@@ -1904,6 +1918,10 @@ fn run_inner(
         }
         #[cfg(unix)]
         let mut unit_overlay: Option<UnitOverlay> = None;
+        #[cfg(unix)]
+        let mut unit_reindex: Option<CodexReindex> = None;
+        #[cfg(not(unix))]
+        let unit_reindex: Option<CodexReindex> = None;
 
         // Required skills join the unit's system text, so they ride the
         // harness's own system mapping: its system file where it has one (or
@@ -2232,7 +2250,22 @@ fn run_inner(
                     &env_remove,
                     args.cwd.as_deref(),
                     sealed.map(|sealed| sealed.live.path()),
+                    &cancel,
                 )?;
+                unit_reindex = overlaid.reindex.take();
+                if let Some(reindex) = &unit_reindex {
+                    // Conditional, since a chain may never reach this candidate.
+                    // Flattened, since the detail holds the helper's own words.
+                    eprintln!(
+                        "oneharness: warning: could not build the run overlay's Codex thread \
+                         index ({}); a Codex started for this run will index the real sessions \
+                         itself (the real index is {} bytes)",
+                        crate::domain::render::printable(
+                            reindex.detail.as_deref().unwrap_or_default()
+                        ),
+                        reindex.real_index_bytes
+                    );
+                }
                 overlaid.resumed = harness_plan.resume.clone();
                 let (marker_name, marker_value) = overlaid.overlay.marker();
                 job_env.push((
@@ -2327,6 +2360,7 @@ fn run_inner(
         #[cfg(unix)]
         unit_overlays.push(unit_overlay);
         unit_overlay_env.push(overlay_env);
+        unit_reindexes.push(unit_reindex);
         unit_skills.push(skill_plan);
     }
     debug_assert_eq!(control_prompts.len(), plan.len());
@@ -2440,6 +2474,7 @@ fn run_inner(
             &unit_identities,
             &prompts[0],
             controlled.as_ref(),
+            &mut unit_reindexes,
             &mut event_sink,
             spawn,
             server_overloaded_max_retries,
@@ -2476,6 +2511,7 @@ fn run_inner(
             &plan,
             &unit_identities,
             &prompts[0],
+            &mut unit_reindexes,
             &mut event_sink,
             &cancel,
         );
@@ -2517,6 +2553,7 @@ fn run_inner(
             &plan,
             &unit_identities,
             &prompts[0],
+            &mut unit_reindexes,
             &mut event_sink,
             &cancel,
         );
@@ -2613,6 +2650,7 @@ fn run_inner(
             history_writer.as_ref(),
             &unit_identities,
             &prompts[0],
+            &mut unit_reindexes,
             &mut event_sink,
             spawn,
             sealed,
@@ -2670,6 +2708,7 @@ fn run_inner(
             &plan,
             &unit_identities,
             &prompts[0],
+            &mut unit_reindexes,
             &mut event_sink,
             &cancel,
         );
@@ -2791,6 +2830,9 @@ fn run_inner(
     // and remove the overlay.
     for (result, env) in results.iter_mut().zip(unit_overlay_env) {
         result.overlay_env = env;
+    }
+    for (result, reindex) in results.iter_mut().zip(unit_reindexes) {
+        result.codex_reindex = reindex;
     }
     if let Some(ledger) = &skill_ledger {
         for (result, unit) in results.iter_mut().zip(unit_skills) {
@@ -3952,6 +3994,33 @@ fn begin_candidate(
     run_id
 }
 
+/// Tell the caller that this candidate's Codex, about to start, has no seeded
+/// thread index. A candidate that will not start — resolved already, or
+/// cancelled, which a sink that stops here does — keeps no record, so a result
+/// does not say Codex indexed the real sessions when none was started to.
+fn announce_reindex(
+    reindex: &mut Option<CodexReindex>,
+    entry: &Plan,
+    identity: &HarnessIdentity,
+    sink: &mut Option<&mut dyn EventSink>,
+    cancel: &CancelToken,
+) {
+    if matches!(entry, Plan::Ready(_)) || crate::io::cancel::cancellation_requested(cancel) {
+        *reindex = None;
+    }
+    let (Some(found), Some(sink)) = (reindex.as_ref(), sink.as_mut()) else {
+        return;
+    };
+    let started = CodexReindexStarted {
+        harness_id: identity.clone(),
+        reindex: found.clone(),
+    };
+    if sink.codex_reindex(&started) == SinkStep::Stop {
+        cancel.cancel();
+        *reindex = None;
+    }
+}
+
 /// Begin every entry of a plan a buffered branch runs in full: one id per plan
 /// entry, minted now — and its pointer line written now — before any of them
 /// spawns. Every entry, not only the pending ones: a row the plan already
@@ -3964,12 +4033,13 @@ fn begin_each_plan_entry(
     plan: &[Plan],
     unit_ids: &[HarnessIdentity],
     default_prompt: &str,
+    reindexes: &mut [Option<CodexReindex>],
     sink: &mut Option<&mut dyn EventSink>,
     cancel: &CancelToken,
 ) -> Vec<BegunHistory> {
-    (0..plan.len())
-        .map(|index| BegunHistory {
-            run_id: writer.map(|writer| {
+    let begun = (0..plan.len())
+        .map(|index| {
+            let run_id = writer.map(|writer| {
                 begin_candidate(
                     writer,
                     &unit_ids[index],
@@ -3977,10 +4047,25 @@ fn begin_each_plan_entry(
                     sink,
                     cancel,
                 )
-            }),
-            persisted_event_indexes: BTreeSet::new(),
+            });
+            announce_reindex(
+                &mut reindexes[index],
+                &plan[index],
+                &unit_ids[index],
+                sink,
+                cancel,
+            );
+            BegunHistory {
+                run_id,
+                persisted_event_indexes: BTreeSet::new(),
+            }
         })
-        .collect()
+        .collect();
+    // A stop at a later entry keeps the ones announced before it from starting.
+    if crate::io::cancel::cancellation_requested(cancel) {
+        reindexes.fill(None);
+    }
+    begun
 }
 
 /// Close each result's history record under the id its run was begun with, if
@@ -4221,6 +4306,7 @@ fn drive_plan_sequentially(
     unit_ids: &[HarnessIdentity],
     default_prompt: &str,
     controlled: Option<&ControlledRun<'_>>,
+    reindexes: &mut [Option<CodexReindex>],
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
     server_overloaded_max_retries: u32,
@@ -4256,6 +4342,13 @@ fn drive_plan_sequentially(
                 spawn.cancel.cancel();
             }
         }
+        announce_reindex(
+            &mut reindexes[index],
+            &entry,
+            &unit_ids[index],
+            sink,
+            spawn.cancel,
+        );
         let streamed = match entry {
             Plan::Ready(result) => StreamedHarness {
                 result: *result,
@@ -5857,6 +5950,7 @@ fn run_fallback(
     history_writer: Option<&HistoryWriter>,
     unit_ids: &[HarnessIdentity],
     default_prompt: &str,
+    reindexes: &mut [Option<CodexReindex>],
     sink: &mut Option<&mut dyn EventSink>,
     spawn: SpawnControls<'_>,
     sealed: Option<&SealedRun>,
@@ -5888,6 +5982,13 @@ fn run_fallback(
                 spawn.cancel,
             )
         });
+        announce_reindex(
+            &mut reindexes[index],
+            &entry,
+            &unit_ids[index],
+            sink,
+            spawn.cancel,
+        );
         let (result, replaced) = match entry {
             Plan::Ready(result) => (*result, Vec::new()),
             Plan::Pending {
@@ -6202,6 +6303,7 @@ fn planned_result(
         diagnostics: Vec::new(),
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
+        codex_reindex: None,
         skills: Vec::new(),
         session_id: None,
         events: None,
@@ -6254,6 +6356,7 @@ fn skipped_result(
         diagnostics: Vec::new(),
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
+        codex_reindex: None,
         skills: Vec::new(),
         session_id: None,
         events: None,
@@ -7011,6 +7114,7 @@ fn result_with_events(
         diagnostics: Vec::new(),
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
+        codex_reindex: None,
         skills: Vec::new(),
         session_id,
         events: normalized_events,
@@ -8219,6 +8323,8 @@ struct UnitOverlay {
     /// A thread this run continued (`--resume` / `--session`), which the
     /// repair reads too.
     resumed: Option<String>,
+    /// Why the overlay has no seeded thread index, when it has none.
+    reindex: Option<CodexReindex>,
     build: Duration,
 }
 
@@ -8279,6 +8385,7 @@ fn open_codex_overlay(
     env_remove: &[String],
     cwd: Option<&std::path::Path>,
     live_root: Option<&std::path::Path>,
+    cancel: &CancelToken,
 ) -> Result<UnitOverlay, OneharnessError> {
     let started = Instant::now();
     let failed = |source: std::io::Error| OneharnessError::RunOverlay { source };
@@ -8298,13 +8405,14 @@ fn open_codex_overlay(
         overlay.codex_hooks(&hooks.to_string()).map_err(failed)?;
     }
     let args = UnitOverlay::launch_args();
-    overlay.seed_thread_index(&HelperLaunch {
+    let launch = HelperLaunch {
         bin,
         args: &args,
         env,
         env_remove,
         cwd,
-    });
+    };
+    let reindex = overlay.seed_thread_index(&launch, cancel);
     Ok(UnitOverlay {
         overlay,
         home,
@@ -8314,6 +8422,7 @@ fn open_codex_overlay(
         env_remove: env_remove.to_vec(),
         cwd: cwd.map(std::path::Path::to_path_buf),
         resumed: None,
+        reindex,
         build: started.elapsed(),
     })
 }
@@ -8353,6 +8462,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            codex_reindex: None,
             skills: Vec::new(),
             session_id: None,
             events: None,

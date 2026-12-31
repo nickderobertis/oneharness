@@ -37,6 +37,8 @@ import type {
   ActionEvent,
   AppServerReport,
   BatchReport,
+  CodexReindex,
+  CodexReindexReason,
   ControlEvent,
   ControlReason,
   ControlReport,
@@ -299,6 +301,22 @@ export const CheckVerdictSchema: z.ZodType<CheckVerdict> = z.strictObject({
   name: z.string().refine((value) => value !== undefined, { message: "Required" }),
   verdict: z.lazy(() => CheckOutcomeSchema).refine((value) => value !== undefined, { message: "Required" }),
 });
+
+export const CodexReindexSchema: z.ZodType<CodexReindex> = z.looseObject({
+  detail: z.union([z.string(), z.null()]).optional(),
+  real_index_bytes: z
+    .int()
+    .gte(0)
+    .refine((value) => value !== undefined, { message: "Required" }),
+  reason: z.lazy(() => CodexReindexReasonSchema).refine((value) => value !== undefined, { message: "Required" }),
+});
+
+export const CodexReindexReasonSchema: z.ZodType<CodexReindexReason> = z.union([
+  z.literal("helper_ended"),
+  z.literal("helper_error"),
+  z.literal("helper_timeout"),
+  z.literal("seed_unusable"),
+]);
 
 export const CompactOptionsSchema: z.ZodType<CompactOptions> = z.strictObject({
   bins: z.record(z.string(), z.string()).optional(),
@@ -4672,6 +4690,7 @@ export const RunResultSchema: z.ZodType<RunResult> = z.looseObject({
   available: z.boolean().refine((value) => value !== undefined, { message: "Required" }),
   bin: z.string().refine((value) => value !== undefined, { message: "Required" }),
   calls: z.union([z.array(z.lazy(() => UsageSchema)), z.null()]).optional(),
+  codex_reindex: z.union([z.lazy(() => CodexReindexSchema), z.null()]).optional(),
   command: z.array(z.string()).refine((value) => value !== undefined, { message: "Required" }),
   diagnostics: z.array(z.lazy(() => DiagnosticSchema)).optional(),
   domain: z.union([z.string().regex(new RegExp("^[a-z0-9-]+(?![\\s\\S])", "u")), z.null()]).optional(),
@@ -4765,6 +4784,22 @@ export const RunStreamEnvelopeSchema: z.ZodType<RunStreamEnvelope> = z.union([
       })
       .refine((value) => value !== undefined, { message: "Required" }),
     type: z.literal("run-started").refine((value) => value !== undefined, { message: "Required" }),
+  }),
+  z.looseObject({
+    harness_id: z
+      .string()
+      .regex(
+        new RegExp(
+          "^(claude-code|codex|opencode|goose|qwen|crush|copilot|cursor)(:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+          "u",
+        ),
+      )
+      .refine((value) => !new RegExp("[^A-Za-z0-9:_-]", "u").test(value), {
+        message: "Invalid string: must not contain [^A-Za-z0-9:_-]",
+      })
+      .refine((value) => value !== undefined, { message: "Required" }),
+    reindex: z.lazy(() => CodexReindexSchema).refine((value) => value !== undefined, { message: "Required" }),
+    type: z.literal("codex-reindex").refine((value) => value !== undefined, { message: "Required" }),
   }),
   z.looseObject({
     event: z.lazy(() => ActionEventSchema).refine((value) => value !== undefined, { message: "Required" }),

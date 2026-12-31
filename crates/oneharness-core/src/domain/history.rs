@@ -495,7 +495,7 @@ impl JsonSchema for AbsoluteHistoryDir {
     }
 }
 
-fn opening_harness_schema(_: &mut SchemaGenerator) -> Schema {
+pub(crate) fn opening_harness_schema(_: &mut SchemaGenerator) -> Schema {
     let ids = crate::domain::harness::all()
         .iter()
         .map(|spec| spec.id)
@@ -3224,6 +3224,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            codex_reindex: None,
             skills: Vec::new(),
             session_id: Some("abc-123".to_string()),
             events: None,

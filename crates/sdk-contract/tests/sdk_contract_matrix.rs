@@ -108,11 +108,12 @@ fn the_multibyte_label_fixture_probes_every_length_unit() {
 
 #[test]
 fn opening_lines_round_trip_the_checked_in_wire_goldens() {
-    for case in matrix()
-        .cases
-        .into_iter()
-        .filter(|case| case.accepted && case.value["type"] == "run-started")
-    {
+    for case in matrix().cases.into_iter().filter(|case| {
+        case.accepted
+            && ["run-started", "codex-reindex"]
+                .iter()
+                .any(|kind| case.value["type"] == *kind)
+    }) {
         let serialized = match case.root.as_str() {
             "history_line" => serde_json::to_value(
                 serde_json::from_value::<HistoryLine>(case.value.clone()).unwrap(),

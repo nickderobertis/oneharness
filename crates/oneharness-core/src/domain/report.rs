@@ -13,6 +13,7 @@ use crate::domain::batch::BatchStrategy;
 use crate::domain::control::ControlReport;
 use crate::domain::events::ActionEvent;
 use crate::domain::fallback::{FallThroughReason, RunWork};
+use crate::domain::harness::HarnessIdentity;
 use crate::domain::lean::Diagnostic;
 use crate::domain::mode::PermissionMode;
 use crate::domain::session::SessionPhase;
@@ -30,6 +31,62 @@ pub struct OverlayTimings {
     /// Codex recorded returned to the real home, the real index repaired, and
     /// the directory removed.
     pub teardown_ms: u64,
+}
+
+/// Why a granted Codex run started without the thread index its overlay seeds
+/// ([`CodexReindex::reason`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexReindexReason {
+    /// The helper Codex ended, or could not be started, before it answered.
+    HelperEnded,
+    /// The helper Codex answered with an error, or with no result.
+    HelperError,
+    /// Two helper Codexes in turn missed their deadline.
+    HelperTimeout,
+    /// The helper Codex answered, but its index was missing or could not be
+    /// copied into the overlay.
+    SeedUnusable,
+}
+
+impl CodexReindexReason {
+    /// The reason in words, for a text view.
+    #[must_use]
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::HelperEnded => "the helper Codex ended before it answered",
+            Self::HelperError => "the helper Codex answered with an error",
+            Self::HelperTimeout => "two helper Codexes missed their deadline",
+            Self::SeedUnusable => "the index the helper Codex built could not be used",
+        }
+    }
+}
+
+/// A granted Codex run whose overlay got no seeded thread index, so Codex
+/// indexes the user's real sessions itself before its turn begins. The turn is
+/// slow to start, not hung: with many saved sessions that takes from minutes to
+/// hours, with no output, and writes an index about as large as the real one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodexReindex {
+    // Why there is no seeded index. A `//` comment on purpose, as on
+    // `Diagnostic::setting`: a described `$ref` loses its exported name.
+    pub reason: CodexReindexReason,
+    /// What exactly failed, in words, including anything the helper Codex
+    /// answered. Absent from a sealed run's outward report and stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Bytes the real home's current thread index holds on disk: about what
+    /// Codex is about to write again. A file that cannot be read counts as 0.
+    pub real_index_bytes: u64,
+}
+
+/// The `codex-reindex` stream line: one candidate's [`CodexReindex`], delivered
+/// right before its Codex starts and so before any event of its turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodexReindexStarted {
+    #[schemars(schema_with = "crate::domain::history::opening_harness_schema")]
+    pub harness_id: HarnessIdentity,
+    pub reindex: CodexReindex,
 }
 
 /// Bumped when the JSON shape changes in a way consumers must notice.
@@ -146,7 +203,9 @@ pub struct OverlayTimings {
 /// `0.20` adds the non-fallback `sandbox` [`FailureKind`]: a sealed turn whose
 /// harness could not run inside its built-in sandbox. The new enum value is
 /// why the bump matters.
-pub const SCHEMA_VERSION: &str = "0.20";
+/// `0.21` adds each result's `codex_reindex` and the `codex-reindex` stream
+/// line carrying the same record. The new line type is why the bump matters.
+pub const SCHEMA_VERSION: &str = "0.21";
 
 /// One required skill as a run delivered it ([`RunResult::skills`]).
 ///
@@ -693,6 +752,12 @@ pub struct RunResult {
     /// went through one. Added in report schema `0.15`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_timings: Option<OverlayTimings>,
+    /// Present when this run's Codex started without a seeded thread index and
+    /// so indexed the real sessions itself before its turn. Absent otherwise.
+    /// The same record reaches a stream as a `codex-reindex` line right before
+    /// Codex starts. Added in report schema `0.21`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_reindex: Option<CodexReindex>,
     /// One record per skill the run named in `required_skills`, in that
     /// order, on a result whose harness ran: which `SKILL.md` it was given
     /// and through which channel. Absent when empty — a run naming no
@@ -1088,6 +1153,10 @@ pub enum RunStreamEnvelope {
     /// The history address of a candidate before its events.
     #[serde(rename = "run-started")]
     RunStarted(crate::domain::history::RunBegun),
+    /// Codex starts without a seeded thread index and indexes the real sessions
+    /// itself before its turn. At most one per candidate.
+    #[serde(rename = "codex-reindex")]
+    CodexReindex(CodexReindexStarted),
     /// A normalized action observed while the harness is still running.
     Event { event: ActionEvent },
     /// The complete report that terminates a normally consumed stream.
@@ -1110,6 +1179,9 @@ impl<'de> Deserialize<'de> for RunStreamEnvelope {
         match kind {
             "run-started" => serde_json::from_value(value)
                 .map(Self::RunStarted)
+                .map_err(serde::de::Error::custom),
+            "codex-reindex" => serde_json::from_value(value)
+                .map(Self::CodexReindex)
                 .map_err(serde::de::Error::custom),
             "event" => serde_json::from_value(
                 value
@@ -1494,6 +1566,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            codex_reindex: None,
             skills: Vec::new(),
             session_id: None,
             events: None,

@@ -2,7 +2,7 @@
 
 A named `domain` seals a configuration. Domain names match `[a-z0-9-]+`. `ONEHARNESS_DOMAIN` applies the same
 selection to nested calls. Configuration and `extends` retain their normal
-layering. The report schema is 0.20 and history schema is 1.15 (domains arrived
+layering. The report schema is 0.21 and history schema is 1.15 (domains arrived
 in 1.14, the `sandbox` failure kind in 1.15). Without a domain, behavior is
 unchanged apart from schema versions.
 
@@ -184,7 +184,9 @@ kept only when it is one of those messages word for word: a `billing`
 ending's (the credential missing or not the declared kind before the start, a
 handshake the harness ended without answering, a refused key) or a check that could not complete
 (the step). Each names the harness and what was found, never a credential,
-a path or anything the harness said.
+a path or anything the harness said. A `codex_reindex` record, in a result or
+its stream line, keeps its reason and size and drops its `detail`, which quotes
+the helper Codex.
 Shared history uses existing line kinds: a domain-labelled `run-started`
 without prompt, events with kind/index/timing/status/category/chars, and a run
 with counts, usage, cost and timing. Tool categories are shell, read, edit,

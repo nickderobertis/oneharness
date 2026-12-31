@@ -582,8 +582,8 @@ caller rather than being dropped.
 | `domain_declaration` | `billing`, `export`, `files`, `harness_billing`, `key`, `network`, `protect`, `root`, `root_from`, `skills` | 21 | yes | yes | yes |
 | `domain_audit` | `at`, `membership`, `outcome`, `pid`, `reader`, `ref`, `run_id`, `session` | 8 | yes | yes | yes |
 | `export_verdict` | `checks`, `verdict` | 3 | yes | yes | yes |
-| `run_report` | `batch`, `bypass_permissions`, `config_files`, `control`, `dry_run`, `fallback`, `fork`, `history_file`, `mock_rules`, `model`, `models`, `oneharness_version`, `permission_mode`, `prompt`, `results`, `resume`, `schema`, `schema_max_retries`, `schema_version`, `session`, `spy_file` | 106 | yes | yes | yes |
-| `run_stream_envelope` | `domain`, `event`, `harness_id`, `history_dir`, `history_id`, `history_project`, `history_session`, `report`, `type` | 113 | yes | yes | yes |
+| `run_report` | `batch`, `bypass_permissions`, `config_files`, `control`, `dry_run`, `fallback`, `fork`, `history_file`, `mock_rules`, `model`, `models`, `oneharness_version`, `permission_mode`, `prompt`, `results`, `resume`, `schema`, `schema_max_retries`, `schema_version`, `session`, `spy_file` | 108 | yes | yes | yes |
+| `run_stream_envelope` | `domain`, `event`, `harness_id`, `history_dir`, `history_id`, `history_project`, `history_session`, `reindex`, `report`, `type` | 116 | yes | yes | yes |
 | `list_report` | `harnesses`, `schema_version` | 46 | yes | yes | yes |
 | `detect_report` | `detected`, `schema_version` | 7 | yes | yes | yes |
 | `config_report` | `all`, `allowed_tools`, `answer_settings`, `auto_compact_tokens`, `bypass`, `config_files`, `domain`, `domain_replacements`, `domains`, `env`, `exclude`, `harness`, `harnesses`, `history`, `history_dir`, `history_file_changes`, `history_labels`, `history_pointer_file`, `load_mcp`, `load_skills`, `max_parallel`, `mode`, `model`, `models`, `output_format`, `reasoning`, `replace_system`, `require_available`, `run_mode`, `schema_file`, `schema_max_retries`, `schema_version`, `server_overloaded_max_retries`, `stream`, `sync`, `system`, `timeout`, `tool_set` | 85 | yes | yes | yes |

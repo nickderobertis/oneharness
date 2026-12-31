@@ -10,8 +10,8 @@
 
 use oneharness_core::domain::events::ActionEvent;
 use oneharness_core::domain::mode::PermissionMode;
-use oneharness_core::domain::render::{render_event, render_report_text};
-use oneharness_core::domain::report::{RunReport, RunStreamEnvelope};
+use oneharness_core::domain::render::{render_codex_reindex, render_event, render_report_text};
+use oneharness_core::domain::report::{CodexReindexStarted, RunReport, RunStreamEnvelope};
 use oneharness_core::errors::OneharnessError;
 use oneharness_core::io::cancel::CancelToken;
 use oneharness_core::io::run::{EventSink, Resume, RunControls, RunRequest, SinkStep};
@@ -179,6 +179,26 @@ impl EventSink for StdoutEvents {
         if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
             SinkStep::Stop
         } else {
+            SinkStep::Continue
+        }
+    }
+
+    fn codex_reindex(&mut self, started: &CodexReindexStarted) -> SinkStep {
+        use std::io::Write;
+        let mut started = started.clone();
+        if matches!(self.content, ContentView::SealedShape) {
+            started.reindex = oneharness_core::domain::shape::codex_reindex(&started.reindex);
+        }
+        let line = match self.view {
+            StreamView::Text => render_codex_reindex(&started.reindex),
+            StreamView::Ndjson => serde_json::to_string(&RunStreamEnvelope::CodexReindex(started))
+                .expect("strings and a number always serialize"),
+        };
+        let mut out = std::io::stdout().lock();
+        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+            SinkStep::Stop
+        } else {
+            self.drew_any = true;
             SinkStep::Continue
         }
     }

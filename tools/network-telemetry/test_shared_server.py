@@ -34,6 +34,7 @@ from support import (
     Record,
     budget,
     lines,
+    measured_line,
     measurements,
     need_builds,
     need_recorder,
@@ -225,15 +226,14 @@ class OneLaunchOverItsLife(unittest.TestCase):
         wait_for("every launch's measurement line", 30, lambda: not pending_markers(telemetry))
         records = lines(file)
         (launch,) = server_starts()
-        (line,) = measurements(records, launch["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        line = measured_line(records, launch["launch_id"])
         self.assertGreaterEqual(line["rx_bytes"], PAYLOAD, "the server's download was not counted")
         self.assertLess(line["rx_bytes"], 2 * PAYLOAD, "the server's download was counted twice")
         for other in starts(records):
             if other["launch_id"] == launch["launch_id"]:
                 continue
-            for quiet in measurements(records, other["launch_id"]):
-                self.assertLess(quiet.get("rx_bytes", 0), PAYLOAD // 2, other)
+            quiet = measured_line(records, other["launch_id"])
+            self.assertLess(quiet["rx_bytes"], PAYLOAD // 2, other)
 
         # The budget command counts it as one Codex launch …
         counted = budget(telemetry_dir=telemetry)
@@ -297,8 +297,7 @@ echo "waited $(( ($(date +%s%N) - started) / 1000000 ))"
         servers = [s for s in starts(records) if s["kind"] == "shared-app-server"]
         self.assertEqual(len(servers), 2, records)
         for launch in servers:
-            (line,) = measurements(records, launch["launch_id"])
-            self.assertEqual(line["method"], "netns-pasta", line)
+            measured_line(records, launch["launch_id"])
             socket = launch["argv"][launch["argv"].index("--listen") + 1].removeprefix("unix://")
             entry = Path(socket).parent.parent
             self.assertFalse((entry / "server.json").exists(), f"{entry} still runs a server")

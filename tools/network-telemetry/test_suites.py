@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 import unittest
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Callable, NamedTuple
@@ -35,6 +35,7 @@ from support import (
     Record,
     check_step,
     lines,
+    measured_line,
     measurements,
     need_builds,
     need_recorder,
@@ -224,8 +225,8 @@ class EverySuiteRecords(unittest.TestCase):
         self.assertEqual(resident.stat().st_size, size, "the resident service outlived the turn")
         records = lines(tmp / "telemetry" / "cursor.jsonl")
         (turn,) = [s for s in starts(records) if s["kind"] == "turn"]
-        (line,) = measurements(records, turn["launch_id"])
-        self.assertEqual((line["method"], line["exit"]), ("netns-pasta", 0), line)
+        line = measured_line(records, turn["launch_id"])
+        self.assertEqual(line["exit"], 0)
 
     def test_each_suite_fails_when_its_harness_on_path_is_not_its_shim(self) -> None:
         need_builds(self)
@@ -846,12 +847,11 @@ def beat_times(heartbeat: Path) -> list[float]:
     return [float(b.split()[1]) for b in heartbeat.read_text().splitlines() if len(b.split()) == 2]
 
 
-def measured(test: unittest.TestCase, path: Path) -> Record:
+def only_launch_measured(path: Path) -> Record:
     """The one launch's measurement line in a suite's telemetry file."""
     records = lines(path)
     (start,) = starts(records)
-    (line,) = measurements(records, start["launch_id"])
-    test.assertEqual(line["method"], "netns-pasta", line)
+    line = measured_line(records, start["launch_id"])
     return line
 
 
@@ -947,7 +947,7 @@ class Setup(unittest.TestCase):
                 size = heartbeat.stat().st_size
                 time.sleep(0.5)
                 self.assertEqual(heartbeat.stat().st_size, size, "the command is still alive")
-                line = measured(self, tmp / "telemetry" / f"{suite}.jsonl")
+                line = only_launch_measured(tmp / "telemetry" / f"{suite}.jsonl")
                 if case.keeps_leftovers:
                     self.assertNotIn("descendant_grace", line, "the server was given a grace")
                     self.assertNotIn("stopped", line, "the server's command was reaped")
@@ -1016,7 +1016,7 @@ class Setup(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertTrue(frozen, "the recorder was never held up")
-        line = measured(self, tmp / "telemetry" / "codex.jsonl")
+        line = only_launch_measured(tmp / "telemetry" / "codex.jsonl")
         self.assertEqual(line.get("descendant_grace"), grace, line)
         self.assertEqual(
             line.get("stopped"), "descendant-grace", "a held-up recorder found nothing to stop"
@@ -1366,9 +1366,8 @@ class Settings(unittest.TestCase):
             "start": {"before_ns": 1, "after_ns": 2},
             "end": {"before_ns": 3, "after_ns": 4},
         }
-        self.assertEqual(
-            netmeasure.NamespaceResult.from_json(json.dumps(good)).line("x").rx_bytes, 10
-        )
+        good_line = asdict(netmeasure.NamespaceResult.from_json(json.dumps(good)).line("x"))
+        self.assertEqual(measured_line([good_line], LaunchId("x"))["rx_bytes"], 10)
         self.assertIsNone(
             netmeasure.NamespaceResult.from_json(json.dumps(good)).line("x").descendant_grace
         )
@@ -1601,8 +1600,12 @@ class Legs(unittest.TestCase):
                 true.chmod(0o755)
                 run_shim(tmp, [str(true)], ["exec", "x"], env={"OH_E2E_OS": leg})
                 records = lines(tmp / "codex.jsonl")
-                (line,) = measurements(records, starts(records)[0]["launch_id"])
-                self.assertEqual(line["method"], "netns-pasta" if leg == "Linux" else "unavailable")
+                launch_id = starts(records)[0]["launch_id"]
+                if leg == "Linux":
+                    measured_line(records, launch_id)
+                else:
+                    (line,) = measurements(records, launch_id)
+                    self.assertEqual(line["method"], "unavailable")
 
 
 if __name__ == "__main__":

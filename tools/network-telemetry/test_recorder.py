@@ -37,6 +37,7 @@ from support import (
     LaunchId,
     Record,
     lines,
+    measured_line,
     measurements,
     need_recorder,
     pasta_stand_in,
@@ -196,8 +197,8 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(run.stderr, b"early harness diagnostic\nlate harness diagnostic\n")
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual((line["method"], line["exit"]), ("netns-pasta", 7))
+        line = measured_line(records, start["launch_id"])
+        self.assertEqual(line["exit"], 7)
 
     def test_the_launch_runs_as_the_measurer_s_own_user_not_the_namespace_s_root(self) -> None:
         # pasta's user namespace maps this user to root; a launch that read
@@ -210,8 +211,7 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(run.stdout.decode().split(), [str(os.getuid()), str(os.getgid())])
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        measured_line(records, start["launch_id"])
 
     def test_a_launch_that_cannot_be_given_its_own_identity_runs_directly_once_saying_why(
         self,
@@ -283,8 +283,7 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        line = measured_line(records, start["launch_id"])
         # Spliced socket to socket, the served bytes never crossed the TAP.
         self.assertLess(line["rx_bytes"] + line["tx_bytes"], body // 100, line)
 
@@ -338,8 +337,7 @@ class MeasuredLaunch(unittest.TestCase):
             (start["phase"], start["kind"], start["harness"], start["suite"]),
             ("self-check", "exec", "codex", "codex"),
         )
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        line = measured_line(records, start["launch_id"])
         # The detached child moved its payloads after the launch's own process
         # had exited, and they are in the figure.
         beats = heartbeat.read_text().splitlines()
@@ -454,8 +452,7 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         records = lines(tmp / "codex.jsonl")
         (began,) = starts(records)
-        (line,) = measurements(records, began["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        line = measured_line(records, began["launch_id"])
         observed = read_capture(capture)
         self.assertEqual((observed.drops, observed.truncated), (0, 0))
         window = json.loads(windows.read_text())
@@ -508,8 +505,8 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(run.stdout, blob)
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual((line["method"], line["exit"]), ("netns-pasta", 7))
+        line = measured_line(records, start["launch_id"])
+        self.assertEqual(line["exit"], 7)
         self.assertNotIn("stopped", line, "a tree that ended by itself was recorded as stopped")
         self.assertEqual(line.get("descendant_grace"), 5, "the default grace went unrecorded")
 
@@ -540,8 +537,7 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(heartbeat.stat().st_size, size, "the detached child is still alive")
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta")
+        line = measured_line(records, start["launch_id"])
         self.assertEqual(line.get("stopped"), "deadline", line)
         # Told apart by the namespace's own record, never the caller's clock: SIGTERM
         # at the deadline is ignored, so the tree can only have ended at SIGKILL, 5 s
@@ -574,8 +570,8 @@ class MeasuredLaunch(unittest.TestCase):
                 self.assertEqual(heartbeat.stat().st_size, size, "the service is still alive")
                 records = lines(tmp / "codex.jsonl")
                 (start,) = starts(records)
-                (line,) = measurements(records, start["launch_id"])
-                self.assertEqual((line["method"], line["exit"]), ("netns-pasta", 3), line)
+                line = measured_line(records, start["launch_id"])
+                self.assertEqual(line["exit"], 3)
                 self.assertEqual(line.get("stopped"), "descendant-grace", line)
                 self.assertEqual(line.get("descendant_grace"), grace, line)
                 # SIGTERM at the grace; a service ignoring it gets SIGKILL 5 s later.
@@ -609,8 +605,7 @@ class MeasuredLaunch(unittest.TestCase):
         self.assertEqual(heartbeat.stat().st_size, size, "the service is still alive")
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        line = measured_line(records, start["launch_id"])
         self.assertEqual(line.get("stopped"), "deadline", line)
         self.assertNotIn("descendant_grace", line, "a launch given no grace recorded one")
         self.assertGreaterEqual(line["seconds"], deadline, "stopped before the deadline")
@@ -668,8 +663,7 @@ class MeasuredLaunch(unittest.TestCase):
                 break
             time.sleep(0.1)
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", line)
+        line = measured_line(records, start["launch_id"])
         # Its caller gone, the recorder stopped the launch: neither the grace
         # (the launch itself still ran) nor the 1800 s default deadline did.
         self.assertEqual(line.get("stopped"), "requested", line)
@@ -747,8 +741,8 @@ class MeasuredLaunch(unittest.TestCase):
         left = sorted(marker.name for marker in pending.iterdir())
         written = measurements(records, start["launch_id"])
         self.assertEqual(len(written), 1, f"lines {written}; pending markers left: {left}")
-        self.assertEqual(written[0]["method"], "netns-pasta", written)
-        self.assertEqual(written[0].get("stopped"), "requested", written)
+        line = measured_line(records, start["launch_id"])
+        self.assertEqual(line.get("stopped"), "requested", line)
         self.assertEqual(left, [], "its marker was left")
 
 
@@ -1013,7 +1007,7 @@ class Concurrency(unittest.TestCase):
         self.assertEqual(len(launched), 8)
         self.assertEqual(len(records), 16)
         for launch in launched:
-            (line,) = measurements(records, launch["launch_id"])
+            line = measured_line(records, launch["launch_id"])
             self.assertGreater(line["rx_bytes"], 300_000)
 
 
@@ -1034,8 +1028,7 @@ class Cleanup(unittest.TestCase):
         self.assertIn(b"could not remove the pending marker", run.stderr)
         self.assertIn(b"by hand (rm -rf", run.stderr)
         (start,) = starts(lines(file))
-        (line,) = measurements(lines(file), start["launch_id"])
-        self.assertEqual(line["method"], "netns-pasta", "a cleanup failure cost the measurement")
+        measured_line(lines(file), start["launch_id"])
 
 
 class SupervisorLoss(unittest.TestCase):
@@ -1478,9 +1471,9 @@ class InboundTcpThroughTheShim(unittest.TestCase):
         (wrapper / "pasta").chmod(0o755)
         return wrapper, log
 
-    def launch(self, refuse: str, does: str = REFUSED) -> tuple[list[str], str, Record]:
+    def launch(self, refuse: str, does: str = REFUSED) -> tuple[list[str], str]:
         """One measured launch through the shim: the spellings its trials
-        tried, in order, the one its launch was given, and its line."""
+        tried, in order, and the one its launch was given and measured with."""
         need_recorder(self)
         netmeasure = netmeasure_module(self)
         tmp = scratch(self)
@@ -1495,16 +1488,15 @@ class InboundTcpThroughTheShim(unittest.TestCase):
         ]
         records = lines(tmp / "codex.jsonl")
         (start,) = starts(records)
-        (line,) = measurements(records, start["launch_id"])
-        return spellings[:-1], spellings[-1], line
+        measured_line(records, start["launch_id"])
+        return spellings[:-1], spellings[-1]
 
     def test_a_refused_newest_spelling_leaves_the_launch_the_next_one_pasta_starts_with(
         self,
     ) -> None:
         netmeasure = netmeasure_module(self)
         ordered = [" ".join(s) for s in netmeasure.INBOUND_TCP]
-        tried, given, line = self.launch(refuse=f"*{shlex.quote(ordered[0])}")
-        self.assertEqual(line["method"], "netns-pasta", line)
+        tried, given = self.launch(refuse=f"*{shlex.quote(ordered[0])}")
         # Newest first, each refused one passed over, stopping at the first
         # this pasta took: the one the launch then ran with.
         self.assertEqual(tried, ordered[: len(tried)])
@@ -1515,12 +1507,9 @@ class InboundTcpThroughTheShim(unittest.TestCase):
         netmeasure = netmeasure_module(self)
         ordered = [" ".join(s) for s in netmeasure.INBOUND_TCP]
         started = time.monotonic()
-        tried, given, line = self.launch(
-            refuse=f"*{shlex.quote(ordered[0])}", does="exec sleep 600"
-        )
+        tried, given = self.launch(refuse=f"*{shlex.quote(ordered[0])}", does="exec sleep 600")
         # One trial's timeout, not the hang's length.
         self.assertLess(time.monotonic() - started, netmeasure.TRIAL_TIMEOUT + 60)
-        self.assertEqual(line["method"], "netns-pasta", line)
         self.assertEqual(tried, ordered[: len(tried)])
         self.assertGreaterEqual(len(tried), 2, tried)
         self.assertEqual(given, tried[-1])
@@ -1528,11 +1517,9 @@ class InboundTcpThroughTheShim(unittest.TestCase):
     def test_when_every_trial_is_refused_the_launch_is_given_the_oldest_spelling(self) -> None:
         netmeasure = netmeasure_module(self)
         ordered = [" ".join(s) for s in netmeasure.INBOUND_TCP]
-        tried, given, line = self.launch(refuse="*")
+        tried, given = self.launch(refuse="*")
         self.assertEqual(tried, ordered)
         self.assertEqual(given, ordered[-1])
-        # The oldest spelling every pasta knows still measures the launch.
-        self.assertEqual(line["method"], "netns-pasta", line)
 
 
 class MalformedResult(unittest.TestCase):
@@ -2659,10 +2646,9 @@ class StoppedWhileStarting(unittest.TestCase):
                 # Any stop stops the namespace, whose line carries SIGTERM's exit
                 # whether its init ended the launch or never started it.
                 self.assertEqual(shim.wait(timeout=60), 128 + signal.SIGTERM)
-                line = self.only_line(tmp)
-                self.assertEqual(
-                    (line["method"], line["exit"]), ("netns-pasta", 128 + signal.SIGTERM)
-                )
+                launch_id = self.only_line(tmp)["launch_id"]
+                line = measured_line(lines(tmp / "codex.jsonl"), launch_id)
+                self.assertEqual(line["exit"], 128 + signal.SIGTERM)
 
     def test_a_launch_stopped_before_its_namespace_is_up_is_never_started_and_is_measured(
         self,

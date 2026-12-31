@@ -2584,10 +2584,11 @@ fn the_text_views_say_codex_indexes_the_real_sessions() {
     }
 }
 
-/// A helper's words cannot move the cursor of the terminal the text view is
-/// read on, nor break its one line.
+/// A helper's words cannot move the cursor of the terminal the text view or
+/// the warnings are read on, nor break the view's one line. Both helpers
+/// answer with them: the one that seeds and the one that repairs.
 #[test]
-fn the_text_views_draw_no_control_character_a_helper_answered() {
+fn neither_the_text_views_nor_the_warnings_draw_a_control_character_a_helper_answered() {
     let seeding = Seeding::new("seed-control");
     let output = seeding
         .world
@@ -2595,7 +2596,7 @@ fn the_text_views_draw_no_control_character_a_helper_answered() {
             &granted_codex(true),
             &seeding.config,
             &seeding.envs(&[
-                ("MOCK_CODEX_SEED_REPLY", "error"),
+                ("MOCK_CODEX_HELPER_REPLY", "error"),
                 // CSI as one C1 character, which JSON text leaves as it is.
                 ("MOCK_CODEX_HELPER_ERROR", "refused\u{9b}2Jhere\nand there"),
             ]),
@@ -2616,6 +2617,19 @@ fn the_text_views_draw_no_control_character_a_helper_answered() {
         "{text:?}"
     );
     assert!(!text.contains('\u{9b}'), "{text:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for warning in [
+        "could not build the run overlay's Codex thread index",
+        "could not record the granted run's Codex thread",
+    ] {
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.contains(warning) && line.contains(r"refused 2Jhere\nand there")),
+            "{warning}: {stderr:?}"
+        );
+    }
+    assert!(!stderr.contains('\u{9b}'), "{stderr:?}");
 }
 
 /// The size told is the newest index's, by number and not by spelling, however

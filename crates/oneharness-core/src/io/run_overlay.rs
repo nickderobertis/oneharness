@@ -61,6 +61,7 @@ use wait_timeout::ChildExt;
 
 use crate::domain::dialogue;
 use crate::domain::grant::RUN_RULES_FILE;
+use crate::domain::render::printable;
 use crate::domain::report::{CodexReindex, CodexReindexReason};
 use crate::io::cancel::{cancellation_requested, CancelToken};
 use crate::io::marked_processes::{self, ProcessMarker};
@@ -394,7 +395,8 @@ impl RunOverlay {
         {
             eprintln!(
                 "oneharness: warning: could not record the granted run's Codex thread in the \
-                 real home's index ({error}); resuming it still finds it"
+                 real home's index ({}); resuming it still finds it",
+                printable(&error)
             );
         }
     }

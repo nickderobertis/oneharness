@@ -2248,11 +2248,14 @@ fn run_inner(
                 unit_reindex = overlaid.reindex.take();
                 if let Some(reindex) = &unit_reindex {
                     // Conditional, since a chain may never reach this candidate.
+                    // Flattened, since the detail holds the helper's own words.
                     eprintln!(
                         "oneharness: warning: could not build the run overlay's Codex thread \
                          index ({}); a Codex started for this run will index the real sessions \
                          itself (the real index is {} bytes)",
-                        reindex.detail.as_deref().unwrap_or_default(),
+                        crate::domain::render::printable(
+                            reindex.detail.as_deref().unwrap_or_default()
+                        ),
                         reindex.real_index_bytes
                     );
                 }

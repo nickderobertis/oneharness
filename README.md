@@ -971,11 +971,13 @@ once by a second one with the same limit, before the turn starts and outside
 When the seed is given up the run goes on and says so:
 
 - **As it starts**, a streamed run (`--stream --format json`) prints one line
-  right before that Codex is launched, so ahead of every event of its turn and
-  while it is still silent:
+  right before that Codex is launched, so after its `run-started` line (with
+  history on), ahead of every event of its turn and while it is still silent:
   `{"type":"codex-reindex","harness_id":"codex","reindex":{"reason":"helper_timeout","detail":"no reply to `thread/list` within 120s","real_index_bytes":29000000000}}`.
   The text stream prints the same as a sentence, and a library caller's
-  `EventSink::codex_reindex` is called at that moment, streaming or not.
+  `EventSink::codex_reindex` is called at that moment, streaming or not. A
+  caller that stops there, or has closed the output, keeps that Codex from
+  starting.
 - **In the report**, that result carries the same record as `codex_reindex`.
   The field is absent from every other result, a chain's Codex that never
   started included.

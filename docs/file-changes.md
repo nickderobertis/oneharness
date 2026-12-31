@@ -50,7 +50,7 @@ consumers import the types from there.
 | --- | --- |
 | `not_a_repository` | the directory is outside git and larger than the ones covered there |
 | `too_slow` | a snapshot took more than 10 seconds; no later change of the turn is recorded |
-| `failed` | git could not compare the snapshots; the next window starts afresh |
+| `failed` | git could not take or compare the snapshots; the next window starts afresh, unless the first snapshot failed, as it does where a content filter cannot be turned off: then no later change of the turn is recorded |
 
 A later release may add a word to `status`, `omitted` or `unavailable`: show a
 word you do not know as text.

@@ -39,7 +39,9 @@ the tree ending by itself, and says why: `descendant-grace` (a descendant
 outstayed the launch's exit by the grace), `deadline`, or `requested` (this
 process was signalled, or its supervisor lost it). It is the namespace's own
 record of the decision, so a reader can tell a reaped leftover from one that
-ran to the deadline without timing the launch.
+ran to the deadline without timing the launch. A launch whose stop was requested
+before its namespace could start it is never started: its line is the empty
+namespace's, `requested`, with the exit SIGTERM gives (143).
 
 `rx_bytes`/`tx_bytes` are the TAP interface's `/proc/net/dev` deltas: bytes at
 the namespace boundary — payload plus per-frame Ethernet/IP/TCP headers — not
@@ -574,7 +576,9 @@ def namespace_init(
 
     Writes `launched` just before the launch starts — once it runs as
     `identity` — and `result.json` once the whole tree has exited; the
-    supervisor asks for a stop by creating `stop`. Descendants still running
+    supervisor asks for a stop by creating `stop`. A stop asked for before the
+    launch starts leaves it unstarted, as `result.json` then says: the caller
+    has gone, perhaps with the executable. Descendants still running
     `grace` seconds after the launch's own exit are stopped (0: never)."""
     observer = None
     observing = observer_argv()
@@ -632,26 +636,34 @@ def namespace_init(
             raise
         (scratch / "launched").touch()
 
+    def asked_to_stop() -> bool:
+        return stop_requested or (scratch / "stop").exists()
+
+    launch: Optional[subprocess.Popen[bytes]] = None
+    launch_exit: Optional[int] = None
+    stopped: Optional[Stop] = None
     try:
-        launch = subprocess.Popen(argv, preexec_fn=as_identity)
+        if asked_to_stop():
+            # Recorded as the stop ending it, which is what its caller asked for.
+            stopped, launch_exit = Stop.REQUESTED, 128 + signal.SIGTERM
+        else:
+            launch = subprocess.Popen(argv, preexec_fn=as_identity)
     except subprocess.SubprocessError:
         # Nothing ran, and `launched` was never written: the supervisor runs
         # the launch directly, its line naming this init's stderr as the reason.
         sys.exit(
             f"e2e-netmeasure: the launch could not be given its own identity; {NAMESPACE_ADVICE}"
         )
-    launch_exit: Optional[int] = None
     stop_at = t0 + deadline if deadline > 0 else None
     # When the launch's descendants have outstayed it (set once it exits).
     outstayed_at: Optional[float] = None
     kill_at: Optional[float] = None
-    stopped: Optional[Stop] = None
     while True:
         try:
             pid, status = os.waitpid(-1, os.WNOHANG)
         except ChildProcessError:
             break  # nothing left in the namespace: the tree is over
-        if pid == launch.pid:
+        if launch is not None and pid == launch.pid:
             launch_exit = exit_code(status)
             launch.returncode = launch_exit
             if grace > 0:
@@ -660,7 +672,7 @@ def namespace_init(
             continue
         now = time.monotonic()
         if kill_at is None:
-            if stop_requested or (scratch / "stop").exists():
+            if asked_to_stop():
                 stopped = Stop.REQUESTED
             elif stop_at is not None and now >= stop_at:
                 stopped = Stop.DEADLINE

@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -738,6 +739,32 @@ class CodexSuite(BudgetCase):
             '"$real" "$@"; code=$?; sleep 2; exit "$code"; fi; ' + THROUGH
         )
         self.assert_the_probe_carries_its_own_download(tmp, pasta_stand_in(tmp, hold, hold))
+
+    def test_a_version_probe_whose_namespace_starts_after_the_suite_stopped_is_measured(
+        self,
+    ) -> None:
+        # The first launch's namespace held until the suite's codex wrapper is
+        # gone, as a loaded runner can hold it: oneharness has stopped waiting
+        # on its `codex --version` by then, so there is nothing left to start.
+        need_recorder(self)
+        tmp = scratch(self)
+        hold = (
+            f"while compgen -G {shlex.quote(str(tmp / 'live-tmp'))}'/oh-codex-rendezvous.*' "
+            f">/dev/null; do sleep 0.05; done; {THROUGH}"
+        )
+        run = self.run_codex(tmp, pasta_stand_in(tmp, hold, THROUGH))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        records = lines(tmp / "telemetry" / "codex.jsonl")
+        unstarted = []
+        for launch in starts(records):
+            (line,) = measurements(records, launch["launch_id"])
+            self.assertEqual(line["method"], "netns-pasta", launch)
+            self.assertIn("rx_bytes", line)
+            if (line["exit"], line.get("stopped")) == (128 + signal.SIGTERM, "requested"):
+                unstarted.append((launch["phase"], launch["argv"]))
+        self.assertIn(("run", ["--version"]), unstarted)
+        run = check_step(tmp / "telemetry")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def assert_the_probe_carries_its_own_download(
         self, tmp: Path, first_on_path: Optional[Path] = None

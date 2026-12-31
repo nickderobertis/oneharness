@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.42.1](https://github.com/nickderobertis/oneharness/compare/v0.42.0...v0.42.1) - 2026-12-31
+
+### Fixed
+
+- *(network-telemetry)* say why a launch went unmeasured, and stop it failing unrelated changes ([#1839](https://github.com/nickderobertis/oneharness/pull/1839))
+- *(run)* wait for Codex's seeded index on a busy machine, and say when it is rebuilt instead ([#1838](https://github.com/nickderobertis/oneharness/pull/1838))
+
 ## [0.42.0](https://github.com/nickderobertis/oneharness/compare/v0.41.6...v0.42.0) - 2026-12-26
 
 ### Added

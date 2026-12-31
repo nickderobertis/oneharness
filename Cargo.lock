@@ -1221,13 +1221,13 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "oneharness"
-version = "0.42.0"
+version = "0.42.1"
 dependencies = [
  "clap",
  "image",
  "jsonschema 0.33.0",
  "libc",
- "oneharness-core 0.45.0",
+ "oneharness-core 0.46.0",
  "serde",
  "serde_json",
  "toml",
@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "oneharness-core"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "chacha20poly1305",
  "fs2",
@@ -1312,7 +1312,7 @@ dependencies = [
  "libc",
  "oneharness",
  "oneharness-core 0.34.0",
- "oneharness-core 0.45.0",
+ "oneharness-core 0.46.0",
  "serde_json",
  "sha2",
  "toml",
@@ -1325,7 +1325,7 @@ version = "0.0.0"
 dependencies = [
  "oneharness-core 0.19.0",
  "oneharness-core 0.34.0",
- "oneharness-core 0.45.0",
+ "oneharness-core 0.46.0",
  "serde_json",
 ]
 
@@ -1341,14 +1341,14 @@ dependencies = [
 name = "oneharness-sdk-conformance"
 version = "0.0.0"
 dependencies = [
- "oneharness-core 0.45.0",
+ "oneharness-core 0.46.0",
 ]
 
 [[package]]
 name = "oneharness-sdk-contract"
 version = "0.0.0"
 dependencies = [
- "oneharness-core 0.45.0",
+ "oneharness-core 0.46.0",
  "serde",
  "serde_json",
 ]

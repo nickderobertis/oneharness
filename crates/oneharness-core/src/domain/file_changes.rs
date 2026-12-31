@@ -87,7 +87,12 @@ impl TryFrom<String> for RelativePath {
     type Error = RelativePathError;
 
     fn try_from(path: String) -> Result<Self, Self::Error> {
-        if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        // As the platform reads it too: Windows has drives and a second
+        // separator, both ordinary characters of a name elsewhere.
+        let below = std::path::Path::new(&path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !below || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
             return Err(RelativePathError(path));
         }
         Ok(Self(path))
@@ -750,10 +755,18 @@ mod tests {
 
     #[test]
     fn a_path_is_one_below_the_working_directory() {
-        for good in ["a", "a/b.rs", "..a/.b", "a:b"] {
+        for good in ["a", "a/b.rs", "..a/.b"] {
             assert_eq!(path(good).as_str(), good);
         }
-        for bad in ["", "/etc/passwd", "../a", "a/../b", "a//b", "a/", "./a"] {
+        let mut refused = vec!["", "/etc/passwd", "../a", "a/../b", "a//b", "a/", "./a"];
+        let elsewhere = ["C:/outside", r"C:\outside", r"..\outside"];
+        if cfg!(windows) {
+            refused.extend(elsewhere);
+        } else {
+            // Names a file may have here.
+            assert!(elsewhere.iter().all(|name| path(name).as_str() == *name));
+        }
+        for bad in refused {
             assert!(RelativePath::try_from(bad.to_string()).is_err(), "{bad}");
             let file = json!({"path": bad, "old_path": null, "status": "added",
                 "added": 1, "removed": 0, "omitted": null});

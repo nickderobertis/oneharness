@@ -2464,33 +2464,14 @@ fn write_into_home(entries: &str) {
 }
 
 /// `MOCK_HOME_SNAPSHOT`: append, as one JSON line, what the directory
-/// `$CODEX_HOME` names holds WHILE the harness runs — each entry as
-/// `{"link": <target>}`, `{"file": <contents>}` or `{"dir": {…}}`, recursing
-/// into real directories only. How a journey proves a run overlay's home links
-/// the real one and carries its own rules, though it is gone afterwards.
+/// `$CODEX_HOME` names holds WHILE the harness runs, as [`describe_tree`]
+/// writes it. How a journey proves a run overlay's home links the real one and
+/// carries its own rules, though it is gone afterwards.
 fn record_home_snapshot(path: &str) {
-    fn describe(dir: &std::path::Path) -> serde_json::Value {
-        let mut out = serde_json::Map::new();
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path();
-            let value = match std::fs::symlink_metadata(&path) {
-                Ok(meta) if meta.file_type().is_symlink() => serde_json::json!({
-                    "link": std::fs::read_link(&path).unwrap_or_default().display().to_string()
-                }),
-                Ok(meta) if meta.is_dir() => serde_json::json!({ "dir": describe(&path) }),
-                _ => serde_json::json!({
-                    "file": std::fs::read_to_string(&path).unwrap_or_default()
-                }),
-            };
-            out.insert(name, value);
-        }
-        serde_json::Value::Object(out)
-    }
     let home = std::env::var("CODEX_HOME").unwrap_or_default();
     let snapshot = serde_json::json!({
         "home": home,
-        "entries": describe(std::path::Path::new(&home)),
+        "entries": describe_tree(std::path::Path::new(&home)),
     });
     // One line per invocation: a run's helper app-servers snapshot their own
     // homes beside the turn's, and a journey picks the home it means.
@@ -3238,6 +3219,7 @@ fn record_settings_file(argv: &[String]) {
 
 /// What a directory holds: each entry as `{"link": <target>}`, `{"file":
 /// <contents>}` or `{"dir": {…}}`, recursing into real directories only.
+/// Sorted by name, since a file system lists them in an order of its own.
 fn describe_tree(dir: &std::path::Path) -> serde_json::Value {
     let mut out = serde_json::Map::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -3254,6 +3236,7 @@ fn describe_tree(dir: &std::path::Path) -> serde_json::Value {
         };
         out.insert(name, value);
     }
+    out.sort_keys();
     serde_json::Value::Object(out)
 }
 

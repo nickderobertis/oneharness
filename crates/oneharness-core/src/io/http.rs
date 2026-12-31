@@ -895,42 +895,33 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_signal_during_a_read_is_not_the_servers_close() {
-        extern "C" fn ignore(_signal: libc::c_int) {}
-        let handler: extern "C" fn(libc::c_int) = ignore;
-        // SAFETY: the handler does nothing, and no other test takes SIGUSR1.
-        unsafe { libc::signal(libc::SIGUSR1, handler as libc::sighandler_t) };
-
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = Port::new(listener.local_addr().unwrap().port()).unwrap();
-        // SAFETY: names the calling thread, which outlives the server's use of
-        // it: this test joins the server before it returns.
-        let reader = unsafe { libc::pthread_self() } as usize;
-        let server = std::thread::spawn(move || {
-            for body in ["data: {\"a\":true}\n\n", "{}"] {
-                let (mut socket, _) = listener.accept().unwrap();
-                // Again and again, so that some arrive while it waits.
-                for _ in 0..40 {
-                    std::thread::sleep(Duration::from_millis(5));
-                    // SAFETY: the thread is alive, as said above.
-                    unsafe { libc::pthread_kill(reader as libc::pthread_t, libc::SIGUSR1) };
+        let (event, answer) = crate::io::interrupted_reader::with_interruptions(
+            |interrupt| {
+                for body in ["data: {\"a\":true}\n\n", "{}"] {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    interrupt();
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
                 }
-                write!(
-                    socket,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }
-        });
-        let mut stream = client(port)
-            .open_stream(
-                &HttpRequest::for_test(Method::Get, "/api/event", None),
-                Duration::from_secs(5),
-            )
-            .unwrap();
-        let event = stream.poll();
-        let answer = client(port).send(&HttpRequest::for_test(Method::Get, "/api/app", None));
-        server.join().unwrap();
+            },
+            || {
+                let mut stream = client(port)
+                    .open_stream(
+                        &HttpRequest::for_test(Method::Get, "/api/event", None),
+                        Duration::from_secs(5),
+                    )
+                    .unwrap();
+                let event = stream.poll();
+                let request = HttpRequest::for_test(Method::Get, "/api/app", None);
+                (event, client(port).send(&request))
+            },
+        );
         assert_eq!(event, StreamPoll::Event(r#"{"a":true}"#.to_string()));
         assert_eq!(answer.unwrap().body, "{}");
     }

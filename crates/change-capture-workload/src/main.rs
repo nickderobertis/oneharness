@@ -13,6 +13,7 @@
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -182,22 +183,10 @@ impl Workload {
     fn new(files: usize, pairs: usize) -> Outcome<Self> {
         let scratch = ScratchDir::new("change-capture-workload")?;
         let repository = scratch.join("repository");
-        for file in 0..files {
-            let path = repository.join(file_name(file));
-            if let Some(directory) = path.parent().filter(|_| file % 100 == 0) {
-                fs::create_dir_all(directory)?;
-            }
-            fs::write(path, content(file))?;
-        }
-        git(&repository, &["init", "-q"])?;
-        for setting in ["user.name=workload", "user.email=workload@example.invalid"] {
-            let (name, value) = setting.split_once('=').unwrap_or_default();
-            git(&repository, &["config", name, value])?;
-        }
+        fs::create_dir(&repository)?;
+        git(&repository, &["init", "-q", "-b", "main"])?;
         git(&repository, &["config", "gc.auto", "0"])?;
-        // One pack, as a clone has, and written faster than 100,000 objects.
-        git(&repository, &["-c", "core.bigFileThreshold=1", "add", "-A"])?;
-        git(&repository, &["commit", "-qm", "base"])?;
+        commit_files(&repository, files)?;
         let mut workload = Self {
             scratch,
             files,
@@ -402,6 +391,16 @@ fn lines_added_since(changes: &Path, taken: SystemTime) -> Outcome<u64> {
     Ok(lines)
 }
 
+fn names(metadata: &fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::nlink(metadata);
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        1
+    }
+}
+
 /// The bytes of every file under `directory` that is still there to be asked.
 fn bytes_under(directory: &Path) -> u64 {
     fs::read_dir(directory)
@@ -410,6 +409,8 @@ fn bytes_under(directory: &Path) -> u64 {
         .flatten()
         .map(|entry| match entry.metadata() {
             Ok(metadata) if metadata.is_dir() => bytes_under(&entry.path()),
+            // Another name for a file of the repository's takes no disk.
+            Ok(metadata) if names(&metadata) > 1 => 0,
             Ok(metadata) => metadata.len(),
             Err(_) => 0,
         })
@@ -448,6 +449,45 @@ impl History {
         }
         Ok(())
     }
+}
+
+/// Write the repository's files and commit them. The commit is streamed into one
+/// pack, as a clone has: adding 100,000 files one object at a time takes minutes
+/// on a busy disk.
+fn commit_files(repository: &Path, files: usize) -> Outcome<()> {
+    let mut import = Command::new("git")
+        .args(["-c", "core.fsync=none", "-c", "core.compression=1"])
+        .args(["fast-import", "--quiet", "--depth=0"])
+        .current_dir(repository)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let mut stream = BufWriter::new(import.stdin.take().ok_or("git takes no input")?);
+    let message = "base";
+    write!(
+        stream,
+        "commit refs/heads/main\ncommitter workload <workload@example.invalid> 0 +0000\n\
+         data {}\n{message}\n",
+        message.len()
+    )?;
+    for file in 0..files {
+        let (name, text) = (file_name(file), content(file));
+        let path = repository.join(&name);
+        if let Some(directory) = path.parent().filter(|_| file % 100 == 0) {
+            fs::create_dir_all(directory)?;
+        }
+        fs::write(path, &text)?;
+        write!(
+            stream,
+            "M 100644 inline {name}\ndata {}\n{text}\n",
+            text.len()
+        )?;
+    }
+    drop(stream.into_inner()?);
+    if !import.wait()?.success() {
+        return Err("git fast-import failed".into());
+    }
+    git(repository, &["read-tree", "HEAD"])?;
+    git(repository, &["update-index", "-q", "--refresh"])
 }
 
 fn file_name(file: usize) -> String {

@@ -44,6 +44,22 @@
         "parallel": false
       }
     },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo build -p change-capture-workload --locked"
+        ],
+        "parallel": false,
+        "env": {
+          "RUSTFLAGS": "-D warnings"
+        }
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/change-capture-workload",
+        "{workspaceRoot}/target/debug/change-capture-workload.exe"
+      ]
+    },
     "test": {
       "executor": "nx:run-commands",
       "options": {

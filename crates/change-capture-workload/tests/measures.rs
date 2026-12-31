@@ -8,12 +8,16 @@ use oneharness_core::io::scratch::ScratchDir;
 use serde_json::Value;
 
 fn workload(args: &[&str], result: Option<&std::path::Path>) -> Output {
+    command(args, result).output().unwrap()
+}
+
+fn command(args: &[&str], result: Option<&std::path::Path>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_change-capture-workload"));
     command.args(args).env_remove("ONEBUDGETSPEC_RESULT");
     if let Some(result) = result {
         command.env("ONEBUDGETSPEC_RESULT", result);
     }
-    command.output().unwrap()
+    command
 }
 
 fn reported(tag: &str, args: &[&str]) -> (f64, String) {
@@ -61,10 +65,31 @@ fn a_run_no_budget_check_asked_for_is_refused() {
         (&["turn-seconds"][..], "ONEBUDGETSPEC_RESULT is unset"),
         (&["turn-hours"], "is not `turn-seconds` or `turn-storage`"),
         (&["turn-storage", "--file"], "the options are"),
+        (&["turn-seconds", "--pairs", "0"], "Zero"),
+        (&["turn-storage", "--files", "0"], "Zero"),
     ] {
         let output = workload(args, None);
         assert!(!output.status.success(), "{args:?}");
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.contains(why), "{args:?}: {said}");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_that_did_not_record_every_change_gives_no_figure() {
+    let scratch = ScratchDir::new("workload-incomplete").unwrap();
+    // Git then takes each file it wrote itself for unchanged, so a snapshot
+    // misses what the second run's turn changes again.
+    let config = scratch.join("gitconfig");
+    std::fs::write(&config, "[core]\n\tignoreStat = true\n").unwrap();
+    let result = scratch.join("result.json");
+    let output = command(&["turn-storage", "--files", "300"], Some(&result))
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(said.contains("added lines were recorded, not"), "{said}");
+    assert!(!result.exists(), "a figure was reported all the same");
 }

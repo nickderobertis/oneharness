@@ -14,6 +14,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufWriter, Write as _};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -28,9 +29,9 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 const CALLS: usize = 50;
 const CHANGING_CALLS: usize = 20;
 const CALL_SECONDS: f64 = 0.1;
-const FILES: usize = 100_000;
+const FILES: NonZeroUsize = NonZeroUsize::new(100_000).unwrap();
 const FILE_BYTES: usize = 10_000;
-const PAIRS: usize = 5;
+const PAIRS: NonZeroUsize = NonZeroUsize::new(5).unwrap();
 
 /// Set for the harness process a measured run spawns: this same executable.
 const HARNESS: &str = "CHANGE_CAPTURE_WORKLOAD_HARNESS";
@@ -71,7 +72,7 @@ fn main() -> Outcome<()> {
 
 fn turn_seconds(workload: &Workload) -> Outcome<(f64, String)> {
     let (mut on, mut off) = (Vec::new(), Vec::new());
-    for pair in 0..workload.pairs {
+    for pair in 0..workload.pairs.get() {
         // Taken in turn, each first as often as it can be.
         for captures in [pair % 2 == 1, pair % 2 == 0] {
             let taken = workload.run(captures)?;
@@ -145,8 +146,8 @@ fn median(values: impl Iterator<Item = f64>) -> f64 {
 /// The repository a measured turn works in, and the turn.
 struct Workload {
     scratch: ScratchDir,
-    files: usize,
-    pairs: usize,
+    files: NonZeroUsize,
+    pairs: NonZeroUsize,
     /// The lines the turn adds, over every file it changes.
     lines_added: u64,
 }
@@ -180,13 +181,13 @@ struct History {
 }
 
 impl Workload {
-    fn new(files: usize, pairs: usize) -> Outcome<Self> {
+    fn new(files: NonZeroUsize, pairs: NonZeroUsize) -> Outcome<Self> {
         let scratch = ScratchDir::new("change-capture-workload")?;
         let repository = scratch.join("repository");
         fs::create_dir(&repository)?;
         git(&repository, &["init", "-q", "-b", "main"])?;
         git(&repository, &["config", "gc.auto", "0"])?;
-        commit_files(&repository, files)?;
+        commit_files(&repository, files.get())?;
         let mut workload = Self {
             scratch,
             files,

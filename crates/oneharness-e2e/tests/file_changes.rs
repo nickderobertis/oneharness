@@ -8,6 +8,7 @@
 //! taken before it changes anything more, never for a length of time.
 #![cfg(unix)]
 
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1396,4 +1397,109 @@ fn what_a_killed_sealed_run_left_in_its_domain_is_removed_by_the_next() {
     std::fs::write(&release, "").unwrap();
     assert!(working.wait().unwrap().success() && next.wait().unwrap().success());
     assert!(!kept.exists() && !own.exists());
+}
+
+/// History recorded by the published 0.42.0, the release before file changes
+/// were recorded, reads whole through every history command.
+#[test]
+fn history_recorded_before_file_changes_were_reads_whole() {
+    let store = ScratchDir::new("changes-v0-42").unwrap();
+    let project = store.join("work-notes");
+    std::fs::create_dir(&project).unwrap();
+    let history = |args: &[&str]| {
+        let mut command = Command::new(workspace_bin("oneharness"));
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("ONEHARNESS_") {
+                command.env_remove(&name);
+            }
+        }
+        command
+            .env("ONEHARNESS_NO_CONFIG", "1")
+            .arg("history")
+            .args(args)
+            .arg("--history-dir")
+            .arg(store.path());
+        command
+    };
+    let oneharness = |args: &[&str]| {
+        let output = history(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let recorded = [
+        (
+            "claude-notes",
+            include_str!("fixtures/history-v0.42.0/claude.jsonl"),
+        ),
+        (
+            "codex-notes",
+            include_str!("fixtures/history-v0.42.0/codex.jsonl"),
+        ),
+    ];
+    for (_, text) in recorded {
+        let run = json_lines(text).pop().unwrap();
+        let session = run["session"].as_str().unwrap();
+        std::fs::write(project.join(format!("{session}.jsonl")), text).unwrap();
+    }
+    oneharness(&["reindex"]);
+
+    let scope = ["--all-time", "--all-projects", "--format", "json"];
+    let listed: Value =
+        serde_json::from_str(&oneharness(&[&["list"], &scope[..]].concat())).unwrap();
+    // It follows the store until it is stopped, so it is once it has read both.
+    let mut watch = history(&["watch", "--all-time", "--all-projects", "--events"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut watched: Vec<Value> = Vec::new();
+    for line in BufReader::new(watch.stdout.take().unwrap()).lines() {
+        watched.push(serde_json::from_str(&line.unwrap()).unwrap());
+        if watched
+            .iter()
+            .filter(|line| line["type"] == "record")
+            .count()
+            == recorded.len()
+        {
+            break;
+        }
+    }
+    watch.kill().unwrap();
+    watch.wait().unwrap();
+    for (name, text) in recorded {
+        let lines = json_lines(text);
+        let run = lines.last().unwrap();
+        let events: Vec<Value> = lines
+            .iter()
+            .filter(|line| line["type"] == "event")
+            .map(|line| line["event"].clone())
+            .collect();
+        assert!(events.iter().any(|event| event["kind"] == "message"));
+        assert!(events.iter().any(|event| event["kind"] == "tool_call"));
+
+        assert!(listed
+            .to_string()
+            .contains(run["session"].as_str().unwrap()));
+        let id = run["history_id"].as_str().unwrap();
+        let shown = oneharness(&["show", id, "--format", "json"]);
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(shown[0]["events"], json!(events), "{name}");
+        assert_eq!(shown[0]["text"], run["text"], "{name}");
+        let text = oneharness(&["show", id, "--format", "text"]);
+        assert!(
+            text.contains("Looking first.") && text.contains("ls notes"),
+            "{text}"
+        );
+        let streamed: Vec<&Value> = watched
+            .iter()
+            .filter(|line| line["line"]["run_id"] == id)
+            .map(|line| &line["line"]["event"])
+            .collect();
+        assert_eq!(streamed, events.iter().collect::<Vec<_>>(), "{name}");
+    }
+}
+
+fn json_lines(text: &str) -> Vec<Value> {
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
 }

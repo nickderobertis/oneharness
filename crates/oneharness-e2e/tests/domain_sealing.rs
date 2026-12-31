@@ -559,3 +559,161 @@ fn a_live_area_entry_that_exists_but_cannot_be_read_still_fails_the_run() {
         );
     }
 }
+
+/// Every file under `dir` whose path or bytes hold one of `words`, the live
+/// areas of the domain left out unless `live`.
+fn leaks(dir: &Path, words: &[&str], live: bool, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let named = entry.file_name();
+        if named == "live" && !live {
+            continue;
+        }
+        let read = std::fs::read(&path).unwrap_or_default();
+        if words.iter().any(|word| {
+            holds(named.as_encoded_bytes(), word.as_bytes()) || holds(&read, word.as_bytes())
+        }) {
+            found.push(path.clone());
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            leaks(&path, words, live, found);
+        }
+    }
+}
+
+/// A sealed turn started the way `oneharness domain exec` sets one up, in a
+/// live area no test made a repository in, changes a file with a shell command.
+#[test]
+fn a_file_a_sealed_turn_changes_is_recorded_in_the_domain_s_store_alone() {
+    let world = World::new("seal-changes");
+    let scratch = world._scratch.path();
+    let (name, content) = ("ledger-of-names.txt", "nobody outside may read this");
+    let release = scratch.join("release");
+    let steps = scratch.join("steps.json");
+    let taken =
+        |reach: usize| serde_json::json!({"snapshots": {"under": "../tmp", "reach": reach}});
+    // The file's name and content are put together by the shell alone, so what
+    // is found outside the domain can only have come from the recorded change.
+    let script = serde_json::json!([
+        taken(1),
+        {"say": {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "work"}}]}}},
+        {"sh": "echo 'nobody outside'' may read this' > ledger-''of-names.txt"},
+        {"say": {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}},
+        taken(2),
+        {"say": {"type": "assistant", "message": {"content": [{"type": "text", "text": "held"}]}}},
+        {"sh": format!("while [ ! -e '{}' ]; do sleep 0.05; done", release.display())},
+        {"say": {"type": "result", "result": "done"}},
+    ]);
+    std::fs::write(&steps, script.to_string()).unwrap();
+    let outside = scratch.join("outside.jsonl");
+    // llmlint: ignore-block[e2e_not_mocked] These variables script the mock harness `World::new` configures in place of the paid Claude Code, which the deterministic gate cannot run; the area, the files, git, the snapshots and the encrypted store are all real.
+    let mut child = cli()
+        .args(["domain", "exec", "hidden", "--config"])
+        .arg(&world.config)
+        .args(["--", "sh", "-c"])
+        .arg(r#"cd "$_ONEHARNESS_DOMAIN_LIVE/work" && exec "$@""#)
+        .args(["sh", "env"])
+        .arg(format!("MOCK_TURN_STEPS={}", steps.display()))
+        .arg(format!(
+            "MOCK_CLAUDE_VERSION={}",
+            oneharness_e2e::SEALED_CLAUDE_VERSION
+        ))
+        .arg(concat!(
+            r#"MOCK_BILLING_ACCOUNT={"apiKeySource":"ANTHROPIC_API_KEY","#,
+            r#""apiProvider":"firstParty","tokenSource":"none"}"#
+        ))
+        .arg("ANTHROPIC_API_KEY=synthetic-key")
+        .arg(binary("oneharness"))
+        .args(["run", "--config"])
+        .arg(&world.config)
+        .args([
+            "--prompt",
+            "seal",
+            "--timeout",
+            "120",
+            "--stream",
+            "--events",
+        ])
+        .args(["--format", "json"])
+        .stdout(std::fs::File::create(&outside).unwrap())
+        .stderr(std::fs::File::create(scratch.join("outside.err")).unwrap())
+        .spawn()
+        .unwrap();
+    // llmlint: ignore-end[e2e_not_mocked]
+
+    // While the turn runs: its change has been read and handed on.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let streamed = || std::fs::read_to_string(&outside).unwrap();
+    while !streamed().contains("files_changed") {
+        assert!(
+            std::time::Instant::now() < deadline && child.try_wait().unwrap().is_none(),
+            "the change was never streamed: {}\n{}",
+            streamed(),
+            std::fs::read_to_string(scratch.join("outside.err")).unwrap()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let words = [name, content];
+    let mut found = Vec::new();
+    leaks(scratch, &words, false, &mut found);
+    assert_eq!(found, Vec::<PathBuf>::new(), "during the turn");
+    std::fs::write(&release, "").unwrap();
+    assert!(child.wait().unwrap().success(), "{}", streamed());
+    leaks(scratch, &words, true, &mut found);
+    assert_eq!(found, Vec::<PathBuf>::new(), "after the turn");
+
+    // Outside, a change is its kind and its size.
+    let lines: Vec<Value> = streamed()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let report = &lines.last().unwrap()["report"];
+    let shaped: Vec<&Value> = lines
+        .iter()
+        .map(|line| &line["event"])
+        .chain(report["results"][0]["events"].as_array().unwrap())
+        .filter(|event| event["kind"] == "files_changed")
+        .collect();
+    assert_eq!(shaped.len(), 2, "live and in the report: {lines:#?}");
+    for event in shaped {
+        assert!(event["chars"].as_u64().unwrap() > 100, "{event}");
+        assert!(
+            event["input"].is_null() && event["output"].is_null(),
+            "{event}"
+        );
+    }
+
+    // Inside, it is whole.
+    let stored = world.stored("history/history", "history");
+    let id = stored.keys().next().unwrap();
+    let shown = world.show(id);
+    assert!(shown.status.success(), "{shown:?}");
+    let records: Vec<Value> = String::from_utf8(shown.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let event = records
+        .iter()
+        .find(|record| record["event"]["kind"] == "files_changed")
+        .map(|record| &record["event"])
+        .unwrap_or_else(|| panic!("no change in {records:#?}"));
+    assert_eq!(event["input"]["files"][0]["path"], name, "{event}");
+    assert_eq!(event["input"]["files"][0]["status"], "added");
+    assert_eq!(event["input"]["tool_call_ids"], serde_json::json!(["c1"]));
+    assert!(event["output"].as_str().unwrap().contains(content));
+    let archived: Vec<&str> = records
+        .iter()
+        .filter_map(|record| record["path"].as_str())
+        .collect();
+    assert!(
+        archived.contains(&format!("work/{name}").as_str()),
+        "{archived:?}"
+    );
+    assert!(
+        !archived.iter().any(|path| path.contains("file-changes")),
+        "{archived:?}"
+    );
+}

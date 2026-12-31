@@ -13,11 +13,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use oneharness_core::domain::config::FileConfig;
 use oneharness_core::domain::events::ActionEvent;
 use oneharness_core::domain::file_changes::{
     FilesChanged, Omitted, Unavailable, MAX_EVENT_DIFF_BYTES, MAX_SESSION_DIFF_BYTES,
     MAX_UNTRACKED_BYTES, MAX_UNTRACKED_FILES,
 };
+use oneharness_core::io::confidentiality::{Domain, LiveArea};
 use oneharness_core::io::scratch::ScratchDir;
 use oneharness_core::io::server_pool::{pid_alive, Pid};
 use serde_json::{json, Value};
@@ -1287,4 +1289,111 @@ fn what_a_killed_run_left_is_removed_by_the_next_and_a_working_run_keeps_its_own
     std::fs::write(&release, "").unwrap();
     working.finish();
     assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}
+
+/// A domain whose sealed runs are started by hand in live areas of it.
+struct SealedWorld {
+    world: World,
+    config: PathBuf,
+    domain: Domain,
+}
+
+impl SealedWorld {
+    fn new(tag: &str) -> Self {
+        let world = World::outside_git(tag);
+        let config = world.path("domain.toml");
+        // llmlint: ignore-block[e2e_not_mocked] As `harness_bin`: the paid Claude Code alone is replaced, through the variant's `bin`.
+        let text = format!(
+            "domain = 'hidden'\nharnesses = ['claude-code:cleared']\nhistory = true\n\
+             [domains.hidden]\nroot = {root:?}\nkey = {{file = {key:?}}}\nbilling = 'api-key'\n\
+             [harness.claude-code.variant.cleared]\nbin = {mock:?}\nbilling = 'api-key'\n\
+             cleared_domains = ['hidden']\n",
+            root = world.path("domain"),
+            key = world.path("domain/key"),
+            mock = workspace_bin("oneharness-mock-harness"),
+        );
+        // llmlint: ignore-end[e2e_not_mocked]
+        std::fs::write(&config, &text).unwrap();
+        let parsed: FileConfig = toml::from_str(&text).unwrap();
+        let domain = Domain::from_config(&parsed).unwrap().unwrap();
+        domain.init().unwrap();
+        Self {
+            world,
+            config,
+            domain,
+        }
+    }
+
+    /// Start a sealed run in `live` whose turn goes on until `release` exists.
+    fn spawn(&self, live: &LiveArea, release: &Path) -> Child {
+        let steps = self.world.path("sealed-turn.json");
+        let script = json!([
+            {"sh": format!("while [ ! -e '{}' ]; do sleep 0.05; done", release.display())},
+            {"say": {"type": "result", "result": ANSWER}},
+        ]);
+        std::fs::write(&steps, script.to_string()).unwrap();
+        let mut command = Command::new(workspace_bin("oneharness"));
+        for (name, _) in std::env::vars_os() {
+            let shown = name.to_string_lossy();
+            if shown.starts_with("ONEHARNESS_") || shown.starts_with("MOCK_") {
+                command.env_remove(&name);
+            }
+        }
+        command
+            .args(["run", "--config"])
+            .arg(&self.config)
+            .args(["--prompt", "go", "--timeout", "120", "--format", "json"])
+            .envs(live.child_env())
+            .env("ANTHROPIC_API_KEY", "synthetic-key")
+            .env("MOCK_CLAUDE_VERSION", oneharness_e2e::SEALED_CLAUDE_VERSION)
+            .env(
+                "MOCK_BILLING_ACCOUNT",
+                r#"{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"}"#,
+            )
+            .env("MOCK_TURN_STEPS", &steps)
+            .current_dir(live.work_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().unwrap()
+    }
+
+    /// The one snapshot directory `live` holds, once a snapshot is in it.
+    fn snapshots_in(live: &LiveArea) -> PathBuf {
+        let tmp = live.path().join("tmp");
+        let taken = || {
+            snapshot_dirs_in(&tmp)
+                .into_iter()
+                .find(|dir| dir.join("taken").exists())
+        };
+        wait_until("a sealed run's snapshot", || taken().is_some());
+        taken().unwrap()
+    }
+}
+
+#[test]
+fn what_a_killed_sealed_run_left_in_its_domain_is_removed_by_the_next() {
+    let sealed = SealedWorld::new("sealed-kill");
+    let release = sealed.world.path("release");
+    let [first, second, third] =
+        ["first", "second", "third"].map(|name| sealed.domain.open_live(name).unwrap());
+    let mut killed = sealed.spawn(&first, &release);
+    let left = SealedWorld::snapshots_in(&first);
+    assert_private(&left);
+    // The process this test started, by the handle it holds.
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    assert!(left.exists(), "a killed run leaves its own");
+
+    let mut working = sealed.spawn(&second, &release);
+    let kept = SealedWorld::snapshots_in(&second);
+    assert!(!left.exists(), "another area's leftover is removed");
+    let mut next = sealed.spawn(&third, &release);
+    let own = SealedWorld::snapshots_in(&third);
+    assert!(kept.join("taken").exists(), "a working run's are kept");
+    assert_eq!(sealed.world.snapshot_dirs(), Vec::<PathBuf>::new());
+
+    std::fs::write(&release, "").unwrap();
+    assert!(working.wait().unwrap().success() && next.wait().unwrap().success());
+    assert!(!kept.exists() && !own.exists());
 }

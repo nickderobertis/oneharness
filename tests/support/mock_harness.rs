@@ -3887,6 +3887,9 @@ pub fn run() -> ! {
                     )
                     .expect("write mock billing transcript");
                 }
+                if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
+                    play_turn_and_exit(&steps);
+                }
                 println!(
                     "{}",
                     std::env::var("MOCK_STDOUT")
@@ -4404,13 +4407,7 @@ pub fn run() -> ! {
     }
 
     if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
-        let mut out = std::io::stdout();
-        play_turn(&steps, &mut |line| {
-            if writeln!(out, "{line}").is_err() || out.flush().is_err() {
-                std::process::exit(0); // reader gone, as below
-            }
-        });
-        finish(0);
+        play_turn_and_exit(&steps);
     }
 
     // Incremental streaming mode: with MOCK_STREAM_DELAY_MS set, emit MOCK_STDOUT
@@ -4497,6 +4494,17 @@ fn play_turn(steps: &[TurnStep], say: &mut dyn FnMut(&serde_json::Value)) {
             }
         }
     }
+}
+
+/// Play `steps` as a harness's own CLI: every line said goes to stdout.
+fn play_turn_and_exit(steps: &[TurnStep]) -> ! {
+    let mut out = std::io::stdout();
+    play_turn(steps, &mut |line| {
+        if writeln!(out, "{line}").is_err() || out.flush().is_err() {
+            std::process::exit(0); // reader gone
+        }
+    });
+    finish(0);
 }
 
 /// How many snapshots the capture keeping its files under `dir` has taken.

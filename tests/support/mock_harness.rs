@@ -191,6 +191,8 @@
 //!                   snapshots of the working directory, which it notes in its
 //!                   snapshot directory under `dir`. The CLI, both Codex
 //!                   app-servers and the OpenCode HTTP server all play it.
+//!                   With MOCK_ATTEMPT_FILE, the CLI plays the turn
+//!                   `MOCK_TURN_STEPS_<n>` names in its nth process instead.
 //!   MOCK_STREAM_DELAY_MS  if set, emit MOCK_STDOUT one line at a time, flushing
 //!                   and sleeping this many ms between lines (so a streaming
 //!                   consumer sees events arrive over time). On completion,
@@ -4406,7 +4408,10 @@ pub fn run() -> ! {
         finish(0);
     }
 
-    if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
+    let steps = attempt
+        .and_then(|n| std::env::var(format!("MOCK_TURN_STEPS_{n}")).ok())
+        .or_else(|| std::env::var("MOCK_TURN_STEPS").ok());
+    if let Some(steps) = turn_steps(steps) {
         play_turn_and_exit(&steps);
     }
 

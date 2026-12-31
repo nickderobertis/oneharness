@@ -227,6 +227,10 @@ impl World {
             taken: 0,
             envs: Vec::new(),
             agent_env: Vec::new(),
+            config: String::new(),
+            args: Vec::new(),
+            overloaded: false,
+            later: Vec::new(),
         };
         for line in driver.opening() {
             turn.steps.push(json!({"say": line}));
@@ -278,6 +282,13 @@ struct Turn<'w> {
     taken: usize,
     envs: Vec<(String, String)>,
     agent_env: Vec<String>,
+    /// What the config file says beside turning history on.
+    config: String,
+    args: Vec<String>,
+    /// The provider refuses the turn as overloaded instead of answering it.
+    overloaded: bool,
+    /// The turns the harness's later processes take, in the order they start.
+    later: Vec<Vec<Value>>,
 }
 
 impl Turn<'_> {
@@ -287,10 +298,42 @@ impl Turn<'_> {
         self
     }
 
-    /// The run records no file changes.
-    fn uncaptured(mut self) -> Self {
-        self.captures = false;
+    /// The run records no file changes, as its config file says.
+    fn uncaptured(self) -> Self {
+        self.set_to(false).config("history_file_changes = false\n")
+    }
+
+    /// Whether the script may wait for snapshots, whatever turned them on or off.
+    fn set_to(mut self, captures: bool) -> Self {
+        self.captures = captures;
         self
+    }
+
+    fn config(mut self, text: &str) -> Self {
+        self.config.push_str(text);
+        self
+    }
+
+    fn arg(mut self, arg: &str) -> Self {
+        self.args.push(arg.to_string());
+        self
+    }
+
+    /// The harness's next process takes `turn`: a retry's, or another prompt's.
+    fn then(mut self, turn: Turn<'_>) -> Self {
+        self.later.push(turn.steps());
+        self
+    }
+
+    /// Every step of the turn, its end included.
+    fn steps(&self) -> Vec<Value> {
+        let closing = if self.overloaded {
+            vec![json!({"type": "turn.failed", "error": {"codex_error_info": "server_overloaded"}})]
+        } else {
+            self.driver.closing()
+        };
+        let closing = closing.into_iter().map(|line| json!({"say": line}));
+        self.steps.iter().cloned().chain(closing).collect()
     }
 
     fn env(mut self, name: &str, value: &str) -> Self {
@@ -349,27 +392,13 @@ impl Turn<'_> {
 
     fn spawn(self) -> Running {
         let world = self.world;
-        let mut steps = self.steps;
-        steps.extend(
-            self.driver
-                .closing()
-                .into_iter()
-                .map(|line| json!({"say": line})),
-        );
+        let steps = self.steps();
         static TURNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let turn = TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let script = world.path(&format!("turn-{turn}.json"));
         std::fs::write(&script, serde_json::to_vec(&steps).unwrap()).unwrap();
         let config = world.path(&format!("turn-{turn}.toml"));
-        std::fs::write(
-            &config,
-            if self.captures {
-                "history = true\n"
-            } else {
-                "history = true\nhistory_file_changes = false\n"
-            },
-        )
-        .unwrap();
+        std::fs::write(&config, format!("history = true\n{}", self.config)).unwrap();
 
         let profiles = ProfileScratch::new();
         let mut command = Command::new(workspace_bin("oneharness"));
@@ -403,6 +432,7 @@ impl Turn<'_> {
         for assignment in &self.agent_env {
             command.args(["--env", assignment]);
         }
+        command.args(&self.args);
         in_no_ones_git(&mut command)
             .env("TMPDIR", world.path("tmp"))
             .env("XDG_STATE_HOME", world.path("state"))
@@ -411,6 +441,17 @@ impl Turn<'_> {
             .env("ONEHARNESS_INTERNAL_APP_SERVER_LINGER_MS", "300")
             .env("MOCK_PRESERVE_STDOUT", "1")
             .env("MOCK_TURN_STEPS", &script);
+        if !self.later.is_empty() {
+            command.env(
+                "MOCK_ATTEMPT_FILE",
+                world.path(&format!("processes-{turn}")),
+            );
+        }
+        for (n, later) in self.later.iter().enumerate() {
+            let script = world.path(&format!("turn-{turn}-{n}.json"));
+            std::fs::write(&script, serde_json::to_vec(later).unwrap()).unwrap();
+            command.env(format!("MOCK_TURN_STEPS_{}", n + 2), &script);
+        }
         if self.driver == Driver::OpenCodeHttp {
             command.env("MOCK_HTTP_CONTROL_LOG", world.path("http.log"));
         }
@@ -478,6 +519,7 @@ impl Running {
         Ran {
             stdout,
             stderr,
+            store: self.history,
             history: std::fs::read_to_string(session).unwrap(),
             streams: self.streams,
             live,
@@ -512,7 +554,8 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 struct Ran {
     stdout: String,
     stderr: String,
-    /// The history session file, whole.
+    /// The history directory, and the one session file in it, whole.
+    store: PathBuf,
     history: String,
     streams: bool,
     /// The events streamed while the turn ran.
@@ -541,7 +584,7 @@ impl Change {
                 };
                 let path = match &file.old_path {
                     Some(old) => format!("{old} => {}", file.path),
-                    None => file.path.clone(),
+                    None => file.path.to_string(),
                 };
                 format!(
                     "{} {path} +{} -{}",
@@ -581,18 +624,24 @@ impl Ran {
     /// the harness gave, and every reader to have seen each event under the
     /// same number.
     fn changes(&self) -> Vec<Change> {
-        let result = &self.report["results"][0];
+        self.changes_of(0)
+    }
+
+    /// [`Self::changes`], of the run's result at `at`.
+    fn changes_of(&self, at: usize) -> Vec<Change> {
+        let result = &self.report["results"][at];
         assert_eq!(result["status"], "ok", "{result:#}\n{}", self.stderr);
         assert_eq!(result["text"], ANSWER, "{result:#}");
         let reported = result["events"].as_array().cloned().unwrap_or_default();
         for (index, event) in reported.iter().enumerate() {
             assert_eq!(event["index"], index, "{reported:#?}");
         }
-        let recorded: Vec<Value> = self
-            .history
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|line| line["type"] == "event")
+        let lines = json_lines(&self.history);
+        let mut runs = lines.iter().filter(|line| line["type"] == "run-started");
+        let id = &runs.nth(at).expect("a run of its own in history")["history_id"];
+        let recorded: Vec<Value> = lines
+            .iter()
+            .filter(|line| line["type"] == "event" && line["run_id"] == *id)
             .map(|line| line["event"].clone())
             .collect();
         assert_eq!(
@@ -945,6 +994,34 @@ fn a_session_past_its_limit_keeps_the_list_and_counts_and_drops_the_content() {
 }
 
 #[test]
+fn files_that_fit_alone_but_not_together_give_up_the_largest() {
+    let world = World::new("aggregate");
+    let filled = |name: &str, bytes: usize| {
+        format!("yes '{name} ..............................' | head -c {bytes} > {name}.txt\n")
+    };
+    let script = filled("a-mid", 100_000) + &filled("b-big", 120_000) + &filled("c-small", 90_000);
+    let ran = world.turn(Driver::Claude).call("fill", &script).run();
+    let change = ran.only_change();
+    let listed: Vec<_> = change
+        .summary
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), &file.omitted))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("a-mid.txt", &None),
+            ("b-big.txt", &Some(Omitted::TooLarge)),
+            ("c-small.txt", &None),
+        ]
+    );
+    assert!(change.diff().len() <= MAX_EVENT_DIFF_BYTES);
+    assert!(change.diff().contains("+a-mid") && change.diff().contains("+c-small"));
+    assert!(!change.diff().contains("b-big"));
+}
+
+#[test]
 fn a_binary_file_an_ignored_one_and_an_unreadable_one_cost_nothing_else() {
     let world = World::new("kinds");
     world.sh("echo '*.log' > .gitignore; git add .gitignore; git commit -qm ignore");
@@ -1047,15 +1124,69 @@ fn a_directory_outside_git_past_either_limit_says_so_once() {
     }
 }
 
+/// Changes `file` with the object of its last version gone.
+fn lose_the_object_of(file: &str) -> String {
+    format!(
+        "object=$(git rev-parse HEAD:{file})
+         rm -f .git/objects/$(echo $object | cut -c1-2)/$(echo $object | cut -c3-)
+         echo changed >> {file}"
+    )
+}
+
+/// Neither a fresh start that fails nor one whose first comparison does is
+/// tried again: the turn's last event says so, and the turn goes on.
+#[test]
+fn a_capture_that_cannot_start_afresh_ends_for_that_turn() {
+    let broken_index = lose_the_object_of("a.txt") + "\nrm .git/index; echo junk > .git/index";
+    let world = World::new("no-restart");
+    let ran = world
+        .turn(Driver::Claude)
+        .begins("lose")
+        .sh(&broken_index)
+        .ends("lose")
+        .begins("after")
+        .sh("echo later > later.txt")
+        .ends("after")
+        .run();
+    let changes = ran.changes();
+    assert_eq!(changes.len(), 2, "{changes:#?}");
+    for change in &changes {
+        assert_unavailable(change, Unavailable::Failed);
+    }
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+
+    let world = World::new("fails-again");
+    let ran = world
+        .turn(Driver::Claude)
+        .begins("lose")
+        .sh(&lose_the_object_of("a.txt"))
+        .ends("lose")
+        // The window that failed, and the first snapshot of the fresh start.
+        .snapshot_taken()
+        .snapshot_taken()
+        .begins("again")
+        .sh(&lose_the_object_of("old.txt"))
+        .ends("again")
+        .snapshot_taken()
+        .begins("after")
+        .sh("echo later > later.txt")
+        .ends("after")
+        .run();
+    let changes = ran.changes();
+    assert_eq!(changes.len(), 2, "{changes:#?}");
+    for (change, call) in changes.iter().zip(["lose", "again"]) {
+        assert_unavailable(change, Unavailable::Failed);
+        assert_eq!(change.summary.tool_call_ids, [call]);
+    }
+}
+
 #[test]
 fn a_snapshot_whose_object_is_gone_fails_its_own_window_only() {
     let world = World::new("gone-object");
     let ran = world
         .turn(Driver::Claude)
         .begins("lose")
-        .sh("object=$(git rev-parse HEAD:a.txt)
-             rm -f .git/objects/$(echo $object | cut -c1-2)/$(echo $object | cut -c3-)
-             echo four >> a.txt")
+        .sh(&lose_the_object_of("a.txt"))
         .ends("lose")
         // The window that failed, and the first snapshot of the fresh start.
         .snapshot_taken()
@@ -1077,6 +1208,198 @@ fn a_run_with_the_setting_off_records_no_change() {
     assert!(ran.changes().is_empty());
     assert!(!ran.history.contains("files_changed"));
     assert!(ran.history.contains("shell-2"), "the calls are recorded");
+}
+
+#[test]
+fn the_environment_turns_the_setting_on_and_off_over_the_config_file() {
+    let world = World::new("env");
+    for (n, on) in [false, true].into_iter().enumerate() {
+        let ran = world
+            .turn(Driver::Claude)
+            .set_to(on)
+            .config(&format!("history_file_changes = {}\n", !on))
+            .env("ONEHARNESS_HISTORY_FILE_CHANGES", &on.to_string())
+            .call("write", &format!("echo new > made-{n}.txt"))
+            .run();
+        assert_eq!(ran.changes().len(), usize::from(on), "{on}");
+    }
+}
+
+/// One capture runs over every try of a turn the provider refuses as
+/// overloaded, and the events of all of them are numbered in one count.
+#[test]
+fn a_turn_tried_again_keeps_one_capture_and_one_count() {
+    let world = World::new("retry");
+    let mut refused = world
+        .turn(Driver::CodexExec)
+        .config("server_overloaded_max_retries = 1\n")
+        .sh("echo early > early.txt");
+    refused.overloaded = true;
+    let mut again = world.turn(Driver::CodexExec);
+    // The capture began with the first try.
+    again.taken = refused.taken;
+    let ran = refused
+        .then(
+            again
+                .call("shell-1", "echo four >> a.txt")
+                .call("shell-2", "echo late > late.txt"),
+        )
+        .run();
+    assert_eq!(
+        world.sh("cat ../processes-*"),
+        "2",
+        "the refused turn was tried once more"
+    );
+    let changes = ran.changes();
+    let seen: Vec<_> = changes
+        .iter()
+        .map(|change| (change.files(), change.summary.tool_call_ids.join(" ")))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                vec![
+                    "modified a.txt +1 -0".to_string(),
+                    "added early.txt +1 -0".to_string()
+                ],
+                "shell-1".to_string()
+            ),
+            (
+                vec!["added late.txt +1 -0".to_string()],
+                "shell-2".to_string()
+            ),
+        ]
+    );
+}
+
+/// Each prompt of a batch gets the changes of its own turn, under its own
+/// result and its own run in history, however the batch is scheduled.
+#[test]
+fn each_turn_of_a_batch_records_its_own_changes() {
+    for (tag, driver, strategy, forks) in [
+        ("batch", Driver::Claude, "speed", false),
+        ("batch-waves", Driver::CodexExec, "min-tokens", false),
+        ("batch-fork", Driver::Claude, "min-tokens", true),
+    ] {
+        let world = World::new(tag);
+        let prompt = |n: usize| {
+            let mut turn = world.turn(driver).buffered();
+            if driver == Driver::Claude {
+                turn.steps.push(json!({"say":
+                    {"type": "system", "subtype": "init", "session_id": "SID-1"}}));
+            }
+            turn.call("work", &format!("echo {n} > made-{n}.txt"))
+        };
+        let ran = prompt(0)
+            .then(prompt(1))
+            .then(prompt(2))
+            .arg("--prompt")
+            .arg("second")
+            .arg("--prompt")
+            .arg("third")
+            // One at a time, so no turn's window sees another's work.
+            .arg("--max-parallel")
+            .arg("1")
+            .arg("--batch-strategy")
+            .arg(strategy)
+            .run();
+        assert_eq!(ran.report["batch"]["forked"], forks, "{tag}");
+        for n in 0..3 {
+            let changes = ran.changes_of(n);
+            let files: Vec<_> = changes.iter().map(Change::files).collect();
+            assert_eq!(files, [[format!("added made-{n}.txt +1 -0")]], "{tag} {n}");
+        }
+    }
+}
+
+#[test]
+fn a_consumer_that_leaves_still_leaves_the_rest_of_the_changes_to_history() {
+    let world = World::new("leaves");
+    let (written, release) = (world.path("written"), world.path("release"));
+    let mut running = world
+        .turn(Driver::Claude)
+        .call("first", "echo four >> a.txt")
+        .begins("second")
+        .sh(&format!(
+            "echo late > late.txt; touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+            written.display(),
+            release.display()
+        ))
+        .ends("second")
+        .spawn();
+    let mut live = BufReader::new(running.child.stdout.take().unwrap()).lines();
+    let (mut change_seen, mut second_seen) = (false, false);
+    while !(change_seen && second_seen) {
+        let line: Value = serde_json::from_str(&live.next().unwrap().unwrap()).unwrap();
+        change_seen |= line["event"]["kind"] == "files_changed";
+        second_seen |= line["event"]["tool_call_id"] == "second";
+    }
+    wait_until("the second call to write", || written.exists());
+    drop(live);
+    std::fs::write(&release, "").unwrap();
+    running.child.wait().unwrap();
+
+    let sessions = world.sh(&format!(
+        "find '{}' -name '*.jsonl' ! -path '*/.index.d/*'",
+        running.history.display()
+    ));
+    let history = std::fs::read_to_string(sessions.trim()).unwrap();
+    let changes: Vec<FilesChanged> = json_lines(&history)
+        .iter()
+        .filter(|line| line["type"] == "event")
+        .filter_map(|line| {
+            FilesChanged::of(&serde_json::from_value(line["event"].clone()).unwrap())
+        })
+        .collect();
+    let paths: Vec<_> = changes
+        .iter()
+        .flat_map(|change| &change.files)
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(paths, ["a.txt", "late.txt"], "{history}");
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn the_text_view_of_history_draws_a_change_on_one_line() {
+    let world = World::new("text");
+    let long = "long-name-".repeat(8);
+    let ran = world
+        .turn(Driver::Claude)
+        .call("edit-1", "sed 1d a.txt > a2; echo x >> a2; mv a2 a.txt")
+        .call(
+            "many",
+            &format!("for n in 1 2 3; do echo $n > {long}$n.txt; done"),
+        )
+        .begins("lose")
+        .sh(&lose_the_object_of("old.txt"))
+        .ends("lose")
+        .run();
+    assert_eq!(ran.changes().len(), 3);
+    let lines = json_lines(&ran.history);
+    let id = lines.last().unwrap()["history_id"].as_str().unwrap();
+    let shown = Command::new(workspace_bin("oneharness"))
+        .env("ONEHARNESS_NO_CONFIG", "1")
+        .args(["history", "show", id, "--format", "text", "--history-dir"])
+        .arg(&ran.store)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    let drawn: Vec<&str> = shown
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('±'))
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            "± +1 -1 a.txt".to_string(),
+            format!("± +3 -0 {long}1.txt and 2 more"),
+            "± file changes unavailable: failed".to_string(),
+        ],
+        "{shown}"
+    );
 }
 
 #[test]
@@ -1117,45 +1440,23 @@ fn a_content_filter_never_runs_and_a_nested_repository_costs_nothing_else() {
     assert!(ran_filter.exists(), "the filter runs when git is asked to");
 }
 
-/// A `git` that never ends once the file it is told of exists.
-fn git_that_can_hang(world: &World) -> (String, PathBuf) {
-    let hang = world.path("hang");
-    let dir = world.path("bin");
-    std::fs::create_dir(&dir).unwrap();
-    let git = dir.join("git");
-    let real = world.sh("command -v git");
-    std::fs::write(
-        &git,
-        format!(
-            "#!/bin/sh\nif [ -e '{}' ]; then exec sleep 600; fi\nexec '{}' \"$@\"\n",
-            hang.display(),
-            real.trim()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-    (path, hang)
-}
+/// Makes the next snapshot never finish: git reads the repository's own exclude
+/// file, and opening a pipe nothing writes to waits for good.
+const STOP_GIT: &str =
+    "mkdir -p \"$(git rev-parse --git-dir)/info\"; cd \"$(git rev-parse --git-dir)/info\"
+     rm -f exclude; mkfifo exclude; cd - >/dev/null";
 
 /// A snapshot that never finishes ends capture for its turn alone. `script`
-/// makes the turn from one whose `git` can be made to hang.
-fn a_snapshot_that_never_finishes(
-    tag: &str,
-    script: impl for<'w> FnOnce(Turn<'w>, &str) -> Turn<'w>,
-) {
+/// goes on with the turn and runs [`STOP_GIT`] in it.
+fn a_snapshot_that_never_finishes(tag: &str, script: impl for<'w> FnOnce(Turn<'w>) -> Turn<'w>) {
     let world = World::new(tag);
-    let (path, hang) = git_that_can_hang(&world);
-    let stop_git = format!("touch '{}'", hang.display());
     let ran = script(
         world
             .turn(Driver::Claude)
-            .env("PATH", &path)
             .call("before", "echo four >> a.txt")
             // Its snapshot follows the whole of the one before, so no part of
             // that is left for a hanging git to stop.
             .call("nothing", "true"),
-        &stop_git,
     )
     .run();
     let changes = ran.changes();
@@ -1169,10 +1470,9 @@ fn a_snapshot_that_never_finishes(
     );
     assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
 
-    std::fs::remove_file(hang).unwrap();
+    world.sh("rm .git/info/exclude");
     let next = world
         .turn(Driver::Claude)
-        .env("PATH", &path)
         .call("next", "echo next > next.txt")
         .run();
     assert_eq!(next.only_change().files(), ["added next.txt +1 -0"]);
@@ -1180,9 +1480,9 @@ fn a_snapshot_that_never_finishes(
 
 #[test]
 fn a_snapshot_that_never_finishes_mid_turn_ends_capture_for_that_turn() {
-    a_snapshot_that_never_finishes("slow-mid", |turn, stop_git| {
+    a_snapshot_that_never_finishes("slow-mid", |turn| {
         turn.begins("stuck")
-            .sh(&format!("echo five >> a.txt; {stop_git}"))
+            .sh(&format!("echo five >> a.txt; {STOP_GIT}"))
             .ends("stuck")
             .begins("later")
             .sh("echo later > later.txt")
@@ -1192,8 +1492,8 @@ fn a_snapshot_that_never_finishes_mid_turn_ends_capture_for_that_turn() {
 
 #[test]
 fn a_snapshot_that_never_finishes_at_the_end_ends_the_run_in_bounded_time() {
-    a_snapshot_that_never_finishes("slow-end", |turn, stop_git| {
-        turn.sh(&format!("echo five >> a.txt; {stop_git}"))
+    a_snapshot_that_never_finishes("slow-end", |turn| {
+        turn.sh(&format!("echo five >> a.txt; {STOP_GIT}"))
     });
 }
 

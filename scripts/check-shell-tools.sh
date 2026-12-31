@@ -219,7 +219,22 @@ case "$1" in
     ;;
 esac
 SH
-chmod +x "$doubles/cmake"
+# An mv double that refuses its first MV_DOUBLE_REFUSALS moves, as Windows does
+# while another process has a file open, then hands over to the next mv on PATH.
+cat >"$doubles/mv" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${MV_DOUBLE_REFUSALS:-}" ]; then
+  echo tried >>"$MV_DOUBLE_LOG"
+  if [ "$(wc -l <"$MV_DOUBLE_LOG")" -le "$MV_DOUBLE_REFUSALS" ]; then
+    echo "mv: cannot move '$1' to '$2': Permission denied" >&2
+    exit 1
+  fi
+fi
+PATH="${PATH#*:}"
+exec mv "$@"
+SH
+chmod +x "$doubles/cmake" "$doubles/mv"
 cold() {
   status=0
   PATH="$doubles:$PATH" CMAKE_DOUBLE_VERSION="$(pinned kcov)" ONEHARNESS_TOOLS_MIRROR="$no_mirror" \
@@ -269,6 +284,20 @@ expect 0 "shfmt $(pinned shfmt)" "an install from a mirror serving the recorded 
 rm -rf "$tools/shfmt-$(pinned shfmt)"
 cold install
 expect 0 "shfmt $(pinned shfmt)" "a reinstall with only the kept download and no mirror"
+
+# A move refused while another process has the staged tool open is made once it
+# lets go; one refused throughout installs nothing and shows what mv said.
+export MV_DOUBLE_LOG="$work/moves"
+rm -rf "$tools/shfmt-$(pinned shfmt)"
+MV_DOUBLE_REFUSALS=2 cold install
+expect 0 "shfmt $(pinned shfmt)" "an install whose move is refused twice"
+[ "$(wc -l <"$MV_DOUBLE_LOG")" -eq 3 ] || fail "an install whose move is refused twice did not move on the third try" "$(cat "$work/out")"
+! grep -Fq "cannot move" "$work/out" || fail "a move that was made in the end still showed a refusal" "$(cat "$work/out")"
+rm -rf "$tools/shfmt-$(pinned shfmt)" "$MV_DOUBLE_LOG"
+MV_DOUBLE_REFUSALS=1000 cold install
+expect 1 "could not move the staged shfmt $(pinned shfmt)" "an install whose move is always refused"
+grep -Fq "Permission denied" "$work/out" || fail "a move that was never made hid what mv said" "$(cat "$work/out")"
+[ ! -e "$tools/shfmt-$(pinned shfmt)" ] || fail "an install whose move is always refused left a shfmt in place" "$(ls -R "$tools")"
 
 if [ "$linux" = 1 ]; then
   # A kcov build that fails shows the build's own tail and the dependencies to

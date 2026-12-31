@@ -41,6 +41,7 @@ pub const MAX_UNTRACKED_BYTES: u64 = 10 * 1000 * 1000;
 ///
 /// A change another process made in the same directory during the window cannot
 /// be told from the agent's, so it is listed too.
+// llmlint: ignore[invalid_states_unrepresentable] These fields side by side are the published event every consumer imports or reads as JSON, so `unavailable` cannot become an enum around the others. `FilesChanged::unavailable` is the one way oneharness makes a summary with a reason, and it lists and counts no file; `ChangeList::parse`, the one way it makes a summary with files, sets no reason.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesChanged {
     /// At most [`MAX_LISTED_FILES`] of the changed files.

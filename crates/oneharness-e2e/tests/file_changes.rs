@@ -1190,7 +1190,13 @@ fn a_capture_that_cannot_start_afresh_ends_for_that_turn() {
         .ends("again")
         .snapshot_taken()
         .begins("after")
-        .sh("echo later > later.txt")
+        .sh(
+            // Its snapshots go once capture has ended; one still going would
+            // see the change that follows.
+            "n=0; while ls ../tmp | grep -q file-changes && [ $n -lt 100 ]; do
+                 sleep 0.1; n=$((n + 1)); done
+             echo later > later.txt",
+        )
         .ends("after")
         .run();
     let changes = ran.changes();
@@ -1587,7 +1593,7 @@ fn a_credential_reaches_no_reader_of_a_change() {
 /// form the redactor does not know.
 #[test]
 fn a_credential_git_would_escape_or_cut_short_reaches_no_reader() {
-    let secret = "émeraude-battery-staple-7315-correct-horse-of-long-standing";
+    let secret = "emeraude\"battery-staple-7315-correct-horse-of-long-standing";
     let world = World::new("odd-secrets");
     // The heading is the last line that starts a block, here cut within the value.
     let heading = format!("fn configured_with_a_fairly_long_name(key: &str = \"{secret}\") {{");
@@ -1599,7 +1605,7 @@ fn a_credential_git_would_escape_or_cut_short_reaches_no_reader() {
     world.sh("git add -A; git commit -qm code");
     std::fs::write(
         world.path("name.sh"),
-        format!("sed 's/line 9/line nine/' code.rs > c; mv c code.rs; git mv plain.txt '{secret}\"\t.txt'"),
+        format!("sed 's/line 9/line nine/' code.rs > c; mv c code.rs; git mv plain.txt '{secret}\t.txt'"),
     )
     .unwrap();
     let ran = world

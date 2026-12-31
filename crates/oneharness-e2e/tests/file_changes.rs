@@ -1689,13 +1689,17 @@ fn what_oneharness_keeps_in_the_working_directory_is_no_change() {
 fn a_repository_whose_path_holds_a_separator_or_a_quote_is_covered() {
     let world = World::new("odd-path");
     world.sh(r#"mv .git '../git:"dir'; echo 'gitdir: ../git:"dir' > .git
+           mkdir -p '../git:"dir/info'; echo noise.txt >> '../git:"dir/info/exclude'
            git status --porcelain"#);
     let ran = world
         .turn(Driver::Claude)
         // The caller's own git variables name another repository.
         .env("GIT_DIR", "/nowhere")
         .env("GIT_INDEX_FILE", "/nowhere/index")
-        .call("edit-1", "echo four >> a.txt; mv old.txt new.txt")
+        .call(
+            "edit-1",
+            "echo four >> a.txt; mv old.txt new.txt; echo x > noise.txt",
+        )
         .run();
     let change = ran.only_change();
     assert_eq!(
@@ -1705,12 +1709,26 @@ fn a_repository_whose_path_holds_a_separator_or_a_quote_is_covered() {
     assert_eq!(replayed(&world, &[change]), tree(&world));
 }
 
-/// An index that is a symbolic link is copied, and the copy says when the real
-/// one was written: git reads again a file as new as its index, whose change its
-/// size and time do not show.
+/// Snapshots kept on another file system start from a copy of the index, which
+/// says when the real one was written: git reads again a file as new as its
+/// index, whose change its size and time do not show. The real one, here a link,
+/// is left alone.
+// macOS has no second file system a test may write to.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_linked_index_is_left_alone_and_hides_no_earlier_change() {
-    let world = World::new("linked-index");
+fn a_copied_index_hides_no_earlier_change() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let world = World::new("copied-index");
+    let elsewhere = ScratchDir::under(Path::new("/dev/shm"), "changes-copied-index").unwrap();
+    std::fs::remove_dir(world.path("tmp")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), world.path("tmp")).unwrap();
+    let device = |path: &Path| std::fs::metadata(path).unwrap().dev();
+    assert_ne!(
+        device(elsewhere.path()),
+        device(&world.work()),
+        "/dev/shm is no file system of its own"
+    );
     world.sh(
         "git config core.trustctime false; git config core.checkStat minimal
          touch -d 2026-01-02T03:04:05Z a.txt; git add a.txt

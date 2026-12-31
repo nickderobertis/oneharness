@@ -1045,6 +1045,27 @@ fn a_binary_file_an_ignored_one_and_an_unreadable_one_cost_nothing_else() {
 }
 
 #[test]
+fn a_file_that_becomes_a_link_is_one_change_beside_its_neighbours() {
+    let world = World::new("link");
+    let ran = world
+        .turn(Driver::Claude)
+        .call("link", "ln -sf old.txt a.txt; echo gone 3 >> gone.txt")
+        .run();
+    let change = ran.only_change();
+    assert_eq!(
+        change.files(),
+        ["modified a.txt +1 -3", "modified gone.txt +1 -0"]
+    );
+    assert!(change
+        .summary
+        .files
+        .iter()
+        .all(|file| file.omitted.is_none()));
+    assert!(change.diff().contains("new file mode 120000"));
+    assert_eq!(replayed(&world, &[change]), tree(&world));
+}
+
+#[test]
 fn more_files_than_are_listed_are_all_counted() {
     let world = World::new("many");
     let ran = world
@@ -1561,6 +1582,52 @@ fn a_credential_reaches_no_reader_of_a_change() {
     }
 }
 
+/// Git writes a name with an odd character in escapes, and cuts the line it
+/// copies beside a hunk's place: either could show part of a credential in a
+/// form the redactor does not know.
+#[test]
+fn a_credential_git_would_escape_or_cut_short_reaches_no_reader() {
+    let secret = "émeraude-battery-staple-7315-correct-horse-of-long-standing";
+    let world = World::new("odd-secrets");
+    // The heading is the last line that starts a block, here cut within the value.
+    let heading = format!("fn configured_with_a_fairly_long_name(key: &str = \"{secret}\") {{");
+    let body = (1..=9)
+        .map(|n| format!("    line {n};\n"))
+        .collect::<String>();
+    std::fs::write(world.path("work/code.rs"), format!("{heading}\n{body}")).unwrap();
+    std::fs::write(world.path("work/plain.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    world.sh("git add -A; git commit -qm code");
+    std::fs::write(
+        world.path("name.sh"),
+        format!("sed 's/line 9/line nine/' code.rs > c; mv c code.rs; git mv plain.txt '{secret}\"\t.txt'"),
+    )
+    .unwrap();
+    let ran = world
+        .turn(Driver::Claude)
+        .env("SERVICE_API_KEY", secret)
+        .call("write", "sh ../name.sh")
+        .run();
+    let change = ran.only_change();
+    assert_eq!(change.summary.files.len(), 2, "{change:#?}");
+    let diff = change.diff();
+    assert!(diff.contains("+    line nine;"), "{diff}");
+    assert!(diff.contains("rename from plain.txt"), "{diff}");
+    // Whole, escaped, or the part a cut heading would have kept.
+    for piece in ["battery-staple", "meraude"] {
+        for (reader, text) in [
+            ("event", &change.event.to_string()),
+            ("history", &ran.history),
+            ("live stream and report", &ran.stdout),
+            ("diagnostics", &ran.stderr),
+        ] {
+            assert!(
+                !text.contains(piece),
+                "the {reader} holds `{piece}`: {diff}"
+            );
+        }
+    }
+}
+
 /// Scripts a turn that has changed a file and then goes on until `release`
 /// exists.
 fn working_until<'w>(turn: Turn<'w>, release: &Path) -> Turn<'w> {
@@ -1612,6 +1679,22 @@ fn what_a_killed_run_left_is_removed_by_the_next_and_a_working_run_keeps_its_own
     std::fs::write(&release, "").unwrap();
     working.finish();
     assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_leftover_its_owner_never_locked_is_removed_once_it_is_old() {
+    let world = World::new("unlocked");
+    let [old, new] = ["old", "new"].map(|name| world.path(&format!("tmp/{SNAPSHOT_DIR}{name}")));
+    for dir in [&old, &new] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    world.sh(&format!("touch -t 202601010000 '{}'", old.display()));
+    let ran = world
+        .turn(Driver::Claude)
+        .call("write", "echo four >> a.txt")
+        .run();
+    assert_eq!(ran.only_change().files(), ["modified a.txt +1 -0"]);
+    assert_eq!(world.snapshot_dirs(), [new], "its owner may be locking it");
 }
 
 /// A domain whose sealed runs are started by hand in live areas of it.

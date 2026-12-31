@@ -80,6 +80,27 @@ def measurements(records: list[Record], launch_id: LaunchId) -> list[Record]:
     return [r for r in records if r.get("launch_id") == launch_id and "argv" not in r]
 
 
+def measured_line(records: list[Record], launch_id: LaunchId) -> Record:
+    """The one measurement of a launch that must have been measured. Fails
+    naming the launch, its phase and what its line says instead — the recorded
+    reason, for one that ran without the namespace — so a test that needs its
+    bytes never ends in a KeyError that loses it."""
+    phase = next((s["phase"] for s in starts(records) if s["launch_id"] == launch_id), "unknown")
+    launch = f"launch {launch_id} (phase {phase})"
+    found = measurements(records, launch_id)
+    if len(found) != 1:
+        raise AssertionError(f"{launch} has {len(found)} measurement lines, not one: {found}")
+    (line,) = found
+    if line.get("method") != "netns-pasta":
+        raise AssertionError(
+            f"{launch} was not measured: {line.get('reason', 'no reason recorded')} ({line})"
+        )
+    missing = [field for field in ("rx_bytes", "tx_bytes") if field not in line]
+    if missing:
+        raise AssertionError(f"{launch} has no {' or '.join(missing)} in its line: {line}")
+    return line
+
+
 def write_lines(path: Path, records: list[Record]) -> None:
     path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
 

@@ -38,6 +38,7 @@ from support import (
     budget,
     check_step,
     lines,
+    measured_line,
     measurements,
     need_builds,
     need_recorder,
@@ -139,7 +140,10 @@ def record(tmp: Path, plan: Plan) -> list[Record]:
     )
     if run.returncode != 0:
         raise AssertionError(f"recording the fixture failed: {run.stderr}")
-    return lines(file)
+    records = lines(file)
+    for start in starts(records):
+        measured_line(records, start["launch_id"])
+    return records
 
 
 def with_bytes(records: list[Record], received: Callable[[Record], int]) -> list[Record]:
@@ -149,8 +153,8 @@ def with_bytes(records: list[Record], received: Callable[[Record], int]) -> list
     for line in out:
         start = by_id.get(line.get("launch_id")) if "argv" not in line else None
         if start is not None:
-            line["rx_bytes"] = received(start)
-            line["tx_bytes"] = line["rx_bytes"] // 3
+            rx = received(start)
+            line.update(rx_bytes=rx, tx_bytes=rx // 3)
     return out
 
 
@@ -173,12 +177,13 @@ def adjust_total(records: list[Record], total: int) -> list[Record]:
     """Spread the difference to `total` over the exec launches, the remainder
     on the first, so no one launch nears its own cap."""
     out = copy.deepcopy(records)
-    now = sum(m["rx_bytes"] for m in out if "argv" not in m and "rx_bytes" in m)
+    received = {s["launch_id"]: measured_line(out, s["launch_id"])["rx_bytes"] for s in starts(out)}
     turns = [s["launch_id"] for s in starts(out) if s["kind"] == "exec"]
-    share, remainder = divmod(total - now, len(turns))
+    share, remainder = divmod(total - sum(received.values()), len(turns))
     for line in out:
         if line.get("launch_id") in turns and "argv" not in line:
-            line["rx_bytes"] += share + (remainder if line["launch_id"] == turns[0] else 0)
+            extra = share + (remainder if line["launch_id"] == turns[0] else 0)
+            line["rx_bytes"] = received[line["launch_id"]] + extra
     return out
 
 
@@ -267,8 +272,7 @@ class Thresholds(BudgetCase):
             ["controlled-turn", "usage-probe"],
         )
         for start in launches:
-            (line,) = measurements(records, start["launch_id"])
-            self.assertEqual(line["method"], "netns-pasta")
+            measured_line(records, start["launch_id"])
 
     def test_the_largest_launch_passes_at_the_cap_and_fails_one_byte_over_naming_it(self) -> None:
         self.assertEqual(self.launch_cap, 2_500_000)
@@ -323,8 +327,7 @@ class Thresholds(BudgetCase):
         # rounded up — doubled across the board.
         plausible_total = self.suite_cap * 4 // 5
         base = self.base(plausible_total)
-        by_id = {m["launch_id"]: m["rx_bytes"] for m in base if "rx_bytes" in m}
-        doubled = with_bytes(base, lambda s: 2 * by_id[s["launch_id"]])
+        doubled = with_bytes(base, lambda s: 2 * measured_line(base, s["launch_id"])["rx_bytes"])
         run = self.check(doubled)
         self.assertNotEqual(run.returncode, 0)
         got = verdicts(run.stdout)
@@ -393,11 +396,8 @@ class Detail(BudgetCase):
         tmp = scratch(self)
         write_lines(tmp / "codex.jsonl", records)
         launches = {s["launch_id"]: s for s in starts(records)}
-        rx = {
-            m["launch_id"]: (m["rx_bytes"], m["tx_bytes"])
-            for m in records
-            if "argv" not in m and "launch_id" in m
-        }
+        measured = {i: measured_line(records, i) for i in launches}
+        rx = {i: (line["rx_bytes"], line["tx_bytes"]) for i, line in measured.items()}
         top = max(rx, key=lambda i: rx[i][0])
         run = budget(telemetry_dir=tmp)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -636,8 +636,8 @@ class SmallCannotCarryLarge(BudgetCase):
             )
         records = lines(file)
         small, large, _probe = (s["launch_id"] for s in starts(records))
-        (small_line,) = measurements(records, small)
-        (large_line,) = measurements(records, large)
+        small_line = measured_line(records, small)
+        large_line = measured_line(records, large)
         self.assertGreater(small_line["rx_bytes"], 3_000)
         self.assertLess(small_line["rx_bytes"], 20_000)
         self.assertGreater(large_line["rx_bytes"], 1_500_000)
@@ -673,6 +673,25 @@ class SmallCannotCarryLarge(BudgetCase):
                         f"launch {small} (phase run, kind exec) has 2 measurement lines", run.stdout
                     )
                 self.assertIn(f"launch {large} (phase catalog, kind exec)", run.stdout)
+
+
+class MeasuredLine(unittest.TestCase):
+    """The tests' own measurement reading, over lines no suite writes on cue;
+    an unmeasured launch of a real suite is CodexSuite's."""
+
+    def test_a_launch_without_one_whole_measurement_fails_naming_it_and_its_phase(self) -> None:
+        launch = LaunchId("codex-1")
+        start = {"launch_id": launch, "phase": "run", "argv": []}
+        whole = {"launch_id": launch, "method": "netns-pasta", "rx_bytes": 7, "tx_bytes": 5}
+        self.assertEqual(measured_line([start, whole], launch), whole)
+        for records, said in (
+            ([start], "has 0 measurement lines"),
+            ([start, whole, whole], "has 2 measurement lines"),
+            ([start, {k: v for k, v in whole.items() if k != "tx_bytes"}], "has no tx_bytes"),
+        ):
+            with self.subTest(said=said), self.assertRaises(AssertionError) as caught:
+                measured_line(records, launch)
+            self.assertIn(f"launch codex-1 (phase run) {said}", str(caught.exception))
 
 
 class CodexSuite(BudgetCase):
@@ -718,8 +737,7 @@ class CodexSuite(BudgetCase):
                     s for s in starts(records) if s["phase"] == phase and s["kind"] == kind
                 ]
                 self.assertEqual((launch["suite"], launch["harness"]), ("codex", "codex"))
-                (line,) = measurements(records, launch["launch_id"])
-                self.assertEqual(line["method"], "netns-pasta")
+                measured_line(records, launch["launch_id"])
         run = check_step(tmp / "telemetry")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
@@ -739,6 +757,24 @@ class CodexSuite(BudgetCase):
         )
         self.assert_the_probe_carries_its_own_download(tmp, pasta_stand_in(tmp, hold, hold))
 
+    def test_an_unmeasured_launch_fails_naming_it_its_phase_and_the_recorded_reason(self) -> None:
+        # The suite's first launch, a quiet one, finds its namespace refused
+        # and runs directly; every later launch is measured.
+        need_recorder(self)
+        tmp = scratch(self)
+        refused = pasta_stand_in(tmp, "echo 'pasta: refused once' >&2; exit 1", THROUGH)
+        with self.assertRaises(AssertionError) as caught:
+            self.assert_the_probe_carries_its_own_download(tmp, refused)
+        records = lines(tmp / "telemetry" / "codex.jsonl")
+        (unmeasured,) = [r for r in records if r.get("method") == "unavailable"]
+        (launch,) = [s for s in starts(records) if s["launch_id"] == unmeasured["launch_id"]]
+        self.assertIn("pasta: refused once", unmeasured["reason"])
+        self.assertIn(
+            f"launch {launch['launch_id']} (phase {launch['phase']}) was not measured: "
+            f"{unmeasured['reason']}",
+            str(caught.exception),
+        )
+
     def assert_the_probe_carries_its_own_download(
         self, tmp: Path, first_on_path: Optional[Path] = None
     ) -> None:
@@ -754,11 +790,11 @@ class CodexSuite(BudgetCase):
         (probe,) = [
             s for s in starts(records) if s["phase"] == "usage-probe" and s["kind"] == "app-server"
         ]
-        (line,) = measurements(records, probe["launch_id"])
+        line = measured_line(records, probe["launch_id"])
         self.assertGreater(line["rx_bytes"], 800_000)
         for other in starts(records):
             if other is not probe:
-                (quiet,) = measurements(records, other["launch_id"])
+                quiet = measured_line(records, other["launch_id"])
                 self.assertLess(quiet["rx_bytes"], 100_000, other)
         selected = budget("--kind", "usage-probe", telemetry_dir=tmp / "telemetry")
         self.assertEqual(selected.returncode, 0, selected.stderr)
@@ -1113,7 +1149,10 @@ class Evidence(unittest.TestCase):
         committed = json.loads(report.read_text())
         self.assertEqual(json.loads(recomputed.stdout), committed)
         records = lines(telemetry)
-        received = {m["launch_id"]: m["rx_bytes"] for m in records if "rx_bytes" in m}
+        received = {
+            s["launch_id"]: measured_line(records, s["launch_id"])["rx_bytes"]
+            for s in starts(records)
+        }
         self.assertEqual(committed["launches"], len(starts(records)))
         self.assertEqual(committed["largest_launch"]["received"], max(received.values()))
         self.assertEqual(committed["suite_total_received"], sum(received.values()))

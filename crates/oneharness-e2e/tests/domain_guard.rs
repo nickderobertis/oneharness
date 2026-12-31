@@ -1866,7 +1866,7 @@ fn a_run_with_no_other_domain_declared_is_handed_no_deny_rules_or_guard_hooks() 
         serde_json::from_str(&std::fs::read_to_string(world.path("settings.json")).unwrap())
             .unwrap();
     let keys: Vec<&String> = settings.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["permissions", "sandbox"], "{settings}");
+    assert_eq!(keys, ["sandbox", "permissions"], "{settings}");
     assert_eq!(settings["permissions"].get("deny"), None, "{settings}");
     assert!(!settings.to_string().contains("domain guard"), "{settings}");
 }

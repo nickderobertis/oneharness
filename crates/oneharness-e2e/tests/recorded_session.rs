@@ -1806,7 +1806,7 @@ fn edge_payloads_record_what_they_carry() {
         outputs,
         [
             "before-question\nwarning: from stderr",
-            r#"[{"text":"a block","type":"text"}]"#,
+            r#"[{"type":"text","text":"a block"}]"#,
             "after-answer",
         ],
         "{entries:#?}"

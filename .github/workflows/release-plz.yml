@@ -109,14 +109,14 @@ jobs:
         with:
           tool: cargo-semver-checks
 
-      # cargo-semver-checks cannot run on this repo's pinned 1.86.0, for two
-      # independent reasons: the tool refuses a rustc below 1.93, and it resolves
-      # the dependency graph AFRESH rather than through Cargo.lock, so its build
-      # selects crates that themselves require 1.88 and rustdoc never gets built.
-      # Neither is fixed by pinning an older tool — the fresh resolve breaks any
-      # version of it. Its job is ANALYSIS, reading the published API and this
-      # one, so it gets a toolchain of its own through this shim while everything
-      # release-plz builds and publishes below stays on the pinned channel.
+      # cargo-semver-checks cannot run on this repo's pinned 1.89.0: the tool
+      # refuses a rustc below 1.93. An older tool is no way round it: every
+      # version resolves the dependency graph AFRESH rather than through
+      # Cargo.lock, so its build selects whatever crates are newest, which need
+      # not build on the pinned channel. Its job is ANALYSIS, reading the
+      # published API and this one, so it gets a toolchain of its own through
+      # this shim while everything release-plz builds and publishes below stays
+      # on the pinned channel.
       - name: Give cargo-semver-checks a toolchain that can build rustdoc
         run: |
           rustup toolchain install stable --profile minimal

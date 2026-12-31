@@ -796,8 +796,7 @@ fn start(entry: &Path, plan: &LaunchPlan, linger: Duration) -> io::Result<Server
     }
     detach(&mut command);
     let child = command.spawn()?;
-    let pid =
-        Pid::new(child.id()).map_err(|message| io::Error::new(io::ErrorKind::Other, message))?;
+    let pid = Pid::new(child.id()).map_err(io::Error::other)?;
     let identity = identify_spawned(child, pid, process_identity, IDENTIFY_GRACE)?;
     let record = ServerRecord {
         pid,
@@ -832,10 +831,7 @@ fn open_server_log(entry: &Path) -> io::Result<fs::File> {
     }
     let file = options.open(entry.join(SERVER_LOG))?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::Other,
-            "the server log is not a regular file",
-        ));
+        return Err(io::Error::other("the server log is not a regular file"));
     }
     #[cfg(unix)]
     {
@@ -944,13 +940,10 @@ fn identify_spawned(
     }
     remember_spawned(child);
     // llmlint: ignore[changed_behavior_has_e2e] A child still running whose start time the kernel will not answer cannot be staged without mocking `/proc` or `proc_pidinfo`, the platform layer this reads; `identify_spawned` takes its reader as a parameter so the unit tests drive this branch, and it is the error the launch returned before this change.
-    Err(io::Error::new(
-        io::ErrorKind::Other,
-        format!(
-            "could not read the identity of spawned server pid {}",
-            pid.get()
-        ),
-    ))
+    Err(io::Error::other(format!(
+        "could not read the identity of spawned server pid {}",
+        pid.get()
+    )))
 }
 
 /// Read a kernel value that changes when a pid is recycled.

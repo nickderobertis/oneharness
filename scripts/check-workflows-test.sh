@@ -89,7 +89,7 @@ fi
 
 root="$(stage matching-literal)"
 rewrite "$root" crates/oneharness-core/Cargo.toml '
-  { sub(/^rust-version\.workspace = true$/, "rust-version = \"1.86\""); print }
+  { sub(/^rust-version\.workspace = true$/, "rust-version = \"1.89\""); print }
 '
 if ! run_gate "$root"; then
   fail_showing "a package declaring the canonical rust-version literally must pass"
@@ -105,7 +105,7 @@ if run_gate "$root"; then
   fail_showing "packages inheriting an absent workspace rust-version must be refused"
 fi
 for manifest in Cargo.toml crates/oneharness-core/Cargo.toml; do
-  grep -Fxq "workflow drift: $manifest rust-version '' must match canonical toolchain '1.86.0'" "$work/out" ||
+  grep -Fxq "workflow drift: $manifest rust-version '' must match canonical toolchain '1.89.0'" "$work/out" ||
     fail_showing "an absent workspace rust-version must name $manifest, which inherits it"
 done
 
@@ -122,7 +122,7 @@ if run_gate "$root"; then
   fail_showing "a drifted [workspace.package] rust-version must be refused"
 fi
 for manifest in Cargo.toml crates/oneharness-core/Cargo.toml; do
-  grep -Fxq "workflow drift: $manifest rust-version '1.70' must match canonical toolchain '1.86.0'" "$work/out" ||
+  grep -Fxq "workflow drift: $manifest rust-version '1.70' must match canonical toolchain '1.89.0'" "$work/out" ||
     fail_showing "a drifted workspace rust-version must name $manifest, which inherits it"
 done
 

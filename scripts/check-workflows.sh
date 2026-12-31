@@ -305,7 +305,7 @@ require_line release-plz.toml 'semver_check = true' "detect API breaking changes
 require_line .github/workflows/release-plz.yml 'tool: cargo-semver-checks' "install the binary release-plz's semver check shells out to"
 # A version probe passes on a tool that cannot build rustdoc at all — the exact
 # pairing this repo has, since cargo-semver-checks resolves dependencies afresh
-# and refuses a rustc below 1.93 while the workspace pins 1.86.0. Only running
+# and refuses a rustc below 1.93 while the workspace pins 1.89.0. Only running
 # the analysis proves the gate works, and only a self-baseline keeps that run
 # from deciding the release it is checking.
 require_line .github/workflows/release-plz.yml \

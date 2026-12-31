@@ -356,14 +356,14 @@ retry alike:
 
 | Mode | Network | `codex exec` | `codex exec resume` | Controlled `sandboxPolicy` |
 | --- | --- | --- | --- | --- |
-| `default` | closed | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `default` | open | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `auto` | closed | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `auto` | open | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `read-only` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
-| `read-only` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
-| `plan` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
-| `plan` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
+| `default` | closed | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `default` | open | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":true,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `auto` | closed | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `auto` | open | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":true,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `read-only` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"type":"readOnly","networkAccess":false}` |
+| `read-only` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"type":"readOnly","networkAccess":true}` |
+| `plan` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"type":"readOnly","networkAccess":false}` |
+| `plan` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"type":"readOnly","networkAccess":true}` |
 
 `bypass` is refused before spawn on both paths. The table is the code's own
 rendering: the core test

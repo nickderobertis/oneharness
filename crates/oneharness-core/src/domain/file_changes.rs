@@ -88,6 +88,10 @@ macro_rules! open_words {
         }
 
         impl $name {
+            /// Every word this release writes.
+            #[cfg(test)]
+            const WORDS: &'static [&'static str] = &[$($word),+];
+
             #[must_use]
             pub fn as_str(&self) -> &str {
                 match self {
@@ -505,6 +509,52 @@ mod tests {
             input: Some(input),
             ..window.into_event(3)
         }
+    }
+
+    #[test]
+    fn the_documentation_names_every_field_word_and_bound() {
+        let doc = include_str!("../../../../docs/file-changes.md");
+        let summary = json!(FilesChanged::default());
+        let file = json!(ChangedFile {
+            path: String::new(),
+            old_path: None,
+            status: FileStatus::Added,
+            added: None,
+            removed: None,
+            omitted: None,
+        });
+        let fields = [&summary, &file].map(|shape| shape.as_object().expect("an object").keys());
+        let words = [KIND]
+            .into_iter()
+            .chain(FileStatus::WORDS.iter().copied())
+            .chain(Omitted::WORDS.iter().copied())
+            .chain(Unavailable::WORDS.iter().copied());
+        for name in fields
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .chain(words)
+        {
+            assert!(
+                doc.contains(&format!("`{name}`")),
+                "{name} is not described"
+            );
+        }
+        for bound in [
+            format!("at most {MAX_LISTED_FILES} of the changed files"),
+            format!("at most {} KiB of diff", MAX_EVENT_DIFF_BYTES / 1024),
+            format!(
+                "at most {} MiB of diff",
+                MAX_SESSION_DIFF_BYTES / 1024 / 1024
+            ),
+            format!(
+                "at most 1,000 files and {} MB",
+                MAX_UNTRACKED_BYTES / 1_000_000
+            ),
+        ] {
+            assert!(doc.contains(&bound), "{bound} is not stated");
+        }
+        assert_eq!(MAX_UNTRACKED_FILES, 1_000);
     }
 
     #[test]

@@ -193,6 +193,11 @@ The in-process `io::run::run` caller and its EventSink retain full content;
 `domain::shape::event` and `domain::shape::report` define outward shaping.
 Hook-driven `history record` honors `ONEHARNESS_DOMAIN` too.
 
+A sealed turn's file changes (`docs/file-changes.md`) are recorded like any
+other turn's. Their snapshots stay in the live area and are gone before it is
+archived, the whole event goes only into the encrypted store, and shared history
+gets its kind and size.
+
 The full transcript, including all child outputs and failures, is encrypted
 under `<root>/history/` with XChaCha20-Poly1305 and a fresh 24-byte nonce per
 appended record (*On disk* below). Key files require Unix mode 0600. OS keyrings use macOS

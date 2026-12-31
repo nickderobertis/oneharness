@@ -17,6 +17,16 @@ fn command(args: &[&str], result: Option<&std::path::Path>) -> Command {
     command
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn a_host_it_cannot_measure_on_is_refused() {
+    let output = workload(&["turn-seconds"], None);
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("on Linux alone"), "{said}");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_run_no_budget_check_asked_for_is_refused() {
     for (args, why) in [

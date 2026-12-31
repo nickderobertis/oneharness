@@ -780,13 +780,51 @@ fn close_above_stdio_on_exec(open_max: libc::c_int) {
             return;
         }
     }
-    for fd in 3..open_max {
-        // SAFETY: plain integers; a number naming no open descriptor fails
-        // with EBADF, which is ignored.
-        unsafe {
-            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+    each_descriptor(open_max, |fd| {
+        if fd > libc::STDERR_FILENO {
+            // SAFETY: plain integers; a number naming no open descriptor fails
+            // with EBADF, which is ignored.
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+    });
+}
+
+/// Call `act` with every descriptor this process holds, and maybe with numbers
+/// below `open_max` that name none. For a forked child: nothing allocates.
+#[cfg(unix)]
+fn each_descriptor(open_max: libc::c_int, act: impl Fn(libc::c_int)) {
+    // Trying every number costs up to a million calls for each child where the
+    // limit is unbounded, so Darwin, with no `close_range`, is asked for the
+    // open ones.
+    #[cfg(target_os = "macos")]
+    {
+        const ROOM: usize = 1024;
+        let mut open = [libc::proc_fdinfo {
+            proc_fd: 0,
+            proc_fdtype: 0,
+        }; ROOM];
+        let size = std::mem::size_of_val(&open) as libc::c_int;
+        // SAFETY: `open` is writable for `size` bytes; the call is a plain
+        // system call, which reads this process's own table.
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDLISTFDS,
+                0,
+                open.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        // A full buffer may have left some out.
+        if filled > 0 && filled < size {
+            let count = filled as usize / std::mem::size_of::<libc::proc_fdinfo>();
+            open.iter().take(count).for_each(|entry| act(entry.proc_fd));
+            return;
         }
     }
+    (0..open_max).for_each(act);
 }
 
 #[cfg(unix)]
@@ -880,9 +918,9 @@ mod platform {
         #[cfg(not(target_os = "linux"))]
         let closed = false;
         if !closed {
-            for fd in 0..open_max {
+            super::each_descriptor(open_max, |fd| {
                 libc::close(fd);
-            }
+            });
         }
         // A handler of the caller's would run here on a stop meant for the
         // group: take the defaults back, and block nothing.

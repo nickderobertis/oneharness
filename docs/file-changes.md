@@ -9,7 +9,8 @@ It compares git snapshots of the directory: one as the turn starts, one each
 time a tool call ends, one as the turn ends. The snapshots run beside the turn,
 so the agent waits only for the last one, and use an index and an object
 directory of their own: your index, commits, stashes and files are never
-touched, and no hook or content filter of the repository runs.
+touched, and no git hook or content filter runs, whichever git configuration
+names it.
 
 ## The event
 
@@ -50,7 +51,7 @@ consumers import the types from there.
 | --- | --- |
 | `not_a_repository` | the directory is outside git and larger than the ones covered there |
 | `too_slow` | a snapshot took more than 10 seconds; no later change of the turn is recorded |
-| `failed` | git could not take or compare the snapshots; the next window starts afresh, unless the first snapshot failed, as it does where a content filter cannot be turned off: then no later change of the turn is recorded |
+| `failed` | git could not take or compare the snapshots; the next window starts afresh, unless its first snapshot fails too, as it does where a content filter or hook cannot be turned off: then no later change of the turn is recorded |
 
 A later release may add a word to `status`, `omitted` or `unavailable`: show a
 word you do not know as text.
@@ -80,7 +81,7 @@ Not recorded:
   file.
 
 A changed Git LFS file may show as its pointer replaced by its content, because
-the repository's filters do not run.
+content filters do not run.
 
 ## What is kept, and for how long
 

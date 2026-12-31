@@ -472,6 +472,8 @@ struct Snapshots {
     cwd: PathBuf,
     /// `git` arguments and environment every call shares.
     settings: Vec<String>,
+    /// More of them, from the last [`Snapshots::turn_programs_off`].
+    programs_off: Vec<String>,
     env: Vec<(&'static str, std::ffi::OsString)>,
     /// The repository's own index, which each fresh start copies.
     real_index: Option<PathBuf>,
@@ -483,7 +485,8 @@ struct Snapshots {
 /// Every setting a snapshot's git runs with: no hook, monitor or maintenance of
 /// the repository's fires, no fetch can start, and the throwaway objects are
 /// never flushed. The private index is in git's smallest form and unhashed: each
-/// snapshot rewrites it whole, with the old one still there.
+/// snapshot rewrites it whole, with the old one still there. What has a name of
+/// its own to be turned off by is left to [`Snapshots::turn_programs_off`].
 const SETTINGS: [&str; 12] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
@@ -548,13 +551,13 @@ impl Snapshots {
             area,
             cwd,
             settings: SETTINGS.map(str::to_string).to_vec(),
+            programs_off: Vec::new(),
             env,
             real_index: None,
             uncounted: None,
         };
         match snapshots.repository(deadline)? {
             Some([index, objects]) => {
-                snapshots.settings.extend(snapshots.filters_off(deadline)?);
                 snapshots.real_index = Some(index);
                 snapshots
                     .env
@@ -605,16 +608,20 @@ impl Snapshots {
         }
     }
 
-    /// Settings that turn off every content filter git is configured with, so a
-    /// snapshot runs no program they name (Git LFS's writes to the repository).
-    fn filters_off(&self, deadline: Instant) -> Outcome<Vec<String>> {
+    /// Turn off every program git is configured to run now, whichever of its
+    /// configuration files names it, so a snapshot starts none: content filters
+    /// (Git LFS's writes to the repository), and hooks named in configuration,
+    /// which `core.hooksPath` does not reach. Every call that writes the index or
+    /// a tree can run one. Done again for each snapshot, since the turn can
+    /// configure one.
+    fn turn_programs_off(&mut self, deadline: Instant) -> Outcome<()> {
         let mut listed = self.git();
         listed.args([
             "config",
             "--null",
             "--name-only",
             "--get-regexp",
-            "^filter\\.",
+            "^(filter|hook)\\.",
         ]);
         let mut names = Vec::new();
         match self.run(listed, deadline, &mut |bytes| {
@@ -624,32 +631,39 @@ impl Snapshots {
             (Some(0 | 1), _) => {}
             (_, why) => {
                 return Err(Trouble::Failed(format!(
-                    "git could not list its content filters: {why}"
+                    "git could not list the programs it is configured to run: {why}"
                 )))
             }
         }
-        let names = String::from_utf8(names)
-            .map_err(|_| Trouble::Failed("a content filter's name is not UTF-8".to_string()))?;
+        let names = String::from_utf8(names).map_err(|_| {
+            Trouble::Failed("a content filter's or hook's name is not UTF-8".to_string())
+        })?;
         let mut off = Vec::new();
         for key in names.split('\0') {
-            let Some((filter, setting)) = key.rsplit_once('.') else {
+            let Some((program, setting)) = key.rsplit_once('.') else {
                 continue;
             };
-            let value = match setting {
-                "clean" | "process" => "",
-                "required" => "false",
+            let turned_off = match (program.split_once('.'), setting) {
+                (Some(("filter", _)), "clean" | "process") => format!("{program}.{setting}="),
+                (Some(("filter", _)), "required") => format!("{program}.required=false"),
+                (Some(("hook", _)), "command") => format!("{program}.enabled=false"),
                 _ => continue,
             };
             // `-c` ends a setting's name at its first `=`, so this one would
             // stay on and run.
-            if filter.contains('=') {
+            if program.contains('=') {
                 return Err(Trouble::Failed(
-                    "a content filter with `=` in its name cannot be turned off".to_string(),
+                    "a content filter or hook with `=` in its name cannot be turned off"
+                        .to_string(),
                 ));
             }
-            off.push(format!("{filter}.{setting}={value}"));
+            off.push(turned_off);
         }
-        Ok(off)
+        // The names listed include those already turned off.
+        off.sort();
+        off.dedup();
+        self.programs_off = off;
+        Ok(())
     }
 
     /// Start the private index and object directory: the index begins as the real
@@ -674,6 +688,7 @@ impl Snapshots {
         self.env
             .push(("GIT_OBJECT_DIRECTORY", objects.into_os_string()));
         if begun {
+            self.turn_programs_off(deadline)?;
             // The setting is for a new index only.
             let mut shrink = self.git();
             shrink.args(["update-index", "--index-version", "4"]);
@@ -689,8 +704,9 @@ impl Snapshots {
     }
 
     /// Take a snapshot: the name of the tree the working directory is now.
-    fn take(&self, deadline: Instant) -> Outcome<String> {
+    fn take(&mut self, deadline: Instant) -> Outcome<String> {
         self.within_covered_size(deadline)?;
+        self.turn_programs_off(deadline)?;
         self.add(".", deadline)?;
         let tree = match self.write_tree(deadline) {
             // A merge conflict outside the working directory: settle it in the
@@ -816,7 +832,7 @@ impl Snapshots {
         for (name, value) in &self.env {
             git.env(name, value);
         }
-        for setting in &self.settings {
+        for setting in self.settings.iter().chain(&self.programs_off) {
             git.args(["-c", setting]);
         }
         git

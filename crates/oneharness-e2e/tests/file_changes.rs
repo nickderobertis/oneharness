@@ -1569,6 +1569,91 @@ fn no_program_of_the_repository_runs_and_a_nested_one_costs_nothing_else() {
     }
 }
 
+/// The person's own git configuration names programs too, and it is read in a
+/// repository, in a bare one and outside git alike.
+#[test]
+fn no_program_of_the_persons_own_git_configuration_runs() {
+    for (tag, init) in [
+        ("own-plain", ":"),
+        ("own-bare", "git init -q --bare ."),
+        ("own-repository", "git init -q ."),
+    ] {
+        let world = World::outside_git(tag);
+        let ran = |program: &str| world.path(&format!("{program}-ran"));
+        let config = world.path("gitconfig");
+        world.sh(&format!(
+            "{init}; echo '*.big filter=spy' > .gitattributes; echo one > data.big
+             export GIT_CONFIG_GLOBAL='{}'
+             git config --global filter.spy.clean \"touch '{}'; cat\"
+             git config --global filter.spy.required true
+             git config --global hook.spy.event post-index-change
+             git config --global hook.spy.command \"touch '{}'; true\"
+             mkdir ../hooks; printf '#!/bin/sh\\ntouch \"{}\"\\n' > ../hooks/post-index-change
+             printf '#!/bin/sh\\ntouch \"{}\"\\nexit 1\\n' > ../monitor
+             chmod +x ../hooks/post-index-change ../monitor
+             git config --global core.hooksPath \"$PWD/../hooks\"
+             git config --global core.fsmonitor \"$PWD/../monitor\"",
+            config.display(),
+            ran("filter").display(),
+            ran("named-hook").display(),
+            ran("hook").display(),
+            ran("monitor").display(),
+        ));
+        let config = config.display().to_string();
+        let turn = world
+            .turn(Driver::Claude)
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .call("edit-1", "echo two >> data.big")
+            .run();
+        assert_eq!(turn.only_change().files(), ["modified data.big +1 -0"]);
+        let programs = ["filter", "named-hook", "hook", "monitor"];
+        for program in programs {
+            assert!(
+                !ran(program).exists(),
+                "{tag}: a snapshot ran the {program}"
+            );
+        }
+        world.sh(&format!(
+            "export GIT_CONFIG_GLOBAL='{config}'; git init -q ../control
+             cp .gitattributes data.big ../control; git -C ../control add data.big"
+        ));
+        // An older git knows no hook named in configuration.
+        let version = world.sh("git version");
+        let mut numbers = version.split(['.', ' ']).filter_map(|n| n.parse().ok());
+        let named_hooks = (numbers.next(), numbers.next()) >= (Some(2u32), Some(56u32));
+        for program in programs {
+            assert!(
+                ran(program).exists() || (program == "named-hook" && !named_hooks),
+                "{tag}: git never runs the {program}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_filter_the_agent_configures_during_the_turn_does_not_run_either() {
+    let world = World::new("late-filter");
+    let ran_filter = world.path("filter-ran");
+    world.sh(
+        "echo '*.big filter=late' > .gitattributes; echo one > data.big
+         git add -A; git commit -qm big",
+    );
+    let ran = world
+        .turn(Driver::Claude)
+        .call(
+            "edit-1",
+            &format!(
+                "git config filter.late.clean \"touch '{}'; cat\"; echo two >> data.big",
+                ran_filter.display()
+            ),
+        )
+        .run();
+    assert_eq!(ran.only_change().files(), ["modified data.big +1 -0"]);
+    assert!(!ran_filter.exists(), "a snapshot ran the filter");
+    world.sh("git add data.big");
+    assert!(ran_filter.exists(), "the filter runs when git is asked to");
+}
+
 /// A `PATH` whose `git` answers as the real one does, but runs `instead` when
 /// asked something with `asked` among its arguments.
 fn a_git_that_fails(world: &World, asked: &str, instead: &str) -> String {

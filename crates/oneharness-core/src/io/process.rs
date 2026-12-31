@@ -311,6 +311,11 @@ pub(crate) fn run_bounded(
     }
     let left = || deadline.saturating_duration_since(Instant::now());
     let finished = loop {
+        // Asked for apart from the wait: output already there is received
+        // however late it is, so a child that keeps writing would never be late.
+        if left().is_zero() {
+            break Ok(None);
+        }
         match output.recv_timeout(left()) {
             Ok(chunk) => take(&chunk),
             Err(RecvTimeoutError::Disconnected) => break child.wait_timeout(left()),

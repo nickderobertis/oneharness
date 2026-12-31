@@ -1784,6 +1784,27 @@ fn a_snapshot_that_never_finishes(tag: &str, script: impl for<'w> FnOnce(Turn<'w
     assert_eq!(next.only_change().files(), ["added next.txt +1 -0"]);
 }
 
+/// A git that keeps writing is late at the same moment as one that says nothing,
+/// though there is always more of its output to read.
+#[test]
+fn a_git_that_never_stops_writing_ends_at_the_deadline_too() {
+    let world = World::new("chatty");
+    // It gives up long after the deadline, so a run that waits for it still ends.
+    let path = a_git_that_fails(&world, "-p", "yes & sleep 45; kill $!; exit 0");
+    let ran = world
+        .turn(Driver::Claude)
+        .env("PATH", &path)
+        .call("edit-1", "echo four >> a.txt")
+        .run();
+    assert_unavailable(&ran.only_change(), Unavailable::TooSlow);
+    assert!(
+        (Duration::from_secs(10)..Duration::from_secs(40)).contains(&ran.took),
+        "{:?}",
+        ran.took
+    );
+    assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
+}
+
 #[test]
 fn a_snapshot_that_never_finishes_mid_turn_ends_capture_for_that_turn() {
     a_snapshot_that_never_finishes("slow-mid", |turn| {

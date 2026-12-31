@@ -1560,6 +1560,47 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_line_shows_the_calls_it_starts_and_finishes_in_every_format() {
+        let started = |id: &str| CallBoundary::Started(id.to_string());
+        let finished = |id: &str| CallBoundary::Finished(id.to_string());
+        for (line, expected) in [
+            (
+                serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": "a", "name": "Bash", "input": {}},
+                    {"type": "tool_use", "id": "b", "name": "Edit", "input": {}}]}}),
+                vec![started("a"), started("b")],
+            ),
+            (
+                serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "a", "content": "ok"}]}}),
+                vec![finished("a")],
+            ),
+            (
+                serde_json::json!({"type": "item.started", "item":
+                    {"id": "c", "type": "command_execution", "status": "in_progress"}}),
+                vec![started("c")],
+            ),
+            // An app-server item the event reading does not normalize.
+            (
+                serde_json::json!({"method": "item/completed", "params": {"item":
+                    {"id": "d", "type": "fileChange", "status": "completed"}}}),
+                vec![finished("d")],
+            ),
+            (
+                serde_json::json!({"method": "item/completed", "params": {"item":
+                    {"id": "e", "type": "agentMessage", "text": "hi"}}}),
+                vec![],
+            ),
+            (
+                serde_json::json!({"type": "result", "result": "done"}),
+                vec![],
+            ),
+        ] {
+            assert_eq!(call_boundaries(&line), expected, "{line}");
+        }
+    }
+
+    #[test]
     fn opencode_tool_parts_become_ordered_tool_calls() {
         // A real `opencode run --format json` tool-using turn: a text part, a
         // `tool` part carrying input+output, then a step-finish. The text part

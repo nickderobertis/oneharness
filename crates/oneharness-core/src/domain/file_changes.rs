@@ -488,3 +488,199 @@ fn quoted(name: &str) -> String {
     out.push('"');
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn summary_event(input: serde_json::Value) -> ActionEvent {
+        let window = WindowChange {
+            started_at: "2026-01-02T03:04:05.000Z".to_string(),
+            finished_at: "2026-01-02T03:04:06.000Z".to_string(),
+            summary: FilesChanged::default(),
+            diff: None,
+        };
+        ActionEvent {
+            input: Some(input),
+            ..window.into_event(3)
+        }
+    }
+
+    #[test]
+    fn a_summary_serializes_every_field_and_reads_back() {
+        let summary = FilesChanged {
+            files: vec![ChangedFile {
+                path: "new.rs".to_string(),
+                old_path: Some("old.rs".to_string()),
+                status: FileStatus::Renamed,
+                added: Some(1),
+                removed: None,
+                omitted: Some(Omitted::SessionLimit),
+            }],
+            files_total: 1,
+            added: 1,
+            removed: 0,
+            tool_call_ids: vec!["c1".to_string()],
+            unavailable: None,
+        };
+        let written = serde_json::to_value(&summary).unwrap();
+        assert_eq!(
+            written,
+            json!({
+                "files": [{"path": "new.rs", "old_path": "old.rs", "status": "renamed",
+                    "added": 1, "removed": null, "omitted": "session_limit"}],
+                "files_total": 1, "added": 1, "removed": 0,
+                "tool_call_ids": ["c1"], "unavailable": null
+            })
+        );
+        assert_eq!(FilesChanged::of(&summary_event(written)), Some(summary));
+    }
+
+    #[test]
+    fn a_word_a_later_release_introduced_is_kept_as_text() {
+        let input = json!({
+            "files": [{"path": "a", "old_path": null, "status": "copied",
+                "added": 1, "removed": 0, "omitted": "secret"}],
+            "files_total": 1, "added": 1, "removed": 0, "tool_call_ids": [],
+            "unavailable": "asleep"
+        });
+        let read = FilesChanged::of(&summary_event(input.clone())).unwrap();
+        assert_eq!(read.files[0].status.as_str(), "copied");
+        assert_eq!(read.files[0].omitted, Some(Omitted::Other("secret".into())));
+        assert_eq!(read.unavailable, Some(Unavailable::Other("asleep".into())));
+        assert_eq!(serde_json::to_value(read).unwrap(), input);
+    }
+
+    #[test]
+    fn an_event_with_no_readable_summary_gives_none() {
+        let mut other = summary_event(json!({}));
+        assert_eq!(FilesChanged::of(&other), None);
+        other.input = None;
+        assert_eq!(FilesChanged::of(&other), None, "a sealed event's shape");
+        other.kind = "message".to_string();
+        assert_eq!(FilesChanged::of(&other), None);
+    }
+
+    /// What git 2.x writes for a binary file, a rename, and a file that became
+    /// a symbolic link.
+    fn mixed() -> ChangeList {
+        let zero = "0000000";
+        let raw = format!(
+            ":000000 100644 {zero} 1111111 A\0image.bin\0\
+             :100644 100644 2222222 3333333 R090\0old.txt\0new.txt\0\
+             :100644 120000 4444444 5555555 T\0link\0\
+             -\t-\timage.bin\0\
+             2\t1\t\0old.txt\0new.txt\0\
+             1\t3\tlink\0"
+        );
+        ChangeList::parse(raw.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_change_list_reads_kinds_counts_and_both_names_of_a_rename() {
+        let list = mixed();
+        let files: Vec<_> = list
+            .summary
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file.status.as_str(),
+                    file.old_path.as_deref(),
+                    file.path.as_str(),
+                    file.added,
+                    file.removed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("added", None, "image.bin", None, None),
+                ("renamed", Some("old.txt"), "new.txt", Some(2), Some(1)),
+                ("modified", None, "link", Some(1), Some(3)),
+            ]
+        );
+        assert_eq!(list.summary.files[0].omitted, Some(Omitted::Binary));
+        assert_eq!((list.summary.added, list.summary.removed), (3, 4));
+        assert!(ChangeList::parse(b"").unwrap().is_empty());
+        assert!(ChangeList::parse(b":100644 100644 a b M\0cut short\0").is_none());
+    }
+
+    #[test]
+    fn each_file_takes_its_own_sections_of_the_diff() {
+        let redactor = Redactor::new();
+        let mut collector = DiffCollector::new(mixed(), &redactor);
+        let rename = "diff --git a/old.txt b/new.txt\nrename from old.txt\nrename to new.txt\n";
+        // A change of type is written as a deletion and an addition.
+        let link = "diff --git a/link b/link\ndeleted file mode 100644\n\
+                    diff --git a/link b/link\nnew file mode 120000\n";
+        let all =
+            format!("diff --git a/image.bin b/image.bin\nBinary files differ\n{rename}{link}");
+        for line in all.split_inclusive('\n') {
+            collector.line(line.as_bytes());
+        }
+        let (summary, diff) = collector.finish(MAX_SESSION_DIFF_BYTES);
+        assert_eq!(diff.unwrap(), format!("{rename}{link}"));
+        assert_eq!(summary.files[2].omitted, None);
+    }
+
+    #[test]
+    fn a_session_with_little_room_left_keeps_the_smallest_files() {
+        let redactor = Redactor::new();
+        let mut collector = DiffCollector::new(mixed(), &redactor);
+        let small = "diff --git a/old.txt b/new.txt\n";
+        let large = format!(
+            "diff --git a/link b/link\n{}\ndiff --git a/link b/link\n",
+            "x".repeat(500)
+        );
+        let all = format!("diff --git a/image.bin b/image.bin\n{small}{large}");
+        for line in all.split_inclusive('\n') {
+            collector.line(line.as_bytes());
+        }
+        let (summary, diff) = collector.finish(100);
+        assert_eq!(diff.as_deref(), Some(small));
+        assert_eq!(summary.files[1].omitted, None);
+        assert_eq!(summary.files[2].omitted, Some(Omitted::SessionLimit));
+    }
+
+    #[test]
+    fn a_credential_in_a_name_is_out_of_every_header_that_spells_it() {
+        let secret = "hunter2-the-second-of-that-name";
+        let redactor = Redactor::new().with_secret(secret.to_string());
+        let file = ChangedFile {
+            path: format!("\u{7}{secret}\"new"),
+            old_path: Some(format!("{secret}-old")),
+            status: FileStatus::Renamed,
+            added: Some(1),
+            removed: Some(0),
+            omitted: None,
+        };
+        // Git quotes the odd name, and may write its characters as escapes.
+        let escaped = secret.replace('-', "\\055");
+        let section = format!(
+            "diff --git a/{secret}-old \"b/\\007{escaped}\\\"new\"\n\
+             similarity index 90%\nrename from {secret}-old\n\
+             rename to \"\\007{escaped}\\\"new\"\n\
+             --- a/{secret}-old\n+++ \"b/\\007{escaped}\\\"new\"\n@@ -1 +1,2 @@ fn a()\n+x\n"
+        );
+        let out = redacted_section(&section, &file, &redactor);
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(out.contains("similarity index 90%\n"), "{out}");
+        assert!(
+            out.contains("+++ \"b/\\007") && out.contains("\\\"new\""),
+            "{out}"
+        );
+        assert!(out.ends_with("@@ -1 +1,2 @@ fn a()\n+x\n"), "{out}");
+    }
+
+    #[test]
+    fn a_hunk_heading_git_may_have_cut_is_left_out() {
+        let short = "@@ -1,2 +1,3 @@ fn main() {\n";
+        assert_eq!(hunk_header(short), short);
+        let cut = format!("@@ -1,2 +1,3 @@ let key = \"{}\n", "k".repeat(70));
+        assert_eq!(hunk_header(&cut), "@@ -1,2 +1,3 @@\n");
+        assert_eq!(hunk_header("@@ no end"), "@@ no end");
+    }
+}

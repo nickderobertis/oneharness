@@ -770,6 +770,42 @@ mod tests {
     }
 
     #[test]
+    fn a_file_change_is_one_line_of_counts_and_the_paths_that_fit() {
+        let changed = |paths: &[&str], total: u64| {
+            let files: Vec<Value> = paths
+                .iter()
+                .map(|path| {
+                    json!({"path": path, "old_path": null, "status": "modified",
+                        "added": 1, "removed": 0, "omitted": null})
+                })
+                .collect();
+            let input = json!({"files": files, "files_total": total, "added": 12,
+                "removed": 3, "tool_call_ids": [], "unavailable": null});
+            render_event(&event("files_changed", None, Some(input), None)).unwrap()
+        };
+        assert_eq!(changed(&["a.rs", "b\nc.rs"], 2), "± +12 -3 a.rs, b c.rs");
+        let long = "d/".repeat(50) + "long.rs";
+        let cut = changed(&[&long, &long], 230);
+        assert!(
+            cut.starts_with("± +12 -3 d/") && cut.contains("229"),
+            "{cut}"
+        );
+        assert_eq!(cut.matches("long.rs").count(), 1, "{cut}");
+
+        let unavailable = json!({"files": [], "files_total": 0, "added": 0, "removed": 0,
+            "tool_call_ids": [], "unavailable": "a_later_word"});
+        assert_eq!(
+            render_event(&event("files_changed", None, Some(unavailable), None)).unwrap(),
+            "± file changes unavailable: a_later_word"
+        );
+        // A sealed change shows an outside reader nothing to draw.
+        assert_eq!(
+            render_event(&event("files_changed", None, None, None)),
+            None
+        );
+    }
+
+    #[test]
     fn a_failed_tool_result_draws_one_outcome_line_naming_its_tool() {
         let mut failed = event("tool_result", Some("Bash"), None, Some("error: boom"));
         failed.status = Some(ToolCallStatus::Failed);

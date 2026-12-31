@@ -940,3 +940,84 @@ pub(crate) fn redactor<'a>(agent_env: impl IntoIterator<Item = &'a (String, Stri
             redactor.with_secret(value)
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_not_the_turns_is_excluded_only_where_it_lies_inside() {
+        let cwd = Path::new("/live");
+        let own = [PathBuf::from("/live/harness"), PathBuf::from("/elsewhere")];
+        assert_eq!(
+            excluded(cwd, &own, Path::new("/live/t[m]p")),
+            [
+                ":(exclude,literal)harness".to_string(),
+                format!(":(exclude,glob)t\\[m]p/{PREFIX}{TAG}*/**"),
+            ]
+        );
+        assert_eq!(
+            excluded(cwd, &[], cwd),
+            [format!(":(exclude,glob){PREFIX}{TAG}*/**")]
+        );
+        assert!(excluded(cwd, &[], Path::new("/tmp-of-the-host")).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_object_directory_with_a_separator_in_its_path_is_quoted() {
+        assert_eq!(as_alternate(Path::new("/a/b")), "/a/b");
+        assert_eq!(as_alternate(Path::new("/a:b/\"c")), "\"/a:b/\\\"c\"");
+    }
+
+    #[test]
+    fn the_nested_repository_git_refuses_is_named() {
+        let why =
+            "error: 'sub/new/' does not have a commit checked out\nfatal: adding files failed";
+        assert_eq!(repository_without_commit(why), Some("sub/new"));
+        assert_eq!(repository_without_commit("fatal: something else"), None);
+    }
+
+    #[test]
+    fn one_huge_line_is_cut_and_the_next_is_whole() {
+        let mut lines = Lines::default();
+        let mut seen = Vec::new();
+        let mut push = |bytes: &[u8]| lines.push(bytes, &mut |line| seen.push(line.len()));
+        push(&vec![b'x'; MAX_LINE]);
+        push(b"more of it\nne");
+        push(b"xt\n");
+        assert_eq!(seen, [MAX_LINE, 5]);
+    }
+
+    #[test]
+    fn a_leftover_is_told_from_a_directory_in_use_by_its_lock() {
+        let root = ScratchDir::new("reclaim-changes").unwrap();
+        let held = Area::create(root.path()).unwrap();
+        let leftover = root.join(format!("{PREFIX}{TAG}left"));
+        fs::create_dir(&leftover).unwrap();
+        fs::write(leftover.join(OWNER_LOCK), "").unwrap();
+        // Its owner may be about to lock it.
+        let unlocked = root.join(format!("{PREFIX}{TAG}new"));
+        fs::create_dir(&unlocked).unwrap();
+        let unrelated = root.join("file-changes-of-someone-else");
+        fs::create_dir(&unrelated).unwrap();
+        reclaim_under(root.path());
+        assert!(!leftover.exists());
+        assert!(held.dir.path().exists() && unlocked.exists() && unrelated.exists());
+    }
+
+    #[test]
+    fn a_credential_named_value_of_either_environment_is_held() {
+        let agent = [
+            (
+                "SERVICE_TOKEN".to_string(),
+                "agent-only-4471-value".to_string(),
+            ),
+            ("EDITOR".to_string(), "an-ordinary-value".to_string()),
+        ];
+        let held = redactor(&agent);
+        let out = held.redact("agent-only-4471-value an-ordinary-value");
+        assert!(!out.contains("agent-only-4471-value"), "{out}");
+        assert!(out.contains("an-ordinary-value"), "{out}");
+    }
+}

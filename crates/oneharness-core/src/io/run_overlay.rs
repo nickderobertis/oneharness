@@ -136,11 +136,18 @@ const SEED_DEADLINE_ENV: &str = "MOCK_CODEX_SEED_DEADLINE_MS";
 
 #[cfg(feature = "mock-harness")]
 fn seed_deadline() -> Duration {
-    std::env::var(SEED_DEADLINE_ENV).map_or(SEED_DEADLINE, |ms| {
-        Duration::from_millis(ms.parse().unwrap_or_else(|error| {
-            panic!("{SEED_DEADLINE_ENV}: {ms:?} is no whole number of milliseconds: {error}")
-        }))
-    })
+    let Ok(raw) = std::env::var(SEED_DEADLINE_ENV) else {
+        return SEED_DEADLINE;
+    };
+    raw.parse().map_or_else(
+        |_| {
+            eprintln!(
+                "oneharness: warning: ignoring {SEED_DEADLINE_ENV}={raw:?}: not whole milliseconds"
+            );
+            SEED_DEADLINE
+        },
+        Duration::from_millis,
+    )
 }
 
 #[cfg(not(feature = "mock-harness"))]

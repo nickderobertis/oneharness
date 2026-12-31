@@ -1433,7 +1433,14 @@ fn a_helper_app_server_that_never_answers_leaves_the_run_whole() {
 /// Have the Codex double run once, ungranted, in the world's real home, as a
 /// home Codex has used is: its first run opens the thread index.
 fn index_the_home(world: &World) {
+    index_the_home_with(world, &[]);
+}
+
+/// [`index_the_home`], with `extra` in that Codex's environment.
+fn index_the_home_with(world: &World, extra: &[(&str, &str)]) {
     let config = world.config("");
+    let mut envs = vec![("MOCK_CODEX_INDEX", "1")];
+    envs.extend_from_slice(extra);
     let output = world.oh(
         &[
             "run",
@@ -1445,7 +1452,7 @@ fn index_the_home(world: &World) {
             "p",
         ],
         &config,
-        &[("MOCK_CODEX_INDEX", "1")],
+        &envs,
     );
     assert!(output.status.code().is_some_and(|c| c < 2), "{output:?}");
     assert!(world.path("codex-home/state_5.sqlite").is_file());
@@ -1998,17 +2005,21 @@ fn a_helper_that_refuses_answers_badly_or_never_answers_leaves_the_turn_whole() 
     }
 }
 
-/// The real index a give-up journey's home holds: the current database and its
-/// WAL, beside an older Codex's larger one, which is not what is rebuilt.
+/// Index the home as [`index_the_home`] does, its Codex also leaving a WAL
+/// beside the database and an older version's larger index, which is not what a
+/// reindex rebuilds. Answers the bytes the current index holds.
 fn sized_index(world: &World) -> u64 {
-    for (name, bytes) in [
-        ("state_5.sqlite", 4096),
-        ("state_5.sqlite-wal", 100),
-        ("state_4.sqlite", 9999),
-    ] {
-        std::fs::write(world.path("codex-home").join(name), vec![b'x'; bytes]).unwrap();
-    }
-    4196
+    let older = "x".repeat(9999);
+    let written = format!("state_5.sqlite-wal=pages;state_4.sqlite={older}");
+    index_the_home_with(world, &[("MOCK_HOME_WRITE", &written)]);
+    ["state_5.sqlite", "state_5.sqlite-wal"]
+        .iter()
+        .map(|name| {
+            std::fs::metadata(world.path("codex-home").join(name))
+                .unwrap()
+                .len()
+        })
+        .sum()
 }
 
 /// The arguments of one granted Codex turn, streamed or not.
@@ -2045,26 +2056,20 @@ struct Seeding {
     config: PathBuf,
     log: String,
     snapshot: PathBuf,
+    /// What the real home's current index holds.
+    index_bytes: u64,
 }
 
 impl Seeding {
     fn new(tag: &str) -> Seeding {
-        Seeding::over(World::new(tag))
-    }
-
-    /// A world whose home's index the Codex double built itself.
-    fn indexed(tag: &str) -> Seeding {
         let world = World::new(tag);
-        index_the_home(&world);
-        Seeding::over(world)
-    }
-
-    fn over(world: World) -> Seeding {
+        let index_bytes = sized_index(&world);
         let config = world.config(&format!("allowed_tools = [\"Bash({})\"]\n", world.tool()));
         Seeding {
             log: world.s("app-server.log"),
             snapshot: world.path("snapshot.jsonl"),
             config,
+            index_bytes,
             world,
         }
     }
@@ -2127,7 +2132,7 @@ fn assert_seeded_quietly(output: &Output) {
 
 #[test]
 fn a_seeding_helper_slower_than_five_seconds_still_seeds_the_run() {
-    let seeding = Seeding::indexed("seed-slow");
+    let seeding = Seeding::new("seed-slow");
     let output = seeding.run(true, &[("MOCK_CODEX_SEED_REPLY", "5500")]);
     assert_seeded_quietly(&output);
     assert_eq!(seeding.index_built_in(), "thread-index-seed");
@@ -2136,7 +2141,7 @@ fn a_seeding_helper_slower_than_five_seconds_still_seeds_the_run() {
 
 #[test]
 fn a_seeding_helper_that_never_answers_is_replaced_and_the_second_one_seeds_the_run() {
-    let seeding = Seeding::indexed("seed-second");
+    let seeding = Seeding::new("seed-second");
     let output = seeding.run(
         true,
         &[
@@ -2171,7 +2176,6 @@ fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs(
     ] {
         for stream in [true, false] {
             let seeding = Seeding::new(&format!("up-{reply}-{stream}"));
-            let bytes = sized_index(&seeding.world);
             let mut envs = vec![("MOCK_CODEX_SEED_REPLY", reply)];
             envs.extend_from_slice(limits);
             let started = std::time::Instant::now();
@@ -2195,7 +2199,10 @@ fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs(
 
             let told = &result["codex_reindex"];
             assert_eq!(told["reason"], reason, "{reply}: {told}");
-            assert_eq!(told["real_index_bytes"], bytes, "{reply}: {told}");
+            assert_eq!(
+                told["real_index_bytes"], seeding.index_bytes,
+                "{reply}: {told}"
+            );
             assert!(
                 told["detail"].as_str().unwrap().contains(detail),
                 "{reply}: {told}"
@@ -2210,7 +2217,7 @@ fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs(
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 stderr.contains("could not build the run overlay's Codex thread index")
-                    && stderr.contains("4196 bytes"),
+                    && stderr.contains(&format!("{} bytes", seeding.index_bytes)),
                 "{reply}: {stderr}"
             );
             assert!(seeding.world.overlays().is_empty(), "{reply}");
@@ -2218,12 +2225,70 @@ fn a_seed_given_up_is_told_in_the_stream_and_the_report_and_the_turn_still_runs(
     }
 }
 
+/// A controlled turn, on an app-server of its own, tells the same: streamed as
+/// a chain of one, and buffered in parallel mode, which drives it another way.
+#[test]
+fn a_controlled_turn_without_a_seed_tells_of_the_reindex() {
+    for (tag, how) in [
+        ("rsc", &["--stream"][..]),
+        ("rsp", &["--run-mode", "parallel"][..]),
+    ] {
+        let seeding = Seeding::new(tag);
+        let store = World::session_store(tag);
+        let sessions = store.join("s").display().to_string();
+        let mut args = granted_codex(false);
+        args.extend(["--control", "--session", "granted", "--session-dir"]);
+        args.push(&sessions);
+        args.extend_from_slice(how);
+        let output = seeding.world.oh(
+            &args,
+            &seeding.config,
+            &[
+                ("MOCK_CODEX_APP_SERVER_LOG", seeding.log.as_str()),
+                ("MOCK_CODEX_COMPLETE_TURN", "1"),
+                ("MOCK_CODEX_SEED_REPLY", "error"),
+            ],
+        );
+        let report = if how == ["--stream"] {
+            let lines = lines(&output);
+            assert_eq!(lines[0]["type"], "codex-reindex", "{lines:?}");
+            lines.last().unwrap()["report"].clone()
+        } else {
+            json(&output)
+        };
+        let result = &report["results"][0];
+        assert_eq!(result["status"], "ok", "{tag}: {report}");
+        let told = &result["codex_reindex"];
+        assert_eq!(told["reason"], "helper_error", "{tag}: {report}");
+        assert_eq!(told["real_index_bytes"], seeding.index_bytes, "{tag}");
+    }
+}
+
+/// Each prompt of a batch has an overlay, so a seed, of its own: the one given
+/// up is told of on its own result alone.
+#[test]
+fn a_batch_tells_of_the_reindex_on_the_prompt_whose_seed_was_given_up() {
+    let seeding = Seeding::new("seed-batch");
+    let mut args = granted_codex(false);
+    args.extend(["--prompt", "judge another"]);
+    let output = seeding.world.oh(
+        &args,
+        &seeding.config,
+        &seeding.envs(&[("MOCK_CODEX_SEED_REPLY", "error,ok")]),
+    );
+    let report = json(&output);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{report}");
+    assert!(results.iter().all(|r| r["status"] == "ok"), "{report}");
+    assert_eq!(results[0]["codex_reindex"]["reason"], "helper_error");
+    assert!(results[1].get("codex_reindex").is_none(), "{report}");
+}
+
 /// A helper that answers without having built an index seeds nothing, which is
 /// told like every other give-up.
 #[test]
 fn a_helper_that_built_no_index_is_a_seed_given_up() {
     let seeding = Seeding::new("seed-empty");
-    let bytes = sized_index(&seeding.world);
     let output = seeding.world.oh(
         &granted_codex(false),
         &seeding.config,
@@ -2231,7 +2296,7 @@ fn a_helper_that_built_no_index_is_a_seed_given_up() {
     );
     let told = json(&output)["results"][0]["codex_reindex"].clone();
     assert_eq!(told["reason"], "seed_unusable", "{told}");
-    assert_eq!(told["real_index_bytes"], bytes, "{told}");
+    assert_eq!(told["real_index_bytes"], seeding.index_bytes, "{told}");
 }
 
 /// The silence the event is for: this Codex has started and holds back every
@@ -2241,7 +2306,6 @@ fn a_helper_that_built_no_index_is_a_seed_given_up() {
 fn the_caller_holds_the_reindex_event_while_codex_is_still_silent() {
     use std::io::{BufRead, BufReader, Read};
     let seeding = Seeding::new("seed-paused");
-    let bytes = sized_index(&seeding.world);
     let gate = seeding.world.s("gate");
     let started = seeding.world.path("started.log");
     let profiles = ProfileScratch::new();
@@ -2271,7 +2335,10 @@ fn the_caller_holds_the_reindex_event_while_codex_is_still_silent() {
     let told: Value = serde_json::from_str(&first).unwrap();
     assert_eq!(told["type"], "codex-reindex", "{told}");
     assert_eq!(told["reindex"]["reason"], "helper_error", "{told}");
-    assert_eq!(told["reindex"]["real_index_bytes"], bytes, "{told}");
+    assert_eq!(
+        told["reindex"]["real_index_bytes"], seeding.index_bytes,
+        "{told}"
+    );
 
     std::fs::write(&gate, "").unwrap();
     let mut rest = String::new();
@@ -2287,7 +2354,6 @@ fn the_caller_holds_the_reindex_event_while_codex_is_still_silent() {
 #[test]
 fn the_text_views_say_codex_indexes_the_real_sessions() {
     let seeding = Seeding::new("seed-text");
-    sized_index(&seeding.world);
     let profiles = ProfileScratch::new();
     let output = seeding
         .world
@@ -2304,7 +2370,7 @@ fn the_text_views_say_codex_indexes_the_real_sessions() {
     let first = text.lines().next().unwrap();
     assert!(
         first.starts_with("Codex is indexing the real sessions itself")
-            && first.contains("4196 bytes")
+            && first.contains(&format!("{} bytes", seeding.index_bytes))
             && first.contains("the mock refuses thread/list"),
         "{text}"
     );
@@ -2318,7 +2384,6 @@ fn the_text_views_say_codex_indexes_the_real_sessions() {
 #[test]
 fn a_chain_that_ends_before_its_codex_tells_of_no_reindex() {
     let seeding = Seeding::new("seed-chain");
-    sized_index(&seeding.world);
     let mut args = granted_codex(true);
     args.splice(1..1, ["--harness", "claude-code"]);
     let output = seeding.world.oh(
@@ -2339,49 +2404,69 @@ fn a_chain_that_ends_before_its_codex_tells_of_no_reindex() {
     );
 }
 
-/// The wait for a seed answers to a cancelled run, long as it may be.
+/// The wait for a seed answers to a cancelled run, long as it may be: a lone
+/// turn, a controlled one before its app-server starts, and every prompt of a
+/// batch.
 #[test]
 fn a_signal_ends_the_wait_for_a_seed_and_no_codex_turn_starts() {
-    let seeding = Seeding::new("seed-signal");
-    sized_index(&seeding.world);
-    let argv = seeding.world.path("exec.log");
-    let profiles = ProfileScratch::new();
-    let run = seeding
-        .world
-        .command(
-            &granted_codex(false),
-            &seeding.config,
-            &seeding.envs(&[
-                ("MOCK_CODEX_SEED_REPLY", "silent"),
-                ("MOCK_LOG_FILE", argv.to_str().unwrap()),
-            ]),
-            &profiles,
-        )
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    eventually("the seed to be asked for", || {
-        seeding.seeds_asked_for() == 1
-    });
-    let signalled = std::time::Instant::now();
-    assert!(Command::new("kill")
-        .args(["-TERM", &run.id().to_string()])
-        .status()
-        .unwrap()
-        .success());
-    let output = run.wait_with_output().unwrap();
-    assert!(
-        signalled.elapsed() < std::time::Duration::from_secs(60),
-        "the signalled run kept waiting: {:?}",
-        signalled.elapsed()
-    );
-    let result = &json(&output)["results"][0];
-    assert_eq!(result["status"], "cancelled", "{result}");
-    assert!(result.get("codex_reindex").is_none(), "{result}");
-    assert!(!argv.exists(), "a turn started after the signal");
-    assert_eq!(seeding.seeds_asked_for(), 1, "a second helper was started");
-    assert!(seeding.world.overlays().is_empty());
+    for (tag, how, units) in [
+        ("rsa", &[][..], 1),
+        ("rsd", &["--control", "--run-mode", "parallel"][..], 1),
+        ("rse", &["--prompt", "judge another"][..], 2),
+    ] {
+        let seeding = Seeding::new(tag);
+        let store = World::session_store(tag);
+        let sessions = store.join("s").display().to_string();
+        let mut args = granted_codex(false);
+        args.extend_from_slice(how);
+        if how.contains(&"--control") {
+            args.extend(["--session", "granted", "--session-dir", &sessions]);
+        }
+        let argv = seeding.world.path("exec.log");
+        let profiles = ProfileScratch::new();
+        let run = seeding
+            .world
+            .command(
+                &args,
+                &seeding.config,
+                &seeding.envs(&[
+                    ("MOCK_CODEX_SEED_REPLY", "silent"),
+                    ("MOCK_LOG_FILE", argv.to_str().unwrap()),
+                ]),
+                &profiles,
+            )
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        eventually("the seed to be asked for", || {
+            seeding.seeds_asked_for() == 1
+        });
+        let signalled = std::time::Instant::now();
+        assert!(Command::new("kill")
+            .args(["-TERM", &run.id().to_string()])
+            .status()
+            .unwrap()
+            .success());
+        let output = run.wait_with_output().unwrap();
+        assert!(
+            signalled.elapsed() < std::time::Duration::from_secs(60),
+            "the signalled run kept waiting: {:?}",
+            signalled.elapsed()
+        );
+        let report = json(&output);
+        let results = report["results"].as_array().unwrap();
+        assert_eq!(results.len(), units, "{tag}: {report}");
+        for result in results {
+            assert_eq!(result["status"], "cancelled", "{tag}: {result}");
+            assert!(result.get("codex_reindex").is_none(), "{tag}: {result}");
+        }
+        let asked = std::fs::read_to_string(&seeding.log).unwrap();
+        assert!(!asked.contains("turn/start"), "{tag}: {asked}");
+        assert!(!argv.exists(), "a turn started after the signal");
+        assert_eq!(seeding.seeds_asked_for(), 1, "a second helper was started");
+        assert!(seeding.world.overlays().is_empty());
+    }
 }
 
 /// An embedder's sink hears of it on a buffered run too, before Codex starts,
@@ -2404,7 +2489,6 @@ fn a_library_sink_can_stop_the_run_before_codex_reindexes() {
     }
 
     let seeding = Seeding::new("seed-library");
-    let bytes = sized_index(&seeding.world);
     let world = &seeding.world;
     // Every binary this suite spawns names its own state directory, so only
     // this run reads the process's.
@@ -2446,7 +2530,7 @@ fn a_library_sink_can_stop_the_run_before_codex_reindexes() {
     assert!(!outcome.streamed);
     assert_eq!(sink.0.len(), 1, "{:?}", sink.0);
     assert_eq!(sink.0[0].harness_id.to_string(), "codex");
-    assert_eq!(sink.0[0].reindex.real_index_bytes, bytes);
+    assert_eq!(sink.0[0].reindex.real_index_bytes, seeding.index_bytes);
     let result = &outcome.report.results[0];
     assert_eq!(result.status.as_str(), "cancelled");
     assert!(result.codex_reindex.is_none(), "no Codex was started");

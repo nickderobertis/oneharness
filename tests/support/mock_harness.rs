@@ -69,6 +69,11 @@
 //!                   (used to assert that --cwd keeps $PWD consistent)
 //!   MOCK_CODEX_HELPER_REPLY `error`, `no-result` or `silent`: how the stdio
 //!                   app-server answers `thread/list` / `thread/read`
+//!   MOCK_CODEX_SEED_REPLY  with MOCK_CODEX_APP_SERVER_LOG, how each successive
+//!                   `thread/list` across processes (counted in that log) is
+//!                   answered, comma-separated, the last repeating: `ok`,
+//!                   `error`, `no-result`, `silent`, `exit` (end without a
+//!                   reply), or a number of milliseconds to answer after
 //!   MOCK_CODEX_INDEX if set, create `$CODEX_HOME/state_5.sqlite` when absent, as
 //!                   Codex opens its thread index on its first run in a home
 //!   MOCK_HOME_WRITE  `relpath=content;…` written under `$CODEX_HOME` while the
@@ -2485,6 +2490,48 @@ fn record_home_snapshot(path: &str) {
     }
 }
 
+/// `MOCK_CODEX_INDEX`: what Codex does on its first run in a home, a login
+/// included — open its thread index.
+fn open_codex_index() {
+    if std::env::var_os("MOCK_CODEX_INDEX").is_none() {
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var("CODEX_HOME").unwrap_or_default());
+    let index = home.join("state_5.sqlite");
+    if index.exists() {
+        return;
+    }
+    // Named for the home that built it, so a journey can tell a seeded copy
+    // from an index the turn made itself.
+    let built_in = home.file_name().map(|n| n.to_string_lossy().into_owned());
+    std::fs::write(
+        &index,
+        format!(
+            "mock codex thread index built in {}",
+            built_in.unwrap_or_default()
+        ),
+    )
+    .expect("create the thread index");
+}
+
+/// `MOCK_CODEX_SEED_REPLY`'s answer to the `thread/list` just logged, once any
+/// scripted delay has passed.
+fn scripted_seed_reply(log_path: &str) -> Option<String> {
+    let script = mock_var("MOCK_CODEX_SEED_REPLY").ok()?;
+    let asked = std::fs::read_to_string(log_path)
+        .expect("the mock app-server could not read back its log")
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|frame| frame["method"] == "thread/list")
+        .count();
+    let replies: Vec<&str> = script.split(',').collect();
+    let reply = replies[asked.clamp(1, replies.len()) - 1];
+    if let Ok(ms) = reply.parse() {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+    Some(reply.to_string())
+}
+
 fn run_codex_app_server(log_path: &str) -> ! {
     use serde_json::{json, Value};
     let attempt = scripted_attempt();
@@ -2571,7 +2618,12 @@ fn run_codex_app_server(log_path: &str) -> ! {
             Some(helper @ ("thread/list" | "thread/read")) => {
                 // MOCK_CODEX_HELPER_REPLY makes these helper replies misbehave:
                 // `error`, `no-result` (an envelope without one), or `silent`.
-                match mock_var("MOCK_CODEX_HELPER_REPLY").ok().as_deref() {
+                let scripted = (helper == "thread/list")
+                    .then(|| scripted_seed_reply(log_path))
+                    .flatten()
+                    .or_else(|| mock_var("MOCK_CODEX_HELPER_REPLY").ok());
+                match scripted.as_deref() {
+                    Some("exit") => std::process::exit(0),
                     Some("error") => send(&json!({
                         "jsonrpc": "2.0",
                         "id": id,
@@ -3741,6 +3793,7 @@ pub fn run() -> ! {
 
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv == ["login", "--with-api-key"] {
+        open_codex_index();
         codex_login();
     }
     if argv.iter().any(|arg| arg == "exec" || arg == "app-server") {
@@ -3987,24 +4040,7 @@ pub fn run() -> ! {
         }
     }
 
-    if std::env::var_os("MOCK_CODEX_INDEX").is_some() {
-        // What Codex does on its first run in a home: open its thread index.
-        let home = std::path::PathBuf::from(std::env::var("CODEX_HOME").unwrap_or_default());
-        let index = home.join("state_5.sqlite");
-        if !index.exists() {
-            // Named for the home that built it, so a journey can tell a seeded
-            // copy from an index the turn made itself.
-            let built_in = home.file_name().map(|n| n.to_string_lossy().into_owned());
-            std::fs::write(
-                &index,
-                format!(
-                    "mock codex thread index built in {}",
-                    built_in.unwrap_or_default()
-                ),
-            )
-            .expect("create the thread index");
-        }
-    }
+    open_codex_index();
 
     if let Ok(entries) = std::env::var("MOCK_HOME_WRITE") {
         write_into_home(&entries);
@@ -4136,7 +4172,12 @@ pub fn run() -> ! {
         run_controlled_turn(&path);
     }
 
-    if let Ok(path) = mock_var("MOCK_CODEX_APP_SERVER_LOG") {
+    // A `codex exec` turn beside a run overlay's helper app-servers is no
+    // app-server itself.
+    if let Some(path) = mock_var("MOCK_CODEX_APP_SERVER_LOG")
+        .ok()
+        .filter(|_| argv.first().is_none_or(|first| first != "exec"))
+    {
         run_codex_app_server(&path);
     }
     if let Ok(path) = std::env::var("MOCK_ACP_LOG") {

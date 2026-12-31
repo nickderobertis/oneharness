@@ -78,6 +78,11 @@ export type FallThroughReason =
   | "app-server-lost"
   | "unsupported-input";
 /**
+ * Why a granted Codex run started without the thread index its overlay seeds
+ * ([`CodexReindex::reason`]).
+ */
+export type CodexReindexReason = "helper_ended" | "helper_error" | "helper_timeout" | "seed_unusable";
+/**
  * One of the settings this module translates.
  */
 export type Setting =
@@ -472,6 +477,13 @@ export interface RunResult {
    */
   calls?: Usage[] | null | undefined;
   /**
+   * Present when this run's Codex started without a seeded thread index and
+   * so indexed the real sessions itself before its turn. Absent otherwise.
+   * The same record reaches a stream as a `codex-reindex` line right before
+   * Codex starts. Added in report schema `0.21`.
+   */
+  codex_reindex?: CodexReindex | null | undefined;
+  /**
    * The exact argv oneharness built; its first element is the binary.
    */
   command: string[];
@@ -717,6 +729,26 @@ export interface Usage {
    * Completion/output tokens billed, when the harness reports them.
    */
   output_tokens: number | null;
+  [k: string]: unknown;
+}
+/**
+ * A granted Codex run whose overlay got no seeded thread index, so Codex
+ * indexes the user's real sessions itself before its turn begins. The turn is
+ * slow to start, not hung: with many saved sessions that takes from minutes to
+ * hours, with no output, and writes an index about as large as the real one.
+ */
+export interface CodexReindex {
+  /**
+   * What exactly failed, in words, including anything the helper Codex
+   * answered. Absent from a sealed run's outward report and stream.
+   */
+  detail?: string | null | undefined;
+  /**
+   * Bytes the real home's current thread index holds on disk: about what
+   * Codex is about to write again.
+   */
+  real_index_bytes: number;
+  reason: CodexReindexReason;
   [k: string]: unknown;
 }
 /**

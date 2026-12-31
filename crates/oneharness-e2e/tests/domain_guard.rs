@@ -1338,6 +1338,45 @@ fn a_codex_run_outside_every_domain_is_handed_no_hook_and_its_grant_only_path_ru
     assert!(output.status.success(), "{output:?}");
 }
 
+/// A sealed Codex that must index its real sessions itself is told of outside
+/// the domain by its reason and size alone, in the stream and the report: the
+/// detail quotes what the helper Codex answered.
+#[test]
+fn a_sealed_reindex_is_told_without_the_helpers_words() {
+    let world = World::new("codex-reindex");
+    let (url, served) = key_check_answering_200();
+    let sealed = world.sealed_run(
+        "codex:cleared",
+        &[
+            ("ONEHARNESS_DOMAIN", "alpha"),
+            ("ONEHARNESS_CODEX_KEY_CHECK_URL", &url),
+            ("MOCK_CODEX_INDEX", "1"),
+            ("MOCK_CODEX_APP_SERVER_LOG", &world.s("app-server.log")),
+            ("MOCK_CODEX_SEED_REPLY", "error"),
+        ],
+        &["--stream"],
+    );
+    served.join().unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&sealed.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let told = lines
+        .iter()
+        .find(|line| line["type"] == "codex-reindex")
+        .unwrap_or_else(|| panic!("{sealed:?}"));
+    let reindex = &told["reindex"];
+    assert_eq!(reindex["reason"], "helper_error", "{told}");
+    assert!(reindex["real_index_bytes"].as_u64().unwrap() > 0, "{told}");
+    assert!(reindex.get("detail").is_none(), "{told}");
+    let result = &lines.last().unwrap()["report"]["results"][0];
+    assert_eq!(&result["codex_reindex"], reindex, "{result}");
+    assert!(
+        !format!("{sealed:?}").contains("the mock refuses"),
+        "{sealed:?}"
+    );
+}
+
 /// Sealed in alpha, a Codex run whose key check passes runs on an overlay of
 /// its own sealed home, handed the deny rules and the guard for beta's root,
 /// key and protect paths and none for alpha's.

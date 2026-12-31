@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::domain::context::{ContextStatus, SessionContext};
 use crate::domain::events::{ActionEvent, ToolCallStatus};
-use crate::domain::report::{RunReport, RunResult, Status};
+use crate::domain::report::{CodexReindex, RunReport, RunResult, Status};
 
 /// `text` with every control character except the newline flattened to a
 /// space, for a text view.
@@ -119,6 +119,24 @@ pub fn render_event(event: &ActionEvent) -> Option<String> {
         )),
         _ => None,
     }
+}
+
+/// The one line a text view prints when Codex indexes the real sessions itself:
+/// that it does, how large the real index is, and why.
+#[must_use]
+pub fn render_codex_reindex(reindex: &CodexReindex) -> String {
+    let detail = reindex
+        .detail
+        .as_deref()
+        .map_or_else(String::new, |detail| {
+            format!(" ({})", printable(detail).replace('\n', " "))
+        });
+    format!(
+        "Codex is indexing the real sessions itself before its turn, which can take hours; \
+         the real index is {} bytes; {}{detail}",
+        reindex.real_index_bytes,
+        reindex.reason.describe()
+    )
 }
 
 /// `text` under `mark`, continuation lines indented to sit under the first;
@@ -511,6 +529,12 @@ fn render_result(result: &RunResult, batch: bool) -> String {
     );
     if let Some(observed) = &result.observed_model {
         out.push_str(&format!("  observed model: {}\n", printable(observed)));
+    }
+    if let Some(reindex) = &result.codex_reindex {
+        out.push_str(&format!(
+            "  thread index: {}\n",
+            render_codex_reindex(reindex)
+        ));
     }
     if batch {
         out.push_str(&format!(
@@ -1036,6 +1060,7 @@ mod tests {
             diagnostics: Vec::new(),
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
+            codex_reindex: None,
             skills: Vec::new(),
             session_id: None,
             events: None,

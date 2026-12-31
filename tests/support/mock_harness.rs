@@ -69,6 +69,8 @@
 //!                   (used to assert that --cwd keeps $PWD consistent)
 //!   MOCK_CODEX_HELPER_REPLY `error`, `no-result` or `silent`: how the stdio
 //!                   app-server answers `thread/list` / `thread/read`
+//!   MOCK_CODEX_HELPER_ERROR  the message of those `error` answers, in place of
+//!                   `the mock refuses <method>`
 //!   MOCK_CODEX_SEED_REPLY  with MOCK_CODEX_APP_SERVER_LOG, how each successive
 //!                   `thread/list` across processes (counted in that log) is
 //!                   answered, comma-separated, the last repeating: `ok`,
@@ -2627,7 +2629,8 @@ fn run_codex_app_server(log_path: &str) -> ! {
                     Some("error") => send(&json!({
                         "jsonrpc": "2.0",
                         "id": id,
-                        "error": {"code": -32600, "message": format!("the mock refuses {helper}")},
+                        "error": {"code": -32600, "message": mock_var("MOCK_CODEX_HELPER_ERROR")
+                            .unwrap_or_else(|_| format!("the mock refuses {helper}"))},
                     })),
                     Some("no-result") => send(&json!({"jsonrpc": "2.0", "id": id})),
                     Some("silent") => {}

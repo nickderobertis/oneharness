@@ -251,7 +251,7 @@ export interface CodexReindex {
   detail?: string | null | undefined;
   /**
    * Bytes the real home's current thread index holds on disk: about what
-   * Codex is about to write again.
+   * Codex is about to write again. A file that cannot be read counts as 0.
    */
   real_index_bytes: number;
   reason: CodexReindexReason;

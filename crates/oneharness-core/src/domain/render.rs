@@ -122,15 +122,14 @@ pub fn render_event(event: &ActionEvent) -> Option<String> {
 }
 
 /// The one line a text view prints when Codex indexes the real sessions itself:
-/// that it does, how large the real index is, and why.
+/// that it does, how large the real index is, and why. The detail adds no line
+/// of its own: a helper's words in it are JSON text, which escapes a newline.
 #[must_use]
 pub fn render_codex_reindex(reindex: &CodexReindex) -> String {
     let detail = reindex
         .detail
         .as_deref()
-        .map_or_else(String::new, |detail| {
-            format!(" ({})", printable(detail).replace('\n', " "))
-        });
+        .map_or_else(String::new, |detail| format!(" ({})", printable(detail)));
     format!(
         "Codex is indexing the real sessions itself before its turn, which can take hours; \
          the real index is {} bytes; {}{detail}",

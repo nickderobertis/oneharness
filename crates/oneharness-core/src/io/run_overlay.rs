@@ -472,22 +472,21 @@ impl CodexHome {
 
     /// The size of the real home's current thread index: the newest
     /// `state_<n>.sqlite` and its companions. An older Codex's index, left
-    /// behind by an upgrade, is not the one that is rebuilt.
+    /// behind by an upgrade, is not the one that is rebuilt. What cannot be
+    /// read counts as 0, since the run goes on whatever the size.
     fn index_bytes(&self) -> u64 {
-        let mut newest = (0, 0);
-        for entry in fs::read_dir(&self.real).into_iter().flatten().flatten() {
-            let Some(version) = thread_index_version(&entry.file_name().to_string_lossy()) else {
-                continue;
-            };
-            let bytes = fs::metadata(entry.path()).map_or(0, |meta| meta.len());
-            if version > newest.0 {
-                newest = (version, 0);
-            }
-            if version == newest.0 {
-                newest.1 += bytes;
-            }
-        }
-        newest.1
+        let names: Vec<String> = fs::read_dir(&self.real)
+            .and_then(Iterator::collect::<io::Result<Vec<_>>>)
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        let newest = names.iter().filter_map(|n| thread_index_version(n)).max();
+        names
+            .iter()
+            .filter(|name| newest.is_some() && thread_index_version(name) == newest)
+            .map(|name| fs::metadata(self.real.join(name)).map_or(0, |meta| meta.len()))
+            .sum()
     }
 
     /// Move every entry Codex created or replaced (a regular file or
@@ -619,16 +618,19 @@ pub fn is_thread_index(name: &str) -> bool {
     thread_index_version(name).is_some()
 }
 
-/// The `<n>` of a thread-index file's name (see [`is_thread_index`]).
-fn thread_index_version(name: &str) -> Option<u64> {
+/// The `<n>` of a thread-index file's name (see [`is_thread_index`]), ordered
+/// as the number it is: how many digits it has, leading zeros aside, then the
+/// digits. No `<n>` is too long for it.
+fn thread_index_version(name: &str) -> Option<(usize, &str)> {
     let rest = name.strip_prefix("state_")?;
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    matches!(
-        &rest[digits..],
-        ".sqlite" | ".sqlite-wal" | ".sqlite-shm" | ".sqlite-journal"
-    )
-    .then(|| rest[..digits].parse().ok())
-    .flatten()
+    let (digits, suffix) = rest.split_at(rest.chars().take_while(char::is_ascii_digit).count());
+    let number = digits.trim_start_matches('0');
+    (!digits.is_empty()
+        && matches!(
+            suffix,
+            ".sqlite" | ".sqlite-wal" | ".sqlite-shm" | ".sqlite-journal"
+        ))
+    .then_some((number.len(), number))
 }
 
 /// Where every run's overlay directory is made: oneharness's per-user state

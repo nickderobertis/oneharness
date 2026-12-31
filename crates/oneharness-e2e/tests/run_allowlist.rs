@@ -2380,6 +2380,149 @@ fn the_text_views_say_codex_indexes_the_real_sessions() {
     );
 }
 
+/// A helper's words cannot move the cursor of the terminal the text view is
+/// read on, nor break its one line.
+#[test]
+fn the_text_views_draw_no_control_character_a_helper_answered() {
+    let seeding = Seeding::new("seed-control");
+    let output = seeding
+        .world
+        .command_as(
+            &granted_codex(true),
+            &seeding.config,
+            &seeding.envs(&[
+                ("MOCK_CODEX_SEED_REPLY", "error"),
+                // CSI as one C1 character, which JSON text leaves as it is.
+                ("MOCK_CODEX_HELPER_ERROR", "refused\u{9b}2Jhere\nand there"),
+            ]),
+            &ProfileScratch::new(),
+            "text",
+        )
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let first = text.lines().next().unwrap();
+    assert!(
+        first.starts_with("Codex is indexing the real sessions itself")
+            && first.contains(r"refused 2Jhere\nand there"),
+        "{text:?}"
+    );
+    assert!(
+        text.contains(&format!("  thread index: {first}\n")),
+        "{text:?}"
+    );
+    assert!(!text.contains('\u{9b}'), "{text:?}");
+}
+
+/// The size told is the newest index's, by number and not by spelling, however
+/// long that number is; a file of it that cannot be read adds nothing.
+#[test]
+fn the_size_told_is_what_can_be_read_of_the_newest_index() {
+    for newest in ["state_10.sqlite", "state_99999999999999999999999.sqlite"] {
+        let seeding = Seeding::new("seed-newest");
+        let home = seeding.world.path("codex-home");
+        std::fs::write(home.join(newest), "x".repeat(321)).unwrap();
+        std::os::unix::fs::symlink("nowhere", home.join(format!("{newest}-wal"))).unwrap();
+        let output = seeding.run(false, &[("MOCK_CODEX_SEED_REPLY", "error")]);
+        let report = json(&output);
+        let result = &report["results"][0];
+        assert_eq!(result["status"], "ok", "{newest}: {report}");
+        assert_eq!(
+            result["codex_reindex"]["real_index_bytes"], 321,
+            "{newest}: {report}"
+        );
+        let entries = overlay_snapshot(&seeding.snapshot)["entries"].clone();
+        assert!(entries.get(newest).is_none(), "{newest}: {entries}");
+    }
+}
+
+/// `oneharness` run on a launcher in front of the Codex double: a shell script
+/// that runs `prelude` and becomes the double.
+fn run_behind_a_launcher(seeding: &Seeding, prelude: &str, envs: &[(&str, &str)]) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let launcher = seeding.world.path("codex-launcher");
+    let script = format!("#!/bin/sh\n{prelude}\nexec '{}' \"$@\"\n", mock());
+    std::fs::write(&launcher, script).unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    seeding
+        .world
+        .command(
+            &granted_codex(false),
+            &seeding.config,
+            &seeding.envs(envs),
+            &ProfileScratch::new(),
+        )
+        // llmlint: ignore[e2e_not_mocked] The same `--bin` seam as the block above `mock()`, the last one given winning: the real built `oneharness` runs, and only Codex's process is the repository's mock harness behind a launcher; live/control/run_allowlist_live.py holds this configuration to the real Codex.
+        .args(["--bin", &format!("codex={}", launcher.display())])
+        .output()
+        .unwrap()
+}
+
+/// A real home that can no longer be listed when the seed is given up has no
+/// size to tell, and the turn runs all the same.
+#[test]
+fn a_real_home_that_cannot_be_listed_is_told_as_no_bytes() {
+    use std::os::unix::fs::PermissionsExt;
+    let seeding = Seeding::new("seed-unlisted");
+    let home = seeding.world.path("codex-home");
+    let shut = format!(
+        "case \"$*\" in *app-server*) chmod 300 '{}' ;; esac",
+        home.display()
+    );
+    let output = run_behind_a_launcher(&seeding, &shut, &[("MOCK_CODEX_SEED_REPLY", "error")]);
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let report = json(&output);
+    let result = &report["results"][0];
+    assert_eq!(result["status"], "ok", "{report}");
+    let told = &result["codex_reindex"];
+    assert_eq!(told["reason"], "helper_error", "{report}");
+    assert_eq!(told["real_index_bytes"], 0, "{report}");
+}
+
+/// A helper that is a launcher can leave a child behind when it is given up.
+/// The child is stopped before whatever Codex comes next, the second helper or
+/// the turn, so the two never run side by side.
+#[test]
+fn what_a_failed_seeding_helper_started_is_stopped_before_the_next_codex() {
+    for (tag, reply, next) in [
+        ("retry", "silent,ok", "app-server"),
+        ("turn", "error", "exec"),
+    ] {
+        let seeding = Seeding::new(&format!("seed-left-{tag}"));
+        let left = seeding.world.s("left.pid");
+        let seen = seeding.world.s("seen.log");
+        // The first helper leaves a child; each Codex after it notes whether
+        // that child still runs (a zombie does not).
+        let prelude = format!(
+            "if [ -f '{left}' ]; then\n\
+               case \"$(ps -o stat= -p \"$(cat '{left}')\")\" in\n\
+                 ''|Z*) echo \"$1 gone\" >> '{seen}' ;;\n\
+                 *) echo \"$1 running\" >> '{seen}' ;;\n\
+               esac\n\
+             else\n\
+               case \"$*\" in *app-server*)\n\
+                 env -u MOCK_CODEX_APP_SERVER_LOG MOCK_SLEEP_MS=60000 '{}' left </dev/null >/dev/null 2>&1 &\n\
+                 echo $! > '{left}' ;;\n\
+               esac\n\
+             fi",
+            mock()
+        );
+        let output = run_behind_a_launcher(
+            &seeding,
+            &prelude,
+            &[
+                ("MOCK_CODEX_SEED_REPLY", reply),
+                ("MOCK_CODEX_SEED_DEADLINE_MS", "4000"),
+            ],
+        );
+        let report = json(&output);
+        assert_eq!(report["results"][0]["status"], "ok", "{tag}: {report}");
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        assert_eq!(seen.lines().next(), Some(&*format!("{next} gone")), "{tag}");
+        assert!(!seen.contains("running"), "{tag}: {seen}");
+    }
+}
+
 /// A chain that never reaches its Codex starts none, so nothing is told of one.
 #[test]
 fn a_chain_that_ends_before_its_codex_tells_of_no_reindex() {

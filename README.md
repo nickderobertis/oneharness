@@ -986,7 +986,8 @@ answered), `helper_error` (it answered with an error or no result),
 `helper_timeout` (both helpers missed the limit) or `seed_unusable` (it built no
 index, or one that could not be copied). `detail` says what failed in words, and
 a sealed run's outward stream and report leave it out. `real_index_bytes` is the
-size of the real home's current index: about what Codex is about to write.
+size of the real home's current index: about what Codex is about to write. An
+index file that cannot be read counts as 0.
 
 A granted `--control` turn
 runs on its own app-server, started on its overlay home and retired with the

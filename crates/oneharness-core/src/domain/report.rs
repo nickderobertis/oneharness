@@ -76,7 +76,7 @@ pub struct CodexReindex {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// Bytes the real home's current thread index holds on disk: about what
-    /// Codex is about to write again.
+    /// Codex is about to write again. A file that cannot be read counts as 0.
     pub real_index_bytes: u64,
 }
 

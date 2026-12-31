@@ -481,6 +481,15 @@ impl TreeId {
 /// A window's summary and diff, or `None` when nothing changed.
 type Compared = Option<(FilesChanged, Option<String>)>;
 
+/// What the working directory lies in, which decides what a snapshot starts from.
+enum Covered {
+    /// A repository, by its own index, which each fresh start copies.
+    Repository { index: PathBuf },
+    /// No repository: only a small directory is covered, and the paths in
+    /// `uncounted` do not count toward its size.
+    OutsideGit { uncounted: Vec<PathBuf> },
+}
+
 /// The snapshots of one turn's working directory.
 struct Snapshots {
     area: Area,
@@ -490,10 +499,7 @@ struct Snapshots {
     /// More of them, from the last [`Snapshots::turn_programs_off`].
     programs_off: Vec<String>,
     env: Vec<(&'static str, std::ffi::OsString)>,
-    /// The repository's own index, which each fresh start copies.
-    real_index: Option<PathBuf>,
-    /// Outside git: the paths that do not count toward the covered size.
-    uncounted: Option<Vec<PathBuf>>,
+    covered: Covered,
     pathspecs: Vec<String>,
 }
 
@@ -568,18 +574,17 @@ impl Snapshots {
             settings: SETTINGS.map(str::to_string).to_vec(),
             programs_off: Vec::new(),
             env,
-            real_index: None,
-            uncounted: None,
+            // Until git names a repository.
+            covered: Covered::OutsideGit { uncounted: own },
         };
         match snapshots.repository(deadline)? {
             Some([index, objects]) => {
-                snapshots.real_index = Some(index);
+                snapshots.covered = Covered::Repository { index };
                 snapshots
                     .env
                     .push(("GIT_ALTERNATE_OBJECT_DIRECTORIES", as_alternate(&objects)));
             }
             None => {
-                snapshots.uncounted = Some(own);
                 snapshots.within_covered_size(deadline)?;
                 let repository = snapshots.area.dir.join("repository");
                 let mut init = snapshots.git();
@@ -693,9 +698,9 @@ impl Snapshots {
             }
         }
         fs::create_dir_all(&objects)?;
-        let begun = match &self.real_index {
-            Some(real) => same_index(real, &index)?,
-            None => false,
+        let begun = match &self.covered {
+            Covered::Repository { index: real } => same_index(real, &index)?,
+            Covered::OutsideGit { .. } => false,
         };
         self.env
             .retain(|(name, _)| !matches!(*name, "GIT_INDEX_FILE" | "GIT_OBJECT_DIRECTORY"));
@@ -800,7 +805,7 @@ impl Snapshots {
     /// Outside git, whether the directory is small enough to cover. Counting
     /// stops at the limit.
     fn within_covered_size(&self, deadline: Instant) -> Outcome<()> {
-        let Some(uncounted) = &self.uncounted else {
+        let Covered::OutsideGit { uncounted } = &self.covered else {
             return Ok(());
         };
         let (mut files, mut bytes) = (0usize, 0u64);

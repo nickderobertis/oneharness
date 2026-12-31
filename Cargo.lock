@@ -249,7 +249,7 @@ name = "change-capture-workload"
 version = "0.0.0"
 dependencies = [
  "oneharness",
- "oneharness-core 0.45.0",
+ "oneharness-core 0.46.0",
  "serde_json",
 ]
 

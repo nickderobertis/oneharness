@@ -432,15 +432,19 @@ pub(crate) enum CallBoundary {
     Finished(String),
 }
 
-/// The app-server items that are tool calls. The event reading normalizes only
-/// a `commandExecution`; every one of them can change files.
-const APP_SERVER_TOOLS: [&str; 6] = [
+/// The app-server items that are tool calls, of every `ThreadItem` codex
+/// declares (`every_app_server_item_is_a_tool_call_or_known_not_to_be`). The
+/// event reading normalizes only a `commandExecution`.
+const APP_SERVER_TOOLS: [&str; 9] = [
     "commandExecution",
     "fileChange",
     "mcpToolCall",
     "dynamicToolCall",
     "collabAgentToolCall",
     "webSearch",
+    "imageView",
+    "sleep",
+    "imageGeneration",
 ];
 
 /// The tool calls `value`, one line of harness output, starts and finishes. A
@@ -1558,6 +1562,32 @@ fn is_tool_finish(value: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `scripts/check-codex-usage-schema.sh` holds the fixture to the items the
+    /// installed codex declares, so one it adds or renames fails there, and then
+    /// here until it is said which it is.
+    #[test]
+    fn every_app_server_item_is_a_tool_call_or_known_not_to_be() {
+        let no_tools = [
+            "userMessage",
+            "hookPrompt",
+            "agentMessage",
+            "functionCallOutput",
+            "plan",
+            "reasoning",
+            "subAgentActivity",
+            "enteredReviewMode",
+            "exitedReviewMode",
+            "contextCompaction",
+        ];
+        let declared: std::collections::BTreeSet<&str> =
+            include_str!("../../../../tests/fixtures/codex-thread-item-types.txt")
+                .lines()
+                .collect();
+        let known: Vec<&str> = no_tools.into_iter().chain(APP_SERVER_TOOLS).collect();
+        assert_eq!(known.len(), declared.len());
+        assert_eq!(declared, known.into_iter().collect());
+    }
 
     #[test]
     fn a_line_shows_the_calls_it_starts_and_finishes_in_every_format() {

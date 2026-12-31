@@ -990,7 +990,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn a_private_index_never_leads_git_to_the_real_one() {
         let scratch = ScratchDir::new("same-index").unwrap();
@@ -1006,6 +1005,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_object_directory_with_a_separator_in_its_path_is_quoted() {
         assert_eq!(as_alternate(Path::new("/a/b")), "/a/b");

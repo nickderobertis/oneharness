@@ -30,6 +30,7 @@ use crate::domain::file_changes::{
     ChangeList, DiffCollector, FilesChanged, Unavailable, WindowChange, MAX_SESSION_DIFF_BYTES,
     MAX_UNTRACKED_BYTES, MAX_UNTRACKED_FILES,
 };
+use crate::domain::recorded::ToolCallId;
 use crate::domain::report::RunInstant;
 use crate::io::confidentiality::resolved;
 use crate::io::process::{self, Bounded};
@@ -223,8 +224,8 @@ struct Worker {
     pending: VecDeque<Message>,
     /// The calls running now, and every call that ran at some moment of the
     /// window, each in the order it started.
-    open: Vec<String>,
-    window: Vec<String>,
+    open: Vec<ToolCallId>,
+    window: Vec<ToolCallId>,
     /// Whether a call ended since the last snapshot began.
     owed: bool,
     ended: Option<Instant>,
@@ -463,6 +464,20 @@ fn reclaim_under(root: &Path) {
     }
 }
 
+/// The object id of a snapshot's tree: SHA-1's or SHA-256's hexadecimal digits.
+#[derive(Debug, PartialEq, Eq)]
+struct TreeId(String);
+
+impl TreeId {
+    /// The id `git write-tree` printed on a line of its own, or `None` when
+    /// that is not what it printed.
+    fn parse(printed: &[u8]) -> Option<Self> {
+        let id = std::str::from_utf8(printed).ok()?.trim_end();
+        let whole = matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
+        whole.then(|| Self(id.to_string()))
+    }
+}
+
 /// A window's summary and diff, or `None` when nothing changed.
 type Compared = Option<(FilesChanged, Option<String>)>;
 
@@ -698,13 +713,13 @@ impl Snapshots {
     }
 
     /// A fresh first snapshot, after one that failed.
-    fn start_over(&mut self, deadline: Instant) -> Outcome<String> {
+    fn start_over(&mut self, deadline: Instant) -> Outcome<TreeId> {
         self.private_index(deadline)?;
         self.take(deadline)
     }
 
-    /// Take a snapshot: the name of the tree the working directory is now.
-    fn take(&mut self, deadline: Instant) -> Outcome<String> {
+    /// Take a snapshot: the id of the tree the working directory is now.
+    fn take(&mut self, deadline: Instant) -> Outcome<TreeId> {
         self.within_covered_size(deadline)?;
         self.turn_programs_off(deadline)?;
         self.add(".", deadline)?;
@@ -717,7 +732,7 @@ impl Snapshots {
             }
             settled => settled?,
         };
-        Ok(String::from_utf8_lossy(&tree).trim().to_string())
+        TreeId::parse(&tree).ok_or_else(|| Trouble::Failed("git named no tree".to_string()))
     }
 
     /// Note in [`TAKEN`] a snapshot begun at `began`.
@@ -752,8 +767,8 @@ impl Snapshots {
 
     fn compare(
         &self,
-        old: &str,
-        new: &str,
+        old: &TreeId,
+        new: &TreeId,
         plan: &CapturePlan,
         deadline: Instant,
     ) -> Outcome<Compared> {
@@ -763,7 +778,7 @@ impl Snapshots {
         let mut listed = self.git_between_trees();
         listed
             .args(DIFF)
-            .args(["--raw", "--numstat", "-z", old, new]);
+            .args(["--raw", "--numstat", "-z", &old.0, &new.0]);
         let list = ChangeList::parse(&self.output(listed, deadline)?)
             .ok_or_else(|| Trouble::Failed("git listed the changes in no known form".into()))?;
         if list.is_empty() {
@@ -772,7 +787,7 @@ impl Snapshots {
         let mut collector = DiffCollector::new(list, &plan.redactor);
         let mut lines = Lines::default();
         let mut patch = self.git_between_trees();
-        patch.args(DIFF).args(["--unified=3", "-p", old, new]);
+        patch.args(DIFF).args(["--unified=3", "-p", &old.0, &new.0]);
         match self.run(patch, deadline, &mut |bytes| {
             lines.push(bytes, &mut |line| collector.line(line));
         })? {
@@ -989,6 +1004,22 @@ pub(crate) fn redactor<'a>(agent_env: impl IntoIterator<Item = &'a (String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tree_id_is_a_whole_object_id_and_nothing_else() {
+        for digits in [40, 64] {
+            let id = "0a".repeat(digits / 2);
+            assert_eq!(
+                TreeId::parse(format!("{id}\n").as_bytes()),
+                Some(TreeId(id))
+            );
+        }
+        let (short, other) = ("a".repeat(39), "g".repeat(40));
+        for bad in ["", "\n", "-p", &short, &other] {
+            assert_eq!(TreeId::parse(bad.as_bytes()), None, "{bad:?}");
+        }
+        assert_eq!(TreeId::parse(&[0xff; 40]), None);
+    }
 
     #[test]
     fn what_is_not_the_turns_is_excluded_only_where_it_lies_inside() {

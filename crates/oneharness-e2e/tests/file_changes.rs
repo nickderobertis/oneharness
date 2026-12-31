@@ -20,6 +20,7 @@ use oneharness_core::domain::file_changes::{
     FilesChanged, Omitted, Unavailable, MAX_EVENT_DIFF_BYTES, MAX_SESSION_DIFF_BYTES,
     MAX_UNTRACKED_BYTES, MAX_UNTRACKED_FILES,
 };
+use oneharness_core::domain::recorded::ToolCallId;
 use oneharness_core::io::confidentiality::{Domain, LiveArea};
 use oneharness_core::io::scratch::ScratchDir;
 use oneharness_core::io::server_pool::{pid_alive, Pid};
@@ -597,6 +598,12 @@ impl Change {
             .collect()
     }
 
+    /// The calls that were open in the window.
+    fn calls(&self) -> Vec<&str> {
+        let ids = self.summary.tool_call_ids.iter();
+        ids.map(ToolCallId::as_str).collect()
+    }
+
     fn diff(&self) -> &str {
         self.diff.as_deref().unwrap_or_default()
     }
@@ -735,9 +742,9 @@ fn each_way_a_turn_changes_files_is_recorded(tag: &str, driver: Driver) {
     let world = World::new(tag);
     let ran = varied_work(world.turn(driver)).run();
     let changes = ran.changes();
-    let seen: Vec<(Vec<String>, &[String])> = changes
+    let seen: Vec<_> = changes
         .iter()
-        .map(|change| (change.files(), change.summary.tool_call_ids.as_slice()))
+        .map(|change| (change.files(), change.calls()))
         .collect();
     let words = |words: &[&str]| {
         words
@@ -745,18 +752,13 @@ fn each_way_a_turn_changes_files_is_recorded(tag: &str, driver: Driver) {
             .map(|word| word.to_string())
             .collect::<Vec<_>>()
     };
-    let (edit, shell, script) = (
-        words(&["edit-1"]),
-        words(&["shell-2"]),
-        words(&["script-3"]),
-    );
     assert_eq!(
         seen,
         [
-            (words(&["modified a.txt +1 -0"]), edit.as_slice()),
+            (words(&["modified a.txt +1 -0"]), vec!["edit-1"]),
             (
                 words(&["modified a.txt +0 -1", "added made.txt +2 -0"]),
-                shell.as_slice()
+                vec!["shell-2"]
             ),
             (
                 words(&[
@@ -764,9 +766,9 @@ fn each_way_a_turn_changes_files_is_recorded(tag: &str, driver: Driver) {
                     "deleted gone.txt +0 -2",
                     "renamed old.txt => new.txt +1 -0"
                 ]),
-                script.as_slice()
+                vec!["script-3"]
             ),
-            (words(&["added sub/between.txt +1 -0"]), &[][..]),
+            (words(&["added sub/between.txt +1 -0"]), vec![]),
         ],
         "{driver:?}: {changes:#?}"
     );
@@ -811,7 +813,7 @@ fn the_whole_turn_is_one_event(tag: &str, turn: impl FnOnce(&World) -> Turn<'_>)
             "added sub/between.txt +1 -0",
         ]
     );
-    assert_eq!(change.summary.tool_call_ids, Vec::<String>::new());
+    assert_eq!(change.calls(), Vec::<&str>::new());
     assert_eq!(replayed(&world, &[change]), tree(&world));
     assert_eq!(world.snapshot_dirs(), Vec::<PathBuf>::new());
 }
@@ -859,7 +861,7 @@ fn overlapping_calls_are_all_named_by_the_event_of_the_window_they_were_open_in(
     let changes = ran.changes();
     let seen: Vec<_> = changes
         .iter()
-        .map(|change| (change.files(), change.summary.tool_call_ids.join(" ")))
+        .map(|change| (change.files(), change.calls().join(" ")))
         .collect();
     assert_eq!(
         seen,
@@ -1243,7 +1245,7 @@ fn a_capture_that_cannot_start_afresh_ends_for_that_turn() {
     assert_eq!(changes.len(), 2, "{changes:#?}");
     for (change, call) in changes.iter().zip(["lose", "again"]) {
         assert_unavailable(change, Unavailable::Failed);
-        assert_eq!(change.summary.tool_call_ids, [call]);
+        assert_eq!(change.calls(), [call]);
     }
 }
 
@@ -1263,9 +1265,9 @@ fn a_snapshot_whose_object_is_gone_fails_its_own_window_only() {
     let changes = ran.changes();
     assert_eq!(changes.len(), 2, "{changes:#?}");
     assert_unavailable(&changes[0], Unavailable::Failed);
-    assert_eq!(changes[0].summary.tool_call_ids, ["lose"]);
+    assert_eq!(changes[0].calls(), ["lose"]);
     assert_eq!(changes[1].files(), ["modified a.txt +1 -0"]);
-    assert_eq!(changes[1].summary.tool_call_ids, ["after"]);
+    assert_eq!(changes[1].calls(), ["after"]);
 }
 
 #[test]
@@ -1320,7 +1322,7 @@ fn a_turn_tried_again_keeps_one_capture_and_one_count() {
     let changes = ran.changes();
     let seen: Vec<_> = changes
         .iter()
-        .map(|change| (change.files(), change.summary.tool_call_ids.join(" ")))
+        .map(|change| (change.files(), change.calls().join(" ")))
         .collect();
     assert_eq!(
         seen,
@@ -1382,7 +1384,7 @@ fn each_harness_of_a_fallback_run_keeps_its_own_changes() {
             let changes = changes_in(&events);
             assert_eq!(changes.len(), 1, "{harness}: {changes:#?}");
             assert_eq!(changes[0].files(), [format!("added {file} +1 -0")]);
-            assert_eq!(changes[0].summary.tool_call_ids, calls, "{harness}");
+            assert_eq!(changes[0].calls(), calls, "{harness}");
             live.extend(events);
         }
         if streams {
@@ -1772,7 +1774,7 @@ fn a_submodule_shows_a_commit_in_it_and_no_edit() {
         .run();
     let change = ran.only_change();
     assert_eq!(change.files(), ["modified nested +1 -1"]);
-    assert_eq!(change.summary.tool_call_ids, ["commit"]);
+    assert_eq!(change.calls(), ["commit"]);
     assert!(
         change.diff().contains("\n+Subproject commit "),
         "{change:#?}"

@@ -11,11 +11,13 @@
 //! overlap.
 
 use std::collections::BinaryHeap;
+use std::marker::PhantomData;
 
 use onemessagebus::{Redactor, REDACTED};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::events::ActionEvent;
+use crate::domain::recorded::ToolCallId;
 use crate::domain::report::RunInstant;
 
 /// The [`ActionEvent::kind`] of a file-change event.
@@ -54,7 +56,7 @@ pub struct FilesChanged {
     pub removed: u64,
     /// Every tool call open at some moment of the window: often several,
     /// sometimes none. Never a claim about which of them made the change.
-    pub tool_call_ids: Vec<String>,
+    pub tool_call_ids: Vec<ToolCallId>,
     /// Why the window's changes could not be read, when they could not; `files`
     /// is then empty.
     pub unavailable: Option<Unavailable>,
@@ -131,6 +133,30 @@ pub struct LineCounts {
     pub removed: u64,
 }
 
+/// A word a later release introduced, kept as it came. `Of` is the enum the word
+/// is one of, and only reading JSON makes one, so it is never a word that enum
+/// already has a variant for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaterWord<Of> {
+    word: String,
+    of: PhantomData<Of>,
+}
+
+impl<Of> LaterWord<Of> {
+    /// `word` must be none of `Of`'s own, which each caller has just matched.
+    fn unmatched(word: String) -> Self {
+        Self {
+            word,
+            of: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.word
+    }
+}
+
 /// What happened to a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileStatus {
@@ -142,7 +168,7 @@ pub enum FileStatus {
     },
     /// A word a later release introduced, with the old path it may come with.
     Other {
-        word: String,
+        word: LaterWord<FileStatus>,
         old_path: Option<RelativePath>,
     },
 }
@@ -155,7 +181,7 @@ impl FileStatus {
             Self::Modified => "modified",
             Self::Deleted => "deleted",
             Self::Renamed { .. } => "renamed",
-            Self::Other { word, .. } => word,
+            Self::Other { word, .. } => word.as_str(),
         }
     }
 
@@ -219,7 +245,7 @@ impl TryFrom<ChangedFileJson> for ChangedFile {
                 return Err(ChangedFileError::OldPathWithoutRename(json.status));
             }
             (_, old_path) => FileStatus::Other {
-                word: json.status,
+                word: LaterWord::unmatched(json.status),
                 old_path,
             },
         };
@@ -259,7 +285,7 @@ macro_rules! open_words {
         pub enum $name {
             $($(#[$variant_doc])* $variant,)+
             /// A word a later release introduced.
-            Other(String),
+            Other(LaterWord<$name>),
         }
 
         impl $name {
@@ -271,7 +297,7 @@ macro_rules! open_words {
             pub fn as_str(&self) -> &str {
                 match self {
                     $(Self::$variant => $word,)+
-                    Self::Other(word) => word,
+                    Self::Other(word) => word.as_str(),
                 }
             }
         }
@@ -280,7 +306,7 @@ macro_rules! open_words {
             fn from(word: String) -> Self {
                 match word.as_str() {
                     $($word => Self::$variant,)+
-                    _ => Self::Other(word),
+                    _ => Self::Other(LaterWord::unmatched(word)),
                 }
             }
         }
@@ -749,7 +775,7 @@ mod tests {
             files_total: 1,
             added: 1,
             removed: 0,
-            tool_call_ids: vec!["c1".to_string()],
+            tool_call_ids: vec![ToolCallId::try_from("c1".to_string()).unwrap()],
             unavailable: None,
         };
         let written = serde_json::to_value(&summary).unwrap();
@@ -778,8 +804,14 @@ mod tests {
         });
         let read = FilesChanged::of(&summary_event(input.clone())).unwrap();
         assert_eq!(read.files[0].status.as_str(), "copied");
-        assert_eq!(read.files[0].omitted, Some(Omitted::Other("secret".into())));
-        assert_eq!(read.unavailable, Some(Unavailable::Other("asleep".into())));
+        assert_eq!(
+            read.files[0].omitted,
+            Some(Omitted::from("secret".to_string()))
+        );
+        assert_eq!(
+            read.unavailable,
+            Some(Unavailable::from("asleep".to_string()))
+        );
         assert_eq!(serde_json::to_value(read).unwrap(), input);
     }
 

@@ -47,6 +47,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::file_changes::WindowChange;
+use crate::domain::recorded::ToolCallId;
 use crate::domain::report::{OutputFormat, OutputObservation, Status};
 
 /// One normalized action a harness took, harness-agnostic so a single consumer
@@ -428,8 +429,8 @@ impl EventStream {
 /// One end of a tool call's life, as a line of harness output shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallBoundary {
-    Started(String),
-    Finished(String),
+    Started(ToolCallId),
+    Finished(ToolCallId),
 }
 
 /// The app-server items that are tool calls, of every `ThreadItem` codex
@@ -448,7 +449,8 @@ const APP_SERVER_TOOLS: [&str; 9] = [
 ];
 
 /// The tool calls `value`, one line of harness output, starts and finishes. A
-/// call a harness reports only once it is over is both.
+/// call a harness reports only once it is over is both, and one with an empty id
+/// is none, as one with no id is.
 pub(crate) fn call_boundaries(value: &Value) -> Vec<CallBoundary> {
     if let Some((method, item)) = app_server_item(value) {
         let id = item
@@ -456,11 +458,12 @@ pub(crate) fn call_boundaries(value: &Value) -> Vec<CallBoundary> {
             .and_then(Value::as_str)
             .filter(|kind| APP_SERVER_TOOLS.contains(kind))
             .and_then(|_| item.get("id"))
-            .and_then(Value::as_str);
+            .and_then(Value::as_str)
+            .and_then(|id| ToolCallId::try_from(id.to_string()).ok());
         return id
             .map(|id| match method {
-                "item/started" => CallBoundary::Started(id.to_string()),
-                _ => CallBoundary::Finished(id.to_string()),
+                "item/started" => CallBoundary::Started(id),
+                _ => CallBoundary::Finished(id),
             })
             .into_iter()
             .collect();
@@ -469,11 +472,14 @@ pub(crate) fn call_boundaries(value: &Value) -> Vec<CallBoundary> {
     observe_boundaries(value, 0, "", &mut seen);
     let mut out = Vec::new();
     for call in seen {
+        let Ok(id) = ToolCallId::try_from(call.id) else {
+            continue;
+        };
         if call.start.is_some() {
-            out.push(CallBoundary::Started(call.id.clone()));
+            out.push(CallBoundary::Started(id.clone()));
         }
         if call.finish.is_some() {
-            out.push(CallBoundary::Finished(call.id));
+            out.push(CallBoundary::Finished(id));
         }
     }
     out
@@ -1591,8 +1597,9 @@ mod tests {
 
     #[test]
     fn a_line_shows_the_calls_it_starts_and_finishes_in_every_format() {
-        let started = |id: &str| CallBoundary::Started(id.to_string());
-        let finished = |id: &str| CallBoundary::Finished(id.to_string());
+        let id = |id: &str| ToolCallId::try_from(id.to_string()).unwrap();
+        let started = |call: &str| CallBoundary::Started(id(call));
+        let finished = |call: &str| CallBoundary::Finished(id(call));
         for (line, expected) in [
             (
                 serde_json::json!({"type": "assistant", "message": {"content": [
@@ -1623,6 +1630,17 @@ mod tests {
             ),
             (
                 serde_json::json!({"type": "result", "result": "done"}),
+                vec![],
+            ),
+            // An empty id names no call, whichever format carries it.
+            (
+                serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "", "content": "ok"}]}}),
+                vec![],
+            ),
+            (
+                serde_json::json!({"method": "item/started", "params": {"item":
+                    {"id": "", "type": "fileChange", "status": "inProgress"}}}),
                 vec![],
             ),
         ] {

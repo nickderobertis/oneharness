@@ -386,7 +386,12 @@ impl RunOverlay {
             exit_after_failure: EXIT_GRACE,
             cancel: None,
         };
-        if let Err(error) = exchange(launch, &codex.real, self.marker(), &requests, &limits) {
+        if let Err(
+            ExchangeFailure::Ended(error)
+            | ExchangeFailure::Refused(error)
+            | ExchangeFailure::TimedOut(error),
+        ) = exchange(launch, &codex.real, self.marker(), &requests, &limits)
+        {
             eprintln!(
                 "oneharness: warning: could not record the granted run's Codex thread in the \
                  real home's index ({error}); resuming it still finds it"
@@ -480,11 +485,12 @@ impl CodexHome {
             .unwrap_or_default()
             .iter()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| is_thread_index(name))
             .collect();
-        let newest = names.iter().filter_map(|n| thread_index_version(n)).max();
+        let newest = names.iter().map(|name| thread_index_version(name)).max();
         names
             .iter()
-            .filter(|name| newest.is_some() && thread_index_version(name) == newest)
+            .filter(|name| Some(thread_index_version(name)) == newest)
             .map(|name| fs::metadata(self.real.join(name)).map_or(0, |meta| meta.len()))
             .sum()
     }
@@ -619,18 +625,17 @@ pub fn is_thread_index(name: &str) -> bool {
 }
 
 /// The `<n>` of a thread-index file's name (see [`is_thread_index`]), ordered
-/// as the number it is: how many digits it has, leading zeros aside, then the
-/// digits. No `<n>` is too long for it.
+/// as the number it is: how many digits it has, then the digits. No `<n>` is
+/// too long for it.
 fn thread_index_version(name: &str) -> Option<(usize, &str)> {
     let rest = name.strip_prefix("state_")?;
     let (digits, suffix) = rest.split_at(rest.chars().take_while(char::is_ascii_digit).count());
-    let number = digits.trim_start_matches('0');
     (!digits.is_empty()
         && matches!(
             suffix,
             ".sqlite" | ".sqlite-wal" | ".sqlite-shm" | ".sqlite-journal"
         ))
-    .then_some((number.len(), number))
+    .then_some((digits.len(), digits))
 }
 
 /// Where every run's overlay directory is made: oneharness's per-user state
@@ -847,17 +852,6 @@ enum ExchangeFailure {
     TimedOut(String),
     /// [`Limits::cancel`] ended the wait.
     Cancelled,
-}
-
-impl std::fmt::Display for ExchangeFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Ended(detail) | Self::Refused(detail) | Self::TimedOut(detail) => {
-                f.write_str(detail)
-            }
-            Self::Cancelled => f.write_str("the run was cancelled"),
-        }
-    }
 }
 
 /// Start a Codex app-server on `home`, initialize it, send `requests` in turn

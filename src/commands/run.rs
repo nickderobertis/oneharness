@@ -191,12 +191,8 @@ impl EventSink for StdoutEvents {
         }
         let line = match self.view {
             StreamView::Text => render_codex_reindex(&started.reindex),
-            StreamView::Ndjson => {
-                match serde_json::to_string(&RunStreamEnvelope::CodexReindex(started)) {
-                    Ok(line) => line,
-                    Err(_) => return SinkStep::Stop,
-                }
-            }
+            StreamView::Ndjson => serde_json::to_string(&RunStreamEnvelope::CodexReindex(started))
+                .expect("strings and a number always serialize"),
         };
         let mut out = std::io::stdout().lock();
         if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {

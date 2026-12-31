@@ -3971,7 +3971,7 @@ fn begin_candidate(
 /// Tell the caller that this candidate's Codex, about to start, has no seeded
 /// thread index. A candidate that will not start — resolved already, or
 /// cancelled, which a sink that stops here does — keeps no record, so a result
-/// says Codex indexed the real sessions only when one was started to.
+/// does not say Codex indexed the real sessions when none was started to.
 fn announce_reindex(
     reindex: &mut Option<CodexReindex>,
     entry: &Plan,
@@ -4011,7 +4011,7 @@ fn begin_each_plan_entry(
     sink: &mut Option<&mut dyn EventSink>,
     cancel: &CancelToken,
 ) -> Vec<BegunHistory> {
-    (0..plan.len())
+    let begun = (0..plan.len())
         .map(|index| {
             let run_id = writer.map(|writer| {
                 begin_candidate(
@@ -4034,7 +4034,12 @@ fn begin_each_plan_entry(
                 persisted_event_indexes: BTreeSet::new(),
             }
         })
-        .collect()
+        .collect();
+    // A stop at a later entry keeps the ones announced before it from starting.
+    if crate::io::cancel::cancellation_requested(cancel) {
+        reindexes.fill(None);
+    }
+    begun
 }
 
 /// Close each result's history record under the id its run was begun with, if

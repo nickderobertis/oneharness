@@ -32,10 +32,12 @@ from thread_open_record import (
     Incomplete,
     Record,
     ThreadId,
+    Turn,
     decode,
     encode,
     turn,
 )
+from thread_open_record import Workload as WorkloadHeld
 from thread_open_workload import World, measure
 
 HERE = Path(__file__).resolve().parent
@@ -160,6 +162,25 @@ class Workload(unittest.TestCase):
             turn({**whole, "server_ready_ms": 9}, "turn 1")
         with self.assertRaisesRegex(Incomplete, "no startup"):
             turn(None, "turn 1")
+
+
+class BudgetCommand(unittest.TestCase):
+    def test_it_hands_onebudgetspec_the_slowest_open_and_prints_it_otherwise(self) -> None:
+        quick, slow = Turn(10, 11, 60, 70), Turn(20, 21, 1_250, 1_260)
+        held = WorkloadHeld(5_000_000, GENERATIONS, 24_000, 150_000_000)
+        record = Record("codex-cli 0.177.4", (1.0, 2.0, 3.0), held, (quick, slow, *[quick] * 3))
+        with tempfile.TemporaryDirectory() as scratch:
+            file, result = Path(scratch) / "record.json", Path(scratch) / "result.json"
+            file.write_text(json.dumps(encode(record)))
+            command = [sys.executable, str(HERE / "thread_open_budget.py"), "--file", str(file)]
+            env = {**os.environ, "ONEBUDGETSPEC_RESULT": str(result)}
+            subprocess.run(command, env=env, check=True)
+            reported = json.loads(result.read_text())
+            env["ONEBUDGETSPEC_RESULT"] = ""
+            printed = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(reported["value"], 1.25)
+        self.assertRegex(reported["detail"], "^slowest: turn 2, .*thread/resume to be answered")
+        self.assertEqual(printed.stdout, f"1.250\n{reported['detail']}\n")
 
 
 class WhereNothingIsMeasured(unittest.TestCase):

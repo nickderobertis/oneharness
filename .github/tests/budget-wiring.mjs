@@ -173,9 +173,10 @@ const globMatches = (pattern, name) =>
 // Every way a budget over a workload of its own can stop measuring it: the
 // workload gone, run for an old result, no longer run first, or run before (or
 // without) the CLI it drives.
-function workloadFailures(entry, target, projects, steps) {
+function workloadFailures(entry, target, projects, job) {
   const failures = [];
   const { target: workload, installs, required } = entry.workload;
+  const steps = job?.steps ?? [];
   const [project, name] = workload.split(":");
   const measure = projects[project]?.[name];
   if (!measure) failures.push(`${workload}, the workload ${entry.target} reads, is not an Nx target`);
@@ -190,7 +191,7 @@ function workloadFailures(entry, target, projects, steps) {
     const index = steps.findIndex((s) => s.run?.trim() === run);
     if (index < 0) continue;
     if (index < install) failures.push(`${run} runs before ${installs} is installed, which ${workload} drives`);
-    if (String(steps[index].env?.[required]) !== "1") failures.push(`${run} does not set ${required}=1, so a missing ${installs} would pass unmeasured`);
+    if (String(steps[index].env?.[required] ?? job.env?.[required]) !== "1") failures.push(`${run} does not set ${required}=1, so a missing ${installs} would pass unmeasured`);
   }
   return failures;
 }
@@ -224,7 +225,7 @@ export function savingFailures({ list = budgetResults, budgetFiles, projects, ta
     if (!command) failures.push(`${entry.target} no longer runs onebudgetspec check over ${file}`);
     else if (savedReport(command) !== entry.report)
       failures.push(`${entry.target} no longer saves its report: its check needs --save-results ${entry.report}`);
-    if (entry.workload) failures.push(...workloadFailures(entry, target, projects, stepsOf(workflows, entry.workflow, entry.job)));
+    if (entry.workload) failures.push(...workloadFailures(entry, target, projects, workflows[entry.workflow]?.jobs?.[entry.job]));
     const cached = target.cache ?? targetDefaults[targetName]?.cache ?? false;
     if (cached && !(target.outputs ?? []).includes(`{workspaceRoot}/${entry.report}`))
       failures.push(`${entry.target} is cached but its outputs do not name {workspaceRoot}/${entry.report}, so a cached run would not restore its report`);

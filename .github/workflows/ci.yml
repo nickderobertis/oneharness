@@ -94,6 +94,10 @@ jobs:
     defaults:
       run:
         shell: bash
+    # Both budgets steps below measure codex-thread-open's workload over the
+    # Codex this job installs: here a missing one is a failure, never a skip.
+    env:
+      OH_THREAD_OPEN_REQUIRED: 1
     steps:
       - name: Require routing success
         shell: bash
@@ -253,7 +257,6 @@ jobs:
         if: steps.tier.outputs.tier == 'affected' && runner.os == 'Linux'
         env:
           NX_BASE: ${{ steps.tier.outputs.base }}
-          OH_THREAD_OPEN_REQUIRED: 1
         run: just budgets-offline
       # llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] Installing each pinned harness CLI from npm and its vendor is the proof that a moved pin installs on every OS its workflows use, so it must run on each check runner; .github/budgets.yaml allows one Mac job per run, so it cannot be a workflow of its own. It is not part of Nx's affected tier, runs only on a pull request that changes a pin or an install helper, and makes no model call.
       - name: Verify the pinned harness CLIs install (scripts/verify-harness-cli-pins.sh)
@@ -650,8 +653,6 @@ jobs:
       # pool slots whose maintenance it times are Linux (pool-maintenance/AGENTS.md).
       - name: Project budgets (just budgets)
         if: steps.tier.outputs.tier == 'all' && runner.os == 'Linux'
-        env:
-          OH_THREAD_OPEN_REQUIRED: 1
         run: just budgets
       # What either budgets step above saved in budget-reports/, whatever its
       # verdict, for budget-results to collect. Only the ubuntu-latest leg

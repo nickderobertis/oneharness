@@ -146,8 +146,6 @@ test("real path-routing subprocess reads workflow filters and routes turn contro
 });
 // llmlint: ignore-end[shell_test_tiers_stay_split]
 
-// The Mac check runs the suite on every trusted PR (above), so a nightly run
-// would re-spend six harnesses' paid calls on a result nobody reads.
 // The thread-open workload is selected by Nx, not by a list of paths: the real
 // `just budgets-offline` and `just budgets` selections, asked of the real graph.
 // llmlint: ignore-block[shell_test_tiers_stay_split] The task's own acceptance criterion places this proof in this file, run by github-workflows:test, and only the real Nx graph can answer what a change selects. It asks Nx for project names, runs no target, and takes about 4 seconds.
@@ -160,7 +158,7 @@ test("every change that can move a Codex thread's opening selects its budget, an
     });
   const justfile = readFileSync("justfile", "utf8");
   assert.match(justfile, /nx affected --base="\$base" -t budgets\n/u);
-  const everywhere = justfile.match(/nx run-many --all --exclude='([^']+)' -t budgets,budgets-host/u);
+  const everywhere = justfile.match(/nx run-many --all --exclude=(\S+) -t budgets,budgets-host/u);
   assert.ok(everywhere, "just budgets selects every project but the ones it names");
   const changed = (file) => budgeted("--affected", `--files=${file}`);
   for (const files of [
@@ -169,11 +167,14 @@ test("every change that can move a Codex thread's opening selects its budget, an
   ])
     for (const [file, projects] of await Promise.all(files.map(async (f) => [f, await changed(f)])))
       assert.ok(projects.includes("codex-thread-open"), `${file} does not select codex-thread-open's budgets: ${projects}`);
-  const [unrelated, release] = await Promise.all([changed("pool-maintenance/measure.sh"), budgeted(`--exclude=${everywhere[1]}`)]);
+  const [unrelated, release] = await Promise.all([changed("pool-maintenance/measure.sh"), budgeted(`--exclude=${everywhere[1].replaceAll("'", "")}`)]);
   assert.ok(!unrelated.includes("codex-thread-open"), "an unrelated change does not pay for the workload");
   assert.ok(release.includes("codex-thread-open"), "a release pull request runs it");
 });
 // llmlint: ignore-end[shell_test_tiers_stay_split]
+
+// The Mac check runs the suite on every trusted PR (above), so a nightly run
+// would re-spend six harnesses' paid calls on a result nobody reads.
 test("turn control runs for a control-path PR and a manual dispatch, and never on a schedule", () => {
   const all = workflows();
   const control = all["e2e-control.yml"];

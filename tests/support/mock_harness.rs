@@ -2964,7 +2964,8 @@ fn initialized() -> serde_json::Value {
 
 /// Codex's own refusal of a request asking for no turns, which a server whose
 /// CODEX_MOCK_SERVER_VERSION is 0.150 or older answers (captured from
-/// codex-cli 0.150.0).
+/// codex-cli 0.150.0). Only the shared server, which is Unix-only, asks.
+#[cfg(unix)]
 fn refuses_to_leave_turns_out(request: &serde_json::Value) -> Option<String> {
     let minor = std::env::var("CODEX_MOCK_SERVER_VERSION")
         .ok()?

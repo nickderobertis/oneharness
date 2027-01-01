@@ -486,7 +486,7 @@ test("every budget CI measures saves its report and its job uploads it, also aft
     ["the release step taken out", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => s !== step(c, "just budgets")); }, /ci\.yml\/check has no step running just budgets, which measures codex-thread-open\/budgets\.yaml/],
     ["Codex not installed", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => !installs(s)); }, /ci\.yml\/check no longer installs @openai\/codex on ubuntu-latest/],
     ["Codex installed too late", (c) => { const steps = ciCheck(c); const [s] = steps.splice(steps.findIndex(installs), 1); steps.push(s); }, /just budgets-offline runs before @openai\/codex is installed/],
-    ["a missing Codex let through", (c) => { delete step(c, "just budgets").env; }, /just budgets does not set OH_THREAD_OPEN_REQUIRED=1/],
+    ["a missing Codex let through", (c) => { delete c.workflows["ci.yml"].jobs.check.env.OH_THREAD_OPEN_REQUIRED; }, /just budgets does not set OH_THREAD_OPEN_REQUIRED=1/],
   ]) {
     const failures = planted(change);
     assert.ok(failures.some((f) => expected.test(f)), `${what}: ${JSON.stringify(failures)}`);

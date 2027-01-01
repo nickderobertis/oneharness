@@ -205,7 +205,8 @@ pub struct CodexReindexStarted {
 /// why the bump matters.
 /// `0.21` adds each result's `codex_reindex` and the `codex-reindex` stream
 /// line carrying the same record. The new line type is why the bump matters.
-pub const SCHEMA_VERSION: &str = "0.21";
+/// `0.22` adds each result's `startup`.
+pub const SCHEMA_VERSION: &str = "0.22";
 
 /// One required skill as a run delivered it ([`RunResult::skills`]).
 ///
@@ -396,6 +397,8 @@ pub struct Capture {
     pub finished_at: Option<String>,
     /// Complete stdout chunks paired with their monotonic offset from start.
     pub stdout_observations: Vec<OutputObservation>,
+    /// How the turn started, where the runner drove it over an app-server.
+    pub startup: Option<crate::domain::history::TurnStartup>,
 }
 
 #[derive(Debug, Clone)]
@@ -758,6 +761,12 @@ pub struct RunResult {
     /// Codex starts. Added in report schema `0.21`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_reindex: Option<CodexReindex>,
+    /// How a Codex turn driven over an app-server started: when the server was
+    /// ready, when the thread was asked for and opened, and when Codex began
+    /// the turn, each in milliseconds after the run's start. Absent for a run
+    /// that has no such steps or reached none. Added in report schema `0.22`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<crate::domain::history::TurnStartup>,
     /// One record per skill the run named in `required_skills`, in that
     /// order, on a result whose harness ran: which `SKILL.md` it was given
     /// and through which channel. Absent when empty — a run naming no
@@ -1567,6 +1576,7 @@ mod tests {
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
             codex_reindex: None,
+            startup: None,
             skills: Vec::new(),
             session_id: None,
             events: None,

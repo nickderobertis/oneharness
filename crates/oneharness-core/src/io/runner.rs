@@ -236,6 +236,7 @@ pub(crate) fn unstarted_capture(job: &Job) -> Capture {
         started_at: utc_now(),
         finished_at: Some(utc_now()),
         stdout_observations: Vec::new(),
+        startup: None,
     }
 }
 
@@ -537,6 +538,7 @@ fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
                 started_at,
                 finished_at: Some(utc_now()),
                 stdout_observations: Vec::new(),
+                startup: None,
             };
         }
     };
@@ -583,6 +585,7 @@ fn run_job_supervised(job: &Job, controls: SpawnControls<'_>) -> Capture {
         started_at,
         finished_at: Some(utc_now()),
         stdout_observations: observations,
+        startup: None,
     }
 }
 
@@ -782,6 +785,9 @@ where
         );
     }
     let start = Instant::now();
+    if let Some(control) = control {
+        control.handle.begin_startup(start);
+    }
     let start_epoch_ms = epoch_millis();
     let started_at = crate::domain::history::format_rfc3339_millis(start_epoch_ms);
     let (program, args) = spawn_target(&job.argv);
@@ -839,6 +845,7 @@ where
                 started_at,
                 finished_at: Some(utc_now()),
                 stdout_observations: Vec::new(),
+                startup: control.and_then(|control| control.handle.startup()),
             };
         }
     };
@@ -1036,6 +1043,7 @@ where
         started_at,
         finished_at: Some(utc_now()),
         stdout_observations: observations,
+        startup: control.and_then(|control| control.handle.startup()),
     }
 }
 

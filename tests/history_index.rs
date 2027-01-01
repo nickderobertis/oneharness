@@ -203,6 +203,7 @@ fn finished_result(prompt_text: &str) -> report::RunResult {
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
         codex_reindex: None,
+        startup: None,
         skills: Vec::new(),
         session_id: None,
         events: None,

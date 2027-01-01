@@ -6304,6 +6304,7 @@ fn planned_result(
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
         codex_reindex: None,
+        startup: None,
         skills: Vec::new(),
         session_id: None,
         events: None,
@@ -6357,6 +6358,7 @@ fn skipped_result(
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
         codex_reindex: None,
+        startup: None,
         skills: Vec::new(),
         session_id: None,
         events: None,
@@ -7115,6 +7117,7 @@ fn result_with_events(
         overlay_env: std::collections::BTreeMap::new(),
         overlay_timings: None,
         codex_reindex: None,
+        startup: capture.startup,
         skills: Vec::new(),
         session_id,
         events: normalized_events,
@@ -8463,6 +8466,7 @@ mod tests {
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
             codex_reindex: None,
+            startup: None,
             skills: Vec::new(),
             session_id: None,
             events: None,
@@ -8629,6 +8633,7 @@ mod tests {
             started_at: "2026-01-01T00:00:00.000Z".to_string(),
             finished_at: Some("2026-01-01T00:00:00.001Z".to_string()),
             stdout_observations: Vec::new(),
+            startup: None,
         }
     }
 

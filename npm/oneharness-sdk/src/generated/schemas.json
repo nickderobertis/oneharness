@@ -2950,6 +2950,17 @@
               "type": "string"
             }
           },
+          "startup": {
+            "description": "How a Codex turn driven over an app-server started: when the server was\nready, when the thread was asked for and opened, and when Codex began\nthe turn, each in milliseconds after the run's start. Absent for a run\nthat has no such steps or reached none. Added in report schema `0.22`.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TurnStartup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/$defs/Status"
           },
@@ -3304,6 +3315,48 @@
           "agent",
           "other"
         ]
+      },
+      "TurnStartup": {
+        "description": "How a turn started: the instants its steps ended, each in whole\nmilliseconds after the run's `started_at`, in the order the steps happen.\n\nMeasured for a Codex turn oneharness drives over an app-server, shared or\nits own, and absent from every other run, which has no such steps. An\ninstant a failed turn never reached is absent, and so is the whole object\nwhen it reached none.",
+        "type": "object",
+        "properties": {
+          "server_ready_ms": {
+            "description": "Connected to an app-server that answered `initialize`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_open_sent_ms": {
+            "description": "`thread/start` or `thread/resume` sent.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_opened_ms": {
+            "description": "Its answer, naming the open thread, read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "turn_started_ms": {
+            "description": "Codex said the turn began (`turn/started`).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
       },
       "Usage": {
         "description": "Normalized token/cost accounting. Every field is best-effort and independently\nnullable: a harness may report tokens but not dollar cost (cost is commonly\nabsent on subscription auth), or report nothing at all (plain-text harnesses).",
@@ -4645,6 +4698,17 @@
               "type": "string"
             }
           },
+          "startup": {
+            "description": "How a Codex turn driven over an app-server started: when the server was\nready, when the thread was asked for and opened, and when Codex began\nthe turn, each in milliseconds after the run's start. Absent for a run\nthat has no such steps or reached none. Added in report schema `0.22`.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TurnStartup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/$defs/Status"
           },
@@ -4999,6 +5063,48 @@
           "agent",
           "other"
         ]
+      },
+      "TurnStartup": {
+        "description": "How a turn started: the instants its steps ended, each in whole\nmilliseconds after the run's `started_at`, in the order the steps happen.\n\nMeasured for a Codex turn oneharness drives over an app-server, shared or\nits own, and absent from every other run, which has no such steps. An\ninstant a failed turn never reached is absent, and so is the whole object\nwhen it reached none.",
+        "type": "object",
+        "properties": {
+          "server_ready_ms": {
+            "description": "Connected to an app-server that answered `initialize`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_open_sent_ms": {
+            "description": "`thread/start` or `thread/resume` sent.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_opened_ms": {
+            "description": "Its answer, naming the open thread, read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "turn_started_ms": {
+            "description": "Codex said the turn began (`turn/started`).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
       },
       "Usage": {
         "description": "Normalized token/cost accounting. Every field is best-effort and independently\nnullable: a harness may report tokens but not dollar cost (cost is commonly\nabsent on subscription auth), or report nothing at all (plain-text harnesses).",
@@ -6027,7 +6133,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session_name": {
@@ -6069,7 +6176,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -6201,7 +6309,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -6292,7 +6401,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           }
                         },
@@ -6361,7 +6471,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "status": {
@@ -6415,12 +6526,43 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     },
                     "required": [
                       "observed_model",
+                      "schema_version"
+                    ]
+                  }
+                ]
+              },
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "startup": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "string",
+                        "enum": [
+                          "1.16"
+                        ]
+                      },
+                      "startup": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "startup",
                       "schema_version"
                     ]
                   }
@@ -6442,7 +6584,8 @@
                         "enum": [
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       },
                       "skills": {
@@ -6494,7 +6637,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     },
@@ -6764,7 +6908,8 @@
                       "schema_version": {
                         "type": "string",
                         "enum": [
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     },
@@ -6890,7 +7035,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session": {
@@ -6912,6 +7058,17 @@
                           "started_at": {
                             "type": "string",
                             "minLength": 1
+                          },
+                          "startup": {
+                            "description": "How the turn started (see [`HistoryRecord::startup`]). Omitted on the\nwire when absent.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/TurnStartup"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -7015,7 +7172,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -7182,7 +7340,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session": {
@@ -7204,6 +7363,17 @@
                           "started_at": {
                             "type": "string",
                             "minLength": 1
+                          },
+                          "startup": {
+                            "description": "How the turn started (see [`HistoryRecord::startup`]). Omitted on the\nwire when absent.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/TurnStartup"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -7310,7 +7480,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -7472,7 +7643,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session": {
@@ -7492,6 +7664,17 @@
                             }
                           },
                           "started_at": false,
+                          "startup": {
+                            "description": "How the turn started (see [`HistoryRecord::startup`]). Omitted on the\nwire when absent.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/TurnStartup"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "status": {
                             "$ref": "#/$defs/Status"
                           },
@@ -7578,7 +7761,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -7743,7 +7927,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session": {
@@ -7763,6 +7948,17 @@
                             }
                           },
                           "started_at": false,
+                          "startup": {
+                            "description": "How the turn started (see [`HistoryRecord::startup`]). Omitted on the\nwire when absent.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/TurnStartup"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -7855,7 +8051,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -8013,7 +8210,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session": {
@@ -8035,6 +8233,17 @@
                           "started_at": {
                             "type": "string",
                             "minLength": 1
+                          },
+                          "startup": {
+                            "description": "How the turn started (see [`HistoryRecord::startup`]). Omitted on the\nwire when absent.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/TurnStartup"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -8135,7 +8344,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -8300,7 +8510,8 @@
                               "1.12",
                               "1.13",
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           },
                           "session": {
@@ -8320,6 +8531,17 @@
                             }
                           },
                           "started_at": false,
+                          "startup": {
+                            "description": "How the turn started (see [`HistoryRecord::startup`]). Omitted on the\nwire when absent.",
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/TurnStartup"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -8409,7 +8631,8 @@
                                 "type": "string",
                                 "enum": [
                                   "1.14",
-                                  "1.15"
+                                  "1.15",
+                                  "1.16"
                                 ]
                               }
                             }
@@ -8836,6 +9059,48 @@
           "other"
         ]
       },
+      "TurnStartup": {
+        "description": "How a turn started: the instants its steps ended, each in whole\nmilliseconds after the run's `started_at`, in the order the steps happen.\n\nMeasured for a Codex turn oneharness drives over an app-server, shared or\nits own, and absent from every other run, which has no such steps. An\ninstant a failed turn never reached is absent, and so is the whole object\nwhen it reached none.",
+        "type": "object",
+        "properties": {
+          "server_ready_ms": {
+            "description": "Connected to an app-server that answered `initialize`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_open_sent_ms": {
+            "description": "`thread/start` or `thread/resume` sent.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_opened_ms": {
+            "description": "Its answer, naming the open thread, read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "turn_started_ms": {
+            "description": "Codex said the turn began (`turn/started`).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
+      },
       "Usage": {
         "description": "Normalized token/cost accounting. Every field is best-effort and independently\nnullable: a harness may report tokens but not dollar cost (cost is commonly\nabsent on subscription auth), or report nothing at all (plain-text harnesses).",
         "type": "object",
@@ -8937,7 +9202,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
@@ -9006,7 +9272,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "status": {
@@ -9060,12 +9327,43 @@
                   "1.12",
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               }
             },
             "required": [
               "observed_model",
+              "schema_version"
+            ]
+          }
+        ]
+      },
+      {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "startup": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "string",
+                "enum": [
+                  "1.16"
+                ]
+              },
+              "startup": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "startup",
               "schema_version"
             ]
           }
@@ -9087,7 +9385,8 @@
                 "enum": [
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               },
               "skills": {
@@ -9139,7 +9438,8 @@
                   "1.12",
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               }
             },
@@ -9409,7 +9709,8 @@
               "schema_version": {
                 "type": "string",
                 "enum": [
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               }
             },
@@ -9838,7 +10139,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -9862,6 +10164,17 @@
                   "started_at": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "status": {
                     "$ref": "#/$defs/Status"
@@ -9962,7 +10275,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -10405,6 +10719,17 @@
                 "type": "string",
                 "minLength": 1
               },
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "$ref": "#/$defs/Status"
               },
@@ -10503,7 +10828,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -10751,7 +11077,8 @@
                   "1.12",
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               },
               "session": {
@@ -10773,6 +11100,17 @@
                 }
               },
               "started_at": false,
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -10863,7 +11201,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -11036,7 +11375,8 @@
                   "1.12",
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               },
               "session": {
@@ -11058,6 +11398,17 @@
                 }
               },
               "started_at": false,
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "$ref": "#/$defs/Status"
               },
@@ -11145,7 +11496,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -11319,7 +11671,8 @@
                   "1.12",
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               },
               "session": {
@@ -11341,6 +11694,17 @@
                 }
               },
               "started_at": false,
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -11434,7 +11798,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -11603,7 +11968,8 @@
                   "1.12",
                   "1.13",
                   "1.14",
-                  "1.15"
+                  "1.15",
+                  "1.16"
                 ]
               },
               "session": {
@@ -11627,6 +11993,17 @@
               "started_at": {
                 "type": "string",
                 "minLength": 1
+              },
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "status": {
                 "type": "string",
@@ -11728,7 +12105,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -11922,6 +12300,17 @@
                 }
               },
               "started_at": false,
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -12014,7 +12403,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -12282,6 +12672,17 @@
                 }
               },
               "started_at": false,
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -12371,7 +12772,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -12607,6 +13009,17 @@
                   "null"
                 ]
               },
+              "startup": {
+                "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TurnStartup"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "status": {
                 "$ref": "#/$defs/Status"
               },
@@ -12706,7 +13119,8 @@
                     "type": "string",
                     "enum": [
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 }
@@ -13126,6 +13540,48 @@
           "agent",
           "other"
         ]
+      },
+      "TurnStartup": {
+        "description": "How a turn started: the instants its steps ended, each in whole\nmilliseconds after the run's `started_at`, in the order the steps happen.\n\nMeasured for a Codex turn oneharness drives over an app-server, shared or\nits own, and absent from every other run, which has no such steps. An\ninstant a failed turn never reached is absent, and so is the whole object\nwhen it reached none.",
+        "type": "object",
+        "properties": {
+          "server_ready_ms": {
+            "description": "Connected to an app-server that answered `initialize`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_open_sent_ms": {
+            "description": "`thread/start` or `thread/resume` sent.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_opened_ms": {
+            "description": "Its answer, naming the open thread, read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "turn_started_ms": {
+            "description": "Codex said the turn began (`turn/started`).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
       },
       "Usage": {
         "description": "Normalized token/cost accounting. Every field is best-effort and independently\nnullable: a harness may report tokens but not dollar cost (cost is commonly\nabsent on subscription auth), or report nothing at all (plain-text harnesses).",
@@ -13456,7 +13912,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       },
                       "session_name": {
@@ -13493,7 +13950,8 @@
                             "type": "string",
                             "enum": [
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           }
                         }
@@ -13620,7 +14078,8 @@
                             "type": "string",
                             "enum": [
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           }
                         }
@@ -13727,7 +14186,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     },
@@ -13796,7 +14256,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       },
                       "status": {
@@ -13850,12 +14311,43 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
                 "required": [
                   "observed_model",
+                  "schema_version"
+                ]
+              }
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "startup": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.16"
+                    ]
+                  },
+                  "startup": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "startup",
                   "schema_version"
                 ]
               }
@@ -13877,7 +14369,8 @@
                     "enum": [
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "skills": {
@@ -13929,7 +14422,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
@@ -14199,7 +14693,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
@@ -14628,7 +15123,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       },
                       "session": {
@@ -14652,6 +15148,17 @@
                       "started_at": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "startup": {
+                        "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/TurnStartup"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "status": {
                         "$ref": "#/$defs/Status"
@@ -14752,7 +15259,8 @@
                             "type": "string",
                             "enum": [
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           }
                         }
@@ -15195,6 +15703,17 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "$ref": "#/$defs/Status"
                   },
@@ -15293,7 +15812,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -15541,7 +16061,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -15563,6 +16084,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -15653,7 +16185,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -15826,7 +16359,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -15848,6 +16382,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "$ref": "#/$defs/Status"
                   },
@@ -15935,7 +16480,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -16109,7 +16655,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -16131,6 +16678,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -16224,7 +16782,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -16393,7 +16952,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -16417,6 +16977,17 @@
                   "started_at": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "status": {
                     "type": "string",
@@ -16518,7 +17089,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -16712,6 +17284,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -16804,7 +17387,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -17072,6 +17656,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -17161,7 +17756,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -17397,6 +17993,17 @@
                       "null"
                     ]
                   },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "$ref": "#/$defs/Status"
                   },
@@ -17496,7 +18103,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -17712,6 +18320,48 @@
           "agent",
           "other"
         ]
+      },
+      "TurnStartup": {
+        "description": "How a turn started: the instants its steps ended, each in whole\nmilliseconds after the run's `started_at`, in the order the steps happen.\n\nMeasured for a Codex turn oneharness drives over an app-server, shared or\nits own, and absent from every other run, which has no such steps. An\ninstant a failed turn never reached is absent, and so is the whole object\nwhen it reached none.",
+        "type": "object",
+        "properties": {
+          "server_ready_ms": {
+            "description": "Connected to an app-server that answered `initialize`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_open_sent_ms": {
+            "description": "`thread/start` or `thread/resume` sent.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_opened_ms": {
+            "description": "Its answer, naming the open thread, read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "turn_started_ms": {
+            "description": "Codex said the turn began (`turn/started`).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
       },
       "Usage": {
         "description": "Normalized token/cost accounting. Every field is best-effort and independently\nnullable: a harness may report tokens but not dollar cost (cost is commonly\nabsent on subscription auth), or report nothing at all (plain-text harnesses).",
@@ -18020,7 +18670,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     },
@@ -18089,7 +18740,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       },
                       "status": {
@@ -18143,12 +18795,43 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
                 "required": [
                   "observed_model",
+                  "schema_version"
+                ]
+              }
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "startup": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "string",
+                    "enum": [
+                      "1.16"
+                    ]
+                  },
+                  "startup": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "startup",
                   "schema_version"
                 ]
               }
@@ -18170,7 +18853,8 @@
                     "enum": [
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "skills": {
@@ -18222,7 +18906,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
@@ -18492,7 +19177,8 @@
                   "schema_version": {
                     "type": "string",
                     "enum": [
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   }
                 },
@@ -18921,7 +19607,8 @@
                           "1.12",
                           "1.13",
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       },
                       "session": {
@@ -18945,6 +19632,17 @@
                       "started_at": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "startup": {
+                        "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/TurnStartup"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "status": {
                         "$ref": "#/$defs/Status"
@@ -19045,7 +19743,8 @@
                             "type": "string",
                             "enum": [
                               "1.14",
-                              "1.15"
+                              "1.15",
+                              "1.16"
                             ]
                           }
                         }
@@ -19488,6 +20187,17 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "$ref": "#/$defs/Status"
                   },
@@ -19586,7 +20296,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -19834,7 +20545,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -19856,6 +20568,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -19946,7 +20669,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -20119,7 +20843,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -20141,6 +20866,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "$ref": "#/$defs/Status"
                   },
@@ -20228,7 +20964,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -20402,7 +21139,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -20424,6 +21162,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -20517,7 +21266,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -20686,7 +21436,8 @@
                       "1.12",
                       "1.13",
                       "1.14",
-                      "1.15"
+                      "1.15",
+                      "1.16"
                     ]
                   },
                   "session": {
@@ -20710,6 +21461,17 @@
                   "started_at": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "status": {
                     "type": "string",
@@ -20811,7 +21573,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -21005,6 +21768,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -21097,7 +21871,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -21365,6 +22140,17 @@
                     }
                   },
                   "started_at": false,
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -21454,7 +22240,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -21690,6 +22477,17 @@
                       "null"
                     ]
                   },
+                  "startup": {
+                    "description": "How the turn started: when its app-server was ready, when its thread was\nasked for and opened, and when Codex began it. Copied from\n[`RunResult::startup`]; omitted on the wire for a run with no such\nsteps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TurnStartup"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "$ref": "#/$defs/Status"
                   },
@@ -21789,7 +22587,8 @@
                         "type": "string",
                         "enum": [
                           "1.14",
-                          "1.15"
+                          "1.15",
+                          "1.16"
                         ]
                       }
                     }
@@ -22060,6 +22859,48 @@
           "agent",
           "other"
         ]
+      },
+      "TurnStartup": {
+        "description": "How a turn started: the instants its steps ended, each in whole\nmilliseconds after the run's `started_at`, in the order the steps happen.\n\nMeasured for a Codex turn oneharness drives over an app-server, shared or\nits own, and absent from every other run, which has no such steps. An\ninstant a failed turn never reached is absent, and so is the whole object\nwhen it reached none.",
+        "type": "object",
+        "properties": {
+          "server_ready_ms": {
+            "description": "Connected to an app-server that answered `initialize`.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_open_sent_ms": {
+            "description": "`thread/start` or `thread/resume` sent.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "thread_opened_ms": {
+            "description": "Its answer, naming the open thread, read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "turn_started_ms": {
+            "description": "Codex said the turn began (`turn/started`).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        }
       },
       "Usage": {
         "description": "Normalized token/cost accounting. Every field is best-effort and independently\nnullable: a harness may report tokens but not dollar cost (cost is commonly\nabsent on subscription auth), or report nothing at all (plain-text harnesses).",

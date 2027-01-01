@@ -148,6 +148,15 @@ impl CodexTokenTotals {
             output: count("outputTokens")?,
         })
     }
+
+    /// These totals before `call` was added; `None` when they never held it.
+    fn less(&self, call: &Self) -> Option<Self> {
+        Some(Self {
+            input: self.input.checked_sub(call.input)?,
+            cached_input: self.cached_input.checked_sub(call.cached_input)?,
+            output: self.output.checked_sub(call.output)?,
+        })
+    }
 }
 
 /// What the driver should do after one line.
@@ -205,6 +214,19 @@ impl DialogueRefusal {
     }
 }
 
+/// The last step of starting a Codex turn its server has answered, in the order
+/// the steps happen. Which step, never when: the caller that reads the line
+/// keeps the clock ([`crate::domain::history::TurnStartup`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StartupStep {
+    /// The server answered `initialize`.
+    ServerReady,
+    /// The server answered `thread/start` or `thread/resume` with the thread.
+    ThreadOpened,
+    /// The server said the turn began.
+    TurnStarted,
+}
+
 /// How far along one turn's conversation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -224,6 +246,9 @@ pub struct Dialogue {
     shape: ControlShape,
     config: DialogueConfig,
     phase: Phase,
+    /// How far a Codex turn's start has come; `None` before its server
+    /// answers, and always for another shape.
+    startup: Option<StartupStep>,
     next_id: u64,
     /// The prompt request id, whose response ends ACP turns but only acknowledges
     /// Codex turn creation; Codex ends on its later `turn/completed` notification.
@@ -245,7 +270,8 @@ pub struct Dialogue {
     /// turns whose token usage is this run's.
     own_turns: Vec<TurnId>,
     /// The thread's cumulative token totals the server reported before any of
-    /// this dialogue's turns (its replay on `thread/resume`), subtracted so a
+    /// this dialogue's turns (its replay on `thread/resume`, else what the first
+    /// of them implies), subtracted so a
     /// continued conversation's earlier turns are not billed to this run.
     usage_baseline: Option<CodexTokenTotals>,
     /// The thread's cumulative token totals as of this dialogue's latest turn.
@@ -304,6 +330,7 @@ impl Dialogue {
             shape,
             config,
             phase: Phase::Handshake,
+            startup: None,
             next_id: 1,
             turn_request_id: None,
             handshake_id: 0,
@@ -594,6 +621,19 @@ impl Dialogue {
         DialogueStep::Send(vec![response(id, result)])
     }
 
+    /// The last step of starting this Codex turn its server has answered. A
+    /// redirected turn is not a new start, so this never goes back.
+    #[must_use]
+    pub fn startup_step(&self) -> Option<StartupStep> {
+        self.startup
+    }
+
+    fn reach(&mut self, step: StartupStep) {
+        if self.shape == ControlShape::CodexAppServer {
+            self.startup = self.startup.max(Some(step));
+        }
+    }
+
     fn on_notification(&mut self, method: &str, message: &Value) -> DialogueStep {
         let params = message.get("params").unwrap_or(&Value::Null);
         match (self.shape, method) {
@@ -604,6 +644,9 @@ impl Dialogue {
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 self.own_current_turn();
+                if self.startup == Some(StartupStep::ThreadOpened) {
+                    self.reach(StartupStep::TurnStarted);
+                }
                 DialogueStep::default()
             }
             (ControlShape::CodexAppServer, "thread/tokenUsage/updated") => {
@@ -660,13 +703,26 @@ impl Dialogue {
         else {
             return;
         };
-        let Some(totals) = params
-            .pointer("/tokenUsage/total")
-            .and_then(CodexTokenTotals::from_breakdown)
-        else {
+        let reading = |key: &str| {
+            params
+                .pointer(key)
+                .and_then(CodexTokenTotals::from_breakdown)
+        };
+        let Some(totals) = reading("/tokenUsage/total") else {
             return;
         };
         if self.own_turns.contains(&turn) {
+            // No replay of a resumed thread came. Codex leaves it out for a compacted one
+            // (0.174.0 and 0.177.4 always, 0.158.0 on when asked for no
+            // turns). The first report then says it: the thread's total less
+            // that one model call is what came before it.
+            if self.config.resume.is_some()
+                && self.usage_latest.is_none()
+                && self.usage_baseline.is_none()
+            {
+                self.usage_baseline =
+                    reading("/tokenUsage/last").and_then(|last| totals.less(&last));
+            }
             self.usage_latest = Some(totals);
         } else if self.usage_latest.is_none() {
             self.usage_baseline = Some(totals);
@@ -766,6 +822,7 @@ impl Dialogue {
         match id {
             Some(id) if id == self.handshake_id && self.phase == Phase::Handshake => {
                 self.phase = Phase::Opening;
+                self.reach(StartupStep::ServerReady);
                 let open_id = self.take_id();
                 self.open_id = open_id;
                 match self.shape {
@@ -776,9 +833,10 @@ impl Dialogue {
                     // conversation the store would then record as the old one.
                     ControlShape::CodexAppServer => {
                         let (method, params) = match self.config.resume.clone() {
-                            Some(resume) => {
-                                (resume.request(), self.thread_resume_params(resume.thread()))
-                            }
+                            Some(resume) => (
+                                resume.request(),
+                                self.thread_resume_params(resume.thread(), result),
+                            ),
                             None => ("thread/start", self.thread_start_params()),
                         };
                         DialogueStep::Send(vec![
@@ -830,6 +888,7 @@ impl Dialogue {
                     // resume; stop rather than send a prompt nobody can interrupt.
                     return self.finish();
                 };
+                self.reach(StartupStep::ThreadOpened);
                 // The requested model and the reported one differ: the turn
                 // would be billed to a model nobody asked for, so it is refused
                 // HERE, before `turn/start`, at zero cost. An absent claim on
@@ -960,10 +1019,13 @@ impl Dialogue {
     /// thread would have been started with, restated so a resumed thread runs
     /// under this run's working directory and model rather than the ones the
     /// conversation was created with.
-    fn thread_resume_params(&self, id: &str) -> Value {
+    ///
+    /// The thread's past turns are asked for by nobody here, so they are left
+    /// out ([`without_turns`]).
+    fn thread_resume_params(&self, id: &str, initialized: &Value) -> Value {
         let mut params = self.thread_start_params();
         params["threadId"] = json!(id);
-        params
+        without_turns(params, initialized)
     }
 
     /// The params that open a turn on `session` carrying `prompt` — the run's
@@ -1111,6 +1173,48 @@ fn is_codex_approval(method: &str) -> bool {
             | "item/fileChange/requestApproval"
             | "item/permissions/requestApproval"
     )
+}
+
+/// The `thread/resume` and `thread/fork` parameter that has Codex answer with
+/// the thread's metadata alone.
+const EXCLUDE_TURNS: &str = "excludeTurns";
+
+/// The first Codex release [`without_turns`] asks. Codex 0.150.0 refuses the
+/// parameter from a client without the `experimentalApi` capability; 0.152.0
+/// and every later release measured (0.154.0 to 0.177.4) take it.
+const EXCLUDE_TURNS_SINCE: (u64, u64) = (0, 152);
+
+/// `params` for a `thread/resume` or `thread/fork`, asking the server that
+/// answered `initialize` with `initialized` to leave the thread's past turns
+/// out of its answer, where its release can.
+///
+/// Nothing here reads those turns, and rebuilding them is not free: Codex
+/// rebuilds the turns a thread inherited from every thread it was forked from
+/// too, and each `oneharness compact` forks. Sixty compactions in, that held a
+/// resumed turn for 8 to 9 seconds (codex-cli 0.174.0 and 0.177.4), and 0.1
+/// without them. The same model request follows either way. What the answer
+/// then lacks is the replay of the thread's token totals in some cases, which
+/// both dialogues read from the turn's own first report instead.
+///
+/// A server that names no release is asked nothing new: a full answer is slow,
+/// a refused request loses the turn.
+pub(crate) fn without_turns(mut params: Value, initialized: &Value) -> Value {
+    let release = initialized
+        .get("userAgent")
+        .and_then(Value::as_str)
+        .and_then(server_release);
+    if release.is_some_and(|release| release >= EXCLUDE_TURNS_SINCE) {
+        params[EXCLUDE_TURNS] = json!(true);
+    }
+    params
+}
+
+/// The major and minor release in an app-server's user agent, which Codex
+/// writes as `<client name>/<its own release> (<system>) ...`.
+fn server_release(user_agent: &str) -> Option<(u64, u64)> {
+    let (_, rest) = user_agent.split_once('/')?;
+    let mut parts = rest.split_whitespace().next()?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 /// The Codex app-server `initialize` request, as one newline-terminated
@@ -1392,6 +1496,89 @@ mod tests {
         // A replay arriving after the turn reported is history, not a baseline.
         d.on_line(&token_usage("th-1", "tu-earlier", 0, 0, 0));
         assert_eq!(d.usage().unwrap().input_tokens, Some(600));
+    }
+
+    #[test]
+    fn a_resume_leaves_past_turns_out_only_for_a_release_known_to_take_it() {
+        for (agent, left_out) in [
+            (
+                json!("oneharness/0.177.4 (Ubuntu 24.4.0; aarch64) unknown (oneharness; 0.43.0)"),
+                true,
+            ),
+            (json!("oneharness/0.152.0 (Ubuntu 24.4.0; aarch64)"), true),
+            (json!("oneharness/1.0.0-alpha.1 (Mac OS)"), true),
+            (json!("oneharness/0.151.9 (Ubuntu 24.4.0; aarch64)"), false),
+            (json!("oneharness/0.150.0 (Ubuntu 24.4.0; aarch64)"), false),
+            (json!("oneharness-mock-app-server"), false),
+            (json!("oneharness/next"), false),
+            (json!("oneharness/"), false),
+            (Value::Null, false),
+        ] {
+            let params = without_turns(json!({"threadId": "th-1"}), &json!({"userAgent": agent}));
+            assert_eq!(
+                params.get("excludeTurns"),
+                left_out.then_some(&json!(true)),
+                "{agent}"
+            );
+            assert_eq!(params["threadId"], "th-1");
+        }
+    }
+
+    #[test]
+    fn codex_says_which_step_of_its_start_it_reached_and_never_goes_back() {
+        let mut d = Dialogue::new(ControlShape::CodexAppServer, config()).unwrap();
+        d.open();
+        assert_eq!(d.startup_step(), None);
+        d.on_line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+        assert_eq!(d.startup_step(), Some(StartupStep::ServerReady));
+        d.on_line(r#"{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"early"}}}"#);
+        assert_eq!(d.startup_step(), Some(StartupStep::ServerReady));
+        d.on_line(r#"{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"th-1"}}}"#);
+        assert_eq!(d.startup_step(), Some(StartupStep::ThreadOpened));
+        d.on_line(r#"{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"tu-1"}}}"#);
+        assert_eq!(d.startup_step(), Some(StartupStep::TurnStarted));
+        d.on_line(r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"id":"tu-1"}}}"#);
+        assert_eq!(d.startup_step(), Some(StartupStep::TurnStarted));
+    }
+
+    #[test]
+    fn codex_usage_on_a_resumed_thread_it_replays_nothing_for_still_counts_only_this_turn() {
+        let report = |turn: &str, total: [u64; 3], last: [u64; 3]| {
+            let counts = |[input, cached, output]: [u64; 3]| json!({"inputTokens": input, "cachedInputTokens": cached, "outputTokens": output});
+            json!({"jsonrpc": "2.0", "method": "thread/tokenUsage/updated", "params": {
+                "threadId": "th-1", "turnId": turn,
+                "tokenUsage": {"total": counts(total), "last": counts(last)}}})
+            .to_string()
+        };
+        let resumed = || {
+            let mut config = config();
+            config.resume = DialogueResume::new(ControlShape::CodexAppServer, "th-1".to_string());
+            let mut d = Dialogue::new(ControlShape::CodexAppServer, config).unwrap();
+            codex_opened(&mut d);
+            d.on_line(r#"{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"th-1"}}}"#);
+            d.on_line(
+                r#"{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"tu-1"}}}"#,
+            );
+            d
+        };
+        // The frames codex-cli 0.177.4 sent for a compacted thread's next turn,
+        // and one more model call of that turn.
+        let mut d = resumed();
+        d.on_line(&report("tu-1", [400, 40, 40], [100, 10, 10]));
+        d.on_line(&report("tu-1", [520, 50, 55], [120, 10, 15]));
+        let usage = d.usage().unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.output_tokens
+            ),
+            (Some(220), Some(20), Some(25))
+        );
+        // A call larger than the total that holds it implies nothing.
+        let mut d = resumed();
+        d.on_line(&report("tu-1", [400, 40, 40], [14_125, 0, 0]));
+        assert_eq!(d.usage().unwrap().input_tokens, Some(400));
     }
 
     /// A count the baseline exceeds is unknown rather than clamped to zero, and

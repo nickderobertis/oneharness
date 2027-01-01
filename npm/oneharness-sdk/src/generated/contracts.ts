@@ -638,6 +638,13 @@ export interface RunResult {
    * Added in report schema `0.18`.
    */
   skills_invoked: string[] | null;
+  /**
+   * How a Codex turn driven over an app-server started: when the server was
+   * ready, when the thread was asked for and opened, and when Codex began
+   * the turn, each in milliseconds after the run's start. Absent for a run
+   * that has no such steps or reached none. Added in report schema `0.22`.
+   */
+  startup?: TurnStartup | null | undefined;
   status: Status;
   /**
    * Raw captured stderr (empty for skipped/planned).
@@ -888,6 +895,34 @@ export interface SkillDelivery {
    * The absolute path of the `SKILL.md` delivered.
    */
   skill_md: string;
+  [k: string]: unknown;
+}
+/**
+ * How a turn started: the instants its steps ended, each in whole
+ * milliseconds after the run's `started_at`, in the order the steps happen.
+ *
+ * Measured for a Codex turn oneharness drives over an app-server, shared or
+ * its own, and absent from every other run, which has no such steps. An
+ * instant a failed turn never reached is absent, and so is the whole object
+ * when it reached none.
+ */
+export interface TurnStartup {
+  /**
+   * Connected to an app-server that answered `initialize`.
+   */
+  server_ready_ms?: number | null | undefined;
+  /**
+   * `thread/start` or `thread/resume` sent.
+   */
+  thread_open_sent_ms?: number | null | undefined;
+  /**
+   * Its answer, naming the open thread, read.
+   */
+  thread_opened_ms?: number | null | undefined;
+  /**
+   * Codex said the turn began (`turn/started`).
+   */
+  turn_started_ms?: number | null | undefined;
   [k: string]: unknown;
 }
 /**

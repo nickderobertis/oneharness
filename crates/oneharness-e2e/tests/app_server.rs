@@ -2181,7 +2181,7 @@ fn a_shared_server_killed_under_two_live_turns_is_app_server_lost_and_falls_thro
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .find(|line| line["type"] == "run" && line["failure_kind"] == "app_server_lost")
             .unwrap_or_else(|| panic!("no app_server_lost record in {file}"));
-        assert_eq!(record["schema_version"], "1.10", "{record}");
+        assert_eq!(record["schema_version"], "1.16", "{record}");
     }
 }
 
@@ -8320,5 +8320,188 @@ fn a_controlled_codex_turn_on_the_shared_server_reports_only_its_own_calls() {
         vec![13_006, 13_101, 13_180],
         "only the resumed turn's own calls: {second}"
     );
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
+/// The steps of a turn's start, in order: each instant's field, and the step a
+/// server holds to put a delay before it.
+const STARTUP: [(&str, &str); 4] = [
+    ("server_ready_ms", "initialize"),
+    ("thread_open_sent_ms", ""),
+    ("thread_opened_ms", "thread"),
+    ("turn_started_ms", "turn"),
+];
+
+/// One controlled turn's `startup`, as its report and its history record both
+/// carry it (`None` when neither does), with the report.
+fn startup_of(
+    pool: &Pool,
+    session: &str,
+    shared: bool,
+    args: &[&str],
+) -> (Option<[Option<u64>; 4]>, Value) {
+    let history = pool.file("history");
+    let log = pool.file("own-server.log");
+    let mut all = vec!["--history", "--history-dir", &history];
+    all.extend(args);
+    let config = format!(
+        "[harness.codex]\napp_server = \"{}\"\n",
+        if shared { "shared" } else { "per-dispatch" }
+    );
+    // The same knob has the double speak app-server on a dispatch's own stdio.
+    let envs = [("MOCK_CODEX_APP_SERVER_LOG", log.as_str())];
+    let (_, report) = pool.run(pool.command_with_config(session, &config, &all, &envs));
+    let startup = result(&report).get("startup");
+    // A request codex refused leaves a run that ends `ok` with no measured
+    // turn, which history does not record; every other run is there.
+    if result(&report)["status"] != "ok" || !result(&report)["session_id"].is_null() {
+        let record = history_run(&report);
+        assert_eq!(startup, record.get("startup"), "{record}");
+        if startup.is_some() {
+            assert_eq!(record["schema_version"], "1.16", "{record}");
+        }
+    }
+    let read = startup.map(|startup| STARTUP.map(|(field, _)| startup.get(field).map(ms)));
+    (read, report)
+}
+
+fn ms(value: &Value) -> u64 {
+    value
+        .as_u64()
+        .unwrap_or_else(|| panic!("not whole milliseconds: {value}"))
+}
+
+// llmlint: ignore-block[e2e_not_mocked] These drive the real built `oneharness run --control` through the real pool and the dispatch's own child; only codex is the repository's subprocess double, because each step of the start must be delayed or refused on demand. The thread-open budget (codex-thread-open/) holds the same record to the real, pinned Codex.
+/// Every controlled Codex turn records when each step of its start ended, in
+/// order, whether its thread is new or resumed and its server shared or its
+/// own; and a server slow at one step shows in that step alone.
+#[test]
+fn a_codex_turn_records_each_step_of_its_start_and_a_delay_shows_in_its_own() {
+    const DELAY: u64 = 2_500;
+    std::thread::scope(|scope| {
+        for shared in [true, false] {
+            for (index, (field, step)) in STARTUP.into_iter().enumerate() {
+                if step.is_empty() {
+                    // Nothing outside oneharness can hold its own write of one
+                    // short line; `io::control`'s own test does.
+                    continue;
+                }
+                scope.spawn(move || {
+                    let pool = Pool::new(&format!("start-{index}-{}", u8::from(shared)))
+                        .with_env("CODEX_MOCK_STEP_DELAYS", &format!("{step}={DELAY}"));
+                    for thread in ["new", "resumed"] {
+                        let (startup, report) = startup_of(&pool, "watch", shared, &[]);
+                        assert_eq!(result(&report)["status"], "ok", "{report}");
+                        let at = startup
+                            .unwrap_or_else(|| panic!("no startup: {report}"))
+                            .map(|at| at.unwrap_or_else(|| panic!("a step is missing: {report}")));
+                        let took: Vec<u64> = std::iter::once(at[0])
+                            .chain(at.windows(2).map(|pair| {
+                                pair[1]
+                                    .checked_sub(pair[0])
+                                    .unwrap_or_else(|| panic!("out of order: {at:?}"))
+                            }))
+                            .collect();
+                        for (slot, took) in took.iter().enumerate() {
+                            assert_eq!(
+                                *took >= DELAY,
+                                slot == index,
+                                "{thread} thread, shared {shared}, {field} held {DELAY} ms: {at:?}"
+                            );
+                        }
+                        assert!(at[3] <= ms(&result(&report)["duration_ms"]), "{report}");
+                    }
+                    let resumes = pool.path("own-server.log");
+                    assert!(
+                        std::fs::read_to_string(resumes)
+                            .unwrap()
+                            .contains("thread/resume"),
+                        "the second turn resumed"
+                    );
+                });
+            }
+        }
+    });
+}
+
+/// A turn that ends before its thread opens records the instants it reached
+/// and no other: none when the server never answered, the request it sent when
+/// that was refused or never answered.
+#[test]
+fn a_codex_turn_that_fails_to_start_records_only_the_instants_it_reached() {
+    let reached = |startup: Option<[Option<u64>; 4]>| startup.map(|at| at.map(|at| at.is_some()));
+    for (name, knob, value, args, want) in [
+        (
+            "refused",
+            "CODEX_MOCK_FAULT",
+            "refuse-thread-start",
+            &[][..],
+            Some([true, true, false, false]),
+        ),
+        (
+            "unanswered",
+            "CODEX_MOCK_STEP_DELAYS",
+            "thread=8000",
+            &["--timeout", "2"][..],
+            Some([true, true, false, false]),
+        ),
+        (
+            "no-handshake",
+            "CODEX_MOCK_FAULT",
+            "refuse-initialize",
+            &[][..],
+            None,
+        ),
+        (
+            "turn-unstarted",
+            "CODEX_MOCK_STEP_DELAYS",
+            "turn=8000",
+            &["--timeout", "2"][..],
+            Some([true, true, true, false]),
+        ),
+    ] {
+        let pool = Pool::new(&format!("start-{name}")).with_env(knob, value);
+        let (startup, report) = startup_of(&pool, "watch", true, args);
+        assert_eq!(reached(startup), want, "{name}: {report}");
+    }
+}
+
+/// A resumed turn asks a Codex that can for the thread without its past turns,
+/// so a session compacted many times opens at once, and asks an older one,
+/// which refuses that, for the thread as before. Either way the turn runs, and
+/// its usage is its own: also where the server replays no earlier total.
+#[test]
+fn a_resumed_codex_turn_leaves_past_turns_out_where_the_release_can() {
+    for (release, fault, left_out) in [
+        ("0.177.4", "", true),
+        ("0.177.4", "no-usage-replay", true),
+        ("0.150.0", "", false),
+    ] {
+        let pool = Pool::new("start-turns")
+            .with_env("CODEX_MOCK_SERVER_VERSION", release)
+            .with_env("CODEX_MOCK_FAULT", fault);
+        let envs = [("MOCK_STDOUT", USAGE_STDOUT)];
+        let (out, first) = pool.run(pool.command("watch", &[], &envs));
+        succeeded(&out, &first);
+        let (out, second) = pool.run(pool.command("watch", &[], &envs));
+        succeeded(&out, &second);
+        assert_eq!(thread_of(&second), thread_of(&first), "{second}");
+        assert_eq!(
+            token_counts(result(&second)),
+            [json!(1000), json!(400), json!(100)],
+            "{release} {fault}: {second}"
+        );
+        let server = reported_server(&second);
+        let resume = pool
+            .received(server, pool.conn_of(server, &thread_of(&second)))
+            .into_iter()
+            .find(|frame| frame["method"] == "thread/resume")
+            .expect("the second turn resumed");
+        assert_eq!(
+            resume["params"].get("excludeTurns"),
+            left_out.then_some(&Value::Bool(true)),
+            "{release}: {resume}"
+        );
+    }
 }
 // llmlint: ignore-end[e2e_not_mocked]

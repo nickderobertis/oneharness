@@ -2603,6 +2603,43 @@ fn a_codex_compaction_reads_only_the_forks_own_turn() {
         "context: [summary of: alpha, beta]"
     );
 }
+
+/// The fork is asked for without the turns it inherits, which a Codex that can
+/// leave them out otherwise rebuilds for every compaction there has been, and
+/// the compaction's own usage is the same as when they came.
+#[test]
+fn a_codex_compaction_leaves_the_fork_s_turns_out_where_the_release_can() {
+    for (release, left_out) in [("0.177.4", true), ("0.152.0", true), ("0.151.0", false)] {
+        let s = Sessions::new("codex-turns");
+        s.turn("codex", "alpha");
+        let log = s.dir.join("requests.jsonl");
+        let outcome = json(&s.compact(
+            "codex",
+            &[
+                "--env",
+                &format!("MOCK_COMPACT_RELEASE={release}"),
+                "--env",
+                "MOCK_COMPACT_USAGE=1",
+                "--env",
+                &format!("MOCK_COMPACT_LOG={}", log.display()),
+            ],
+        ));
+        assert_eq!(outcome["status"], "completed", "{release}: {outcome}");
+        let fork = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|request| request["method"] == "thread/fork")
+            .expect("the fork was requested");
+        assert_eq!(
+            fork["params"].get("excludeTurns"),
+            left_out.then_some(&Value::Bool(true)),
+            "{release}: {fork}"
+        );
+        assert_eq!(outcome["usage"]["input_tokens"], 60, "{release}: {outcome}");
+        assert_eq!(outcome["usage"]["output_tokens"], 9, "{release}: {outcome}");
+    }
+}
 // llmlint: ignore-end[e2e_not_mocked]
 
 // llmlint: ignore-block[e2e_not_mocked] The real `oneharness` binary and its translation run; only the harness process (claude-code) is the mock harness, held to its real CLI by the capture it cites and `live-claude` (module doc).

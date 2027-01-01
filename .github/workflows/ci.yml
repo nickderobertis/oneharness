@@ -244,13 +244,16 @@ jobs:
         run: just skill-isolation
       # llmlint: ignore-end[external_service_suite_stays_out_of_the_affected_tier]
       # `just check` names no budget target, so the offline budgets
-      # (github-workflows:budgets, after its telemetry-recording test, and
-      # oneharness-core:budgets, over a fixed sealed fixture) run here
+      # (github-workflows:budgets, after its telemetry-recording test,
+      # oneharness-core:budgets, over a fixed sealed fixture, and
+      # codex-thread-open:budgets, over the Codex installed above and a local
+      # stand-in for its model) run here
       # when the diff reaches them; the full sweep's `just budgets` covers them.
       - name: Offline budgets (just budgets-offline)
         if: steps.tier.outputs.tier == 'affected' && runner.os == 'Linux'
         env:
           NX_BASE: ${{ steps.tier.outputs.base }}
+          OH_THREAD_OPEN_REQUIRED: 1
         run: just budgets-offline
       # llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] Installing each pinned harness CLI from npm and its vendor is the proof that a moved pin installs on every OS its workflows use, so it must run on each check runner; .github/budgets.yaml allows one Mac job per run, so it cannot be a workflow of its own. It is not part of Nx's affected tier, runs only on a pull request that changes a pin or an install helper, and makes no model call.
       - name: Verify the pinned harness CLIs install (scripts/verify-harness-cli-pins.sh)
@@ -647,6 +650,8 @@ jobs:
       # pool slots whose maintenance it times are Linux (pool-maintenance/AGENTS.md).
       - name: Project budgets (just budgets)
         if: steps.tier.outputs.tier == 'all' && runner.os == 'Linux'
+        env:
+          OH_THREAD_OPEN_REQUIRED: 1
         run: just budgets
       # What either budgets step above saved in budget-reports/, whatever its
       # verdict, for budget-results to collect. Only the ubuntu-latest leg

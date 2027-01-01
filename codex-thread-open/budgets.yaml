@@ -1,0 +1,26 @@
+schema_version: 1
+# How long a dispatched Codex turn waits for the thread it resumes. This
+# project's `measure` target runs the workload and writes the record this reads
+# (target/e2e-telemetry/codex-thread-open/thread-open.json).
+budgets:
+  - id: codex-large-thread-open-seconds
+    description: >-
+      Opening a large resumed Codex thread: seconds from a resumed turn's
+      `started_at` to Codex answering that the thread is open, the slowest of
+      five resumed turns of `oneharness run --control` on the shared
+      app-server, read from the `startup` record each run wrote. Workload: a
+      real Codex on Linux in a scratch home, a local stand-in answering for the
+      model, and one synthetic session whose thread of 5 MB is the last of 60
+      compactions. Each compaction forks the thread, so this one inherits about
+      24,000 records from the 60 threads before it (at most 1 GB, 150 to 250 MB
+      as written): what made such a thread slow to open when its turns were asked
+      for. The rest of a turn's wait is the model's own, which this check does
+      not pay for. The detail gives each turn's server, request and open time,
+      and the step the slowest one waited longest for. The target is an
+      estimate.
+    measure: reported
+    command: ["uv", "run", "--no-project", "python", "thread_open_budget.py"]
+    unit: seconds
+    direction: max
+    threshold: 3
+    timeout_seconds: 120

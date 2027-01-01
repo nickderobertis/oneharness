@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, cpSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { parse, stringify } from "yaml";
 import { history } from "./history.mjs";
 import { evaluate, workflows, triggered, resolveJobs } from "../workflow-graph.mjs";
@@ -148,6 +148,30 @@ test("real path-routing subprocess reads workflow filters and routes turn contro
 
 // The Mac check runs the suite on every trusted PR (above), so a nightly run
 // would re-spend six harnesses' paid calls on a result nobody reads.
+// The thread-open workload is selected by Nx, not by a list of paths: the real
+// `just budgets-offline` and `just budgets` selections, asked of the real graph.
+test("every change that can move a Codex thread's opening selects its budget, and a release selects it whatever changed", async () => {
+  const budgeted = (...selection) =>
+    new Promise((done, failed) => {
+      execFile("bash", ["scripts/nx", "show", "projects", "--json", "--withTarget", "budgets", ...selection], { encoding: "utf8" }, (error, stdout, stderr) =>
+        error ? failed(Error(`${selection.join(" ")}: ${stderr}`)) : done(JSON.parse(stdout.slice(stdout.indexOf("[")))),
+      );
+    });
+  const justfile = readFileSync("justfile", "utf8");
+  assert.match(justfile, /nx affected --base="\$base" -t budgets\n/u);
+  const everywhere = justfile.match(/nx run-many --all --exclude='([^']+)' -t budgets,budgets-host/u);
+  assert.ok(everywhere, "just budgets selects every project but the ones it names");
+  const changed = (file) => budgeted("--affected", `--files=${file}`);
+  for (const files of [
+    ["crates/oneharness-core/src/io/app_server.rs", "crates/oneharness-core/src/domain/dialogue.rs", "crates/oneharness-core/src/domain/history.rs"],
+    ["src/main.rs", ".harness-cli-versions", "codex-thread-open/thread_open_workload.py"],
+  ])
+    for (const [file, projects] of await Promise.all(files.map(async (f) => [f, await changed(f)])))
+      assert.ok(projects.includes("codex-thread-open"), `${file} does not select codex-thread-open's budgets: ${projects}`);
+  const [unrelated, release] = await Promise.all([changed("pool-maintenance/measure.sh"), budgeted(`--exclude=${everywhere[1]}`)]);
+  assert.ok(!unrelated.includes("codex-thread-open"), "an unrelated change does not pay for the workload");
+  assert.ok(release.includes("codex-thread-open"), "a release pull request runs it");
+});
 test("turn control runs for a control-path PR and a manual dispatch, and never on a schedule", () => {
   const all = workflows();
   const control = all["e2e-control.yml"];

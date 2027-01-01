@@ -471,6 +471,26 @@ test("every budget CI measures saves its report and its job uploads it, also aft
     const failures = planted(change);
     assert.ok(failures.some((f) => expected.test(f)), `${what}: ${JSON.stringify(failures)}`);
   }
+  // The thread-open budget reads a workload that drives a CLI the job installs.
+  const open = (copy) => copy.projects["codex-thread-open"];
+  const step = (copy, run) => ciCheck(copy).find((s) => s.run?.trim() === run);
+  const installs = (s) => s.run?.includes("@openai/codex@") && s.if === "matrix.os == 'ubuntu-latest'";
+  for (const [what, change, expected] of [
+    ["its entry taken out", (c) => { c.budgetFiles["codex-thread-open/budgets.yaml"] = []; }, /names codex-large-thread-open-seconds, which codex-thread-open\/budgets\.yaml does not hold/],
+    ["its budgets file taken out", (c) => { delete c.budgetFiles["codex-thread-open/budgets.yaml"]; }, /names codex-thread-open\/budgets\.yaml, which is not a budgets file here/],
+    ["its target taken out", (c) => { delete open(c).budgets; }, /codex-thread-open:budgets, which measures codex-thread-open\/budgets\.yaml, is not an Nx target/],
+    ["its workload taken out", (c) => { delete open(c).measure; }, /codex-thread-open:measure, the workload codex-thread-open:budgets reads, is not an Nx target/],
+    ["its edge on the workload taken out", (c) => { delete open(c).budgets.dependsOn; }, /codex-thread-open:budgets no longer runs codex-thread-open:measure first/],
+    ["a workload replayed from cache", (c) => { delete open(c).measure.cache; }, /codex-thread-open:measure may be replayed from cache/],
+    ["the affected step taken out", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => s !== step(c, "just budgets-offline")); }, /ci\.yml\/check has no step running just budgets-offline, which measures codex-thread-open\/budgets\.yaml/],
+    ["the release step taken out", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => s !== step(c, "just budgets")); }, /ci\.yml\/check has no step running just budgets, which measures codex-thread-open\/budgets\.yaml/],
+    ["Codex not installed", (c) => { c.workflows["ci.yml"].jobs.check.steps = ciCheck(c).filter((s) => !installs(s)); }, /ci\.yml\/check no longer installs @openai\/codex on ubuntu-latest/],
+    ["Codex installed too late", (c) => { const steps = ciCheck(c); const [s] = steps.splice(steps.findIndex(installs), 1); steps.push(s); }, /just budgets-offline runs before @openai\/codex is installed/],
+    ["a missing Codex let through", (c) => { delete step(c, "just budgets").env; }, /just budgets does not set OH_THREAD_OPEN_REQUIRED=1/],
+  ]) {
+    const failures = planted(change);
+    assert.ok(failures.some((f) => expected.test(f)), `${what}: ${JSON.stringify(failures)}`);
+  }
   const reasons = Object.values(budgetResults).filter((e) => e.unmeasured);
   assert.deepEqual(reasons.flatMap((e) => e.budgets).sort(), [
     "codex-launch-network-bytes",

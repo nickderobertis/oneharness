@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.43.0](https://github.com/nickderobertis/oneharness/compare/v0.42.1...v0.43.0) - 2027-01-01
+
+### Added
+
+- *(history)* [**breaking**] record the file changes made during each tool call, with a bounded diff ([#1837](https://github.com/nickderobertis/oneharness/pull/1837))
+
 ## [0.42.1](https://github.com/nickderobertis/oneharness/compare/v0.42.0...v0.42.1) - 2026-12-31
 
 ### Fixed

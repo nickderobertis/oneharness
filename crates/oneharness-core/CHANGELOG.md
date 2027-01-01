@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.46.0...oneharness-core-v0.47.0) - 2027-01-01
+
+### Added
+
+- *(history)* [**breaking**] record the file changes made during each tool call, with a bounded diff ([#1837](https://github.com/nickderobertis/oneharness/pull/1837))
+
 ## [0.46.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.45.0...oneharness-core-v0.46.0) - 2026-12-31
 
 ### Fixed

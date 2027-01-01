@@ -14,8 +14,8 @@ use crate::domain::history::{
     HistoryStreamEnvelope, FIRST_CANCELLED_SCHEMA_VERSION, FIRST_ERROR_SCHEMA_VERSION,
     FIRST_EVENT_SCHEMA_VERSION, FIRST_MODEL_OBSERVATION_SCHEMA_VERSION,
     FIRST_PARTIAL_TIMING_SCHEMA_VERSION, FIRST_REQUIRED_SKILLS_SCHEMA_VERSION,
-    FIRST_WORK_EVIDENCE_SCHEMA_VERSION, OBSERVED_TIMING_SCHEMA_VERSION,
-    PREVIOUS_CURRENT_SCHEMA_VERSION, PRE_LIFECYCLE_RECORD_VERSIONS,
+    FIRST_STARTUP_SCHEMA_VERSION, FIRST_WORK_EVIDENCE_SCHEMA_VERSION,
+    OBSERVED_TIMING_SCHEMA_VERSION, PREVIOUS_CURRENT_SCHEMA_VERSION, PRE_LIFECYCLE_RECORD_VERSIONS,
 };
 use crate::domain::history::{requires_provider_finish, run_failed, versions_from};
 use crate::domain::report::{attempted_failure, RunReport, RunStreamEnvelope, Status};
@@ -585,6 +585,7 @@ fn add_history_line_conditions(value: &mut serde_json::Value) {
                         error_placement_gate(),
                         work_placement_gate(),
                         observed_model_version_gate(),
+                        startup_version_gate(),
                         skills_version_gate(),
                         cancelled_version_gate(),
                         failure_kind_version_gate()
@@ -827,6 +828,28 @@ fn skills_version_gate() -> serde_json::Value {
                     "skills": {"type": "array", "items": {"type": "object"}}
                 },
                 "required": ["skills"]
+            }
+        ]
+    })
+}
+
+/// A turn's start is legible only to a reader at or after the version that
+/// introduced it: the rule [`crate::domain::history`]'s `startup_valid`
+/// applies, stated here so a generated SDK validator refuses the same v1.15
+/// record carrying a field v1.15 never had.
+fn startup_version_gate() -> serde_json::Value {
+    serde_json::json!({
+        "oneOf": [
+            {"type": "object", "properties": {"startup": {"type": "null"}}},
+            {
+                "type": "object",
+                "properties": {
+                    "schema_version": versions_schema(
+                        &versions_from(FIRST_STARTUP_SCHEMA_VERSION)
+                    ),
+                    "startup": {"type": "object"}
+                },
+                "required": ["startup"]
             }
         ]
     })
@@ -1259,6 +1282,7 @@ fn add_v03_condition(value: &mut serde_json::Value) {
                         error_placement_gate(),
                         work_placement_gate(),
                         observed_model_version_gate(),
+                        startup_version_gate(),
                         skills_version_gate(),
                         cancelled_version_gate(),
                         failure_kind_version_gate()

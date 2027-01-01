@@ -43,7 +43,10 @@ use crate::domain::usage::UtcInstant;
 /// newer reader. That is what lets an additive field ship without rewriting the
 /// shape of every record — and what makes each version constant below the exact
 /// gate for the one field it introduced.
-pub const SCHEMA_VERSION: &str = "1.15";
+pub const SCHEMA_VERSION: &str = "1.16";
+/// v1.16 introduced `startup`: how long each step of starting the turn took
+/// (see [`TurnStartup`]). A v1.15 reader has no such field.
+pub const FIRST_STARTUP_SCHEMA_VERSION: &str = "1.16";
 pub const FIRST_DOMAIN_SCHEMA_VERSION: &str = "1.14";
 /// v1.15 introduced the `sandbox` failure kind: a sealed turn whose harness
 /// could not run inside its built-in sandbox. A v1.14 reader's `failure_kind`
@@ -108,7 +111,7 @@ pub(crate) const FIRST_EVENT_SCHEMA_VERSION: &str = "1.0";
 /// Every event-sourced history version this build reads, oldest first. Order is
 /// the contract: a field introduced in version N is legible to N and everything
 /// after it, which is what [`version_at_least`] answers.
-pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 16] = [
+pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 17] = [
     FIRST_EVENT_SCHEMA_VERSION,
     PREVIOUS_CURRENT_SCHEMA_VERSION,
     OBSERVED_TIMING_SCHEMA_VERSION,
@@ -125,6 +128,7 @@ pub(crate) const READABLE_SCHEMA_VERSIONS: [&str; 16] = [
     FIRST_REQUIRED_SKILLS_SCHEMA_VERSION,
     FIRST_DOMAIN_SCHEMA_VERSION,
     FIRST_SANDBOX_SCHEMA_VERSION,
+    FIRST_STARTUP_SCHEMA_VERSION,
 ];
 
 fn version_rank(version: &str) -> Option<usize> {
@@ -561,6 +565,29 @@ impl HistoryEventLine {
     }
 }
 
+/// How a turn started: the instants its steps ended, each in whole
+/// milliseconds after the run's `started_at`, in the order the steps happen.
+///
+/// Measured for a Codex turn oneharness drives over an app-server, shared or
+/// its own, and absent from every other run, which has no such steps. An
+/// instant a failed turn never reached is absent, and so is the whole object
+/// when it reached none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnStartup {
+    /// Connected to an app-server that answered `initialize`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_ready_ms: Option<u64>,
+    /// `thread/start` or `thread/resume` sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_open_sent_ms: Option<u64>,
+    /// Its answer, naming the open thread, read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_opened_ms: Option<u64>,
+    /// Codex said the turn began (`turn/started`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_ms: Option<u64>,
+}
+
 /// The terminal summary for one harness run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HistoryRunRecord {
@@ -593,6 +620,10 @@ pub struct HistoryRunRecord {
     /// [`HistoryRecord::observed_model`]). Omitted on the wire when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_model: Option<String>,
+    /// How the turn started (see [`HistoryRecord::startup`]). Omitted on the
+    /// wire when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<TurnStartup>,
     /// The required skills the run delivered (see [`HistoryRecord::skills`]).
     /// Omitted on the wire when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -661,6 +692,7 @@ impl HistoryRunRecord {
             )
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
+            || !startup_valid(&self.schema_version, self.startup)
             || !skills_valid(&self.schema_version, &self.skills)
             || ((self.domain.is_some() || self.text_chars.is_some())
                 && !version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION))
@@ -721,6 +753,7 @@ impl HistoryRunRecord {
             harness_id: Some(record.harness_id.clone()),
             model: record.model.clone(),
             observed_model: record.observed_model.clone(),
+            startup: record.startup,
             skills: record.skills.clone(),
             prompt: record.prompt.clone(),
             permission_mode: record.permission_mode,
@@ -764,6 +797,7 @@ impl HistoryRunRecord {
             harness_id,
             model: self.model,
             observed_model: self.observed_model,
+            startup: self.startup,
             skills: self.skills,
             prompt: self.prompt,
             permission_mode: self.permission_mode,
@@ -1337,6 +1371,12 @@ pub struct HistoryRecord {
     /// was requested at all. Gated to [`FIRST_MODEL_OBSERVATION_SCHEMA_VERSION`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_model: Option<String>,
+    /// How the turn started: when its app-server was ready, when its thread was
+    /// asked for and opened, and when Codex began it. Copied from
+    /// [`RunResult::startup`]; omitted on the wire for a run with no such
+    /// steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<TurnStartup>,
     /// The required skills this run delivered, one record per skill in the
     /// order the run named them: which `SKILL.md` and through which channel.
     /// Copied from [`RunResult::skills`]; omitted on the wire when empty.
@@ -1520,6 +1560,11 @@ impl HistoryRecord {
                 "legacy history record carries `skills`, which arrived in v1.13",
             ));
         }
+        if wire.startup.is_some() {
+            return Err(invalid_history(
+                "legacy history record carries `startup`, which arrived in v1.16",
+            ));
+        }
         let version = wire.schema_version.clone();
         let mut record = Self::from_wire(wire, history_id, SCHEMA_VERSION.to_string());
         if version == LEGACY_SCHEMA_VERSION {
@@ -1598,6 +1643,7 @@ impl HistoryRecord {
                 // A record is read back with its events, so what they carry
                 // gates it exactly as its own fields do.
                 r.events.as_deref().and_then(events_gate),
+                r.startup.is_some().then_some(FIRST_STARTUP_SCHEMA_VERSION),
                 (!r.skills.is_empty()).then_some(FIRST_REQUIRED_SKILLS_SCHEMA_VERSION),
                 r.observed_model
                     .is_some()
@@ -1628,6 +1674,7 @@ impl HistoryRecord {
             harness_id: r.harness_id.clone(),
             model: model.map(str::to_string),
             observed_model: r.observed_model.clone(),
+            startup: r.startup,
             skills: r.skills.clone(),
             prompt: r.prompt.clone().unwrap_or_else(|| run_prompt.to_string()),
             permission_mode: mode,
@@ -1717,6 +1764,7 @@ impl HistoryRecord {
             )
             || !work_evidence_valid(&self.schema_version, self.work, self.status)
             || !observed_model_valid(&self.schema_version, self.observed_model.as_deref())
+            || !startup_valid(&self.schema_version, self.startup)
             || !skills_valid(&self.schema_version, &self.skills)
             || ((self.domain.is_some() || self.text_chars.is_some())
                 && !version_at_least(&self.schema_version, FIRST_DOMAIN_SCHEMA_VERSION))
@@ -1934,6 +1982,7 @@ impl HistoryRecord {
             harness_id: wire.harness_id.unwrap_or_else(|| wire.harness.clone()),
             model: wire.model,
             observed_model: wire.observed_model,
+            startup: wire.startup,
             skills: wire.skills.unwrap_or_default(),
             prompt: wire.prompt,
             permission_mode: wire.permission_mode,
@@ -2301,6 +2350,13 @@ fn observed_model_valid(schema_version: &str, observed_model: Option<&str>) -> b
         || version_at_least(schema_version, FIRST_MODEL_OBSERVATION_SCHEMA_VERSION)
 }
 
+/// Whether a record's [`TurnStartup`] agrees with its version: the field
+/// arrived in [`FIRST_STARTUP_SCHEMA_VERSION`]. The generated SDK schemas gate
+/// it the same way.
+fn startup_valid(schema_version: &str, startup: Option<TurnStartup>) -> bool {
+    startup.is_none() || version_at_least(schema_version, FIRST_STARTUP_SCHEMA_VERSION)
+}
+
 /// Whether a record's skill deliveries agree with its version — the field
 /// arrived in [`FIRST_REQUIRED_SKILLS_SCHEMA_VERSION`] — and each holds what a
 /// run writes ([`SkillDelivery::well_formed`]). The generated SDK schemas gate
@@ -2355,6 +2411,8 @@ struct HistoryRecordWire {
     model: Option<String>,
     #[serde(default)]
     observed_model: Option<String>,
+    #[serde(default)]
+    startup: Option<TurnStartup>,
     /// `None` when the key is absent: a reader before v1.13 never had it, so
     /// even an empty `skills` there is refused, as the SDK schemas refuse it.
     #[serde(default, deserialize_with = "present_skills")]
@@ -3225,6 +3283,7 @@ mod tests {
             overlay_env: std::collections::BTreeMap::new(),
             overlay_timings: None,
             codex_reindex: None,
+            startup: None,
             skills: Vec::new(),
             session_id: Some("abc-123".to_string()),
             events: None,

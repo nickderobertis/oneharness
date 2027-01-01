@@ -37,6 +37,7 @@ use crate::domain::app_server::{
     self as rules, EnvPlatform, ShellEnvironmentPolicy, RELEASE_THREAD_METHOD, SERVER_MARKER_VAR,
 };
 use crate::domain::control::{AbsolutePath, AppServerReport, PoolKey, ServerAddress};
+use crate::domain::dialogue::without_turns;
 use crate::domain::report::{Capture, Status};
 use crate::io::cancel::{cancellation_requested, CancelToken};
 use crate::io::control::{ControlHandle, ReplyBoard};
@@ -649,6 +650,9 @@ pub(crate) struct Connection {
     /// [`SEEN_WHILE_AWAITING`] — so one that arrives before the reply it
     /// follows (a shell turn's `turn/completed`) is not lost.
     seen: std::collections::VecDeque<Value>,
+    /// What the server answered this connection's own `initialize`; null
+    /// before that, and where a turn's dialogue performs the handshake.
+    initialized: Value,
 }
 
 /// The most notifications a connection keeps from one request's wait.
@@ -662,6 +666,7 @@ impl Connection {
             writer,
             next_id: OWN_REQUEST_IDS,
             seen: std::collections::VecDeque::new(),
+            initialized: Value::Null,
         })
     }
 
@@ -905,7 +910,7 @@ pub(crate) fn retire_dead_lease(record: &ServerRecord, note: &LeaseNote) {
         // itself, so a refused resume is no failure of the release.
         let _ = connection.request(
             "thread/resume",
-            json!({"threadId": thread}),
+            without_turns(json!({"threadId": thread}), &connection.initialized),
             RELEASE_REPLY_DEADLINE,
         );
         release_thread(connection, thread);
@@ -929,7 +934,9 @@ fn connect_to(record: &ServerRecord, initialize_within: Duration) -> Option<Conn
     let initialized = connection
         .request("initialize", initialize_params(), initialize_within)
         .ok()??;
-    rules::reply_result("initialize", &initialized).ok()?;
+    connection.initialized = rules::reply_result("initialize", &initialized)
+        .ok()?
+        .clone();
     connection
         .send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
         .ok()?;
@@ -1181,6 +1188,7 @@ pub(crate) fn run_pooled_turn(
     let start = Instant::now();
     let start_epoch_ms = crate::io::runner::epoch_millis();
     let started_at = crate::domain::history::format_rfc3339_millis(start_epoch_ms);
+    handle.begin_startup(start);
     let failed = |status: Status, error: String| Capture {
         status,
         exit_code: None,
@@ -1191,6 +1199,7 @@ pub(crate) fn run_pooled_turn(
         started_at: started_at.clone(),
         finished_at: Some(crate::io::runner::utc_now()),
         stdout_observations: Vec::new(),
+        startup: handle.startup(),
     };
     let Some(root) = server_pool::resolve_root(None) else {
         return failed(
@@ -1422,6 +1431,7 @@ pub(crate) fn run_pooled_turn(
         started_at,
         finished_at: Some(crate::io::runner::utc_now()),
         stdout_observations,
+        startup: handle.startup(),
     }
 }
 
@@ -1456,7 +1466,7 @@ fn deliver(
     if on_line(text) == StreamStep::Stop {
         return Some(End::Stopped);
     }
-    if handle.advance(text) {
+    if handle.advance_read_at(text, arrived) {
         // A dialogue that still holds its turn ended because a write failed:
         // the connection under it is gone.
         if handle.in_turn() {
@@ -1515,8 +1525,9 @@ impl PooledSession {
             .request("initialize", initialize_params(), Duration::from_secs(10))
             .map_err(|err| format!("initialize: {err}"))?
             .ok_or("the app-server did not answer initialize")?;
-        rules::reply_result("initialize", &initialized)
-            .map_err(|why| format!("the app-server's initialize failed: {why}"))?;
+        connection.initialized = rules::reply_result("initialize", &initialized)
+            .map_err(|why| format!("the app-server's initialize failed: {why}"))?
+            .clone();
         connection
             .send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
             .map_err(|err| format!("initialized: {err}"))?;
@@ -1552,6 +1563,7 @@ impl PooledSession {
         let method = match resume {
             Some(thread) => {
                 params["threadId"] = json!(thread.as_str());
+                params = without_turns(params, &self.connection.initialized);
                 "thread/resume"
             }
             None => "thread/start",

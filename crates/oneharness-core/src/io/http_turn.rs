@@ -194,6 +194,7 @@ impl TurnOutcome {
             started_at: self.started_at.as_str().to_string(),
             finished_at: Some(self.finished_at.as_str().to_string()),
             stdout_observations: Vec::new(),
+            startup: None,
         }
     }
 

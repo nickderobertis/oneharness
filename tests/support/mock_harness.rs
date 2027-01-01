@@ -297,6 +297,8 @@
 //!                   received line is appended to the log. When MOCK_STDOUT
 //!                   carries token usage, each turn reports it as Codex does, on
 //!                   `thread/tokenUsage/updated` (the thread's running total).
+//!                   CODEX_MOCK_STEP_DELAYS and CODEX_MOCK_SERVER_VERSION apply
+//!                   to it as to the shared one.
 //!   (`app-server --listen unix://PATH`)  act like the shared, multi-client
 //!                   app-server a pooled dispatch runs on, whatever else is set;
 //!                   its knobs are listed on `listen_server` below.
@@ -2589,8 +2591,17 @@ fn run_codex_app_server(log_path: &str) -> ! {
             thread_trusts_hooks =
                 message.pointer("/params/config/bypass_hook_trust") == Some(&json!(true));
         }
+        if let Some(step) = message
+            .get("method")
+            .and_then(Value::as_str)
+            .and_then(step_of)
+        {
+            hold_step(step);
+        }
         match message.get("method").and_then(Value::as_str) {
-            Some("initialize") => send(&json!({"jsonrpc": "2.0", "id": id, "result": {}})),
+            Some("initialize") => {
+                send(&json!({"jsonrpc": "2.0", "id": id, "result": initialized()}));
+            }
             Some("turn/start")
                 if turns_started > 0 && mock_var_os("MOCK_CODEX_UNNAMED_SECOND_TURN").is_some() =>
             {
@@ -2904,6 +2915,71 @@ fn mocked_turn_tokens(stdout: &str) -> Option<[u64; 3]> {
         usage.cache_read_tokens.unwrap_or(0),
         usage.output_tokens.unwrap_or(0),
     ])
+}
+
+/// How long CODEX_MOCK_STEP_DELAYS holds `step` of a mock app-server's start:
+/// comma-separated `step=milliseconds`, a step being `listen` (before it
+/// accepts a connection), `initialize` (its answer), `thread` (the answer to
+/// `thread/start` or `thread/resume`) or `turn` (the answer to `turn/start`,
+/// and with it `turn/started`).
+fn hold_step(step: &str) {
+    let Ok(raw) = std::env::var("CODEX_MOCK_STEP_DELAYS") else {
+        return;
+    };
+    for entry in raw.split(',') {
+        let Some((name, ms)) = entry
+            .split_once('=')
+            .and_then(|(name, ms)| Some((name, ms.parse::<u64>().ok()?)))
+            .filter(|(name, _)| ["listen", "initialize", "thread", "turn"].contains(name))
+        else {
+            refuse(&format!(
+                "CODEX_MOCK_STEP_DELAYS must be `step=milliseconds` pairs, got `{entry}`"
+            ));
+        };
+        if name == step {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+}
+
+/// The step of [`hold_step`] a request asks for, if it is one.
+fn step_of(method: &str) -> Option<&'static str> {
+    match method {
+        "initialize" => Some("initialize"),
+        "thread/start" | "thread/resume" => Some("thread"),
+        "turn/start" => Some("turn"),
+        _ => None,
+    }
+}
+
+/// What a mock app-server answers `initialize` with: the release
+/// CODEX_MOCK_SERVER_VERSION names, as real Codex writes its own, else none.
+fn initialized() -> serde_json::Value {
+    let agent = std::env::var("CODEX_MOCK_SERVER_VERSION").map_or_else(
+        |_| "oneharness-mock-app-server".to_string(),
+        |release| format!("oneharness/{release} (Mock 1.0; test) unknown (oneharness; 0.0.0)"),
+    );
+    serde_json::json!({"userAgent": agent})
+}
+
+/// Codex's own refusal of a request asking for no turns, which a server whose
+/// CODEX_MOCK_SERVER_VERSION is 0.150 or older answers (captured from
+/// codex-cli 0.150.0). Only the shared server, which is Unix-only, asks.
+#[cfg(unix)]
+fn refuses_to_leave_turns_out(request: &serde_json::Value) -> Option<String> {
+    let minor = std::env::var("CODEX_MOCK_SERVER_VERSION")
+        .ok()?
+        .split('.')
+        .nth(1)?
+        .parse::<u64>()
+        .ok()?;
+    let asked = request.pointer("/params/excludeTurns") == Some(&serde_json::json!(true));
+    (asked && minor <= 150).then(|| {
+        format!(
+            "{}.excludeTurns requires experimentalApi capability",
+            request["method"].as_str().unwrap_or_default()
+        )
+    })
 }
 
 /// Codex's `thread/tokenUsage/updated` notification, in its own schema's
@@ -4837,6 +4913,8 @@ fn mock_var_os(name: &str) -> Option<std::ffi::OsString> {
 ///                         `refuse-loaded` / `loaded-bad-id` /
 ///                         `loaded-cursor-number` refuse `thread/loaded/list` or
 ///                         answer it with a non-string id or cursor;
+///                         `no-usage-replay` resumes a thread without
+///                         replaying its token totals;
 ///                         `refuse-initialize` refuses
 ///                         `initialize`; `never-listen` stays alive and never
 ///                         binds; `exit-at-start` writes 200 lines of
@@ -4869,6 +4947,9 @@ fn mock_var_os(name: &str) -> Option<std::ffi::OsString> {
 ///   CODEX_MOCK_LOADED_PAGE  answer `thread/loaded/list` in pages of this many.
 ///   CODEX_MOCK_OPEN_DELAYS_MS  comma-separated: the n-th `thread/start` is
 ///                         answered after the n-th delay.
+///   CODEX_MOCK_STEP_DELAYS  hold steps of a turn's start ([`hold_step`]).
+///   CODEX_MOCK_SERVER_VERSION  the release `initialize` names; one of 0.150 or
+///                         older refuses `excludeTurns`, as that Codex does.
 ///   CODEX_MOCK_STARTUP_FETCH  `PORT BYTES`: download that many bytes from the
 ///                         network tests' loopback server once at startup.
 ///
@@ -5159,6 +5240,7 @@ mod listen_server {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
+        super::hold_step("listen");
         let listener = early.unwrap_or_else(|| bind(&path));
         // Started once listening: a launch refused here — its socket already
         // in use — must leave no helper behind.
@@ -5800,6 +5882,13 @@ mod listen_server {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
+        if let Some(step) = frame
+            .get("method")
+            .and_then(Value::as_str)
+            .and_then(super::step_of)
+        {
+            super::hold_step(step);
+        }
         match frame.get("method").and_then(Value::as_str) {
             Some("thread/start") => {
                 // CODEX_MOCK_OPEN_DELAYS_MS: the n-th thread/start this server
@@ -6077,7 +6166,7 @@ mod listen_server {
             "initialize" if s.fault == "refuse-initialize" => {
                 refuse(&mut s, "the mock refuses initialize".to_string());
             }
-            "initialize" => reply(&mut s, json!({"userAgent": "oneharness-mock-app-server"})),
+            "initialize" => reply(&mut s, super::initialized()),
             "thread/start" => {
                 match s.fault.as_str() {
                     "refuse-thread-start" => {
@@ -6125,6 +6214,9 @@ mod listen_server {
                 let Some(thread) = params.get("threadId").and_then(Value::as_str) else {
                     return refuse(&mut s, "thread/resume requires a threadId".to_string());
                 };
+                if let Some(refusal) = super::refuses_to_leave_turns_out(frame) {
+                    return refuse(&mut s, refusal);
+                }
                 let base = match s.threads.get(thread) {
                     Some(loaded) => Some(loaded.settings.clone()),
                     None => stored(&s, thread),
@@ -6144,7 +6236,10 @@ mod listen_server {
                 reply(&mut s, json!({"thread": {"id": thread}, "model": model}));
                 // After the answer, to the resuming connection alone, as real
                 // Codex replays a thread's restored usage on attach.
-                if let Some((total, turn)) = s.token_usage.get(thread).cloned() {
+                // CODEX_MOCK_FAULT=no-usage-replay: it does not, as it leaves
+                // the replay out for a compacted thread.
+                let replayed = s.token_usage.get(thread).cloned();
+                if let Some((total, turn)) = replayed.filter(|_| s.fault != "no-usage-replay") {
                     s.send(conn, &super::token_usage_frame(thread, &turn, total, total));
                 }
                 s.save();

@@ -94,6 +94,10 @@ jobs:
     defaults:
       run:
         shell: bash
+    # Both budgets steps below measure codex-thread-open's workload over the
+    # Codex this job installs: here a missing one is a failure, never a skip.
+    env:
+      OH_THREAD_OPEN_REQUIRED: 1
     steps:
       - name: Require routing success
         shell: bash
@@ -244,8 +248,10 @@ jobs:
         run: just skill-isolation
       # llmlint: ignore-end[external_service_suite_stays_out_of_the_affected_tier]
       # `just check` names no budget target, so the offline budgets
-      # (github-workflows:budgets, after its telemetry-recording test, and
-      # oneharness-core:budgets, over a fixed sealed fixture) run here
+      # (github-workflows:budgets, after its telemetry-recording test,
+      # oneharness-core:budgets, over a fixed sealed fixture, and
+      # codex-thread-open:budgets, over the Codex installed above and a local
+      # stand-in for its model) run here
       # when the diff reaches them; the full sweep's `just budgets` covers them.
       - name: Offline budgets (just budgets-offline)
         if: steps.tier.outputs.tier == 'affected' && runner.os == 'Linux'

@@ -51,6 +51,17 @@ export const budgetResults = {
     job: "check",
     steps: ["just budgets-offline", "just budgets"],
   },
+  "codex-thread-open/budgets.yaml": {
+    budgets: ["codex-large-thread-open-seconds"],
+    target: "codex-thread-open:budgets",
+    report: "budget-reports/codex-thread-open.json",
+    workflow: "ci.yml",
+    job: "check",
+    steps: ["just budgets-offline", "just budgets"],
+    // The record comes from a real Codex, which the job installs first; where
+    // the flag is not set, a machine without it checks nothing and says so.
+    workload: { target: "codex-thread-open:measure", installs: "@openai/codex", required: "OH_THREAD_OPEN_REQUIRED" },
+  },
   "pool-maintenance/budgets.yaml": {
     budgets: ["oneharness-pool-maintenance-seconds"],
     target: "pool-maintenance:budgets-host",
@@ -159,6 +170,32 @@ const stepsOf = (workflows, file, job) => workflows[file]?.jobs?.[job]?.steps ??
 const globMatches = (pattern, name) =>
   new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/gu, "\\$&")).join(".*")}$`, "u").test(name);
 
+// Every way a budget over a workload of its own can stop measuring it: the
+// workload gone, run for an old result, no longer run first, or run before (or
+// without) the CLI it drives.
+function workloadFailures(entry, target, projects, job) {
+  const failures = [];
+  const { target: workload, installs, required } = entry.workload;
+  const steps = job?.steps ?? [];
+  const [project, name] = workload.split(":");
+  const measure = projects[project]?.[name];
+  if (!measure) failures.push(`${workload}, the workload ${entry.target} reads, is not an Nx target`);
+  else if (measure.cache !== false) failures.push(`${workload} may be replayed from cache; it needs cache: false`);
+  const needs = (target.dependsOn ?? []).map((d) => (typeof d === "string" && !d.includes(":") ? `${project}:${d}` : d));
+  if (!needs.includes(workload)) failures.push(`${entry.target} no longer runs ${workload} first: its dependsOn does not name it`);
+  const install = steps.findIndex(
+    (s) => s.run?.includes(`${installs}@`) && /\bnpm install -g\b/u.test(s.run) && s.if === "matrix.os == 'ubuntu-latest'",
+  );
+  if (install < 0) failures.push(`${entry.workflow}/${entry.job} no longer installs ${installs} on ubuntu-latest, which ${workload} drives`);
+  for (const run of entry.steps) {
+    const index = steps.findIndex((s) => s.run?.trim() === run);
+    if (index < 0) continue;
+    if (index < install) failures.push(`${run} runs before ${installs} is installed, which ${workload} drives`);
+    if (String(steps[index].env?.[required] ?? job.env?.[required]) !== "1") failures.push(`${run} does not set ${required}=1, so a missing ${installs} would pass unmeasured`);
+  }
+  return failures;
+}
+
 // Every way the saving side can drift from the list: one message per drift.
 export function savingFailures({ list = budgetResults, budgetFiles, projects, targetDefaults, justfile, workflows }) {
   const failures = [];
@@ -188,6 +225,7 @@ export function savingFailures({ list = budgetResults, budgetFiles, projects, ta
     if (!command) failures.push(`${entry.target} no longer runs onebudgetspec check over ${file}`);
     else if (savedReport(command) !== entry.report)
       failures.push(`${entry.target} no longer saves its report: its check needs --save-results ${entry.report}`);
+    if (entry.workload) failures.push(...workloadFailures(entry, target, projects, workflows[entry.workflow]?.jobs?.[entry.job]));
     const cached = target.cache ?? targetDefaults[targetName]?.cache ?? false;
     if (cached && !(target.outputs ?? []).includes(`{workspaceRoot}/${entry.report}`))
       failures.push(`${entry.target} is cached but its outputs do not name {workspaceRoot}/${entry.report}, so a cached run would not restore its report`);

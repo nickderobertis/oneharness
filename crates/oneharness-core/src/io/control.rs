@@ -23,7 +23,8 @@ use crate::domain::control::{
     interrupt_frame, prompt_frame, AppServerReport, ControlEvent, ControlReason, ControlRequest,
     ControlResponse, ControlShape, ControlVerb, RedirectInput,
 };
-use crate::domain::dialogue::Dialogue;
+use crate::domain::dialogue::{Dialogue, StartupStep};
+use crate::domain::history::TurnStartup;
 use crate::domain::http::HttpShape;
 use crate::domain::usage::UtcInstant;
 use crate::io::http_turn::HttpTurn;
@@ -851,9 +852,71 @@ pub struct ControlHandle {
     pooled: Mutex<PooledState>,
     /// The last shared app-server any candidate ran on, for the report.
     app_server: Mutex<Option<AppServerReport>>,
+    /// When each step of starting the turn in hand ended.
+    startup: Mutex<Option<Arc<StartupClock>>>,
     /// Where a test holds this run's threads to force an interleaving;
     /// nothing in a build.
     holds: Holds,
+}
+
+/// The instants one turn's start reached, against the run's own start. Shared
+/// with the turn's writer, which alone knows when the thread request went out.
+struct StartupClock {
+    start: std::time::Instant,
+    reached: Mutex<StartupInstants>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct StartupInstants {
+    server_ready: Option<std::time::Instant>,
+    thread_open_sent: Option<std::time::Instant>,
+    thread_opened: Option<std::time::Instant>,
+    turn_started: Option<std::time::Instant>,
+}
+
+impl StartupClock {
+    fn lock(&self) -> std::sync::MutexGuard<'_, StartupInstants> {
+        self.reached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn answered(&self, step: StartupStep, at: std::time::Instant) {
+        let mut reached = self.lock();
+        match step {
+            StartupStep::ServerReady => reached.server_ready = Some(at),
+            StartupStep::ThreadOpened => reached.thread_opened = Some(at),
+            StartupStep::TurnStarted => reached.turn_started = Some(at),
+        }
+    }
+
+    fn sent(&self) {
+        self.lock().thread_open_sent = Some(std::time::Instant::now());
+    }
+
+    /// The instants as the record carries them; `None` when none was reached.
+    ///
+    /// The writer notes a send only once its write has returned, which the
+    /// server's answer can beat: a request that was answered was sent by then.
+    fn report(&self) -> Option<TurnStartup> {
+        let reached = *self.lock();
+        let sent = match (reached.thread_open_sent, reached.thread_opened) {
+            (Some(sent), Some(opened)) => Some(sent.min(opened)),
+            (sent, opened) => sent.or(opened),
+        };
+        let ms = |at: Option<std::time::Instant>| {
+            at.map(|at| {
+                u64::try_from(at.saturating_duration_since(self.start).as_millis())
+                    .unwrap_or(u64::MAX)
+            })
+        };
+        reached.server_ready.map(|ready| TurnStartup {
+            server_ready_ms: ms(Some(ready)),
+            thread_open_sent_ms: ms(sent),
+            thread_opened_ms: ms(reached.thread_opened),
+            turn_started_ms: ms(reached.turn_started),
+        })
+    }
 }
 
 /// Where a redirection is between being accepted and becoming the next turn.
@@ -916,6 +979,7 @@ impl ControlHandle {
             continuation: Mutex::new(None),
             pooled: Mutex::new(PooledState::default()),
             app_server: Mutex::new(None),
+            startup: Mutex::new(None),
             holds: no_holds(),
         }
     }
@@ -1046,6 +1110,13 @@ impl ControlHandle {
     /// A write failure is not fatal here: the server has gone, which its own
     /// exit and output will report far more usefully than a panic would.
     pub fn advance(&self, line: &str) -> bool {
+        self.advance_read_at(line, std::time::Instant::now())
+    }
+
+    /// [`Self::advance`], for a line read at `read`.
+    pub(crate) fn advance_read_at(&self, line: &str, read: std::time::Instant) -> bool {
+        let clock = self.startup_clock().clone();
+        let mut opens_thread = None;
         let (step, opened_redirect, awaits_answer, answered) = {
             let mut backend = self.mechanism();
             // Nothing is bound, so there is no turn this line can be part of and
@@ -1064,7 +1135,18 @@ impl ControlHandle {
                 // answer — not the write — is what says the turn exists.
                 Backend::Dialogue(dialogue) => {
                     let held = dialogue.has_pending_redirect();
+                    let before = dialogue.startup_step();
                     let step = dialogue.on_line(line);
+                    if let (Some(clock), Some(reached)) = (&clock, dialogue.startup_step()) {
+                        if before != Some(reached) {
+                            clock.answered(reached, read);
+                            // What the handshake's answer has written back is
+                            // the request that opens the thread.
+                            if reached == StartupStep::ServerReady {
+                                opens_thread = Some(Arc::clone(clock));
+                            }
+                        }
+                    }
                     (
                         step,
                         held && !dialogue.has_pending_redirect(),
@@ -1126,22 +1208,30 @@ impl ControlHandle {
             for (index, frame) in frames.iter().enumerate() {
                 let settles = delivery.as_ref().map(Arc::clone);
                 let delivers = index + 1 == last;
-                let then: AfterWrite = Box::new(move |written| match (written, settles) {
-                    (Err(err), settles) => {
-                        eprintln!("oneharness: warning: could not write a control frame: {err}");
-                        if let Some(delivery) = settles {
-                            delivery.settle(turn_ended_undelivered(Some(err)));
-                        }
+                let sends = opens_thread.take_if(|_| delivers);
+                let then: AfterWrite = Box::new(move |written| {
+                    if let (Ok(()), Some(clock)) = (written, sends) {
+                        clock.sent();
                     }
-                    (Ok(()), Some(delivery)) if delivers => {
-                        trace_redirect_written();
-                        if awaits_answer {
-                            delivery.end_send();
-                        } else {
-                            delivery.settle(DeliveryState::Delivered);
+                    match (written, settles) {
+                        (Err(err), settles) => {
+                            eprintln!(
+                                "oneharness: warning: could not write a control frame: {err}"
+                            );
+                            if let Some(delivery) = settles {
+                                delivery.settle(turn_ended_undelivered(Some(err)));
+                            }
                         }
+                        (Ok(()), Some(delivery)) if delivers => {
+                            trace_redirect_written();
+                            if awaits_answer {
+                                delivery.end_send();
+                            } else {
+                                delivery.settle(DeliveryState::Delivered);
+                            }
+                        }
+                        (Ok(()), _) => {}
                     }
-                    (Ok(()), _) => {}
                 });
                 match self.send(frame.clone(), FramePolicy::Continuation, Some(then)) {
                     Ok(ticket) => *self.continuation() = Some(ticket),
@@ -1156,6 +1246,30 @@ impl ControlHandle {
             }
         }
         step == crate::domain::dialogue::DialogueStep::Terminal
+    }
+
+    fn startup_clock(&self) -> std::sync::MutexGuard<'_, Option<Arc<StartupClock>>> {
+        self.startup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Time the start of the turn about to open against `start`, the run's own.
+    /// A retry is a turn of its own, so it is timed from nothing again.
+    pub(crate) fn begin_startup(&self, start: std::time::Instant) {
+        *self.startup_clock() = Some(Arc::new(StartupClock {
+            start,
+            reached: Mutex::new(StartupInstants::default()),
+        }));
+    }
+
+    /// How the turn in hand started, as far as it got; `None` when it reached
+    /// no step, and for every mechanism but Codex's app-server.
+    #[must_use]
+    pub(crate) fn startup(&self) -> Option<TurnStartup> {
+        self.startup_clock()
+            .as_ref()
+            .and_then(|clock| clock.report())
     }
 
     /// The harness's native session id, when the dialogue captured one.
@@ -4708,6 +4822,70 @@ mod tests {
             "the client read {written} bytes of an unterminated answer"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The one step of a turn's start no server can hold: oneharness's own
+    /// write of the request that opens the thread. Slow there, it shows between
+    /// the server being ready and the request being sent, and nowhere else.
+    #[test]
+    fn a_slow_write_of_the_thread_request_shows_in_that_step_alone() {
+        const DELAY: u64 = 400;
+        struct SlowOpen(std::sync::mpsc::Sender<()>);
+        impl io::Write for SlowOpen {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if String::from_utf8_lossy(buf).contains("thread/start") {
+                    std::thread::sleep(std::time::Duration::from_millis(DELAY));
+                    let _ = self.0.send(());
+                }
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (wrote, written) = std::sync::mpsc::channel();
+        let handle = ControlHandle::new(ControlShape::CodexAppServer);
+        handle.bind(Binding::Dialogue(Box::new(
+            Dialogue::new(
+                ControlShape::CodexAppServer,
+                crate::domain::dialogue::DialogueConfig {
+                    cwd: crate::domain::control::AbsolutePath::new("/work").unwrap(),
+                    model: None,
+                    mode: crate::domain::mode::PermissionMode::Bypass,
+                    prompt: "go".to_string(),
+                    resume: None,
+                    posture: crate::domain::mode::ApprovalPosture::Unattended,
+                    shell_environment_policy: None,
+                },
+            )
+            .unwrap(),
+        )));
+        handle.begin_startup(std::time::Instant::now());
+        assert_eq!(handle.startup(), None, "nothing is reached yet");
+        handle.start_turn(Box::new(SlowOpen(wrote)), Vec::new());
+        handle.open_frames("go");
+        handle.advance(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+        let waiting = handle.startup().expect("the server is ready");
+        assert_eq!(waiting.thread_open_sent_ms, None, "not written yet");
+        written
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the thread request is written");
+        handle.advance(r#"{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"th-1"}}}"#);
+        handle.advance(r#"{"jsonrpc":"2.0","method":"turn/started","params":{"turn":{"id":"t"}}}"#);
+        let at = handle.startup().unwrap();
+        let [ready, sent, opened, began] = [
+            at.server_ready_ms,
+            at.thread_open_sent_ms,
+            at.thread_opened_ms,
+            at.turn_started_ms,
+        ]
+        .map(|at| at.expect("every step was reached"));
+        assert!(ready < DELAY, "{at:?}");
+        assert!(sent - ready >= DELAY, "{at:?}");
+        assert!(opened - sent < DELAY && began - opened < DELAY, "{at:?}");
+        handle.end_turn();
     }
 
     #[test]

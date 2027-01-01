@@ -2,7 +2,7 @@
 
 A named `domain` seals a configuration. Domain names match `[a-z0-9-]+`. `ONEHARNESS_DOMAIN` applies the same
 selection to nested calls. Configuration and `extends` retain their normal
-layering. The report schema is 0.21 and history schema is 1.15 (domains arrived
+layering. The report schema is 0.22 and history schema is 1.16 (domains arrived
 in 1.14, the `sandbox` failure kind in 1.15). Without a domain, behavior is
 unchanged apart from schema versions.
 
@@ -189,7 +189,7 @@ its stream line, keeps its reason and size and drops its `detail`, which quotes
 the helper Codex.
 Shared history uses existing line kinds: a domain-labelled `run-started`
 without prompt, events with kind/index/timing/status/category/chars, and a run
-with counts, usage, cost and timing. Tool categories are shell, read, edit,
+with counts, usage, cost and timing (a Codex turn's `startup` among it). Tool categories are shell, read, edit,
 search, web, agent and other. Pointers and index entries carry the domain.
 The in-process `io::run::run` caller and its EventSink retain full content;
 `domain::shape::event` and `domain::shape::report` define outward shaping.

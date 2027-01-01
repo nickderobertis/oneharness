@@ -1,0 +1,96 @@
+{
+  "$schema": "../node_modules/nx/schemas/project-schema.json",
+  "name": "codex-thread-open",
+  "projectType": "library",
+  "tags": [
+    "type:test",
+    "lang:python"
+  ],
+  "//": "How long a dispatched Codex turn waits for a large resumed thread (budgets.yaml), and the workload that measures it. `measure` runs the real, pinned Codex, which ci.yml installs only after `just check`, so no gate tier names it; `budgets` depends on it and reads its record. llmlint: ignore-file[e2e_not_mocked] In `test`, only Codex is scripted (scripted_codex.py), because each step must be withheld and each refusal staged on demand; the built oneharness runs for real, and `measure` holds the same path to the real Codex in the same CI job. JSON allows no narrower scope.",
+  "implicitDependencies": [
+    "oneharness"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/.harness-cli-versions"
+    ],
+    "pythonChecks": [
+      "{workspaceRoot}/python/oneharness-sdk/pyproject.toml",
+      "{workspaceRoot}/python/pyproject.toml",
+      "{workspaceRoot}/python/uv.lock"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "uv sync --project python --frozen --no-install-workspace --quiet",
+          "uv run --project python --frozen --no-sync ruff format --check --config codex-thread-open/ruff.toml codex-thread-open"
+        ],
+        "parallel": false
+      },
+      "inputs": ["default", "pythonChecks"]
+    },
+    "format-write": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "uv sync --project python --frozen --no-install-workspace --quiet",
+          "uv run --project python --frozen --no-sync ruff format --config codex-thread-open/ruff.toml codex-thread-open"
+        ],
+        "parallel": false
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "uv sync --project python --frozen --no-install-workspace --quiet",
+          "uv run --project python --frozen --no-sync ruff check --config codex-thread-open/ruff.toml codex-thread-open"
+        ],
+        "parallel": false
+      },
+      "inputs": ["default", "pythonChecks"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "uv sync --project python --frozen --no-install-workspace --quiet",
+          "uv run --project python --frozen --no-sync ty check --project python/oneharness-sdk --python-platform linux --extra-search-path codex-thread-open codex-thread-open/*.py"
+        ],
+        "parallel": false
+      },
+      "inputs": ["default", "pythonChecks"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bash scripts/check-temp-leaks.sh uv run --no-project python -m unittest discover -s codex-thread-open -p test_*.py"
+      },
+      "dependsOn": ["oneharness:build"],
+      "inputs": ["default", "^default", "{workspaceRoot}/scripts/check-temp-leaks.sh"]
+    },
+    "measure": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "parallelism": false,
+      "dependsOn": ["oneharness:build"],
+      "options": {
+        "command": "uv run --no-project python codex-thread-open/thread_open_workload.py"
+      },
+      "outputs": ["{workspaceRoot}/target/e2e-telemetry/codex-thread-open"]
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": ["measure"],
+      "options": {
+        "command": "uv run --no-project python codex-thread-open/thread_open_budget.py --not-measured || uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check codex-thread-open/budgets.yaml --save-results budget-reports/codex-thread-open.json"
+      },
+      "outputs": ["{workspaceRoot}/budget-reports/codex-thread-open.json"]
+    }
+  }
+}

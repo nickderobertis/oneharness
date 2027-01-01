@@ -245,6 +245,8 @@ const offlineBudgets = new Map([
 	["github-workflows:budgets", "onebudgetspec check .github/budgets.yaml --save-results budget-reports/github-workflows.json"],
 	["oneharness-core:budgets", "onebudgetspec check crates/oneharness-core/budgets.yaml --save-results budget-reports/oneharness-core.json"],
 	["change-capture-workload:budgets", "onebudgetspec check crates/change-capture-workload/budgets.yaml --save-results budget-reports/change-capture-workload.json"],
+	// Where nothing was measured it checks nothing and says so; ci.yml requires a measurement.
+	["codex-thread-open:budgets", "uv run --no-project python codex-thread-open/thread_open_budget.py --not-measured || uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check codex-thread-open/budgets.yaml --save-results budget-reports/codex-thread-open.json"],
 ]);
 const poolBudgetCheck = /onebudgetspec check pool-maintenance\/budgets\.yaml/u;
 for (const [name, node] of Object.entries(graph.nodes)) {

@@ -566,6 +566,126 @@
       }
     },
     {
+      "name": "history record v1.16 accepts how the turn started",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.16", "history_id": "0198f0d0-7b31-7000-8000-000000000201",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": 31, "thread_open_sent_ms": 31, "thread_opened_ms": 52, "turn_started_ms": 64},
+        "permission_mode": "bypass", "status": "ok", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": "2026-12-31T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonrpc:codex-app-server",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "events": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history record v1.16 accepts only the instants a failed start reached",
+      "root": "history_record",
+      "accepted": true,
+      "value": {
+        "schema_version": "1.16", "history_id": "0198f0d0-7b31-7000-8000-000000000202",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": 31, "thread_open_sent_ms": 31},
+        "permission_mode": "bypass", "status": "timeout", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": null, "text": null, "text_source": null,
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "events": null, "failure_kind": null, "error": "timed out"
+      }
+    },
+    {
+      "name": "history record v1.15 rejects how the turn started, which arrived in v1.16",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.15", "history_id": "0198f0d0-7b31-7000-8000-000000000203",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": 31, "thread_open_sent_ms": 31, "thread_opened_ms": 52, "turn_started_ms": 64},
+        "permission_mode": "bypass", "status": "ok", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": "2026-12-31T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonrpc:codex-app-server",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "events": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history record v1.16 rejects an instant before the run started",
+      "root": "history_record",
+      "accepted": false,
+      "value": {
+        "schema_version": "1.16", "history_id": "0198f0d0-7b31-7000-8000-000000000204",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": -1},
+        "permission_mode": "bypass", "status": "ok", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": "2026-12-31T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonrpc:codex-app-server",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "events": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history line run v1.16 accepts how the turn started",
+      "root": "history_line",
+      "accepted": true,
+      "value": {
+        "type": "run", "schema_version": "1.16", "history_id": "0198f0d0-7b31-7000-8000-000000000205",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": 31, "thread_open_sent_ms": 31, "thread_opened_ms": 52, "turn_started_ms": 64},
+        "permission_mode": "bypass", "status": "ok", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": "2026-12-31T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonrpc:codex-app-server",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history line run v1.16 accepts only the instants a failed start reached",
+      "root": "history_line",
+      "accepted": true,
+      "value": {
+        "type": "run", "schema_version": "1.16", "history_id": "0198f0d0-7b31-7000-8000-000000000206",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": 31, "thread_open_sent_ms": 31},
+        "permission_mode": "bypass", "status": "timeout", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": null, "text": null, "text_source": null,
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null, "error": "timed out"
+      }
+    },
+    {
+      "name": "history line run v1.15 rejects how the turn started, which arrived in v1.16",
+      "root": "history_line",
+      "accepted": false,
+      "value": {
+        "type": "run", "schema_version": "1.15", "history_id": "0198f0d0-7b31-7000-8000-000000000207",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": 31, "thread_open_sent_ms": 31, "thread_opened_ms": 52, "turn_started_ms": 64},
+        "permission_mode": "bypass", "status": "ok", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": "2026-12-31T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonrpc:codex-app-server",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
+      "name": "history line run v1.16 rejects an instant before the run started",
+      "root": "history_line",
+      "accepted": false,
+      "value": {
+        "type": "run", "schema_version": "1.16", "history_id": "0198f0d0-7b31-7000-8000-000000000208",
+        "session": "session", "name": "name", "labels": {}, "project": "/tmp/project",
+        "timestamp": "2026-12-31T00:00:01Z", "harness": "codex", "harness_id": "codex", "model": null, "prompt": "test",
+        "startup": {"server_ready_ms": -1},
+        "permission_mode": "bypass", "status": "ok", "exit_code": null, "duration_ms": 1000,
+        "started_at": "2026-12-31T00:00:00Z", "finished_at": "2026-12-31T00:00:01Z", "model_ms": 600, "tool_ms": 300, "text": "done", "text_source": "jsonrpc:codex-app-server",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null, "failure_kind": null
+      }
+    },
+    {
       "name": "history record rejects invocation bounds carrying a provider finish but no split",
       "root": "history_record",
       "accepted": false,

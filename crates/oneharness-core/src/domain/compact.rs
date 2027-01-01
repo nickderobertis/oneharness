@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::domain::dialogue::without_turns;
 use crate::domain::signals::Usage;
 
 /// How a compaction ended.
@@ -336,7 +337,7 @@ impl CodexDialogue {
             return match (&self.state, id) {
                 (State::Initializing, Some(INITIALIZE_ID)) => {
                     self.state = State::Forking;
-                    let mut params = json!({"threadId": self.thread});
+                    let mut params = without_turns(json!({"threadId": self.thread}), result);
                     if let Some(model) = &self.model {
                         params["model"] = json!(model);
                     }
@@ -394,11 +395,18 @@ impl CodexDialogue {
             (_, Some("thread/tokenUsage/updated")) => {
                 // Before the compaction turn any of the fork's totals is its
                 // baseline; after it, only the compaction turn's own counts.
+                // A fork asked for without its turns reports none before, and
+                // the compaction turn then opens by stating the total it
+                // started from, which is that baseline.
                 let ours = turn
                     .as_ref()
                     .is_none_or(|(id, _)| named_turn == Some(id.as_str()));
                 if let (true, Some(total)) = (ours, value.pointer("/params/tokenUsage/total")) {
-                    self.latest = Some(codex_usage(total));
+                    let total = codex_usage(total);
+                    if let Some((_, before @ None)) = turn {
+                        *before = Some(total.clone());
+                    }
+                    self.latest = Some(total);
                 }
                 CodexStep::Wait
             }

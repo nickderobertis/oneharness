@@ -54,6 +54,8 @@
 //!                   by another thread's turn and another turn of the fork.
 //!   MOCK_COMPACT_USAGE    with MOCK_CODEX_SESSIONS, the fork's token totals grow
 //!                   by 60 input and 9 output tokens over the compaction.
+//!   MOCK_COMPACT_RELEASE  with MOCK_CODEX_SESSIONS, the Codex release the stdio
+//!                   `app-server` names in its `initialize` answer.
 //!   MOCK_COMPACT_OVERFLOW with MOCK_CLAUDE_SESSIONS, the compaction's result
 //!                   reports per-model input counts whose sum overflows a u64
 //!                   and costs whose sum overflows an f64.
@@ -497,6 +499,7 @@ fn codex_app_server() -> ! {
         }
         let _ = out.flush();
     };
+    let mut turns_left_out = false;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -509,7 +512,11 @@ fn codex_app_server() -> ! {
         let id = request["id"].clone();
         match request["method"].as_str() {
             Some("initialize") => {
-                send(&[serde_json::json!({"id": id, "result": {"userAgent": "mock"}}).to_string()]);
+                let agent = std::env::var("MOCK_COMPACT_RELEASE").map_or_else(
+                    |_| "mock".to_string(),
+                    |release| format!("oneharness/{release} (Mock 1.0; test)"),
+                );
+                send(&[serde_json::json!({"id": id, "result": {"userAgent": agent}}).to_string()]);
             }
             Some("thread/fork") => {
                 let original = request["params"]["threadId"]
@@ -536,6 +543,7 @@ fn codex_app_server() -> ! {
                     _ => {}
                 }
                 let fork = fresh_id();
+                turns_left_out = request["params"]["excludeTurns"] == true;
                 std::fs::copy(&from, rollout(&fork)).expect("mock fork copy");
                 send(&[serde_json::json!({"id": id, "result": {"thread": {"id": fork, "forkedFromId": original}}}).to_string()]);
             }
@@ -575,7 +583,9 @@ fn codex_app_server() -> ! {
                     }})
                     .to_string()
                 };
-                if std::env::var_os("MOCK_COMPACT_USAGE").is_some() {
+                // Codex replays a fork's totals only with its turns; asked for
+                // none, it states them as the compaction turn opens instead.
+                if std::env::var_os("MOCK_COMPACT_USAGE").is_some() && !turns_left_out {
                     send(&[usage(100, 10, "earlier-turn")]);
                 }
                 if std::env::var_os("MOCK_COMPACT_NOISE").is_some() {
@@ -593,6 +603,9 @@ fn codex_app_server() -> ! {
                     send(&[serde_json::json!({"method": "turn/completed", "params": {"threadId": fork, "turn": {"id": "not-the-compaction", "status": "failed"}}}).to_string()]);
                 }
                 if std::env::var_os("MOCK_COMPACT_USAGE").is_some() {
+                    if turns_left_out {
+                        send(&[usage(100, 10, CODEX_COMPACT_TURN)]);
+                    }
                     send(&[usage(160, 19, CODEX_COMPACT_TURN)]);
                 }
                 append(

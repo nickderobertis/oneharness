@@ -13,7 +13,20 @@ export type HistoryRecord = (
   | ({
       error: string;
       schema_version:
-        "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
+        | "1.3"
+        | "1.4"
+        | "1.5"
+        | "1.6"
+        | "1.7"
+        | "1.8"
+        | "1.9"
+        | "1.10"
+        | "1.11"
+        | "1.12"
+        | "1.13"
+        | "1.14"
+        | "1.15"
+        | "1.16";
       [k: string]: unknown;
     } & (
       | {
@@ -32,7 +45,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
+        schema_version: "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15" | "1.16";
         status?: "nonzero" | "timeout" | "cancelled" | undefined;
         work: "done" | "none";
         [k: string]: unknown;
@@ -45,7 +58,20 @@ export type HistoryRecord = (
       }
     | {
         observed_model: string;
-        schema_version: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
+        schema_version: "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15" | "1.16";
+        [k: string]: unknown;
+      }
+  ) &
+  (
+    | {
+        startup?: null | undefined;
+        [k: string]: unknown;
+      }
+    | {
+        schema_version: "1.16";
+        startup: {
+          [k: string]: unknown;
+        };
         [k: string]: unknown;
       }
   ) &
@@ -55,7 +81,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       }
     | {
-        schema_version: "1.13" | "1.14" | "1.15";
+        schema_version: "1.13" | "1.14" | "1.15" | "1.16";
         skills: {
           [k: string]: unknown;
         }[];
@@ -69,7 +95,7 @@ export type HistoryRecord = (
       }
     | {
         schema_version:
-          "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
+          "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15" | "1.16";
         [k: string]: unknown;
       }
   ) &
@@ -201,7 +227,7 @@ export type HistoryRecord = (
           | "server_overloaded"
           | "app_server_lost"
           | "unsupported_input" | undefined;
-        schema_version: "1.15";
+        schema_version: "1.15" | "1.16";
         [k: string]: unknown;
       }
   ) &
@@ -326,7 +352,8 @@ export type HistoryRecord = (
           | "1.12"
           | "1.13"
           | "1.14"
-          | "1.15";
+          | "1.15"
+          | "1.16";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -343,6 +370,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at: string;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: Status;
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -380,7 +414,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -569,6 +603,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at: string;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: Status;
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -606,7 +647,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -737,7 +778,8 @@ export type HistoryRecord = (
           | "1.12"
           | "1.13"
           | "1.14"
-          | "1.15";
+          | "1.15"
+          | "1.16";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -754,6 +796,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: "ok" | "planned";
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -791,7 +840,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -910,7 +959,8 @@ export type HistoryRecord = (
           | "1.12"
           | "1.13"
           | "1.14"
-          | "1.15";
+          | "1.15"
+          | "1.16";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -927,6 +977,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: Status;
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -964,7 +1021,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1083,7 +1140,8 @@ export type HistoryRecord = (
           | "1.12"
           | "1.13"
           | "1.14"
-          | "1.15";
+          | "1.15"
+          | "1.16";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -1100,6 +1158,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -1137,7 +1202,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1243,7 +1308,20 @@ export type HistoryRecord = (
          */
         prompt: string;
         schema_version:
-          "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11" | "1.12" | "1.13" | "1.14" | "1.15";
+          | "1.3"
+          | "1.4"
+          | "1.5"
+          | "1.6"
+          | "1.7"
+          | "1.8"
+          | "1.9"
+          | "1.10"
+          | "1.11"
+          | "1.12"
+          | "1.13"
+          | "1.14"
+          | "1.15"
+          | "1.16";
         /**
          * The oneharness session id this run belongs to (the history file's stem).
          */
@@ -1260,6 +1338,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at: string;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -1297,7 +1382,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1424,6 +1509,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: "nonzero" | "timeout" | "cancelled" | "spawn-error" | "skipped";
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -1461,7 +1553,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1598,6 +1690,13 @@ export type HistoryRecord = (
          */
         skills?: SkillDelivery[] | undefined;
         started_at?: never | undefined;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: "ok" | "planned";
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -1635,7 +1734,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -1772,6 +1871,13 @@ export type HistoryRecord = (
          * of those calls, never double-counted.
          */
         started_at?: string | null | undefined;
+        /**
+         * How the turn started: when its app-server was ready, when its thread was
+         * asked for and opened, and when Codex began it. Copied from
+         * [`RunResult::startup`]; omitted on the wire for a run with no such
+         * steps. Gated to [`FIRST_STARTUP_SCHEMA_VERSION`].
+         */
+        startup?: TurnStartup | null | undefined;
         status: Status;
         /**
          * Best-effort final assistant text; `null` when extraction was impossible.
@@ -1809,7 +1915,7 @@ export type HistoryRecord = (
         [k: string]: unknown;
       } & (
         | {
-            schema_version?: "1.14" | "1.15" | undefined;
+            schema_version?: "1.14" | "1.15" | "1.16" | undefined;
             [k: string]: unknown;
           }
         | {
@@ -2003,6 +2109,34 @@ export interface SkillDelivery {
    * The absolute path of the `SKILL.md` delivered.
    */
   skill_md: string;
+  [k: string]: unknown;
+}
+/**
+ * How a turn started: the instants its steps ended, each in whole
+ * milliseconds after the run's `started_at`, in the order the steps happen.
+ *
+ * Measured for a Codex turn oneharness drives over an app-server, shared or
+ * its own, and absent from every other run, which has no such steps. An
+ * instant a failed turn never reached is absent, and so is the whole object
+ * when it reached none.
+ */
+export interface TurnStartup {
+  /**
+   * Connected to an app-server that answered `initialize`.
+   */
+  server_ready_ms?: number | null | undefined;
+  /**
+   * `thread/start` or `thread/resume` sent.
+   */
+  thread_open_sent_ms?: number | null | undefined;
+  /**
+   * Its answer, naming the open thread, read.
+   */
+  thread_opened_ms?: number | null | undefined;
+  /**
+   * Codex said the turn began (`turn/started`).
+   */
+  turn_started_ms?: number | null | undefined;
   [k: string]: unknown;
 }
 /**

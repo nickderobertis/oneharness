@@ -1,0 +1,22 @@
+# The Python SDK's ruff settings, which this project's files share (their
+# Python 3.9 floor and rule set), plus what only these files do.
+extend = "../python/oneharness-sdk/pyproject.toml"
+
+[lint.per-file-ignores]
+"thread_open_codex.py" = [
+    "S404", # Growing the lineage means running codex.
+    "S603", # The argv is the codex the caller resolved and one fixed word.
+]
+"thread_open_workload.py" = [
+    "S404", # The measured turns are `oneharness` processes.
+    "S603", # Each argv is fixed here but for the two resolved executables.
+]
+"test_thread_open.py" = [
+    "S101", # Assertions are the test contract.
+    "S404", # The budget command is run as onebudgetspec runs it.
+    "S603", # Every argv is fixed by the test.
+]
+"scripted_codex.py" = [
+    "S310", # The one URL is the loopback stand-in the home's config names.
+    "S324", # RFC 6455 fixes SHA-1 for the upgrade's answer.
+]

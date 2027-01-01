@@ -1720,6 +1720,16 @@ invalidating earlier ones):
   **refused before it starts** as `model_mismatch` (below) rather than spent on
   the wrong one — which is what a per-harness `[harness.codex] model` silently
   did while codex ran its own default (issue #1283).
+- `startup` — how a Codex turn driven over an app-server (a
+  [`--control`](#turn-control-interrupt-a-running-turn) turn, on the shared
+  server or its own) got going: `server_ready_ms` (the server answered
+  `initialize`), `thread_open_sent_ms` (`thread/start` or `thread/resume` sent),
+  `thread_opened_ms` (its answer read) and `turn_started_ms` (Codex said the turn
+  began), each in whole milliseconds after the run's `started_at`. What a turn
+  waited for before its model was asked anything is the difference between two
+  of them. An instant a failed turn never reached is absent, as is the object on
+  a run that has no such steps or reached none; the history record carries the
+  same object.
 - `session` — the uniform `--session` handle in play (else `null`): `{name, phase
   (create|continue), token, store_file}`. Lets a consumer thread one stable name
   across turns while oneharness maps it to the harness's `session_id` above. See
@@ -3296,7 +3306,8 @@ itself reported it would run under, omitted when the path reported none — or
 classified `model_mismatch` declares **v1.8**. Its `model` keeps meaning the
 *requested* one; on a completed app-server turn the two are equal, because a turn
 whose reported model differed was refused before it ran, so a completed record can
-no longer say one model while another was billed.
+no longer say one model while another was billed. A record carrying `startup`,
+when each step of starting a Codex app-server turn ended, declares **v1.16**.
 
 It is **off by default** and opt-in three ways, layered like every other setting
 (CLI > env > project file > user file):

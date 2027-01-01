@@ -2264,7 +2264,7 @@ mod tests {
             // An answer that names no turn is no evidence the turn exists.
             (
                 r#"{"jsonrpc":"2.0","id":5,"result":{}}"#,
-                Err(r#"the server answered the replacement `turn/start` without naming a turn: {"id":5,"jsonrpc":"2.0","result":{}}"#.to_string()),
+                Err(r#"the server answered the replacement `turn/start` without naming a turn: {"jsonrpc":"2.0","id":5,"result":{}}"#.to_string()),
             ),
         ] {
             let mut d = codex_in_turn();

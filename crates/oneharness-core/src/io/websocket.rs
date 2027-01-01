@@ -482,7 +482,10 @@ fn read_upgrade_response(stream: &mut impl UpgradeStream, key: &str) -> io::Resu
             Err(err)
                 if matches!(
                     err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        // A signal's, such as the end of a child of this process.
+                        | io::ErrorKind::Interrupted
                 ) =>
             {
                 continue
@@ -1194,6 +1197,27 @@ mod tests {
         );
         done.send(()).unwrap();
         server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_during_the_upgrade_does_not_end_it() {
+        let dir = ScratchDir::new("ws-interrupted").unwrap();
+        let path = dir.join("s.sock");
+        let listener = listener::LocalListener::bind(&path).unwrap();
+        let received = crate::io::interrupted_reader::with_interruptions(
+            |interrupt| {
+                let mut stream = listener.accept().unwrap();
+                let request = read_upgrade(&mut stream);
+                interrupt();
+                stream.write_all(switching(&request).as_bytes()).unwrap();
+            },
+            || {
+                let (mut reader, _writer) = upgrade(LocalStream::connect(&path).unwrap())?;
+                reader.receive()
+            },
+        );
+        assert_eq!(received.unwrap(), Incoming::Closed);
     }
 
     /// A stream whose every socket-option call fails with the OS error it holds.

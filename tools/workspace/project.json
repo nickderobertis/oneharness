@@ -32,6 +32,7 @@
       "{workspaceRoot}/justfile",
       "{workspaceRoot}/.gitattributes",
       "{workspaceRoot}/docs/sdk-parity.md",
+      "{workspaceRoot}/tests/fixtures/codex-thread-item-types.txt",
       "{workspaceRoot}/python/oneharness-sdk/**/*.py",
       "{workspaceRoot}/python/oneharness-sdk/**/*.json",
       "{workspaceRoot}/Cargo.toml",

@@ -397,11 +397,20 @@ enum Socket {
 }
 
 impl Read for Socket {
+    /// Reads again when a signal interrupts it, which says nothing of the peer:
+    /// a socket with a read timeout is never restarted by the system, so the end
+    /// of any child of this process can interrupt one.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Socket::Tcp(stream) => stream.read(buf),
-            #[cfg(unix)]
-            Socket::Unix(stream) => stream.read(buf),
+        loop {
+            let read = match self {
+                Socket::Tcp(stream) => stream.read(buf),
+                #[cfg(unix)]
+                Socket::Unix(stream) => stream.read(buf),
+            };
+            match read {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                read => return read,
+            }
         }
     }
 }
@@ -879,6 +888,49 @@ mod tests {
             .to_string()
             .contains("not chunk framing"));
         drop(server);
+    }
+
+    /// A signal that arrives while a reader waits, as the end of a child does,
+    /// is no word from the server: neither the stream nor an answer ends at it.
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_during_a_read_is_not_the_servers_close() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = Port::new(listener.local_addr().unwrap().port()).unwrap();
+        let (event, answer) = crate::io::interrupted_reader::with_interruptions(
+            |interrupt| {
+                for body in ["data: {\"a\":true}\n\n", "{}"] {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    // Read whole, or closing the socket would reset the
+                    // connection under the answer.
+                    for line in io::BufReader::new(&socket).lines() {
+                        if line.unwrap().is_empty() {
+                            break;
+                        }
+                    }
+                    interrupt();
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                }
+            },
+            || {
+                let mut stream = client(port)
+                    .open_stream(
+                        &HttpRequest::for_test(Method::Get, "/api/event", None),
+                        Duration::from_secs(5),
+                    )
+                    .unwrap();
+                let event = stream.poll();
+                let request = HttpRequest::for_test(Method::Get, "/api/app", None);
+                (event, client(port).send(&request))
+            },
+        );
+        assert_eq!(event, StreamPoll::Event(r#"{"a":true}"#.to_string()));
+        assert_eq!(answer.unwrap().body, "{}");
     }
 
     #[test]

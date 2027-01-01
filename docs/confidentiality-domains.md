@@ -195,6 +195,11 @@ The in-process `io::run::run` caller and its EventSink retain full content;
 `domain::shape::event` and `domain::shape::report` define outward shaping.
 Hook-driven `history record` honors `ONEHARNESS_DOMAIN` too.
 
+A sealed turn's file changes (`docs/file-changes.md`) are recorded like any
+other turn's. Their snapshots stay in the live area and are gone before it is
+archived, the whole event goes only into the encrypted store, and shared history
+gets its kind and size.
+
 The full transcript, including all child outputs and failures, is encrypted
 under `<root>/history/` with XChaCha20-Poly1305 and a fresh 24-byte nonce per
 appended record (*On disk* below). Key files require Unix mode 0600. OS keyrings use macOS
@@ -358,14 +363,14 @@ retry alike:
 
 | Mode | Network | `codex exec` | `codex exec resume` | Controlled `sandboxPolicy` |
 | --- | --- | --- | --- | --- |
-| `default` | closed | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `default` | open | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `auto` | closed | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":false,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `auto` | open | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"excludeSlashTmp":true,"excludeTmpdirEnvVar":true,"networkAccess":true,"type":"workspaceWrite","writableRoots":["<live>"]}` |
-| `read-only` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
-| `read-only` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
-| `plan` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"networkAccess":false,"type":"readOnly"}` |
-| `plan` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"networkAccess":true,"type":"readOnly"}` |
+| `default` | closed | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `default` | open | `-s workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":true,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `auto` | closed | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `auto` | open | `--sandbox workspace-write` | `-c sandbox_mode=workspace-write` | `{"type":"workspaceWrite","writableRoots":["<live>"],"networkAccess":true,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}` |
+| `read-only` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"type":"readOnly","networkAccess":false}` |
+| `read-only` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"type":"readOnly","networkAccess":true}` |
+| `plan` | closed | `--sandbox read-only` | `-c sandbox_mode=read-only` | `{"type":"readOnly","networkAccess":false}` |
+| `plan` | open | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `-c sandbox_mode=read-only -c default_permissions="oneharness_sealed_read_only" -c permissions.oneharness_sealed_read_only.extends=":read-only" -c permissions.oneharness_sealed_read_only.network.enabled=true` | `{"type":"readOnly","networkAccess":true}` |
 
 `bypass` is refused before spawn on both paths. The table is the code's own
 rendering: the core test

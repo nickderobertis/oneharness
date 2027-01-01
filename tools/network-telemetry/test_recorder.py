@@ -31,6 +31,7 @@ from support import (
     NETSHIM,
     OBSERVER,
     SCRIPTS,
+    THROUGH,
     TRANSFER,
     WINDOWS,
     LaunchId,
@@ -39,6 +40,7 @@ from support import (
     measured_line,
     measurements,
     need_recorder,
+    pasta_stand_in,
     path_without,
     recorder_unavailable,
     run_shim,
@@ -2641,11 +2643,41 @@ class StoppedWhileStarting(unittest.TestCase):
                 held, reached = self.blocking_python(tmp, stop)
                 shim = self.start(tmp, held, self.lingering(tmp), os.environ["PATH"])
                 self.stop_when_reached(shim, reached, stop)
-                # Any stop stops the namespace, whose init ends the launch by SIGTERM.
+                # Any stop stops the namespace, whose line carries SIGTERM's exit
+                # whether its init ended the launch or never started it.
                 self.assertEqual(shim.wait(timeout=60), 128 + signal.SIGTERM)
                 launch_id = self.only_line(tmp)["launch_id"]
                 line = measured_line(lines(tmp / "codex.jsonl"), launch_id)
                 self.assertEqual(line["exit"], 128 + signal.SIGTERM)
+
+    def test_a_launch_stopped_before_its_namespace_is_up_is_never_started_and_is_measured(
+        self,
+    ) -> None:
+        # The caller that stopped the launch has gone, and taken the
+        # executable with it, before the namespace could start it.
+        need_recorder(self)
+        tmp = scratch(self)
+        reached, gone = tmp / "reached", tmp / "gone"
+        # Held until the supervisor has asked this namespace to stop, too.
+        hold = (
+            f": >{shlex.quote(str(reached))}; "
+            'for arg; do case "$arg" in */oh-netmeasure-*) own="$arg" ;; esac; done; '
+            f'until [ -e {shlex.quote(str(gone))} ] && [ -e "$own/stop" ]; '
+            f"do sleep 0.05; done; {THROUGH}"
+        )
+        stand_in = pasta_stand_in(tmp, hold, hold)
+        real = self.lingering(tmp)
+        shim = self.start(tmp, stand_in / "pasta", real, os.environ["PATH"])
+        self.stop_when_reached(shim, reached)
+        real.unlink()
+        gone.touch()
+        # The status a launch the stop did reach would have ended with.
+        self.assertEqual(shim.wait(timeout=60), 128 + signal.SIGTERM)
+        line = self.only_line(tmp)
+        self.assertEqual(
+            (line["method"], line["exit"], line["stopped"]),
+            ("netns-pasta", 128 + signal.SIGTERM, "requested"),
+        )
 
 
 class Refusal(unittest.TestCase):

@@ -1,0 +1,94 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "change-capture-workload",
+  "projectType": "library",
+  "tags": [
+    "type:test",
+    "lang:rust"
+  ],
+  "implicitDependencies": [
+    "oneharness-core",
+    "oneharness"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo fmt -p change-capture-workload -- --check"
+        ],
+        "parallel": false
+      }
+    },
+    "format-write": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo fmt -p change-capture-workload"
+        ],
+        "parallel": false
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo clippy -p change-capture-workload --all-targets --locked -- -D warnings"
+        ],
+        "parallel": false
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo build -p change-capture-workload --locked"
+        ],
+        "parallel": false,
+        "env": {
+          "RUSTFLAGS": "-D warnings"
+        }
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/change-capture-workload",
+        "{workspaceRoot}/target/debug/change-capture-workload.exe"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "bash scripts/cargo-test.sh change-capture-workload"
+        ],
+        "parallel": false
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "rustTestRunner"
+      ],
+      "outputs": [
+        "{workspaceRoot}/target/coverage/change-capture-workload.profdata"
+      ],
+      "parallelism": false
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "uv tool run --from onebudgetspec-cli==0.3.4 onebudgetspec check crates/change-capture-workload/budgets.yaml --save-results budget-reports/change-capture-workload.json",
+        "env": {
+          "RUSTFLAGS": "-D warnings"
+        }
+      },
+      "outputs": [
+        "{workspaceRoot}/budget-reports/change-capture-workload.json"
+      ]
+    }
+  }
+}

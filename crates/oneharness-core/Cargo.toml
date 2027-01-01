@@ -63,6 +63,11 @@ sha2 = { workspace = true }
 # Names each archived file's stored content by a digest only the domain's key
 # can compute (`io::confidentiality`).
 hmac = "0.12"
+# The stack's one rule for what a credential is (`Redactor`): every recorded
+# file change passes through it (`io::file_changes`).
+# It builds `serde_json` with `preserve_order`, so an object read here keeps its
+# keys in the order they came: sort them wherever the text is an identity.
+onemessagebus = "0.11.3"
 # Reads an attached image's size, and cuts one over its harness's unscaled
 # limit into full-resolution parts encoded losslessly as PNG
 # (`domain::lean::images`): the formats `--image` accepts.

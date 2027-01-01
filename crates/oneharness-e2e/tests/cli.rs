@@ -40172,7 +40172,7 @@ fn run_text_view_shows_the_structured_value_not_as_the_report() {
         "{text}"
     );
     assert!(
-        text.contains("    {\n      \"age\": 36,\n      \"name\": \"Ada\"\n    }\n"),
+        text.contains("    {\n      \"name\": \"Ada\",\n      \"age\": 36\n    }\n"),
         "{text}"
     );
 }

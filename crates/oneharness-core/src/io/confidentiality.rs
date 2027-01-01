@@ -145,7 +145,7 @@ fn read_shared_bytes(mut file: fs::File) -> std::io::Result<Vec<u8>> {
 /// live areas, records, deny rules and the paths a child inherits all spell
 /// one location one way. Windows' `\\?\` drive prefix is dropped, since a
 /// child's environment and a harness's rules take the plain spelling.
-pub(super) fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut pending = Vec::new();
     let mut existing = path;
     let canonical = loop {
@@ -490,6 +490,11 @@ impl Domain {
                 if kind.is_symlink() {
                     continue;
                 }
+                // Another run's snapshots of the files it is changing; its own
+                // events carry what they hold.
+                if crate::io::file_changes::is_snapshot_dir(&entry.file_name()) {
+                    continue;
+                }
                 if kind.is_dir() {
                     visit(store, base, &entry.path(), reference)?;
                 } else if kind.is_file() {
@@ -748,6 +753,13 @@ impl LiveArea {
             .map(|live| live.join("X".repeat(id)).join("tmp"))
             .unwrap_or_default();
         crate::domain::sandbox::claude_sandbox_socket_too_long(&self.tmp(), &shown)
+    }
+    /// The directories of the area that hold no work of a turn running in it:
+    /// scratch space and the harnesses' own homes.
+    pub(crate) fn own_dirs(&self) -> Vec<PathBuf> {
+        ["tmp", "harness", ".codex"]
+            .map(|name| self.path.join(name))
+            .to_vec()
     }
     pub fn work_dir(&self) -> PathBuf {
         self.path.join("work")

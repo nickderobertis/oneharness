@@ -4,7 +4,8 @@
 # `thread/tokenUsage/updated` notification a controlled turn's usage is read off;
 # and for the two requests a granted run's overlay sends (`thread/list`, which
 # builds its own thread index, and `thread/read`, which records the run's thread
-# in the real home's), whose params and method names are held here too.
+# in the real home's), whose params and method names are held here too; and for
+# the item types a controlled turn's tool calls are told by.
 #
 # The codex app-server is marked experimental, so the wire shape can move. Unlike
 # Claude Code, codex *generates* its own schema from the installed binary, which
@@ -43,8 +44,12 @@ fi
 #   $1 the generated file under the schema dir   $2 the snapshot (repo-relative)
 #   $3 what it is, in prose                       $4 the parser that reads it
 #   $5 what a silent drift would turn into
+#   $6 how to refresh the snapshot, where it is no copy of a file codex writes
 check_snapshot() {
   local name="$1" fixture="$2" what="$3" parser="$4" consequence="$5"
+  local refresh="${6:-codex app-server generate-json-schema --out /tmp/codex-schema
+    cp /tmp/codex-schema/$name \\
+       $fixture}"
   local generated="$out/$name"
   if [[ ! -f "$generated" ]]; then
     echo "check-codex-usage-schema: codex $(codex --version) no longer emits $name." >&2
@@ -65,9 +70,7 @@ check-codex-usage-schema: the codex $what contract drifted (codex $(codex --vers
   would otherwise become $consequence.
 
   Once the parser handles the new shape, refresh the snapshot with:
-    codex app-server generate-json-schema --out /tmp/codex-schema
-    cp /tmp/codex-schema/$name \\
-       $fixture
+    $refresh
 EOF
     exit 1
   fi
@@ -87,6 +90,20 @@ check_snapshot v2/ThreadListParams.json tests/fixtures/codex-thread-list-params.
 check_snapshot v2/ThreadReadParams.json tests/fixtures/codex-thread-read-params.schema.json \
   "thread/read request" "RunOverlay::repair_threads (crates/oneharness-core/src/io/run_overlay.rs)" \
   "a granted Codex thread left out of the real home's index"
+
+# Every item a thread can hold, by its type: `call_boundaries` tells the tool
+# calls among them by name. Only the names are held, from the title codex gives
+# each, so an item's own fields can change without a word here.
+items="$out/v2/ItemStartedNotification.json"
+if [[ -f "$items" ]]; then
+  sed -n 's/.*"title": "\([A-Za-z]*\)ThreadItemType".*/\1/p' "$items" |
+    awk '{ print tolower(substr($0, 1, 1)) substr($0, 2) }' >"$out/thread-item-types.txt"
+fi
+check_snapshot thread-item-types.txt tests/fixtures/codex-thread-item-types.txt \
+  "thread item type (v2/ItemStartedNotification.json)" \
+  "call_boundaries (crates/oneharness-core/src/domain/events.rs)" \
+  "a tool call that divides no file changes and is named by none" \
+  "the added and removed lines above: $root/tests/fixtures/codex-thread-item-types.txt holds one type a line"
 
 # Each method the overlay sends must still be one codex accepts. A catalog that
 # is gone is named as gone, and one grep cannot read keeps grep's own error, so

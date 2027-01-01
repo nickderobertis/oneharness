@@ -100,6 +100,7 @@ export interface ConfigReport {
   harnesses: Field3;
   history: Field2;
   history_dir: Field;
+  history_file_changes: Field2;
   /**
    * Per-key provenance for history labels.
    */

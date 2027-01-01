@@ -1148,6 +1148,7 @@ pub struct BatchReport {
 /// tolerates additive fields from newer producers.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // llmlint: ignore[suppressions_justified] Public: boxing the large variant would break every consumer that builds or matches it, to save bytes on a value a stream holds one at a time.
 pub enum RunStreamEnvelope {
     /// The history address of a candidate before its events.
     #[serde(rename = "run-started")]

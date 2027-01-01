@@ -15,6 +15,8 @@ pub mod control;
 // the run driver.
 pub(crate) mod crush_store;
 pub mod detect;
+// Watching the working directory while a turn runs; internal to `run`.
+pub(crate) mod file_changes;
 pub mod history;
 pub mod hooks;
 // Public on purpose, unlike the shared machinery below it: an embedder that
@@ -34,6 +36,8 @@ pub(crate) mod http;
 // so the binary — a separate crate — drives it here exactly as it drives the
 // other two through `runner` and `server_pool`.
 pub mod http_turn;
+#[cfg(all(test, unix))]
+mod interrupted_reader;
 // Finding and stopping the processes whose environment carries a marker
 // variable: the one handle on a command a shared server started, which no
 // process tree this crate owns can reach.

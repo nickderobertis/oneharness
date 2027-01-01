@@ -43,6 +43,14 @@ export const budgetResults = {
     job: "check",
     steps: ["just budgets-offline", "just budgets"],
   },
+  "crates/change-capture-workload/budgets.yaml": {
+    budgets: ["oneharness-change-capture-turn-seconds", "oneharness-change-capture-turn-storage-megabytes"],
+    target: "change-capture-workload:budgets",
+    report: "budget-reports/change-capture-workload.json",
+    workflow: "ci.yml",
+    job: "check",
+    steps: ["just budgets-offline", "just budgets"],
+  },
   "pool-maintenance/budgets.yaml": {
     budgets: ["oneharness-pool-maintenance-seconds"],
     target: "pool-maintenance:budgets-host",

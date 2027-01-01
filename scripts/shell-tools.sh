@@ -185,6 +185,21 @@ reports_version() {
   esac
 }
 
+# Move $1 to $2, trying for 5 seconds: Windows refuses to move a file, or a
+# directory holding one, that another process has open, as a virus scanner has
+# a program just written or run. What `mv` said is shown only if it never moves.
+move_into_place() {
+  local tries=1 refusal
+  until refusal="$(mv "$1" "$2" 2>&1)"; do
+    if [ "$tries" -ge 10 ]; then
+      printf '%s\n' "$refusal" >&2
+      return 1
+    fi
+    tries=$((tries + 1))
+    sleep 0.5
+  done
+}
+
 # Put the verified asset $3 for tool $1 at version $2 in $4: from the download
 # cache when it holds the recorded bytes, else from the mirror or GitHub.
 fetch() {
@@ -206,7 +221,7 @@ fetch() {
   [ "$got" = "$want" ] ||
     die "$name has SHA-256 $got, but $want is recorded for it; nothing was installed" \
       "fix: do not trust the download; re-check the release's digest (and any ONEHARNESS_TOOLS_MIRROR) before changing scripts/shell-tools.sh"
-  { mkdir -p "$tools_dir/downloads" && cp "$file" "$cached.partial.$$" && mv "$cached.partial.$$" "$cached"; } ||
+  { mkdir -p "$tools_dir/downloads" && cp "$file" "$cached.partial.$$" && move_into_place "$cached.partial.$$" "$cached"; } ||
     die "could not keep $name in $tools_dir/downloads" "fix: check that $tools_dir is writable and its disk has room, then rerun 'just bootstrap'"
 }
 
@@ -297,8 +312,8 @@ install_one() {
   # into nothing it reads at run time). Whatever was at $dest failed the
   # version check above, so it is no install of this pin worth keeping.
   rm -rf "$dest" || die "could not remove the stale $dest (above)" "fix: check that $tools_dir is writable, then rerun 'just bootstrap'"
-  mv "$stage" "$dest" ||
-    die "could not move the staged $tool $version into $dest" "fix: check that $tools_dir is writable, then rerun 'just bootstrap'"
+  move_into_place "$stage" "$dest" ||
+    die "could not move the staged $tool $version into $dest" "fix: check that $tools_dir is writable and no other program has $tool open, then rerun 'just bootstrap'"
 }
 
 resolve() {

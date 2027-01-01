@@ -1349,7 +1349,7 @@ mod tests {
         FileExt::unlock(&overlay._lock).unwrap();
         std::mem::forget(overlay);
 
-        assert_eq!(reclaim_under(&overlays), [dir.clone()]);
+        assert_eq!(reclaim_under(&overlays), std::slice::from_ref(&dir));
         assert!(!dir.exists());
         assert_eq!(
             fs::read_to_string(real.join("hooks.json")).unwrap(),

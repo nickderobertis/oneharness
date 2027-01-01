@@ -92,11 +92,15 @@ git_tag_name = "oneharness-core-v{{ version }}"
 git_release_enable = false
 
 # Test-only workspace members (`publish = false`): the v0.17.0 history
-# compatibility test, the mock harness fixture, the binary e2e journeys,
-# the SDK contract and the SDKs' conformance suite. None releases, tags or
-# keeps a changelog.
+# compatibility test, the file-change capture workload, the mock harness
+# fixture, the binary e2e journeys, the SDK contract and the SDKs' conformance
+# suite. None releases, tags or keeps a changelog.
 [[package]]
 name = "oneharness-history-compat"
+release = false
+
+[[package]]
+name = "change-capture-workload"
 release = false
 
 [[package]]

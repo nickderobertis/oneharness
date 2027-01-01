@@ -1145,7 +1145,11 @@ fn library_recording_child() {
             prompt: vec!["record me".to_string()],
             bin: vec![format!("codex={}", mock_bin().display())],
             env,
-            no_config: true,
+            no_config: events.is_none(),
+            config: events
+                .map(|_| no_file_changes(Path::new(&profiles)))
+                .into_iter()
+                .collect(),
             timeout: Some(60),
             history: Some(true),
             history_dir: Some(PathBuf::from(store)),
@@ -1280,6 +1284,15 @@ fn long_turn_stdout(events: usize) -> String {
     stdout
 }
 
+/// A config that records no file changes. A long turn is snapshotted as often
+/// as the host keeps up with, so what that reads varies from run to run and
+/// would drown the reads the store-growth assertion is about.
+fn no_file_changes(scratch: &Path) -> PathBuf {
+    let path = scratch.join("no-file-changes.toml");
+    std::fs::write(&path, "history_file_changes = false\n").unwrap();
+    path
+}
+
 /// A long-lived streaming recording through the CLI or `io::run`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn long_lived_command(recorder: Recorder, crowd: &CrowdedStore) -> Command {
@@ -1289,7 +1302,10 @@ fn long_lived_command(recorder: Recorder, crowd: &CrowdedStore) -> Command {
             command
                 .env_remove("MOCK_SLEEP_MS")
                 .env("MOCK_STDOUT", long_turn_stdout(LONG_TURN_EVENTS))
-                .env("MOCK_STREAM_DELAY_MS", LONG_TURN_EVENT_GAP_MS.to_string());
+                .env("MOCK_STREAM_DELAY_MS", LONG_TURN_EVENT_GAP_MS.to_string())
+                .env_remove("ONEHARNESS_NO_CONFIG")
+                .arg("--config")
+                .arg(no_file_changes(&crowd.scratch));
             command
         }
         Recorder::Library => recording_command(Recorder::Library, crowd),

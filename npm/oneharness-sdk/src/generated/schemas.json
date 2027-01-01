@@ -2013,7 +2013,7 @@
             "description": "Structured, tool-shaped arguments (the command string, the file path),\nso a consumer asserts on specific args without re-parsing; `null` when the\nevent carries none (e.g. a `tool_result`)."
           },
           "kind": {
-            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`) or `reasoning` (its reasoning text, in\n`output`). A `message` or `reasoning` event is one finished item, never\na token delta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
+            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`), `reasoning` (its reasoning text, in\n`output`) or `files_changed` (what changed on disk under the working\ndirectory during a window of the turn, however it was changed and by\nwhichever process: a summary in `input`, a unified diff in `output`).\nA `message` or `reasoning` event is one finished item, never a token\ndelta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
             "type": "string"
           },
           "name": {
@@ -2031,7 +2031,7 @@
             ]
           },
           "started_at": {
-            "description": "UTC interval bounds for tool execution, populated on history records.",
+            "description": "UTC interval bounds for tool execution, populated on history records. On\na `files_changed` event, the window its change was seen in, always\npresent.",
             "type": [
               "string",
               "null"
@@ -3544,7 +3544,7 @@
             "description": "Structured, tool-shaped arguments (the command string, the file path),\nso a consumer asserts on specific args without re-parsing; `null` when the\nevent carries none (e.g. a `tool_result`)."
           },
           "kind": {
-            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`) or `reasoning` (its reasoning text, in\n`output`). A `message` or `reasoning` event is one finished item, never\na token delta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
+            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`), `reasoning` (its reasoning text, in\n`output`) or `files_changed` (what changed on disk under the working\ndirectory during a window of the turn, however it was changed and by\nwhichever process: a summary in `input`, a unified diff in `output`).\nA `message` or `reasoning` event is one finished item, never a token\ndelta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
             "type": "string"
           },
           "name": {
@@ -3562,7 +3562,7 @@
             ]
           },
           "started_at": {
-            "description": "UTC interval bounds for tool execution, populated on history records.",
+            "description": "UTC interval bounds for tool execution, populated on history records. On\na `files_changed` event, the window its change was seen in, always\npresent.",
             "type": [
               "string",
               "null"
@@ -8512,7 +8512,7 @@
             "description": "Structured, tool-shaped arguments (the command string, the file path),\nso a consumer asserts on specific args without re-parsing; `null` when the\nevent carries none (e.g. a `tool_result`)."
           },
           "kind": {
-            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`) or `reasoning` (its reasoning text, in\n`output`). A `message` or `reasoning` event is one finished item, never\na token delta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
+            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`), `reasoning` (its reasoning text, in\n`output`) or `files_changed` (what changed on disk under the working\ndirectory during a window of the turn, however it was changed and by\nwhichever process: a summary in `input`, a unified diff in `output`).\nA `message` or `reasoning` event is one finished item, never a token\ndelta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
             "type": "string"
           },
           "name": {
@@ -8530,7 +8530,7 @@
             ]
           },
           "started_at": {
-            "description": "UTC interval bounds for tool execution, populated on history records.",
+            "description": "UTC interval bounds for tool execution, populated on history records. On\na `files_changed` event, the window its change was seen in, always\npresent.",
             "type": [
               "string",
               "null"
@@ -9734,7 +9734,8 @@
                                   "type": "string",
                                   "enum": [
                                     "message",
-                                    "reasoning"
+                                    "reasoning",
+                                    "files_changed"
                                   ]
                                 }
                               }
@@ -10039,7 +10040,8 @@
                               "enum": [
                                 "message",
                                 "reasoning",
-                                "tool_result"
+                                "tool_result",
+                                "files_changed"
                               ]
                             }
                           }
@@ -10278,7 +10280,8 @@
                                   "type": "string",
                                   "enum": [
                                     "message",
-                                    "reasoning"
+                                    "reasoning",
+                                    "files_changed"
                                   ]
                                 }
                               }
@@ -10590,7 +10593,10 @@
                       "type": "null"
                     },
                     "finished_at": {
-                      "type": "null"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "index": {
                       "type": "integer",
@@ -10613,7 +10619,10 @@
                       ]
                     },
                     "started_at": {
-                      "type": "null"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "null"
@@ -10625,6 +10634,27 @@
                       ]
                     }
                   },
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "files_changed"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "finished_at": {
+                          "type": "null"
+                        },
+                        "started_at": {
+                          "type": "null"
+                        }
+                      }
+                    }
+                  ],
                   "required": [
                     "kind",
                     "name",
@@ -12076,7 +12106,10 @@
                           "type": "null"
                         },
                         "finished_at": {
-                          "type": "null"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "index": {
                           "type": "integer",
@@ -12099,7 +12132,10 @@
                           ]
                         },
                         "started_at": {
-                          "type": "null"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "null"
@@ -12111,6 +12147,27 @@
                           ]
                         }
                       },
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "files_changed"
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "finished_at": {
+                              "type": "null"
+                            },
+                            "started_at": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      ],
                       "required": [
                         "kind",
                         "name",
@@ -12746,7 +12803,7 @@
             "description": "Structured, tool-shaped arguments (the command string, the file path),\nso a consumer asserts on specific args without re-parsing; `null` when the\nevent carries none (e.g. a `tool_result`)."
           },
           "kind": {
-            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`) or `reasoning` (its reasoning text, in\n`output`). A `message` or `reasoning` event is one finished item, never\na token delta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
+            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`), `reasoning` (its reasoning text, in\n`output`) or `files_changed` (what changed on disk under the working\ndirectory during a window of the turn, however it was changed and by\nwhichever process: a summary in `input`, a unified diff in `output`).\nA `message` or `reasoning` event is one finished item, never a token\ndelta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
             "type": "string"
           },
           "name": {
@@ -12764,7 +12821,7 @@
             ]
           },
           "started_at": {
-            "description": "UTC interval bounds for tool execution, populated on history records.",
+            "description": "UTC interval bounds for tool execution, populated on history records. On\na `files_changed` event, the window its change was seen in, always\npresent.",
             "type": [
               "string",
               "null"
@@ -13217,7 +13274,7 @@
             "description": "Structured, tool-shaped arguments (the command string, the file path),\nso a consumer asserts on specific args without re-parsing; `null` when the\nevent carries none (e.g. a `tool_result`)."
           },
           "kind": {
-            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`) or `reasoning` (its reasoning text, in\n`output`). A `message` or `reasoning` event is one finished item, never\na token delta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
+            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`), `reasoning` (its reasoning text, in\n`output`) or `files_changed` (what changed on disk under the working\ndirectory during a window of the turn, however it was changed and by\nwhichever process: a summary in `input`, a unified diff in `output`).\nA `message` or `reasoning` event is one finished item, never a token\ndelta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
             "type": "string"
           },
           "name": {
@@ -13235,7 +13292,7 @@
             ]
           },
           "started_at": {
-            "description": "UTC interval bounds for tool execution, populated on history records.",
+            "description": "UTC interval bounds for tool execution, populated on history records. On\na `files_changed` event, the window its change was seen in, always\npresent.",
             "type": [
               "string",
               "null"
@@ -14467,7 +14524,8 @@
                                       "type": "string",
                                       "enum": [
                                         "message",
-                                        "reasoning"
+                                        "reasoning",
+                                        "files_changed"
                                       ]
                                     }
                                   }
@@ -14772,7 +14830,8 @@
                                   "enum": [
                                     "message",
                                     "reasoning",
-                                    "tool_result"
+                                    "tool_result",
+                                    "files_changed"
                                   ]
                                 }
                               }
@@ -15011,7 +15070,8 @@
                                       "type": "string",
                                       "enum": [
                                         "message",
-                                        "reasoning"
+                                        "reasoning",
+                                        "files_changed"
                                       ]
                                     }
                                   }
@@ -15323,7 +15383,10 @@
                           "type": "null"
                         },
                         "finished_at": {
-                          "type": "null"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "index": {
                           "type": "integer",
@@ -15346,7 +15409,10 @@
                           ]
                         },
                         "started_at": {
-                          "type": "null"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "null"
@@ -15358,6 +15424,27 @@
                           ]
                         }
                       },
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "files_changed"
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "finished_at": {
+                              "type": "null"
+                            },
+                            "started_at": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      ],
                       "required": [
                         "kind",
                         "name",
@@ -16809,7 +16896,10 @@
                               "type": "null"
                             },
                             "finished_at": {
-                              "type": "null"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "index": {
                               "type": "integer",
@@ -16832,7 +16922,10 @@
                               ]
                             },
                             "started_at": {
-                              "type": "null"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "status": {
                               "type": "null"
@@ -16844,6 +16937,27 @@
                               ]
                             }
                           },
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "files_changed"
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "finished_at": {
+                                  "type": "null"
+                                },
+                                "started_at": {
+                                  "type": "null"
+                                }
+                              }
+                            }
+                          ],
                           "required": [
                             "kind",
                             "name",
@@ -17713,7 +17827,7 @@
             "description": "Structured, tool-shaped arguments (the command string, the file path),\nso a consumer asserts on specific args without re-parsing; `null` when the\nevent carries none (e.g. a `tool_result`)."
           },
           "kind": {
-            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`) or `reasoning` (its reasoning text, in\n`output`). A `message` or `reasoning` event is one finished item, never\na token delta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
+            "description": "The kind of event: `tool_call` (the model invoked a tool),\n`tool_result` (the observation returned to the model), `message` (the\nagent's own text, in `output`), `reasoning` (its reasoning text, in\n`output`) or `files_changed` (what changed on disk under the working\ndirectory during a window of the turn, however it was changed and by\nwhichever process: a summary in `input`, a unified diff in `output`).\nA `message` or `reasoning` event is one finished item, never a token\ndelta. Left open for future kinds rather than an enum, so a new\nshape never breaks the field — a consumer counting tool calls filters on\nit (see [`ActionEvent::is_tool_activity`]).",
             "type": "string"
           },
           "name": {
@@ -17731,7 +17845,7 @@
             ]
           },
           "started_at": {
-            "description": "UTC interval bounds for tool execution, populated on history records.",
+            "description": "UTC interval bounds for tool execution, populated on history records. On\na `files_changed` event, the window its change was seen in, always\npresent.",
             "type": [
               "string",
               "null"
@@ -18703,7 +18817,8 @@
                                       "type": "string",
                                       "enum": [
                                         "message",
-                                        "reasoning"
+                                        "reasoning",
+                                        "files_changed"
                                       ]
                                     }
                                   }
@@ -19008,7 +19123,8 @@
                                   "enum": [
                                     "message",
                                     "reasoning",
-                                    "tool_result"
+                                    "tool_result",
+                                    "files_changed"
                                   ]
                                 }
                               }
@@ -19247,7 +19363,8 @@
                                       "type": "string",
                                       "enum": [
                                         "message",
-                                        "reasoning"
+                                        "reasoning",
+                                        "files_changed"
                                       ]
                                     }
                                   }
@@ -19559,7 +19676,10 @@
                           "type": "null"
                         },
                         "finished_at": {
-                          "type": "null"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "index": {
                           "type": "integer",
@@ -19582,7 +19702,10 @@
                           ]
                         },
                         "started_at": {
-                          "type": "null"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "null"
@@ -19594,6 +19717,27 @@
                           ]
                         }
                       },
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "files_changed"
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "finished_at": {
+                              "type": "null"
+                            },
+                            "started_at": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      ],
                       "required": [
                         "kind",
                         "name",
@@ -21045,7 +21189,10 @@
                               "type": "null"
                             },
                             "finished_at": {
-                              "type": "null"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "index": {
                               "type": "integer",
@@ -21068,7 +21215,10 @@
                               ]
                             },
                             "started_at": {
-                              "type": "null"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "status": {
                               "type": "null"
@@ -21080,6 +21230,27 @@
                               ]
                             }
                           },
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "files_changed"
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "finished_at": {
+                                  "type": "null"
+                                },
+                                "started_at": {
+                                  "type": "null"
+                                }
+                              }
+                            }
+                          ],
                           "required": [
                             "kind",
                             "name",
@@ -22621,6 +22792,9 @@
       "history_dir": {
         "$ref": "#/$defs/Field"
       },
+      "history_file_changes": {
+        "$ref": "#/$defs/Field2"
+      },
       "history_labels": {
         "description": "Per-key provenance for history labels.",
         "type": "object",
@@ -22728,6 +22902,7 @@
       "run_mode",
       "require_available",
       "history",
+      "history_file_changes",
       "history_dir",
       "history_pointer_file",
       "history_labels",

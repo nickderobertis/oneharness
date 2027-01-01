@@ -449,7 +449,7 @@ cleared_domains = ["secret"]
             ],
         );
         let child = dir.join("roles/child.toml");
-        let loaded = load(&[child.clone()], false, &dir).unwrap();
+        let loaded = load(std::slice::from_ref(&child), false, &dir).unwrap();
         // Each parent resolves against its declaring file's own directory, joined
         // the way the platform joins it (`roles\../shared/mid/mid.toml` on Windows).
         let mid = dir.join("roles").join("../shared/mid/mid.toml");
@@ -481,7 +481,7 @@ cleared_domains = ["secret"]
             format!("extends = {:?}", base.display().to_string()),
         )
         .unwrap();
-        let loaded = load(&[child.clone()], false, &dir).unwrap();
+        let loaded = load(std::slice::from_ref(&child), false, &dir).unwrap();
         assert_eq!(loaded.config.model.as_deref(), Some("base"));
         assert_eq!(loaded.files[0], base.display().to_string());
     }
@@ -497,7 +497,7 @@ cleared_domains = ["secret"]
             ],
         );
         let a = dir.join("a.toml");
-        let (path, message) = invalid(load(&[a.clone()], false, &dir).unwrap_err());
+        let (path, message) = invalid(load(std::slice::from_ref(&a), false, &dir).unwrap_err());
         assert_eq!(path, dir.join("b.toml").display().to_string());
         let chain = format!(
             "{} -> {} -> {}",
@@ -525,7 +525,7 @@ cleared_domains = ["secret"]
             .unwrap();
         }
         let first = dir.join("0.toml");
-        let (path, message) = invalid(load(&[first.clone()], false, &dir).unwrap_err());
+        let (path, message) = invalid(load(std::slice::from_ref(&first), false, &dir).unwrap_err());
         assert_eq!(path, first.display().to_string());
         assert!(
             message.contains(&format!("longer than {MAX_EXTENDS_CHAIN} files")),
@@ -549,7 +549,7 @@ cleared_domains = ["secret"]
             "model = \"last\"",
         )
         .unwrap();
-        let loaded = load(&[first.clone()], false, &dir).unwrap();
+        let loaded = load(std::slice::from_ref(&first), false, &dir).unwrap();
         assert_eq!(loaded.config.model.as_deref(), Some("last"));
     }
 
@@ -561,14 +561,14 @@ cleared_domains = ["secret"]
         // The parent resolves against the declaring file's own directory, joined
         // the way the platform joins it (`sub\../gone.toml` on Windows).
         let parent = dir.join("sub").join("../gone.toml").display().to_string();
-        let (path, message) = invalid(load(&[child.clone()], false, &dir).unwrap_err());
+        let (path, message) = invalid(load(std::slice::from_ref(&child), false, &dir).unwrap_err());
         assert_eq!(path, child.display().to_string());
         assert!(message.contains(&parent), "{message}");
         assert!(message.contains("could not be read"), "{message}");
 
         // A parent that exists but does not parse names the parent itself.
         plant(&dir, &[("gone.toml", "modle = 1")]);
-        let (path, _) = invalid(load(&[child.clone()], false, &dir).unwrap_err());
+        let (path, _) = invalid(load(std::slice::from_ref(&child), false, &dir).unwrap_err());
         assert_eq!(path, parent);
     }
 

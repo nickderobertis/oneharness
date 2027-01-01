@@ -1590,11 +1590,19 @@ pub fn parse_claude_get_usage(payload: &Value) -> ParsedUsage {
     }
 }
 
+/// The entries of a provider's map in one order, so a report does not follow
+/// whatever order the provider happened to write them in.
+fn by_key(map: Option<&serde_json::Map<String, Value>>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = map.into_iter().flatten().collect();
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    entries
+}
+
 fn claude_windows(rate_limits: &Value) -> Vec<UsageWindow> {
     let limits = claude_limits(rate_limits);
     let mut windows: Vec<UsageWindow> = Vec::new();
 
-    for (key, value) in rate_limits.as_object().into_iter().flatten() {
+    for (key, value) in by_key(rate_limits.as_object()) {
         if CLAUDE_NON_WINDOW_KEYS.contains(&key.as_str()) {
             continue;
         }
@@ -1773,7 +1781,7 @@ pub fn parse_codex_rate_limits(response: &Value) -> ParsedUsage {
     let mut plan = None;
     match by_limit_id {
         Some(buckets) => {
-            for (limit_id, bucket) in buckets {
+            for (limit_id, bucket) in by_key(Some(buckets)) {
                 let id = bucket
                     .get("limitId")
                     .and_then(Value::as_str)

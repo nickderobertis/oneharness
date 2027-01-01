@@ -207,7 +207,7 @@ core re-appends there by id.
 ## Run opening and retention
 
 History schema **1.11** adds `HistoryLine::RunStarted`, serialized as
-`{"type":"run-started","schema_version":"1.11","history_id":"<UUIDv7>","harness_id":"<selector>","prompt":"<whole prompt>","started":"<RFC 3339 UTC>"}`.
+`{"type":"run-started","schema_version":"1.11","history_id":"<UUIDv7>","harness_id":"<selector>","started":"<RFC 3339 UTC>","prompt":"<whole prompt>"}`.
 The writer appends and flushes it before spawning each candidate, including
 fallback candidates, so the complete prompt survives a run with no closing line.
 The candidate's existing event `run_id` and closing run `history_id` name that

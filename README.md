@@ -744,6 +744,7 @@ max_parallel = 4                # --max-parallel
 run_mode = "parallel"           # --run-mode ("fallback", the default, or "parallel")
 require_available = false       # --require-available
 history = false                 # --history / --no-history (opt-in run history)
+history_file_changes = true     # no flag: record each turn's file changes, with content, in the history
 history_dir = "~/logs/oh"       # --history-dir (default: platform state dir)
 history_pointer_file = "run/pointers.jsonl"  # --history-pointer-file (see Run history)
 # allowed_tools = ["Bash($TOOL)"] # the run-level allowlist: applied to each run
@@ -3335,6 +3336,13 @@ Malformed config, environment, and CLI values are rejected before a run starts.
 
 `--no-history` (or `history = false` in a nearer layer) turns it back off. Nothing
 is written under `--print-command` (nothing runs).
+
+**File changes, with their content.** A recorded turn also holds what it changed
+on disk, however the change was made: a `files_changed` event lists the files,
+the lines added and removed, and carries the diff (at most 256 KiB per event and
+16 MiB per session). It lasts as long as the session file. `history_file_changes =
+false` turns it off. [`docs/file-changes.md`](docs/file-changes.md) has the
+event's shape, what is and is not recorded, and how credentials are masked.
 
 **Layout.** `<history_dir>/<project-slug>/<session>.jsonl` — one file per
 `oneharness run` invocation ("session"), partitioned by a slug of the project

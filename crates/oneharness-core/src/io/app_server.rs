@@ -1176,6 +1176,7 @@ pub(crate) fn run_pooled_turn(
     pooled: &PooledDispatch,
     cancel: &CancelToken,
     on_line: &mut dyn FnMut(&str) -> StreamStep,
+    on_quiet: &dyn Fn() -> StreamStep,
 ) -> Capture {
     let start = Instant::now();
     let start_epoch_ms = crate::io::runner::epoch_millis();
@@ -1293,7 +1294,12 @@ pub(crate) fn run_pooled_turn(
                         ),
                     )
                 }
-                Ok(Incoming::Idle) => continue,
+                Ok(Incoming::Idle) => {
+                    if on_quiet() == StreamStep::Stop {
+                        break End::Stopped;
+                    }
+                    continue;
+                }
                 Ok(Incoming::Closed) => {
                     break lost_or_failed(
                         handle,

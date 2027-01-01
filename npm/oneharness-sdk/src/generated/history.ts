@@ -245,7 +245,7 @@ export type HistoryRecord = (
                   [k: string]: unknown;
                 })
               | (ActionEvent & {
-                  kind?: "message" | "reasoning" | undefined;
+                  kind?: "message" | "reasoning" | "files_changed" | undefined;
                   [k: string]: unknown;
                 })
             )[]
@@ -410,7 +410,7 @@ export type HistoryRecord = (
               events?:
                 | (
                     | {
-                        kind?: "message" | "reasoning" | "tool_result" | undefined;
+                        kind?: "message" | "reasoning" | "tool_result" | "files_changed" | undefined;
                         [k: string]: unknown;
                       }
                     | {
@@ -482,7 +482,7 @@ export type HistoryRecord = (
                   [k: string]: unknown;
                 })
               | (ActionEvent & {
-                  kind?: "message" | "reasoning" | undefined;
+                  kind?: "message" | "reasoning" | "files_changed" | undefined;
                   [k: string]: unknown;
                 })
             ) & {
@@ -649,19 +649,17 @@ export type HistoryRecord = (
          * no machine-readable trace.
          */
         events:
-          | {
-              duration_ms?: null | undefined;
-              finished_at?: null | undefined;
-              index: number;
-              input: unknown;
-              kind: string;
-              name: string | null;
-              output: string | null;
-              started_at?: null | undefined;
-              status?: null | undefined;
-              tool_call_id?: string | null | undefined;
-              [k: string]: unknown;
-            }[]
+          | (
+              | {
+                  kind?: "files_changed" | undefined;
+                  [k: string]: unknown;
+                }
+              | {
+                  finished_at?: null | undefined;
+                  started_at?: null | undefined;
+                  [k: string]: unknown;
+                }
+            )[]
           | null;
         exit_code: number | null;
         /**
@@ -1506,19 +1504,17 @@ export type HistoryRecord = (
          * no machine-readable trace.
          */
         events:
-          | ({
-              duration_ms?: null | undefined;
-              finished_at?: null | undefined;
-              index: number;
-              input: unknown;
-              kind: string;
-              name: string | null;
-              output: string | null;
-              started_at?: null | undefined;
-              status?: null | undefined;
-              tool_call_id?: string | null | undefined;
-              [k: string]: unknown;
-            } & {
+          | ((
+              | {
+                  kind?: "files_changed" | undefined;
+                  [k: string]: unknown;
+                }
+              | {
+                  finished_at?: null | undefined;
+                  started_at?: null | undefined;
+                  [k: string]: unknown;
+                }
+            ) & {
               timing_source?: never | undefined;
               [k: string]: unknown;
             })[]
@@ -1924,9 +1920,12 @@ export interface ActionEvent {
   /**
    * The kind of event: `tool_call` (the model invoked a tool),
    * `tool_result` (the observation returned to the model), `message` (the
-   * agent's own text, in `output`) or `reasoning` (its reasoning text, in
-   * `output`). A `message` or `reasoning` event is one finished item, never
-   * a token delta. Left open for future kinds rather than an enum, so a new
+   * agent's own text, in `output`), `reasoning` (its reasoning text, in
+   * `output`) or `files_changed` (what changed on disk under the working
+   * directory during a window of the turn, however it was changed and by
+   * whichever process: a summary in `input`, a unified diff in `output`).
+   * A `message` or `reasoning` event is one finished item, never a token
+   * delta. Left open for future kinds rather than an enum, so a new
    * shape never breaks the field — a consumer counting tool calls filters on
    * it (see [`ActionEvent::is_tool_activity`]).
    */
@@ -1943,7 +1942,9 @@ export interface ActionEvent {
    */
   output?: string | null | undefined;
   /**
-   * UTC interval bounds for tool execution, populated on history records.
+   * UTC interval bounds for tool execution, populated on history records. On
+   * a `files_changed` event, the window its change was seen in, always
+   * present.
    */
   started_at: string | null;
   /**

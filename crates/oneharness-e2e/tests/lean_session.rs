@@ -99,7 +99,7 @@ fn oh(args: &[&str], envs: &[(&str, &str)], config: Option<&Path>) -> Output {
         argv.push("--env");
         argv.push(profiles.as_str());
     }
-    if !argv.iter().any(|a| *a == "--format") && args.first() != Some(&"mock-harness") {
+    if !argv.contains(&"--format") && args.first() != Some(&"mock-harness") {
         argv.push("--format");
         argv.push("json");
     }

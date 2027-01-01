@@ -309,16 +309,16 @@ impl Pool {
         .iter()
         .map(|arg| (*arg).to_string())
         .collect();
-        if !args.iter().any(|arg| *arg == "--harness") {
+        if !args.contains(&"--harness") {
             out.extend(["--harness".to_string(), "codex".to_string()]);
         }
-        if !args.iter().any(|arg| *arg == "--bin") {
+        if !args.contains(&"--bin") {
             out.extend([
                 "--bin".to_string(),
                 format!("codex={}", mock_bin().display()),
             ]);
         }
-        if !args.iter().any(|arg| *arg == "--prompt") {
+        if !args.contains(&"--prompt") {
             out.extend(["--prompt".to_string(), format!("work for {session}")]);
         }
         out.extend(args.iter().map(|arg| (*arg).to_string()));

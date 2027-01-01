@@ -46,6 +46,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::domain::file_changes::WindowChange;
+use crate::domain::recorded::ToolCallId;
 use crate::domain::report::{OutputFormat, OutputObservation, Status};
 
 /// One normalized action a harness took, harness-agnostic so a single consumer
@@ -59,9 +61,12 @@ pub struct ActionEvent {
     pub chars: Option<u64>,
     /// The kind of event: `tool_call` (the model invoked a tool),
     /// `tool_result` (the observation returned to the model), `message` (the
-    /// agent's own text, in `output`) or `reasoning` (its reasoning text, in
-    /// `output`). A `message` or `reasoning` event is one finished item, never
-    /// a token delta. Left open for future kinds rather than an enum, so a new
+    /// agent's own text, in `output`), `reasoning` (its reasoning text, in
+    /// `output`) or `files_changed` (what changed on disk under the working
+    /// directory during a window of the turn, however it was changed and by
+    /// whichever process: a summary in `input`, a unified diff in `output`).
+    /// A `message` or `reasoning` event is one finished item, never a token
+    /// delta. Left open for future kinds rather than an enum, so a new
     /// shape never breaks the field — a consumer counting tool calls filters on
     /// it (see [`ActionEvent::is_tool_activity`]).
     pub kind: String,
@@ -89,7 +94,9 @@ pub struct ActionEvent {
     /// deterministic run-local identity for providers that do not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
-    /// UTC interval bounds for tool execution, populated on history records.
+    /// UTC interval bounds for tool execution, populated on history records. On
+    /// a `files_changed` event, the window its change was seen in, always
+    /// present.
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
     /// Monotonic elapsed tool time. `None` means no terminal boundary was seen.
@@ -347,11 +354,24 @@ impl EventStream {
     /// The calls that were started and never finished, numbered after every
     /// delivered event. A streaming run never delivers these live; they reach
     /// the report (and history) only.
-    pub(crate) fn finish(mut self) -> Vec<ActionEvent> {
+    pub(crate) fn finish(&mut self) -> Vec<ActionEvent> {
         let open = std::mem::take(&mut self.open);
         open.into_iter()
             .map(|partial| self.number(partial))
             .collect()
+    }
+
+    /// Number a change found on disk, in the same count as every other event of
+    /// the turn.
+    pub(crate) fn insert(&mut self, change: WindowChange) -> ActionEvent {
+        let event = change.into_event(self.next_index);
+        self.next_index += 1;
+        event
+    }
+
+    /// The label of the transcript shape seen so far, `None` before one is.
+    pub(crate) fn recognizer(&self) -> Option<&'static str> {
+        self.recognizer
     }
 
     /// A finished call recorded by id, or a result named after the call it
@@ -404,6 +424,65 @@ impl EventStream {
             None => finished,
         }
     }
+}
+
+/// One end of a tool call's life, as a line of harness output shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CallBoundary {
+    Started(ToolCallId),
+    Finished(ToolCallId),
+}
+
+/// The app-server items that are tool calls, of every `ThreadItem` codex
+/// declares (`every_app_server_item_is_a_tool_call_or_known_not_to_be`). The
+/// event reading normalizes only a `commandExecution`.
+const APP_SERVER_TOOLS: [&str; 9] = [
+    "commandExecution",
+    "fileChange",
+    "mcpToolCall",
+    "dynamicToolCall",
+    "collabAgentToolCall",
+    "webSearch",
+    "imageView",
+    "sleep",
+    "imageGeneration",
+];
+
+/// The tool calls `value`, one line of harness output, starts and finishes. A
+/// call a harness reports only once it is over is both, and one with an empty id
+/// is none, as one with no id is.
+pub(crate) fn call_boundaries(value: &Value) -> Vec<CallBoundary> {
+    if let Some((method, item)) = app_server_item(value) {
+        let id = item
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|kind| APP_SERVER_TOOLS.contains(kind))
+            .and_then(|_| item.get("id"))
+            .and_then(Value::as_str)
+            .and_then(|id| ToolCallId::try_from(id.to_string()).ok());
+        return id
+            .map(|id| match method {
+                "item/started" => CallBoundary::Started(id),
+                _ => CallBoundary::Finished(id),
+            })
+            .into_iter()
+            .collect();
+    }
+    let mut seen = Vec::new();
+    observe_boundaries(value, 0, "", &mut seen);
+    let mut out = Vec::new();
+    for call in seen {
+        let Ok(id) = ToolCallId::try_from(call.id) else {
+            continue;
+        };
+        if call.start.is_some() {
+            out.push(CallBoundary::Started(id.clone()));
+        }
+        if call.finish.is_some() {
+            out.push(CallBoundary::Finished(id));
+        }
+    }
+    out
 }
 
 /// The recognizer label shared by more than one harness's transcript; any
@@ -867,7 +946,7 @@ fn tool_result_text(content: Option<&Value>) -> Option<String> {
 }
 
 /// The provenance prefix for the source string, matching `text_source`'s scheme.
-fn format_prefix(fmt: OutputFormat) -> &'static str {
+pub(crate) fn format_prefix(fmt: OutputFormat) -> &'static str {
     match fmt {
         OutputFormat::Text => "text",
         OutputFormat::Json => "json",
@@ -879,7 +958,7 @@ fn format_prefix(fmt: OutputFormat) -> &'static str {
 /// top-level array is flattened to its elements — Qwen's `json` mode emits one
 /// JSON array of message objects), else each parseable line (stream-json /
 /// JSONL). Document order preserved so event ordering reflects the transcript.
-fn json_candidates(stdout: &str) -> Vec<Value> {
+pub(crate) fn json_candidates(stdout: &str) -> Vec<Value> {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -1489,6 +1568,85 @@ fn is_tool_finish(value: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `scripts/check-codex-usage-schema.sh` holds the fixture to the items the
+    /// installed codex declares, so one it adds or renames fails there, and then
+    /// here until it is said which it is.
+    #[test]
+    fn every_app_server_item_is_a_tool_call_or_known_not_to_be() {
+        let no_tools = [
+            "userMessage",
+            "hookPrompt",
+            "agentMessage",
+            "functionCallOutput",
+            "plan",
+            "reasoning",
+            "subAgentActivity",
+            "enteredReviewMode",
+            "exitedReviewMode",
+            "contextCompaction",
+        ];
+        let declared: std::collections::BTreeSet<&str> =
+            include_str!("../../../../tests/fixtures/codex-thread-item-types.txt")
+                .lines()
+                .collect();
+        let known: Vec<&str> = no_tools.into_iter().chain(APP_SERVER_TOOLS).collect();
+        assert_eq!(known.len(), declared.len());
+        assert_eq!(declared, known.into_iter().collect());
+    }
+
+    #[test]
+    fn a_line_shows_the_calls_it_starts_and_finishes_in_every_format() {
+        let id = |id: &str| ToolCallId::try_from(id.to_string()).unwrap();
+        let started = |call: &str| CallBoundary::Started(id(call));
+        let finished = |call: &str| CallBoundary::Finished(id(call));
+        for (line, expected) in [
+            (
+                serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": "a", "name": "Bash", "input": {}},
+                    {"type": "tool_use", "id": "b", "name": "Edit", "input": {}}]}}),
+                vec![started("a"), started("b")],
+            ),
+            (
+                serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "a", "content": "ok"}]}}),
+                vec![finished("a")],
+            ),
+            (
+                serde_json::json!({"type": "item.started", "item":
+                    {"id": "c", "type": "command_execution", "status": "in_progress"}}),
+                vec![started("c")],
+            ),
+            // An app-server item the event reading does not normalize.
+            (
+                serde_json::json!({"method": "item/completed", "params": {"item":
+                    {"id": "d", "type": "fileChange", "status": "completed"}}}),
+                vec![finished("d")],
+            ),
+            (
+                serde_json::json!({"method": "item/completed", "params": {"item":
+                    {"id": "e", "type": "agentMessage", "text": "hi"}}}),
+                vec![],
+            ),
+            (
+                serde_json::json!({"type": "result", "result": "done"}),
+                vec![],
+            ),
+            // An empty id names no call, whichever format carries it.
+            (
+                serde_json::json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "", "content": "ok"}]}}),
+                vec![],
+            ),
+            (
+                serde_json::json!({"method": "item/started", "params": {"item":
+                    {"id": "", "type": "fileChange", "status": "inProgress"}}}),
+                vec![],
+            ),
+        ] {
+            assert_eq!(call_boundaries(&line), expected, "{line}");
+        }
+    }
 
     #[test]
     fn opencode_tool_parts_become_ordered_tool_calls() {

@@ -26,6 +26,9 @@
 /python/oneharness-sdk/**/*.py text eol=lf
 /python/oneharness-sdk/**/*.json text eol=lf
 
+# And for the item types `check-codex-usage-schema.sh` lists itself, one a line.
+/tests/fixtures/codex-thread-item-types.txt text eol=lf
+
 # The one blob that is CRLF on purpose — what `check-lf-contracts-test.sh`
 # drives the gate at. `-text` keeps every layer, this repository's and the
 # checkout's alike, from normalizing it in either direction.

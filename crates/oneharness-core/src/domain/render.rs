@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::domain::context::{ContextStatus, SessionContext};
 use crate::domain::events::{ActionEvent, ToolCallStatus};
+use crate::domain::file_changes;
 use crate::domain::report::{CodexReindex, RunReport, RunResult, Status};
 
 /// `text` with every control character except the newline flattened to a
@@ -85,6 +86,7 @@ const COMMAND_MARK: &str = "$ ";
 const FILE_MARK: &str = "✎ ";
 const TOOL_MARK: &str = "▸ ";
 const FAILED_MARK: &str = "✗ ";
+const CHANGES_MARK: &str = "± ";
 /// The widest a tool call's argument summary is drawn before it is cut.
 const SUMMARY_MAX_CHARS: usize = 120;
 
@@ -107,18 +109,52 @@ const SUMMARY_MAX_CHARS: usize = 120;
 ///   result reports the call `failed` (a Claude Code `is_error` block), which
 ///   the already-drawn call could not show: then one `✗ <name>  failed` line,
 ///   naming the tool the call named (`tool` when unknown).
+/// - `files_changed` → `± +<added> -<removed> <paths>`, the paths cut at the
+///   width of a tool call's summary, or `± file changes unavailable: <reason>`.
 #[must_use]
 pub fn render_event(event: &ActionEvent) -> Option<String> {
     match event.kind.as_str() {
         "message" => text_lines(MESSAGE_MARK, event.output.as_deref()?),
         "reasoning" => text_lines(REASONING_MARK, event.output.as_deref()?),
         "tool_call" => Some(render_tool_call(event)),
+        file_changes::KIND => file_changes::FilesChanged::of(event).map(|c| render_changes(&c)),
         "tool_result" if event.status == Some(ToolCallStatus::Failed) => Some(format!(
             "{FAILED_MARK}{}  failed",
             printable(event.name.as_deref().unwrap_or("tool"))
         )),
         _ => None,
     }
+}
+
+fn render_changes(changes: &file_changes::FilesChanged) -> String {
+    if let Some(why) = &changes.unavailable {
+        return format!(
+            "{CHANGES_MARK}file changes unavailable: {}",
+            printable(why.as_str())
+        );
+    }
+    let mut paths = String::new();
+    let mut named = 0;
+    for file in &changes.files {
+        let path = printable(file.path.as_str()).replace('\n', " ");
+        let width = paths.chars().count() + path.chars().count();
+        if named > 0 && width > SUMMARY_MAX_CHARS {
+            break;
+        }
+        if named > 0 {
+            paths.push_str(", ");
+        }
+        paths.push_str(&path);
+        named += 1;
+    }
+    let unnamed = changes.files_total.saturating_sub(named);
+    if unnamed > 0 {
+        paths.push_str(&format!(" and {unnamed} more"));
+    }
+    format!(
+        "{CHANGES_MARK}+{} -{} {paths}",
+        changes.added, changes.removed
+    )
 }
 
 /// The one line a text view prints when Codex indexes the real sessions itself:
@@ -754,6 +790,42 @@ mod tests {
             Some(json!({"command": text})),
             None,
         )
+    }
+
+    #[test]
+    fn a_file_change_is_one_line_of_counts_and_the_paths_that_fit() {
+        let changed = |paths: &[&str], total: u64| {
+            let files: Vec<Value> = paths
+                .iter()
+                .map(|path| {
+                    json!({"path": path, "old_path": null, "status": "modified",
+                        "added": 1, "removed": 0, "omitted": null})
+                })
+                .collect();
+            let input = json!({"files": files, "files_total": total, "added": 12,
+                "removed": 3, "tool_call_ids": [], "unavailable": null});
+            render_event(&event("files_changed", None, Some(input), None)).unwrap()
+        };
+        assert_eq!(changed(&["a.rs", "b\nc.rs"], 2), "± +12 -3 a.rs, b c.rs");
+        let long = "d/".repeat(50) + "long.rs";
+        let cut = changed(&[&long, &long], 230);
+        assert!(
+            cut.starts_with("± +12 -3 d/") && cut.contains("229"),
+            "{cut}"
+        );
+        assert_eq!(cut.matches("long.rs").count(), 1, "{cut}");
+
+        let unavailable = json!({"files": [], "files_total": 0, "added": 0, "removed": 0,
+            "tool_call_ids": [], "unavailable": "a_later_word"});
+        assert_eq!(
+            render_event(&event("files_changed", None, Some(unavailable), None)).unwrap(),
+            "± file changes unavailable: a_later_word"
+        );
+        // A sealed change shows an outside reader nothing to draw.
+        assert_eq!(
+            render_event(&event("files_changed", None, None, None)),
+            None
+        );
     }
 
     #[test]

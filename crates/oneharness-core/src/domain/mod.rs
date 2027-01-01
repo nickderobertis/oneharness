@@ -19,6 +19,8 @@ pub(crate) mod crush_store;
 pub mod dialogue;
 pub mod events;
 pub mod fallback;
+// The `files_changed` event every Rust consumer reads through these types.
+pub mod file_changes;
 pub mod gate;
 // The run-level allowlist one run applies (`allowed_tools` outside `[sync]`).
 pub mod grant;

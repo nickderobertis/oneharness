@@ -2,9 +2,10 @@
 #
 # Hold every byte-compared contract to LF under a Windows checkout.
 #
-# Two gates compare a checked-in file against what its generator writes, byte
-# for byte: `check-parity-audit.sh` for `docs/sdk-parity.md`, and the Python
-# SDK's `generate.py --check` for its `_generated` contracts. Both generators
+# Three gates compare a checked-in file against what its generator writes, byte
+# for byte: `check-parity-audit.sh` for `docs/sdk-parity.md`, the Python SDK's
+# `generate.py --check` for its `_generated` contracts, and
+# `check-codex-usage-schema.sh` for the item types it lists itself. All three
 # write LF. Git rewrites a text file to CRLF on a Windows checkout unless
 # `.gitattributes` pins it, so an unpinned contract is a gate that can only fail
 # there — which is how `check (windows-latest)` went red on every pull request
@@ -59,7 +60,7 @@ if [ "${1:-}" = --shell ]; then
 elif [ "$#" -gt 0 ]; then
   contracts=("$@")
 else
-  contracts=(docs/sdk-parity.md)
+  contracts=(docs/sdk-parity.md tests/fixtures/codex-thread-item-types.txt)
   while IFS= read -r path; do
     contracts+=("$path")
   done < <(git ls-files -- python/oneharness-sdk | grep -E '\.(py|json)$')

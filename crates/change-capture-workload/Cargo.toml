@@ -1,0 +1,17 @@
+# Never published: measures what recording a turn's file changes costs, against
+# budgets.yaml. One executable plays every part, so a figure is always of the
+# tree it was built from: the measuring command, `oneharness` itself, and the
+# scripted harness that takes the turn.
+[package]
+name = "change-capture-workload"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+oneharness = { path = "../.." }
+oneharness-core = { path = "../oneharness-core" }
+serde_json = { workspace = true }

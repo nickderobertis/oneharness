@@ -194,7 +194,11 @@ fn read_head(client: &mut TcpStream) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
-        let read = client.read(&mut chunk).ok().filter(|read| *read > 0)?;
+        let read = match client.read(&mut chunk) {
+            // A signal's, such as the end of a child of this process.
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            read => read.ok().filter(|read| *read > 0)?,
+        };
         buffer.extend_from_slice(&chunk[..read]);
         if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
             let early = buffer.split_off(end + 4);
@@ -232,4 +236,27 @@ fn relay(client: TcpStream, origin: TcpStream) {
 fn copy_then_close(mut from: TcpStream, mut to: TcpStream) {
     let _ = std::io::copy(&mut from, &mut to);
     let _ = to.shutdown(Shutdown::Write);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::io::interrupted_reader::with_interruptions;
+
+    #[test]
+    fn a_signal_during_a_head_does_not_end_it() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut sender = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut client, _) = listener.accept().unwrap();
+        client.set_read_timeout(Some(HEAD_TIMEOUT)).unwrap();
+        let head = with_interruptions(
+            |interrupt| {
+                sender.write_all(b"GET / HTTP/1.1\r\n").unwrap();
+                interrupt();
+                sender.write_all(b"\r\nmore").unwrap();
+            },
+            || read_head(&mut client),
+        );
+        assert_eq!(head, Some((b"GET / HTTP/1.1".to_vec(), b"more".to_vec())));
+    }
 }

@@ -188,6 +188,18 @@
 //!                   `MOCK_STDOUT_<n>` is set for that 1-based attempt) emits that
 //!                   instead of MOCK_STDOUT — used to script the structured-output
 //!                   retry loop, where attempt 1 is invalid and a later one valid.
+//!   MOCK_TURN_STEPS path to a JSON array the turn plays in order instead of
+//!                   answering at once, each entry one step: `{"say": <line>}`
+//!                   prints one line of the harness's output (on an app-server
+//!                   one notification, whose thread and turn are filled in; on
+//!                   the HTTP server one event), `{"sh": <script>}` runs a
+//!                   shell script, and `{"snapshots": {"under": <dir>,
+//!                   "reach": <n>}}` waits until oneharness has taken `n`
+//!                   snapshots of the working directory, which it notes in its
+//!                   snapshot directory under `dir`. The CLI, both Codex
+//!                   app-servers and the OpenCode HTTP server all play it.
+//!                   With MOCK_ATTEMPT_FILE, the CLI plays the turn
+//!                   `MOCK_TURN_STEPS_<n>` names in its nth process instead.
 //!   MOCK_STREAM_DELAY_MS  if set, emit MOCK_STDOUT one line at a time, flushing
 //!                   and sleeping this many ms between lines (so a streaming
 //!                   consumer sees events arrive over time). On completion,
@@ -2107,6 +2119,12 @@ fn run_http_control_server(log_path: &str) -> ! {
                             &mut socket,
                             "{\"type\":\"session.next.prompt.admitted\",\"data\":{}}",
                         );
+                        if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
+                            play_turn(&steps, &mut |event| send(&mut socket, &event.to_string()));
+                            send(&mut socket, "{\"type\":\"session.idle\",\"data\":{}}");
+                            exit_shortly();
+                            return;
+                        }
                         // A server that stops talking mid-turn: the stream ends
                         // with no end-of-turn event on it at all.
                         if fault == HttpControlFault::CloseStream {
@@ -2453,33 +2471,14 @@ fn write_into_home(entries: &str) {
 }
 
 /// `MOCK_HOME_SNAPSHOT`: append, as one JSON line, what the directory
-/// `$CODEX_HOME` names holds WHILE the harness runs — each entry as
-/// `{"link": <target>}`, `{"file": <contents>}` or `{"dir": {…}}`, recursing
-/// into real directories only. How a journey proves a run overlay's home links
-/// the real one and carries its own rules, though it is gone afterwards.
+/// `$CODEX_HOME` names holds WHILE the harness runs, as [`describe_tree`]
+/// writes it. How a journey proves a run overlay's home links the real one and
+/// carries its own rules, though it is gone afterwards.
 fn record_home_snapshot(path: &str) {
-    fn describe(dir: &std::path::Path) -> serde_json::Value {
-        let mut out = serde_json::Map::new();
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path();
-            let value = match std::fs::symlink_metadata(&path) {
-                Ok(meta) if meta.file_type().is_symlink() => serde_json::json!({
-                    "link": std::fs::read_link(&path).unwrap_or_default().display().to_string()
-                }),
-                Ok(meta) if meta.is_dir() => serde_json::json!({ "dir": describe(&path) }),
-                _ => serde_json::json!({
-                    "file": std::fs::read_to_string(&path).unwrap_or_default()
-                }),
-            };
-            out.insert(name, value);
-        }
-        serde_json::Value::Object(out)
-    }
     let home = std::env::var("CODEX_HOME").unwrap_or_default();
     let snapshot = serde_json::json!({
         "home": home,
-        "entries": describe(std::path::Path::new(&home)),
+        "entries": describe_tree(std::path::Path::new(&home)),
     });
     // One line per invocation: a run's helper app-servers snapshot their own
     // homes beside the turn's, and a journey picks the home it means.
@@ -2813,13 +2812,25 @@ fn run_codex_app_server(log_path: &str) -> ! {
                         send(&frame);
                     }
                 }
+                let steps = turn_steps(std::env::var("MOCK_TURN_STEPS").ok());
+                if let Some(steps) = &steps {
+                    play_turn(steps, &mut |frame| {
+                        let mut frame = frame.clone();
+                        frame["params"]["threadId"] = json!(thread);
+                        frame["params"]["turnId"] = json!("mock-codex-turn");
+                        send(&frame);
+                    });
+                }
                 // A turn that ends on its own, for the exchanges that are about
                 // what the client SENT rather than about interrupting it. The
                 // default fixture holds the turn open until an interrupt
                 // arrives, which a run nobody interrupts would wait out. Only
                 // the run's own turn is held: a later one — the turn a
                 // redirection opens — ends as soon as it has its message.
-                if mock_var_os("MOCK_CODEX_COMPLETE_TURN").is_some() || turns_started > 1 {
+                if mock_var_os("MOCK_CODEX_COMPLETE_TURN").is_some()
+                    || turns_started > 1
+                    || steps.is_some()
+                {
                     if mock_var_os("MOCK_CODEX_ROLLOUT_CALLS").is_some() {
                         append_rollout_calls(std::env::var_os("CODEX_HOME"), &thread);
                     }
@@ -3263,6 +3274,7 @@ fn record_settings_file(argv: &[String]) {
 
 /// What a directory holds: each entry as `{"link": <target>}`, `{"file":
 /// <contents>}` or `{"dir": {…}}`, recursing into real directories only.
+/// Sorted by name, since a file system lists them in an order of its own.
 fn describe_tree(dir: &std::path::Path) -> serde_json::Value {
     let mut out = serde_json::Map::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -3279,6 +3291,7 @@ fn describe_tree(dir: &std::path::Path) -> serde_json::Value {
         };
         out.insert(name, value);
     }
+    out.sort_keys();
     serde_json::Value::Object(out)
 }
 
@@ -3386,7 +3399,8 @@ fn record_sealed(argv: &[String]) {
         .append(true)
         .open(record)
     {
-        let _ = writeln!(file, "{line}");
+        // One write, so concurrent invocations' lines never interleave.
+        let _ = file.write_all(format!("{line}\n").as_bytes());
     }
 }
 
@@ -3915,6 +3929,9 @@ pub fn run() -> ! {
                     )
                     .expect("write mock billing transcript");
                 }
+                if let Some(steps) = turn_steps(std::env::var("MOCK_TURN_STEPS").ok()) {
+                    play_turn_and_exit(&steps);
+                }
                 println!(
                     "{}",
                     std::env::var("MOCK_STDOUT")
@@ -4419,6 +4436,13 @@ pub fn run() -> ! {
         finish(0);
     }
 
+    let steps = attempt
+        .and_then(|n| std::env::var(format!("MOCK_TURN_STEPS_{n}")).ok())
+        .or_else(|| std::env::var("MOCK_TURN_STEPS").ok());
+    if let Some(steps) = turn_steps(steps) {
+        play_turn_and_exit(&steps);
+    }
+
     // Incremental streaming mode: with MOCK_STREAM_DELAY_MS set, emit MOCK_STDOUT
     // one line at a time, flushing and sleeping between lines — so a streaming
     // consumer sees events arrive over time and can short-circuit mid-stream. On
@@ -4457,6 +4481,81 @@ pub fn run() -> ! {
         })
         .unwrap_or(0);
     finish(code);
+}
+
+/// One step of a MOCK_TURN_STEPS turn.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum TurnStep {
+    Say(serde_json::Value),
+    Sh(String),
+    Snapshots {
+        under: std::path::PathBuf,
+        reach: usize,
+    },
+}
+
+/// The steps the file MOCK_TURN_STEPS names holds.
+fn turn_steps(path: Option<String>) -> Option<Vec<TurnStep>> {
+    let text = std::fs::read(path?).expect("MOCK_TURN_STEPS is readable");
+    Some(serde_json::from_slice(&text).expect("MOCK_TURN_STEPS holds an array of steps"))
+}
+
+/// Play `steps` in order, handing each line said to `say`.
+fn play_turn(steps: &[TurnStep], say: &mut dyn FnMut(&serde_json::Value)) {
+    for step in steps {
+        match step {
+            TurnStep::Say(line) => say(line),
+            TurnStep::Sh(script) => {
+                let status = std::process::Command::new("sh")
+                    .args(["-ec", script])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .status()
+                    .expect("mock harness: run a step's script");
+                assert!(status.success(), "mock harness: `{script}` {status}");
+            }
+            TurnStep::Snapshots { under, reach } => {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while snapshots_taken(under) < *reach {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "mock harness: snapshot {reach} was never taken"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+    }
+}
+
+/// Play `steps` as a harness's own CLI: every line said goes to stdout.
+fn play_turn_and_exit(steps: &[TurnStep]) -> ! {
+    let mut out = std::io::stdout();
+    play_turn(steps, &mut |line| {
+        if writeln!(out, "{line}").is_err() || out.flush().is_err() {
+            std::process::exit(0); // reader gone
+        }
+    });
+    finish(0);
+}
+
+/// How many snapshots the capture keeping its files under `dir` has taken.
+fn snapshots_taken(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("oneharness-file-changes-")
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("taken")).ok())
+        .map(|taken| taken.lines().count())
+        .max()
+        .unwrap_or(0)
 }
 
 /// Exit with `code` once the run's answer is written, finishing that exit
@@ -4800,7 +4899,7 @@ fn mock_var_os(name: &str) -> Option<std::ffi::OsString> {
 /// MOCK_CODEX_UNLISTEN_AFTER_OVERLOAD (instead, the server stops accepting
 /// connections there and keeps running until the leases held on it then are
 /// released, so the retry's reconnection is refused by a running server),
-/// MOCK_CODEX_TOOL_EVENTS, MOCK_CODEX_MODEL, MOCK_CODEX_RUN_COMMAND (a `sh -c`
+/// MOCK_CODEX_TOOL_EVENTS, MOCK_TURN_STEPS, MOCK_CODEX_MODEL, MOCK_CODEX_RUN_COMMAND (a `sh -c`
 /// command each turn runs), MOCK_CODEX_REQUEST_APPROVAL (ask for approval of
 /// that command first), MOCK_CODEX_INTERRUPT_SILENT (never answer
 /// `turn/interrupt`), MOCK_CODEX_INTERRUPT_THREAD_NOT_FOUND (answer it with
@@ -6431,6 +6530,21 @@ mod listen_server {
                 s.save();
                 return;
             }
+        }
+        if let Some(steps) = super::turn_steps(knob("MOCK_TURN_STEPS")) {
+            // Off this thread, so the server answers other requests meanwhile.
+            let server = Arc::clone(server);
+            std::thread::spawn(move || {
+                super::play_turn(&steps, &mut |frame| {
+                    let mut frame = frame.clone();
+                    frame["params"]["threadId"] = json!(thread_id);
+                    frame["params"]["turnId"] = json!(turn);
+                    lock(&server).emit(&thread_id, &frame);
+                });
+                lock(&server).complete_turn(&thread_id, "completed");
+            });
+            s.save();
+            return;
         }
         let reply_text = if knob("MOCK_CODEX_ECHO_PROMPT").is_some() {
             input.clone()

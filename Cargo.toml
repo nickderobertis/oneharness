@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/oneharness-core",
+    "crates/change-capture-workload",
     "crates/history-compat",
     "crates/oneharness-mock-harness",
     "crates/oneharness-e2e",
@@ -13,7 +14,7 @@ members = [
 # tags and describe different things.
 [workspace.package]
 edition = "2021"
-rust-version = "1.86"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/nickderobertis/oneharness"
 
@@ -26,9 +27,8 @@ chacha20poly1305 = "0.10"
 clap = { version = "4.5", features = ["derive"] }
 fs2 = "0.4"
 # Image decoding, cropping and lossless PNG encoding for the parts an image over
-# a harness's unscaled limit is cut into. Held below 0.25.10, whose MSRV (1.88)
-# is above the workspace's `rust-version`; each member names the codecs it needs.
-image = { version = ">=0.25.9, <0.25.10", default-features = false }
+# a harness's unscaled limit is cut into; each member names the codecs it needs.
+image = { version = "0.25.9", default-features = false }
 # `default-features = false` leaves out the network and file `$ref` resolvers.
 jsonschema = { version = "0.33", default-features = false }
 libc = "0.2"

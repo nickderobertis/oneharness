@@ -170,6 +170,16 @@ pub struct SpawnControls<'a> {
     /// The caller's claim on each child, or `None` for the historical behavior:
     /// oneharness alone owns every harness tree it spawns.
     pub supervisor: Option<&'a dyn ProcessSupervisor>,
+    /// Told as each of [`run_jobs_supervised`]'s jobs starts and ends.
+    pub(crate) turns: Option<&'a dyn TurnWatch>,
+}
+
+/// What brackets each job's turn, every retry of it included.
+pub(crate) trait TurnWatch: Sync {
+    /// The job at `index` is about to spawn for the first time.
+    fn starting(&self, index: usize, job: &Job);
+    /// The job at `index` has ended and will not spawn again.
+    fn ended(&self, index: usize);
 }
 
 impl<'a> SpawnControls<'a> {
@@ -179,6 +189,7 @@ impl<'a> SpawnControls<'a> {
         Self {
             cancel,
             supervisor: None,
+            turns: None,
         }
     }
 
@@ -313,7 +324,14 @@ where
                         earlier: Vec::new(),
                     }
                 } else {
-                    run_job_with_retry(&jobs[i], i, controls, retry)
+                    if let Some(turns) = controls.turns {
+                        turns.starting(i, &jobs[i]);
+                    }
+                    let outcome = run_job_with_retry(&jobs[i], i, controls, retry);
+                    if let Some(turns) = controls.turns {
+                        turns.ended(i);
+                    }
+                    outcome
                 };
                 *slots[i].lock().expect("slot mutex poisoned") = Some(outcome);
             });
@@ -695,6 +713,30 @@ where
     stream_job(job, control, controls, on_line)
 }
 
+/// [`run_job_streaming_supervised`], with `on_quiet` called each time the
+/// harness has written nothing for a moment, so what the caller learns
+/// elsewhere need not wait for its next line.
+pub(crate) fn run_job_streaming_attended<F>(
+    job: &Job,
+    control: Option<&ControlledInput>,
+    controls: SpawnControls<'_>,
+    on_line: F,
+    on_quiet: &dyn Fn() -> StreamStep,
+) -> Capture
+where
+    F: FnMut(&str) -> StreamStep,
+{
+    let start = Instant::now();
+    stream_job_with_handshake_clock(
+        job,
+        control,
+        controls,
+        &|| start.elapsed(),
+        on_line,
+        on_quiet,
+    )
+}
+
 /// The one streaming implementation both public entry points delegate to:
 /// optional turn control on the child's stdin, bounded by `cancel`.
 fn stream_job<F>(
@@ -706,8 +748,7 @@ fn stream_job<F>(
 where
     F: FnMut(&str) -> StreamStep,
 {
-    let start = Instant::now();
-    stream_job_with_handshake_clock(job, control, controls, &|| start.elapsed(), on_line)
+    run_job_streaming_attended(job, control, controls, on_line, &|| StreamStep::Continue)
 }
 
 /// [`stream_job`], reading the time a billing handshake has waited from
@@ -719,6 +760,7 @@ fn stream_job_with_handshake_clock<F>(
     controls: SpawnControls<'_>,
     handshake_waited: &dyn Fn() -> Duration,
     mut on_line: F,
+    on_quiet: &dyn Fn() -> StreamStep,
 ) -> Capture
 where
     F: FnMut(&str) -> StreamStep,
@@ -736,6 +778,7 @@ where
             pooled,
             cancel,
             &mut on_line,
+            on_quiet,
         );
     }
     let start = Instant::now();
@@ -933,7 +976,11 @@ where
             }
             // A poll tick, not the run's deadline: loop back to re-check both
             // cancellation and the real deadline.
-            PipeEvent::Deadline => {}
+            PipeEvent::Deadline => {
+                if on_quiet() == StreamStep::Stop {
+                    break StreamEnd::Stopped;
+                }
+            }
         }
     };
 
@@ -1835,6 +1882,7 @@ mod billing_tests {
             SpawnControls::new(&CancelToken::new()),
             handshake_waited,
             |_| StreamStep::Continue,
+            &|| StreamStep::Continue,
         )
     }
 

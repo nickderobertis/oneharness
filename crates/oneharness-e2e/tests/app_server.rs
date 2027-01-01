@@ -8377,7 +8377,10 @@ fn ms(value: &Value) -> u64 {
 /// own; and a server slow at one step shows in that step alone.
 #[test]
 fn a_codex_turn_records_each_step_of_its_start_and_a_delay_shows_in_its_own() {
-    const DELAY: u64 = 2_500;
+    const DELAY: u64 = 3_000;
+    // A request's instant is read just after its write, when the server may
+    // already be counting the delay, so a held step reads slightly under it.
+    const HELD: u64 = DELAY - 500;
     std::thread::scope(|scope| {
         for shared in [true, false] {
             for (index, (field, step)) in STARTUP.into_iter().enumerate() {
@@ -8404,7 +8407,7 @@ fn a_codex_turn_records_each_step_of_its_start_and_a_delay_shows_in_its_own() {
                             .collect();
                         for (slot, took) in took.iter().enumerate() {
                             assert_eq!(
-                                *took >= DELAY,
+                                *took >= HELD,
                                 slot == index,
                                 "{thread} thread, shared {shared}, {field} held {DELAY} ms: {at:?}"
                             );

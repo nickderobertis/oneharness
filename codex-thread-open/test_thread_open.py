@@ -14,21 +14,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from functools import partial
 from io import StringIO
 from pathlib import Path
 from typing import Any
 
 import thread_open_workload
 from thread_open_budget import figure
-from thread_open_codex import StandIn, standing_in
+from thread_open_codex import Model, standing_in
 from thread_open_record import (
     GENERATIONS,
     ROOT,
     TURNS,
     Incomplete,
     Record,
+    ThreadId,
     decode,
     encode,
     turn,
@@ -44,7 +47,9 @@ def lay_down(
 ) -> thread_open_workload.Grow:
     """Codex's records of a session compacted `generations` times."""
 
-    def grow(codex: str, home: Path, env: Mapping[str, str], model: StandIn, thread: str) -> str:
+    def grow(
+        codex: str, home: Path, env: Mapping[str, str], model: Model, thread: ThreadId
+    ) -> ThreadId:
         sessions = home / "sessions" / "2026" / "12" / "31"
         sessions.mkdir(parents=True)
         before = None
@@ -61,7 +66,7 @@ def lay_down(
             )
             before = own
         (home / "lineage-grown").touch()
-        return str(before)
+        return ThreadId(str(before))
 
     return grow
 
@@ -86,6 +91,13 @@ def run(
         return record
 
 
+def side_by_side(*cases: Callable[[], None]) -> None:
+    """Run cases at once, each in a world of its own; the first failure is raised."""
+    with ThreadPoolExecutor(len(cases)) as pool:
+        for finished in [pool.submit(case) for case in cases]:
+            finished.result()
+
+
 @unittest.skipUnless(sys.platform == "linux", "the workload runs on Linux")
 class Workload(unittest.TestCase):
     def refused(self, why: str, script: dict[str, Any] | None = None, **held: int) -> None:
@@ -102,25 +114,35 @@ class Workload(unittest.TestCase):
             self.assertIn(said, detail)
 
     def test_a_withheld_step_is_in_the_figure_and_named(self) -> None:
-        for step, named in (
-            ("listen", "the server to start and answer initialize"),
-            ("initialize", "the server to start and answer initialize"),
-            ("thread/resume", "thread/resume to be answered"),
-        ):
-            with self.subTest(step):
-                seconds, detail = figure(run({"hold": {step: 3.5}}))
-                self.assertGreaterEqual(seconds, 3.5)
-                self.assertRegex(detail, rf"^slowest: turn 1, which waited longest for {named}")
+        server = "the server to start and answer initialize"
+        withheld = {
+            "listen": server,
+            "initialize": server,
+            "thread/resume": "thread/resume to be answered",
+        }
+
+        def held(step: str) -> None:
+            seconds, detail = figure(run({"hold": {step: 3.5}}))
+            self.assertGreaterEqual(seconds, 3.5, step)
+            self.assertRegex(
+                detail, rf"^slowest: turn 1, which waited longest for {withheld[step]}"
+            )
+
+        side_by_side(*(partial(held, step) for step in withheld))
 
     def test_a_turn_that_says_nothing_about_the_budget_is_refused(self) -> None:
-        self.refused("a turn ended", {"refuse": "thread/resume"})
-        self.refused("turn 1 opened thread other", {"reopen": "other"})
-        self.refused("turn 1 sent the stand-in no model request", {"silent": True})
+        side_by_side(
+            partial(self.refused, "a turn ended", {"refuse": "thread/resume"}),
+            partial(self.refused, "turn 1 opened thread other", {"reopen": "other"}),
+            partial(self.refused, "turn 1 sent the stand-in no model request", {"silent": True}),
+        )
 
     def test_a_thread_or_lineage_of_another_size_is_refused(self) -> None:
-        self.refused(r"holds 3000\d+ bytes", size=3_000_000)
-        self.refused("59 generations", generations=59)
-        self.refused("inherits 15000 records", records=15_000)
+        side_by_side(
+            partial(self.refused, r"holds 3000\d+ bytes", size=3_000_000),
+            partial(self.refused, "59 generations", generations=59),
+            partial(self.refused, "inherits 15000 records", records=15_000),
+        )
 
     def test_an_absent_or_disordered_instant_is_refused(self) -> None:
         whole = {
@@ -146,13 +168,11 @@ class WhereNothingIsMeasured(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         return Path(scratch.name) / "record.json"
 
-    def workload(self, record: Path, required: str) -> int:
+    def workload(self, record: Path, required: str, codex: str = "no-such-codex") -> int:
         os.environ["OH_THREAD_OPEN_REQUIRED"] = required
         self.addCleanup(os.environ.pop, "OH_THREAD_OPEN_REQUIRED", None)
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            return thread_open_workload.main(
-                ["--codex", "no-such-codex", "--telemetry", str(record)]
-            )
+            return thread_open_workload.main(["--codex", codex, "--telemetry", str(record)])
 
     def check(self, record: Path, *args: str) -> subprocess.CompletedProcess[str]:
         command = [sys.executable, str(HERE / "thread_open_budget.py"), "--file", str(record)]
@@ -165,6 +185,17 @@ class WhereNothingIsMeasured(unittest.TestCase):
         skipped = self.check(record, "--not-measured")
         self.assertEqual(skipped.returncode, 0, skipped.stderr)
         self.assertIn("nothing was measured", skipped.stdout)
+
+    @unittest.skipUnless(sys.platform == "linux", "off Linux the platform is refused first")
+    def test_another_release_than_the_pinned_codex_is_never_measured(self) -> None:
+        record = self.record_file()
+        other = record.parent / "codex"
+        other.write_text("#!/bin/sh\necho codex-cli 0.1.0\n")
+        other.chmod(0o755)
+        self.assertEqual(self.workload(record, required="1", codex=str(other)), 1)
+        self.assertFalse(record.exists())
+        self.assertEqual(self.workload(record, required="", codex=str(other)), 0)
+        self.assertIn("codex-cli 0.1.0", json.loads(record.read_text())["not_measured"])
 
     def test_where_it_is_required_a_missing_codex_or_record_fails(self) -> None:
         record = self.record_file()

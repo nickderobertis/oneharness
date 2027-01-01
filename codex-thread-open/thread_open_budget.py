@@ -16,8 +16,16 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from thread_open_record import TELEMETRY, Incomplete, Record, Turn, decode
+
+
+class Figure(NamedTuple):
+    """What the budget reports: the seconds, and the detail onebudgetspec shows."""
+
+    seconds: float
+    detail: str
 
 
 def read(path: Path) -> object:
@@ -39,7 +47,7 @@ def describe(number: int, turn: Turn) -> str:
     )
 
 
-def figure(record: Record) -> tuple[float, str]:
+def figure(record: Record) -> Figure:
     slowest = max(record.turns, key=lambda turn: turn.thread_opened_ms)
     step, seconds = max(slowest.steps().items(), key=lambda item: item[1])
     held = record.workload
@@ -52,7 +60,7 @@ def figure(record: Record) -> tuple[float, str]:
         f"inheriting {held.inherited_records} records, beside {held.state_bytes / 1e6:.0f} MB; "
         f"load average {load}; {record.codex_version}"
     )
-    return slowest.thread_opened_ms / 1000, detail
+    return Figure(slowest.thread_opened_ms / 1000, detail)
 
 
 def main(argv: list[str]) -> int:

@@ -150,6 +150,7 @@ test("real path-routing subprocess reads workflow filters and routes turn contro
 // would re-spend six harnesses' paid calls on a result nobody reads.
 // The thread-open workload is selected by Nx, not by a list of paths: the real
 // `just budgets-offline` and `just budgets` selections, asked of the real graph.
+// llmlint: ignore-block[shell_test_tiers_stay_split] The task's own acceptance criterion places this proof in this file, run by github-workflows:test, and only the real Nx graph can answer what a change selects. It asks Nx for project names, runs no target, and takes about 4 seconds.
 test("every change that can move a Codex thread's opening selects its budget, and a release selects it whatever changed", async () => {
   const budgeted = (...selection) =>
     new Promise((done, failed) => {
@@ -172,6 +173,7 @@ test("every change that can move a Codex thread's opening selects its budget, an
   assert.ok(!unrelated.includes("codex-thread-open"), "an unrelated change does not pay for the workload");
   assert.ok(release.includes("codex-thread-open"), "a release pull request runs it");
 });
+// llmlint: ignore-end[shell_test_tiers_stay_split]
 test("turn control runs for a control-path PR and a manual dispatch, and never on a schedule", () => {
   const all = workflows();
   const control = all["e2e-control.yml"];

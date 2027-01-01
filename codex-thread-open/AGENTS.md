@@ -14,8 +14,5 @@ long a dispatched Codex turn waits for the thread it resumes.
   `excludeTurns` left out of `thread/resume` (`domain::dialogue::without_turns`).
 - **A run that says nothing about the budget is an error, never a figure**:
   `thread_open_record.py` refuses it, for the writer and the reader alike.
-- **`measure` needs the pinned Codex** (`.harness-cli-versions`) on Linux, as
-  `codex` or `OH_THREAD_OPEN_CODEX`. Elsewhere it says nothing was measured;
-  `OH_THREAD_OPEN_REQUIRED=1`, which ci.yml sets, makes that a failure.
-- No model is paid for and no login is used: the home's only provider is the
-  stand-in in `thread_open_codex.py`.
+- **No model may be paid for and no login used**: a Codex that comes to need
+  either is a question for the budget's owner, not a reason to add a credential.

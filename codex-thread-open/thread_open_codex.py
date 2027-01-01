@@ -9,9 +9,9 @@ import threading
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
-from thread_open_record import GENERATIONS, Incomplete
+from thread_open_record import GENERATIONS, Incomplete, ThreadId
 
 if TYPE_CHECKING:
     from typing_extensions import override
@@ -21,6 +21,20 @@ else:
     def override(method: Method) -> Method:
         """`typing.override`, which the plain Python this runs on may lack."""
         return method
+
+
+class Model(Protocol):
+    """What the workload asks of whatever answers for the model."""
+
+    messages: int
+    """How many messages each answer holds from now on."""
+    chars: int
+    """How long each of them is."""
+    answered: int
+    """How many requests it has answered."""
+
+    @property
+    def url(self) -> str: ...
 
 
 class StandIn(http.server.ThreadingHTTPServer):
@@ -98,6 +112,7 @@ def standing_in() -> Generator[StandIn]:
         server.server_close()
 
 
+# llmlint: ignore-block[async_typed_clients_at_boundaries] The lineage is one strictly ordered script, each request needing the answer before it, in a process with nothing else to run: an event loop would add a runtime and no concurrency. What leaves the class is typed (`ThreadId`).
 class AppServer:
     """`codex app-server` over its own stdio, one request at a time."""
 
@@ -113,53 +128,63 @@ class AppServer:
             )
         self.requests = 0
         client = {"name": "codex-thread-open", "title": "codex-thread-open", "version": "0"}
-        self.ask("initialize", {"clientInfo": client})
-        self.write({"method": "initialized", "params": {}})
+        self._ask("initialize", {"clientInfo": client})
+        self._write({"method": "initialized", "params": {}})
 
-    def write(self, frame: dict[str, Any]) -> None:
+    def _write(self, frame: dict[str, Any]) -> None:
         if self.process.stdin is None:
             raise Incomplete("codex app-server has no stdin")
         self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **frame}).encode() + b"\n")
         self.process.stdin.flush()
 
-    def read(self) -> dict[str, Any]:
+    def _read(self) -> dict[str, Any]:
         line = self.process.stdout.readline() if self.process.stdout else b""
         if not line:
             raise Incomplete("codex app-server ended while the lineage was written")
         frame = json.loads(line)
         return frame if isinstance(frame, dict) else {}
 
-    def ask(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _ask(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self.requests += 1
-        self.write({"id": self.requests, "method": method, "params": params})
+        self._write({"id": self.requests, "method": method, "params": params})
         while True:
-            frame = self.read()
+            frame = self._read()
             if frame.get("id") == self.requests and "method" not in frame:
                 if "result" not in frame:
                     raise Incomplete(f"codex refused {method}: {frame.get('error')}")
                 return frame["result"]
 
-    def await_turn(self) -> None:
+    def _await_turn(self) -> None:
         while True:
-            frame = self.read()
+            frame = self._read()
             if frame.get("method") == "turn/completed":
                 status = frame["params"]["turn"]["status"]
                 if status != "completed":
                     raise Incomplete(f"a turn of the lineage ended {status}")
                 return
 
-    def turn(self, thread: str) -> None:
-        text = {"type": "text", "text": "go on"}
-        self.ask("turn/start", {"threadId": thread, "input": [text]})
-        self.await_turn()
+    def _open(self, method: str, thread: ThreadId) -> ThreadId:
+        """The thread a request without past turns answers with."""
+        answer = self._ask(method, {"threadId": thread, "excludeTurns": True})
+        opened = (answer.get("thread") or {}).get("id")
+        if not isinstance(opened, str) or not opened:
+            raise Incomplete(f"codex named no thread in its answer to {method}")
+        return ThreadId(opened)
 
-    def compacted_fork(self, thread: str) -> str:
+    def resume(self, thread: ThreadId) -> None:
+        self._open("thread/resume", thread)
+
+    def turn(self, thread: ThreadId) -> None:
+        text = {"type": "text", "text": "go on"}
+        self._ask("turn/start", {"threadId": thread, "input": [text]})
+        self._await_turn()
+
+    def compacted_fork(self, thread: ThreadId) -> ThreadId:
         """What `oneharness compact` does to a session's thread."""
-        asked = {"threadId": thread, "excludeTurns": True}
-        fork = self.ask("thread/fork", asked)["thread"]["id"]
-        self.ask("thread/compact/start", {"threadId": fork})
-        self.await_turn()
-        return str(fork)
+        fork = self._open("thread/fork", thread)
+        self._ask("thread/compact/start", {"threadId": fork})
+        self._await_turn()
+        return fork
 
     def close(self) -> None:
         if self.process.stdin:
@@ -171,12 +196,17 @@ class AppServer:
             self.process.wait()
 
 
-def grow(codex: str, home: Path, env: Mapping[str, str], model: StandIn, thread: str) -> str:
+# llmlint: ignore-end[async_typed_clients_at_boundaries]
+
+
+def grow(
+    codex: str, home: Path, env: Mapping[str, str], model: Model, thread: ThreadId
+) -> ThreadId:
     """Give `thread` turns and compact it, over and over, as a long-lived
     session is; answer the last fork, filled to the size the budget states."""
     server = AppServer(codex, home, env)
     try:
-        server.ask("thread/resume", {"threadId": thread, "excludeTurns": True})
+        server.resume(thread)
         model.messages, model.chars = 130, 2_000
         for _ in range(GENERATIONS):
             server.turn(thread)

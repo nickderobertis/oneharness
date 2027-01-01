@@ -23,19 +23,32 @@ import sys
 import threading
 import time
 import urllib.request
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 HOME = Path(os.environ.get("CODEX_HOME", "."))
-SCRIPT: dict[str, Any] = json.loads(os.environ.get("CODEX_SCRIPTED", "{}"))
+
+
+@dataclass(frozen=True)
+class Script:
+    """How this Codex misbehaves (the module docstring)."""
+
+    hold: dict[str, float] = field(default_factory=dict)
+    refuse: str | None = None
+    reopen: str | None = None
+    silent: bool = False
+
+
+SCRIPT = Script(**json.loads(os.environ.get("CODEX_SCRIPTED", "{}")))
 THREAD = "00000000-0000-7000-8000-000000000000"
 
 
 def hold(step: str) -> None:
     """Hold `step` the first time it is reached once the lineage is in place."""
-    seconds = SCRIPT.get("hold", {}).get(step)
+    seconds = SCRIPT.hold.get(step)
     once = HOME / f"held-{step.replace('/', '-')}"
-    if seconds and (HOME / "lineage-grown").exists() and not once.exists():
+    if seconds is not None and (HOME / "lineage-grown").exists() and not once.exists():
         once.touch()
         time.sleep(seconds)
 
@@ -45,6 +58,7 @@ def ask_model() -> None:
     if url is None:
         raise SystemExit("the home names no model provider")
     request = urllib.request.Request(f"{url[1]}/responses", data=b"{}", method="POST")
+    # llmlint: ignore[async_typed_clients_at_boundaries] A test double posting one fixed body to the test's own loopback stand-in and discarding the answer: there is nothing to type or to run meanwhile.
     urllib.request.urlopen(request, timeout=10).read()
 
 
@@ -99,28 +113,26 @@ class Connection:
 
     def answer(self, number: int, method: str, params: dict[str, Any]) -> None:
         hold(method)
-        if SCRIPT.get("refuse") == method:
+        if SCRIPT.refuse == method:
             self.send({"id": number, "error": {"code": -32600, "message": f"refused {method}"}})
-        elif method == "initialize":
-            self.send({"id": number, "result": {"userAgent": "oneharness/0.177.4 (scripted)"}})
-        elif method == "thread/start":
-            self.send({"id": number, "result": {"thread": {"id": THREAD}}})
-        elif method == "thread/resume":
-            opened = SCRIPT.get("reopen", params["threadId"])
-            self.send({"id": number, "result": {"thread": {"id": opened}}})
-        elif method == "turn/start":
+            return
+        if method == "turn/start":
             self.turn(number, params["threadId"])
-        elif method == "thread/unsubscribe":
-            self.send({"id": number, "result": {"status": "unsubscribed"}})
-        else:
-            self.send({"id": number, "result": {}})
+            return
+        results: dict[str, dict[str, Any]] = {
+            "initialize": {"userAgent": "oneharness/0.177.4 (scripted)"},
+            "thread/start": {"thread": {"id": THREAD}},
+            "thread/resume": {"thread": {"id": SCRIPT.reopen or params.get("threadId")}},
+            "thread/unsubscribe": {"status": "unsubscribed"},
+        }
+        self.send({"id": number, "result": results.get(method, {})})
 
     def turn(self, number: int, thread: str) -> None:
         turn = {"id": f"turn-{number}"}
         named = {"threadId": thread, "turnId": turn["id"]}
         self.send({"id": number, "result": {"turn": turn}})
         self.send({"method": "turn/started", "params": {"threadId": thread, "turn": turn}})
-        if not SCRIPT.get("silent"):
+        if not SCRIPT.silent:
             ask_model()
         said = {"type": "agentMessage", "id": "m", "text": "done"}
         self.send({"method": "item/completed", "params": {**named, "item": said}})

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NewType
+
+ThreadId = NewType("ThreadId", str)
 
 ROOT = Path(__file__).resolve().parents[1]
 TELEMETRY = ROOT / "target" / "e2e-telemetry" / "codex-thread-open" / "thread-open.json"

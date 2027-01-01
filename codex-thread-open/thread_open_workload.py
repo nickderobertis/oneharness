@@ -25,18 +25,19 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import NamedTuple, Protocol
 
-from thread_open_codex import StandIn, grow, standing_in
+from thread_open_codex import Model, grow, standing_in
 from thread_open_record import (
     ROOT,
     TELEMETRY,
     TURNS,
     Incomplete,
     Record,
+    ThreadId,
     Turn,
     Workload,
     check_workload,
@@ -45,7 +46,45 @@ from thread_open_record import (
 )
 
 SESSION = "opened"
-Grow = Callable[[str, Path, Mapping[str, str], StandIn, str], str]
+
+
+class Grow(Protocol):
+    """Gives a thread the lineage the workload states; answers its last fork."""
+
+    def __call__(
+        self, codex: str, home: Path, env: Mapping[str, str], model: Model, thread: ThreadId, /
+    ) -> ThreadId: ...
+
+
+class Ran(NamedTuple):
+    """What the workload reads off one run's report and history."""
+
+    thread: ThreadId
+    server: int
+    startup: object
+
+
+class Measured(NamedTuple):
+    turn: Turn
+    server: int
+
+
+def ran(stdout: str) -> Ran:
+    """One finished `oneharness run`, refused unless it ran on the shared server."""
+    report = json.loads(stdout)
+    result = report["results"][0]
+    if result["status"] != "ok" or not result["session_id"]:
+        raise Incomplete(f"a turn ended {result['status']}: {result['error']}")
+    server = (report.get("control") or {}).get("app_server")
+    if not server:
+        raise Incomplete("a turn did not run on the shared app-server")
+    lines = Path(report["history_file"]).read_text(encoding="utf-8").splitlines()
+    runs = [line for line in map(json.loads, lines) if line.get("type") == "run"]
+    return Ran(
+        ThreadId(result["session_id"]),
+        int(server["pid"]),
+        runs[-1].get("startup") if runs else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -55,7 +94,7 @@ class World:
     root: Path
     codex: str
     oneharness: Path
-    model: StandIn
+    model: Model
     extra_env: Mapping[str, str] = field(default_factory=dict)
     linger_ms: int = 5_000
     """How long the shared server outlives a turn: long enough for the next one."""
@@ -92,8 +131,8 @@ class World:
             "[harness.codex]\nshared_model_catalog = false\n", encoding="utf-8"
         )
 
-    def run_turn(self, linger_ms: int | None = None) -> dict[str, Any]:
-        """One `oneharness run --control` of the session, as its report."""
+    def run_turn(self, linger_ms: int | None = None) -> Ran:
+        """One `oneharness run --control` of the session."""
         argv = [str(self.oneharness), "run", "--config", str(self.root / "oneharness.toml")]
         argv += ["--harness", "codex", "--bin", f"codex={self.codex}", "--control"]
         argv += ["--session", SESSION, "--session-dir", str(self.root / "sessions")]
@@ -101,19 +140,15 @@ class World:
         argv += ["--mode", "bypass", "--timeout", "180", "--format", "json", "--prompt", "go on"]
         linger = self.linger_ms if linger_ms is None else linger_ms
         env = {**self.env, "ONEHARNESS_INTERNAL_APP_SERVER_LINGER_MS": str(linger)}
-        ran = subprocess.run(
+        process = subprocess.run(
             argv, cwd=self.root / "work", env=env, capture_output=True, text=True, check=False
         )
         try:
-            report = json.loads(ran.stdout)
+            return ran(process.stdout)
         except ValueError as error:
-            raise Incomplete(f"oneharness printed no report: {ran.stderr[-2000:]}") from error
-        result = report["results"][0]
-        if result["status"] != "ok" or not result["session_id"]:
-            raise Incomplete(f"a turn ended {result['status']}: {result['error']}")
-        return report
+            raise Incomplete(f"oneharness printed no report: {process.stderr[-2000:]}") from error
 
-    def bind(self, thread: str) -> None:
+    def bind(self, thread: ThreadId) -> None:
         """Have the session continue `thread`, as `oneharness compact` rebinds it."""
         (stored,) = (self.root / "sessions").rglob(f"{SESSION}.json")
         record = json.loads(stored.read_text(encoding="utf-8"))
@@ -121,14 +156,14 @@ class World:
         stored.write_text(json.dumps(record), encoding="utf-8")
 
 
-def rollout(home: Path, thread: str) -> Path:
+def rollout(home: Path, thread: ThreadId) -> Path:
     found = list((home / "sessions").rglob(f"*{thread}.jsonl"))
     if len(found) != 1:
         raise Incomplete(f"the home holds {len(found)} records of thread {thread}, not one")
     return found[0]
 
 
-def inspect(home: Path, thread: str) -> Workload:
+def inspect(home: Path, thread: ThreadId) -> Workload:
     """What the home really holds, read from Codex's own records of it."""
     own = rollout(home, thread)
     generations, inherited, at = 0, 0, own
@@ -140,43 +175,30 @@ def inspect(home: Path, thread: str) -> Workload:
             break
         generations += 1
         inherited = max(inherited, int(meta["forked_from_ordinal_exclusive"]))
-        at = rollout(home, base["thread_id"])
+        at = rollout(home, ThreadId(base["thread_id"]))
     held = sum(path.stat().st_size for path in home.rglob("*") if path.is_file())
     size = own.stat().st_size
     return Workload(size, generations, inherited, held - size)
 
 
-def recorded(report: dict[str, Any]) -> object:
-    """The `startup` of the history record this run wrote."""
-    lines = Path(report["history_file"]).read_text(encoding="utf-8").splitlines()
-    runs = [line for line in map(json.loads, lines) if line.get("type") == "run"]
-    return runs[-1].get("startup") if runs else None
-
-
-def measured_turn(world: World, thread: str, number: int) -> tuple[Turn, int]:
+def measured_turn(world: World, thread: ThreadId, number: int) -> Measured:
     """One measured turn and the shared server it ran on."""
     name = f"turn {number}"
     answered = world.model.answered
-    report = world.run_turn()
-    opened = report["results"][0]["session_id"]
-    if opened != thread:
-        raise Incomplete(f"{name} opened thread {opened}, not the prepared {thread}")
-    server = (report.get("control") or {}).get("app_server")
-    if not server:
-        raise Incomplete(f"{name} did not run on the shared app-server")
+    finished = world.run_turn()
+    if finished.thread != thread:
+        raise Incomplete(f"{name} opened thread {finished.thread}, not the prepared {thread}")
     if world.model.answered == answered:
         raise Incomplete(f"{name} sent the stand-in no model request")
-    return turn(recorded(report), name), int(server["pid"])
+    return Measured(turn(finished.startup, name), finished.server)
 
 
 def measure(world: World, grow_lineage: Grow = grow) -> Record:
     world.prepare()
     # Gone before the lineage grows: Codex gives a thread one live writer.
     first = world.run_turn(linger_ms=1)
-    await_gone({int(first["control"]["app_server"]["pid"])})
-    thread = grow_lineage(
-        world.codex, world.home, world.env, world.model, first["results"][0]["session_id"]
-    )
+    await_gone({first.server})
+    thread = grow_lineage(world.codex, world.home, world.env, world.model, first.thread)
     world.bind(thread)
     workload = inspect(world.home, thread)
     check_workload(workload)

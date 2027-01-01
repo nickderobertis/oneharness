@@ -14,6 +14,7 @@ use oneharness_core_v0_34 as released;
 
 #[path = "../../../tests/profile-scratch/profile_scratch.rs"]
 mod profile_scratch;
+#[cfg(unix)]
 use profile_scratch::profile_redirect;
 
 const SESSION: &str = "52beb43b-5782-4a2d-a40b-92439b068006";

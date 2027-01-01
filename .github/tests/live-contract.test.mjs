@@ -157,7 +157,7 @@ test("every change that can move a Codex thread's opening selects its budget, an
       );
     });
   const justfile = readFileSync("justfile", "utf8");
-  assert.match(justfile, /nx affected --base="\$base" -t budgets\n/u);
+  assert.match(justfile, /nx affected --base="\$base" -t budgets\r?\n/u);
   const everywhere = justfile.match(/nx run-many --all --exclude=(\S+) -t budgets,budgets-host/u);
   assert.ok(everywhere, "just budgets selects every project but the ones it names");
   const changed = (file) => budgeted("--affected", `--files=${file}`);

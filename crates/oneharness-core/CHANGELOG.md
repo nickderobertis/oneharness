@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.47.0...oneharness-core-v0.48.0) - 2027-01-01
+
+### Added
+
+- *(history)* [**breaking**] record how a Codex turn starts, and find why large resumed threads start slowly ([#1843](https://github.com/nickderobertis/oneharness/pull/1843))
+
 ## [0.47.0](https://github.com/nickderobertis/oneharness/compare/oneharness-core-v0.46.0...oneharness-core-v0.47.0) - 2027-01-01
 
 ### Added
